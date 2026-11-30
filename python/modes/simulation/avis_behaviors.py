@@ -2311,7 +2311,7 @@ class AVISBehaviorCoordinator:
             minimum_contour_area = max(1.0, float(getattr(
                 self.config, "SIMULATOR_STOP_SIGN_MIN_CONTOUR_AREA", 120.0
             )))
-            minimum_area_ratio = max(0.0001, min(0.5, float(getattr(
+            minimum_area_ratio = max(0.0001, min(1.0, float(getattr(
                 self.config, "SIMULATOR_STOP_SIGN_MIN_AREA_RATIO", 0.012
             ))))
             minimum_shape_fill = max(0.1, min(1.0, float(getattr(
