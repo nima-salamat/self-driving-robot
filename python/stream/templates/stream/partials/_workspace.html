@@ -284,8 +284,10 @@
 
     <details class="dock-panel" id="ext_vision_lab_panel"><summary class="dock-summary"><span>Lane Vision Lab</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
       <div class="section-title">Detector & preprocessing</div>
-      <label class="property-field">Lane detector<select id="wb_detector" style="width:100%"><option value="default">Classical / Hough</option><option value="blsf-beta">BLSF beta (City only)</option><option value="ml">ML (Race only)</option></select></label>
-      <p class="small-muted" id="wb_detector_help">Detector selection is startup-only; a running motion pipeline is never silently swapped.</p>
+      <label class="property-field">Lane pipeline<select id="wb_detector" style="width:100%"><option value="default">Classical lane detector (Hough)</option><option value="blsf-beta">BLSF beta (City only)</option><option value="ml">ML (Race only)</option></select></label>
+      <p class="small-muted" id="wb_detector_help">BLSF and ML pipeline selection requires a restart. The Legacy/Sobel method below is a separate setting.</p>
+      <label class="property-field" id="wb_lane_method_row">Lane edge method<select id="wb_lane_method" style="width:100%"><option value="sobel">Sobel gradient + Hough (recommended)</option><option value="legacy">Legacy grayscale threshold + Canny + Hough</option></select></label>
+      <p class="small-muted" id="wb_lane_method_help">Sobel is active when Legacy is off. Method and lane threshold changes require RUN_LVL=STOP before applying, then affect subsequent frames after motion resumes; no restart is required.</p>
       <div class="section-title">Hough / edge preprocessing</div>
       <div class="wb-form-grid">
         <label>Lane threshold<input id="wb_lane_threshold" type="number" min="0" max="255" step="1"></label>
