@@ -12,6 +12,7 @@ function fill(fields,data){fields.forEach(([key,id])=>{if($(id)&&data[key]!=null
 async function refreshVision(){
  try{
   const d=await api('/api/vision/tuning'),s=d.settings||{};fill(hough,s);if(mode==='city')fill(blsf,s);
+  $('wb_lane_method').value=s.OLD_METHOD?'legacy':'sobel';
   $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;$('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
   $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
   $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED||4);
@@ -19,13 +20,26 @@ async function refreshVision(){
   $('wb_detector').value=mode==='city'?(s.CITY_LANE_DETECTOR||'default'):(s.USE_ML_LANE_DETECTOR?'ml':'default');
   const blsfOption=$('wb_detector').querySelector('option[value="blsf-beta"]');if(blsfOption)blsfOption.disabled=mode!=='city';
   const mlOption=$('wb_detector').querySelector('option[value="ml"]');if(mlOption)mlOption.disabled=mode==='city';
-  $('wb_blsf_fields').hidden=mode!=='city'||$('wb_detector').value!=='blsf-beta';
-  $('wb_detector_help').textContent=mode==='city'?'Detector selection and BLSF constructor settings require restart.':'Race ML selection is startup-only; the live pipeline is not swapped by Stream.';
-  msg('wb_vision_status','Mode '+d.mode+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only'));
+  updateDetectorControls();
+  msg('wb_vision_status','Mode '+d.mode+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only')+' · Apply requires RUN_LVL=STOP.');
  }catch(e){msg('wb_vision_status','Vision settings failed: '+e.message,true);}
+}
+function updateDetectorControls(){
+ const detector=$('wb_detector').value;
+ const classical=detector==='default';
+ $('wb_blsf_fields').hidden=mode!=='city'||detector!=='blsf-beta';
+ $('wb_lane_method_row').hidden=!classical;
+ $('wb_lane_method').disabled=!classical;
+ $('wb_detector_help').textContent=mode==='city'
+  ?'BLSF beta is a separate startup-selected pipeline and requires restart. Classical/Hough uses the Legacy/Sobel selector below.'
+  :'Race ML selection requires restart. The Legacy/Sobel selector applies only to the classical Hough pipeline.';
+ $('wb_lane_method_help').textContent=classical
+  ?'Sobel gradient + Hough is active when Legacy is off. Method and lane threshold changes require RUN_LVL=STOP before applying, then affect subsequent frames after motion resumes; no restart is required.'
+  :'This setting is saved but is not used by the currently selected pipeline.';
 }
 function readVision(){
  const s={};hough.forEach(([k,id])=>s[k]=Number($(id).value));
+ s.OLD_METHOD=$('wb_lane_method').value==='legacy';
  s.HOUGH_MORPH_CLOSE=$('wb_hough_morph').checked;s.SIGN_AREA_FILTER_ENABLED=$('wb_sign_area_enabled').checked;
  s.HALL_LINE_TRACKING_ENABLED=$('wb_hall_tracking_enabled').checked;
  s.HALL_LINE_TRACKING_MAX_MISSED=Number($('wb_hall_tracking_max_missed').value);
@@ -38,7 +52,15 @@ async function applyVision(){
  if(!writable)throw new Error('Stream is read-only.');
  const settings=readVision();Object.keys(settings).forEach(k=>{if(typeof settings[k]==='number'&&!Number.isFinite(settings[k]))throw new Error(k+' must be finite.');});
  const d=await api('/api/vision/tuning',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});
- const restart=d.restart_required||[],message=restart.length?'Saved. Restart required for: '+restart.join(', ')+'.':(d.live_line_tracking_settings?'Saved; Hall association settings are read live by the detector.':(d.live_hough_settings?'Saved; classical Hough reads these values during processing.':'Saved; no running detector was hot-swapped.'));
+ const restart=d.restart_required||[];
+ const laneMethod=settings.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
+ const message=restart.length
+  ?'Saved. Restart required for: '+restart.join(', ')+'.'
+  :(d.live_hough_settings
+    ?'Saved. '+laneMethod+' and Lane threshold '+settings.LANE_THRESHOLD+' are live in the Classical/Hough pipeline. No restart required; apply only with RUN_LVL=STOP, then resume motion.'
+    :(d.live_line_tracking_settings
+      ?'Saved; Hall association settings are read live by the detector.'
+      :'Saved. The selected pipeline does not use the Legacy/Sobel and Hough settings.'));
  msg('wb_vision_status',message);if(typeof window.showToast==='function')window.showToast(message);
 }
 function frameUrl(){
@@ -182,7 +204,7 @@ function cursor(e){
 }
 function bind(id,fn,target){if($(id))$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(e=>msg(target||'wb_diagnostics_status',e.message,true)));}
 document.addEventListener('DOMContentLoaded',function(){
- if($('wb_detector'))$('wb_detector').addEventListener('change',()=>$('wb_blsf_fields').hidden=mode!=='city'||$('wb_detector').value!=='blsf-beta');
+ if($('wb_detector'))$('wb_detector').addEventListener('change',updateDetectorControls);
  bind('wb_vision_apply',applyVision,'wb_vision_status');bind('wb_preview_btn',preview,'wb_preview_status');
  bind('wb_live_refresh',refreshLiveDebug,'wb_live_status');
  if($('wb_live_stage'))$('wb_live_stage').addEventListener('change',refreshLiveDebug);
