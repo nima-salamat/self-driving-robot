@@ -736,8 +736,8 @@ def _validate_settings(data, backend=None, mode=None):
                 raise ValueError("SIMULATOR_SIGN_CONFIDENCE must be between 0.05 and 1")
             if key == "SIMULATOR_STOP_SIGN_MIN_CONTOUR_AREA" and value > 1000000:
                 raise ValueError("SIMULATOR_STOP_SIGN_MIN_CONTOUR_AREA must be at most 1000000 px²")
-            if key == "SIMULATOR_STOP_SIGN_MIN_AREA_RATIO" and not 0.0001 <= value <= 0.5:
-                raise ValueError("SIMULATOR_STOP_SIGN_MIN_AREA_RATIO must be between 0.0001 and 0.5")
+            if key == "SIMULATOR_STOP_SIGN_MIN_AREA_RATIO" and not 0.0001 <= value <= 1.0:
+                raise ValueError("SIMULATOR_STOP_SIGN_MIN_AREA_RATIO must be between 0.0001 and 1.0")
             if key == "SIMULATOR_STOP_SIGN_MIN_SHAPE_FILL_RATIO" and not 0.1 <= value <= 1:
                 raise ValueError("SIMULATOR_STOP_SIGN_MIN_SHAPE_FILL_RATIO must be between 0.1 and 1")
             if key == "SIMULATOR_STOP_SIGN_ASPECT_TOLERANCE" and not 0.05 <= value <= 0.75:
