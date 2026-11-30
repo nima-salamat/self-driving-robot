@@ -52,6 +52,12 @@ async function applyVision(){
  if(!writable)throw new Error('Stream is read-only.');
  const settings=readVision();Object.keys(settings).forEach(k=>{if(typeof settings[k]==='number'&&!Number.isFinite(settings[k]))throw new Error(k+' must be finite.');});
  const d=await api('/api/vision/tuning',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});
+ if(Number.isFinite(Number(settings.LANE_THRESHOLD))){
+  const threshold=String(settings.LANE_THRESHOLD);
+  const legacyInput=$('lane_threshold');
+  if(legacyInput)legacyInput.value=threshold;
+  if(window.advanced&&typeof window.advanced==='object')window.advanced.LANE_THRESHOLD=Number(settings.LANE_THRESHOLD);
+ }
  const restart=d.restart_required||[];
  const laneMethod=settings.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
  const message=restart.length
