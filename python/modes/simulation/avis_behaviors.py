@@ -2363,7 +2363,11 @@ class AVISBehaviorCoordinator:
             self._last_sign_roi_error = reason
             return dict(self.last_stop_sign_detection)
 
-        roi_area = float(max(1, sign_roi.shape[0] * sign_roi.shape[1]))
+        # The denominator is the complete configured ST ROI after cropping,
+        # not the camera frame and not only the red pixels inside the sign.
+        roi_width = int(sign_roi.shape[1])
+        roi_height = int(sign_roi.shape[0])
+        roi_area = float(max(1, roi_width * roi_height))
         valid_candidates = []
         small_shape_candidates = []
         for contour in contours:
@@ -2390,10 +2394,10 @@ class AVISBehaviorCoordinator:
             if fill_ratio < minimum_shape_fill:
                 continue
 
-            # Measure the actual red STOP-sign contour against the complete
-            # configured ST ROI. The bounding box is retained only for drawing;
-            # it must not inflate the apparent area of red background objects.
-            area_ratio = area / roi_area
+            # Measure the complete sign footprint (red border + inner face)
+            # against the complete configured ST ROI. The bounding box spans
+            # the full sign, unlike contour area which counts only its outline.
+            area_ratio = box_area / roi_area
             candidate = {
                 "detected": True,
                 "visible": True,
@@ -2407,6 +2411,9 @@ class AVISBehaviorCoordinator:
                 "source": "HSV",
                 "contour_area": round(area, 1),
                 "bbox_area": int(box_area),
+                "roi_area_px": int(roi_area),
+                "roi_width_px": roi_width,
+                "roi_height_px": roi_height,
                 "roi_area_ratio": round(area_ratio, 5),
                 "shape_fill_ratio": round(fill_ratio, 3),
                 "aspect_ratio": round(aspect, 3),
@@ -2419,45 +2426,52 @@ class AVISBehaviorCoordinator:
             else:
                 small_shape_candidates.append(candidate)
 
-        candidates = valid_candidates or small_shape_candidates
-        if not candidates:
-            self.stop_sign_candidate_frames = 0
-            self._stop_sign_last_frame_token = None
-            self.last_stop_sign_detection = {
-                "detected": False,
-                "visible": False,
-                "latched": False,
-                "bbox": None,
-                "source": "HSV",
-                "candidate_frames": 0,
-                "reason": "no red stop-sign-shaped contour in ST ROI",
-            }
-            return dict(self.last_stop_sign_detection)
-
-        candidate = max(candidates, key=lambda item: item["contour_area"])
-        large_enough = candidate["roi_area_ratio"] >= minimum_area_ratio
         token = (
             getattr(frame, "sequence", None)
             or getattr(frame, "captured_at", None)
             or id(frame)
         )
-        if large_enough:
-            if token != self._stop_sign_last_frame_token:
-                self.stop_sign_candidate_frames += 1
-                self._stop_sign_last_frame_token = token
-        else:
+        if not valid_candidates:
+            # Keep below-threshold geometry for diagnostics only. It must never
+            # be shown as a STOP candidate or contribute to confirmation.
             self.stop_sign_candidate_frames = 0
             self._stop_sign_last_frame_token = token
-            candidate["detected"] = False
-            candidate["visible"] = False
-            candidate["reason"] = (
-                "STOP-sign contour area is below the configured full ST ROI area threshold"
-            )
+            if small_shape_candidates:
+                candidate = max(
+                    small_shape_candidates, key=lambda item: item["bbox_area"]
+                )
+                candidate["detected"] = False
+                candidate["visible"] = False
+                candidate["candidate_frames"] = 0
+                candidate["confirmation_required"] = confirmation_required
+                candidate["reason"] = (
+                    "complete STOP-sign bounding box is below the configured "
+                    "full ST ROI area threshold"
+                )
+                self.last_stop_sign_detection = candidate
+            else:
+                self.last_stop_sign_detection = {
+                    "detected": False,
+                    "visible": False,
+                    "latched": False,
+                    "bbox": None,
+                    "source": "HSV",
+                    "candidate_frames": 0,
+                    "reason": "no red stop-sign-shaped contour in ST ROI",
+                }
+            return dict(self.last_stop_sign_detection)
+
+        # Only size-qualified, stop-sign-shaped candidates reach the display
+        # and consecutive-frame confirmation path.
+        candidate = max(valid_candidates, key=lambda item: item["bbox_area"])
+        if token != self._stop_sign_last_frame_token:
+            self.stop_sign_candidate_frames += 1
+            self._stop_sign_last_frame_token = token
         candidate["candidate_frames"] = int(self.stop_sign_candidate_frames)
         candidate["confirmation_required"] = confirmation_required
         self.last_stop_sign_detection = candidate
 
-        if large_enough and self.stop_sign_candidate_frames >= confirmation_required:
+        if self.stop_sign_candidate_frames >= confirmation_required:
             self._latch_stop_sign(candidate, source="HSV")
         return dict(self.last_stop_sign_detection)
 
