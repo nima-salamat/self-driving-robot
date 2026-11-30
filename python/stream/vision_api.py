@@ -19,6 +19,7 @@ _stream_module = _sys.modules[__package__]
 logger = logging.getLogger(__name__)
 
 COMMON_DEFAULTS = {
+    "OLD_METHOD": False,
     "LANE_THRESHOLD": 180, "HOUGH_THRESHOLD": 15, "HOUGH_MIN_LINE_LENGTH": 5,
     "HOUGH_MAX_LINE_GAP": 20, "HOUGH_BLUR_KERNEL": 3, "HOUGH_MORPH_CLOSE": True,
     "SIGN_AREA_FILTER_ENABLED": True, "SIGN_AREA_FILTER_TARGETS": ["STOP"], "SIGN_AREA_MIN_PX2": 900,
@@ -68,7 +69,7 @@ class StreamVisionMixin:
         module, result = self._vision_mode_module(), {}
         for name, default in COMMON_DEFAULTS.items():
             value = getattr(module, name, getattr(self.config, name, default))
-            if name in {"HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "HALL_LINE_TRACKING_ENABLED"}:
+            if name in {"OLD_METHOD", "HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "HALL_LINE_TRACKING_ENABLED"}:
                 result[name] = bool(value)
             elif name == "HALL_LINE_TRACKING_MAX_MISSED":
                 try:
@@ -117,7 +118,7 @@ class StreamVisionMixin:
                 if name == "HOUGH_BLUR_KERNEL" and number != 1 and number % 2 == 0:
                     raise ValueError("HOUGH_BLUR_KERNEL must be 1 or an odd integer")
                 clean[name] = int(number)
-            elif name in {"HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "USE_ML_LANE_DETECTOR", "HALL_LINE_TRACKING_ENABLED"}:
+            elif name in {"OLD_METHOD", "HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "USE_ML_LANE_DETECTOR", "HALL_LINE_TRACKING_ENABLED"}:
                 if not isinstance(value, bool):
                     raise ValueError(name + " must be boolean")
                 clean[name] = value
@@ -206,7 +207,7 @@ class StreamVisionMixin:
             restart.extend(key for key in changed if key in BLSF_DEFAULTS)
         return {
             "settings": current, "changed": changed, "restart_required": sorted(set(restart)),
-            "live_hough_settings": active == "default" and any(key in changed for key in ("LANE_THRESHOLD","HOUGH_THRESHOLD","HOUGH_MIN_LINE_LENGTH","HOUGH_MAX_LINE_GAP","HOUGH_BLUR_KERNEL","HOUGH_MORPH_CLOSE")),
+            "live_hough_settings": active == "default" and any(key in changed for key in ("OLD_METHOD","LANE_THRESHOLD","HOUGH_THRESHOLD","HOUGH_MIN_LINE_LENGTH","HOUGH_MAX_LINE_GAP","HOUGH_BLUR_KERNEL","HOUGH_MORPH_CLOSE")),
             "live_line_tracking_settings": any(key in changed for key in ("HALL_LINE_TRACKING_ENABLED", "HALL_LINE_TRACKING_MAX_MISSED")),
             "run_level": str(getattr(self.config, "RUN_LVL", "UNKNOWN")),
         }
@@ -219,6 +220,7 @@ class StreamVisionMixin:
                 lane_detector_options=["default","blsf-beta"] if mode == "city" else ["default","ml"],
                 setting_semantics={"BLSF":"BLSF caches constructor parameters; process restart required when active.",
                     "detector":"Detector selection is saved for startup; active motion pipeline is never hot-swapped.",
+                    "LANE_METHOD":"OLD_METHOD=false uses Sobel gradient magnitude + Hough; true uses legacy grayscale threshold + Canny + Hough. This setting is read on every frame when Classical/Hough is active.",
                     "HOUGH":"Classical Hough reads these settings while processing frames.",
                     "HALL_LINE_TRACKING":"Hall matching and the missed-frame limit are read live by the City/Race Hough processor."})
         if not self._control_allowed():
@@ -275,7 +277,14 @@ class StreamVisionMixin:
             cfg=SimpleNamespace(**{**{k:v for k,v in vars(module).items() if k.isidentifier()},**settings})
             detector_name=settings.get("CITY_LANE_DETECTOR","default") if self._mode_slug()=="city" else ("ml" if settings.get("USE_ML_LANE_DETECTOR") else "default")
             stages={"input":raw}
-            summary={"mode":self._mode_slug(),"pipeline":detector_name,"frame_width":int(raw.shape[1]),"frame_height":int(raw.shape[0]),"motion_commands_sent":False}
+            summary={"mode":self._mode_slug(),"pipeline":detector_name,
+                "lane_edge_method": (
+                    "legacy_threshold_canny" if bool(settings.get("OLD_METHOD", False))
+                    else "sobel_gradient_hough"
+                ) if detector_name == "default" else None,
+                "lane_threshold": int(settings.get("LANE_THRESHOLD", 180)),
+                "frame_width":int(raw.shape[1]),"frame_height":int(raw.shape[0]),
+                "motion_commands_sent":False}
             if detector_name=="blsf-beta" and self._mode_slug()=="city":
                 from vision.blsf_lane.detector import BLSFLaneDetector
                 detector=BLSFLaneDetector(cfg)
