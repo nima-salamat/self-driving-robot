@@ -2336,6 +2336,10 @@ class AVISBehaviorCoordinator:
             return dict(self.last_stop_sign_detection)
         if self.stop_sign_latched:
             return dict(self.last_stop_sign_detection)
+        if self.stop_sign_pending:
+            # Keep the first confirmed STOP candidate and its original deadline;
+            # later red-mask fluctuations must not restart or erase the countdown.
+            return dict(self.last_stop_sign_detection)
         if not bool(getattr(self.config, "SIMULATOR_STOP_SIGN_HSV_ENABLED", True)):
             self.stop_sign_candidate_frames = 0
             self.last_stop_sign_detection = {
