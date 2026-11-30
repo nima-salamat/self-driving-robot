@@ -424,6 +424,8 @@ async function sendAdvanced(payload) {
         showToast('Advanced settings saved');
         return true;
     } catch(err) {
+        // Don't leave a rejected threshold edit visible as if it were active.
+        await loadAdvanced();
         recordApiEvent('error', 'Failed to save advanced settings: ' + err.message);
         console.error('Failed to save advanced settings:', err);
         showToast('Advanced settings failed: ' + err.message);

@@ -54,7 +54,12 @@ function readVision(){
 async function applyVision(){
  if(!writable)throw new Error('Stream is read-only.');
  const settings=readVision();Object.keys(settings).forEach(k=>{if(typeof settings[k]==='number'&&!Number.isFinite(settings[k]))throw new Error(k+' must be finite.');});
- const d=await api('/api/vision/tuning',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});
+ let d;
+ try{d=await api('/api/vision/tuning',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});}
+ catch(error){
+  await refreshVision();
+  throw error;
+ }
  if(Number.isFinite(Number(settings.LANE_THRESHOLD))){
   const threshold=String(settings.LANE_THRESHOLD);
   const legacyInput=$('lane_threshold');

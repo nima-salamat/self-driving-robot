@@ -243,8 +243,8 @@ const advInputs = {
 };
 
 function loadAdvanced(){
-    if(!syncActive) return;
-    fetchDashboardJson('/get_advanced').then(j=>{
+    if(!syncActive) return Promise.resolve();
+    return fetchDashboardJson('/get_advanced').then(j=>{
         if(j && j.advanced){
             advanced = j.advanced;
             advInputs.lane_threshold.value = advanced.LANE_THRESHOLD;
