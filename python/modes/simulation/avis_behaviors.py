@@ -2385,11 +2385,15 @@ class AVISBehaviorCoordinator:
                 continue
             if not cv2.isContourConvex(polygon):
                 continue
-            fill_ratio = area / float(max(1, box_width * box_height))
+            box_area = float(box_width * box_height)
+            fill_ratio = area / max(1.0, box_area)
             if fill_ratio < minimum_shape_fill:
                 continue
 
-            area_ratio = area / roi_area
+            # Compare the complete detected sign bounding box with the full
+            # ST ROI area. Contour area is only used for shape/noise filtering;
+            # using it here underestimates the visible sign size.
+            area_ratio = box_area / roi_area
             candidate = {
                 "detected": True,
                 "visible": True,
@@ -2402,6 +2406,7 @@ class AVISBehaviorCoordinator:
                 ],
                 "source": "HSV",
                 "contour_area": round(area, 1),
+                "bbox_area": int(box_area),
                 "roi_area_ratio": round(area_ratio, 5),
                 "shape_fill_ratio": round(fill_ratio, 3),
                 "aspect_ratio": round(aspect, 3),
@@ -2429,7 +2434,7 @@ class AVISBehaviorCoordinator:
             }
             return dict(self.last_stop_sign_detection)
 
-        candidate = max(candidates, key=lambda item: item["contour_area"])
+        candidate = max(candidates, key=lambda item: item["bbox_area"])
         large_enough = candidate["roi_area_ratio"] >= minimum_area_ratio
         token = (
             getattr(frame, "sequence", None)
@@ -2444,7 +2449,7 @@ class AVISBehaviorCoordinator:
             self.stop_sign_candidate_frames = 0
             self._stop_sign_last_frame_token = token
             candidate["reason"] = (
-                "red stop-sign shape is below the configured ST ROI size threshold"
+                "STOP-sign bounding box is below the configured full ST ROI area threshold"
             )
         candidate["candidate_frames"] = int(self.stop_sign_candidate_frames)
         candidate["confirmation_required"] = confirmation_required
