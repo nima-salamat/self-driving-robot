@@ -110,6 +110,25 @@ def validate_pulse_sequence(name, value):
 
 
 def _validate(name, value):
+    if name == "CAMERA_CONTROLS":
+        allowed = {"ExposureTime", "AnalogueGain", "AeEnable", "AwbEnable"}
+        if not isinstance(value, dict) or set(value) - allowed:
+            raise ValueError("CAMERA_CONTROLS must contain only supported camera controls")
+        normalized = {}
+        for key, control in value.items():
+            if key in {"AeEnable", "AwbEnable"}:
+                if not isinstance(control, bool):
+                    raise ValueError(f"{key} must be boolean")
+                normalized[key] = control
+            else:
+                if isinstance(control, bool) or not isinstance(control, (int, float)) or not math.isfinite(control):
+                    raise ValueError(f"{key} must be a finite number")
+                normalized[key] = int(round(control)) if key == "ExposureTime" else float(control)
+        if normalized.get("AeEnable") is True:
+            normalized.pop("ExposureTime", None)
+            normalized.pop("AnalogueGain", None)
+        return normalized
+
     if name == "TARGET_PROCESSING_FPS":
         if (not isinstance(value, (int, float)) or isinstance(value, bool)
                 or not math.isfinite(value) or value <= 0):
@@ -213,6 +232,7 @@ OPTIONAL_JSON_KEYS = {
     "SIGN_AREA_FILTER_TARGETS",
     "SIGN_AREA_MIN_PX2",
     "USE_SIGN",
+    "CAMERA_CONTROLS",
 } | ROI_COORDINATE_KEYS
 
 

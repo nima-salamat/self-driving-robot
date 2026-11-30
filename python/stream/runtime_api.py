@@ -368,10 +368,22 @@ class StreamRuntimeMixin:
                         raise ValueError(f"{key} must be between the camera-supported limits {float(lower):g} and {float(upper):g}")
                     controls[key] = int(round(number)) if key == "ExposureTime" else number
             before = self._full_config_snapshot()
+            previous_controls = dict(getattr(camera, "_dashboard_image_controls", {}))
             camera.picam.set_controls(controls)
             current = dict(getattr(camera, "_dashboard_image_controls", {}))
             current.update(controls)
+            if current.get("AeEnable") is True:
+                current.pop("ExposureTime", None)
+                current.pop("AnalogueGain", None)
             setattr(camera, "_dashboard_image_controls", current)
+            if not self.save_conf_to_json():
+                try:
+                    camera.picam.set_controls(previous_controls)
+                    setattr(camera, "_dashboard_image_controls", previous_controls)
+                except Exception:
+                    logger.exception("Could not restore camera controls after persistence failure")
+                return jsonify(success=False, persisted=False,
+                               message="could not persist camera settings; previous settings restored"), 500
             self._record_config_history("before camera settings update", before)
             self._record_config_history("camera settings updated")
             logger.info("Dashboard applied camera controls: %s", ", ".join(sorted(controls)))

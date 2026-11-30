@@ -134,6 +134,10 @@ class StreamControlsMixin:
 
             data.update({var: self.get_base_var(var) for var in VARIABLES})
             data.update(self.get_all_advanced())
+            camera = getattr(self.config, "camera", None)
+            camera_controls = getattr(camera, "_dashboard_image_controls", None)
+            if camera_controls:
+                data["CAMERA_CONTROLS"] = dict(camera_controls)
             target_rate = getattr(self.config, "processing_rate_controller", None)
             if target_rate is not None:
                 data["TARGET_PROCESSING_FPS"] = float(target_rate.target_fps)

@@ -192,12 +192,18 @@ class Camera:
                         ),
                     })
                 else:
-                    self.picam.set_controls({
+                    controls = {
                         "AeEnable": False,
                         "AwbEnable": False,
                         "ExposureTime": 10000,
                         "AnalogueGain": 6.0,
-                    })
+                    }
+                    controls.update(getattr(self.config, "CAMERA_CONTROLS", {}) or {})
+                    if controls.get("AeEnable") is True:
+                        controls.pop("ExposureTime", None)
+                        controls.pop("AnalogueGain", None)
+                    self.picam.set_controls(controls)
+                    self._dashboard_image_controls = controls
                 
                 self.picam.start()
                 sleep(2)
