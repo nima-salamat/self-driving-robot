@@ -1329,6 +1329,8 @@ class RangeObstacleAvoidance:
         }
 
 class AVISBehaviorCoordinator:
+    STOP_SIGN_APPROACH_DELAY_SECONDS = 2.0
+
     """Coordinates optional AVIS City/Race behavior without physical I/O."""
 
     CROSSWALK_STOP_SPEED_KMH = 0.5
@@ -1370,6 +1372,9 @@ class AVISBehaviorCoordinator:
         self.last_frame_token = None
         self.stop_sign_until = 0.0
         self.stop_sign_latched = False
+        self.stop_sign_pending = False
+        self.stop_sign_pending_until = None
+        self.stop_sign_pending_source = None
         self.stop_sign_reason = "STOP sign not detected"
         self.stop_sign_candidate_frames = 0
         self._stop_sign_last_frame_token = None
@@ -2180,8 +2185,64 @@ class AVISBehaviorCoordinator:
         }
 
     def _latch_stop_sign(self, detection=None, source="HSV"):
+        """Schedule a confirmed STOP sign to brake after a two-second approach."""
+        if self.stop_sign_latched or self.stop_sign_pending:
+            return
+
+        delay = self.STOP_SIGN_APPROACH_DELAY_SECONDS
+        self.stop_sign_pending = True
+        self.stop_sign_pending_until = time.monotonic() + delay
+        self.stop_sign_pending_source = str(source).upper()
+        self.stop_sign_reason = (
+            "AVIS STOP sign detected by {}; continuing for {:.1f}s before braking"
+        ).format(self.stop_sign_pending_source, delay)
+
+        current = dict(detection) if isinstance(detection, dict) else {}
+        if current.get("bbox") is None:
+            previous_bbox = self.last_stop_sign_detection.get("bbox")
+            if previous_bbox is not None:
+                current["bbox"] = previous_bbox
+                current["visible"] = bool(self.last_stop_sign_detection.get("visible"))
+        current.update({
+            "detected": True,
+            "visible": bool(current.get("bbox") is not None),
+            "latched": False,
+            "pending": True,
+            "source": self.stop_sign_pending_source,
+            "delay_seconds": delay,
+            "delay_remaining_s": delay,
+            "reason": self.stop_sign_reason,
+        })
+        self.last_stop_sign_detection = current
+        logger.warning("%s", self.stop_sign_reason)
+
+    def _update_stop_sign_delay(self, now=None):
+        """Activate the permanent STOP latch when the two-second approach expires."""
+        now = time.monotonic() if now is None else float(now)
+        if not self.stop_sign_pending or self.stop_sign_latched:
+            return False
+        deadline = self.stop_sign_pending_until
+        if deadline is None:
+            deadline = now
+        if now >= deadline:
+            detection = dict(self.last_stop_sign_detection)
+            source = self.stop_sign_pending_source or detection.get("source") or "HSV"
+            self._activate_stop_sign_latch(detection, source=source)
+            return True
+
+        detection = dict(self.last_stop_sign_detection)
+        detection["pending"] = True
+        detection["latched"] = False
+        detection["delay_remaining_s"] = round(max(0.0, deadline - now), 2)
+        self.last_stop_sign_detection = detection
+        return False
+
+    def _activate_stop_sign_latch(self, detection=None, source="HSV"):
         """Latch a STOP-sign decision and cancel every configured motion route."""
         was_latched = self.stop_sign_latched
+        self.stop_sign_pending = False
+        self.stop_sign_pending_until = None
+        self.stop_sign_pending_source = None
         self.stop_sign_latched = True
         self.stop_sign_reason = (
             "AVIS STOP sign detected by {}; vehicle remains stopped until simulator reset"
@@ -2195,6 +2256,8 @@ class AVISBehaviorCoordinator:
                     current["visible"] = bool(self.last_stop_sign_detection.get("visible"))
             current["detected"] = True
             current["latched"] = True
+            current["pending"] = False
+            current["delay_remaining_s"] = 0.0
             current["source"] = str(source).upper()
             current["reason"] = self.stop_sign_reason
             self.last_stop_sign_detection = current
@@ -2202,6 +2265,8 @@ class AVISBehaviorCoordinator:
             self.last_stop_sign_detection.update({
                 "detected": True,
                 "latched": True,
+                "pending": False,
+                "delay_remaining_s": 0.0,
                 "source": str(source).upper(),
                 "reason": self.stop_sign_reason,
             })
@@ -2266,6 +2331,7 @@ class AVISBehaviorCoordinator:
 
     def observe_stop_sign_hsv(self, frame):
         """Find a red, stop-sign-shaped contour inside the configured ST ROI."""
+        self._update_stop_sign_delay()
         if not self.is_avis_city:
             return dict(self.last_stop_sign_detection)
         if self.stop_sign_latched:
@@ -2532,16 +2598,11 @@ class AVISBehaviorCoordinator:
                 self.crosswalk_pending_sign = label
                 self._load_crosswalk_route(label, frozen=False)
 
-        hold = max(
-            0.1,
-            float(getattr(self.config, "SIMULATOR_SIGN_STOP_HOLD_SECONDS", 2.0)),
-        )
         turn_hold = max(
             0.1,
             float(getattr(self.config, "SIMULATOR_SIGN_TURN_HOLD_SECONDS", 0.6)),
         )
         if label == "STOP":
-            self.stop_sign_until = max(self.stop_sign_until, now + hold)
             self._latch_stop_sign({
                 "detected": True,
                 "visible": True,
@@ -3106,6 +3167,7 @@ class AVISBehaviorCoordinator:
         if str(getattr(self.config, "SIMULATOR_BACKEND", "avis")).lower() != "avis":
             return command
         now = time.monotonic() if now is None else float(now)
+        self._update_stop_sign_delay(now)
         if self.stop_sign_latched:
             return _brake(command, self.stop_sign_reason)
         # Once a configured route starts, no lane, crosswalk, sign, traffic-light,
@@ -3148,9 +3210,6 @@ class AVISBehaviorCoordinator:
 
         if self.park_latched:
             return _brake(command, "PARK sign latched; waiting for a confirmed STRAIGHT sign")
-        if now < self.stop_sign_until:
-            return _brake(command, "STOP sign hold")
-
         perception_valid = bool((perception or {}).get("perception_valid", False))
         ranges = getattr(frame, "ranges_cm", {}) if frame is not None else {}
         lane_quality = (perception or {}).get("perception_quality")
@@ -3219,6 +3278,11 @@ class AVISBehaviorCoordinator:
                 self.is_avis_city and getattr(self.config, "SIMULATOR_STOP_SIGN_HSV_ENABLED", True)
             ),
             "stop_sign_latched": bool(self.stop_sign_latched),
+            "stop_sign_pending": bool(self.stop_sign_pending),
+            "stop_sign_delay_remaining_s": (
+                max(0.0, self.stop_sign_pending_until - time.monotonic())
+                if self.stop_sign_pending and self.stop_sign_pending_until is not None else 0.0
+            ),
             "stop_sign_reason": self.stop_sign_reason,
             "stop_sign_candidate_frames": int(self.stop_sign_candidate_frames),
             "stop_sign_detection": dict(self.last_stop_sign_detection),
