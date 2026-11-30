@@ -133,11 +133,23 @@ def _draw_avis_road_rule_debug(
                     x2 = max(0, min(image.shape[1] - 1, x + box_width))
                     y2 = max(0, min(image.shape[0] - 1, y + box_height))
                     latched = bool(stop_sign.get("latched") or behavior.get("stop_sign_latched"))
+                    pending = bool(stop_sign.get("pending") or behavior.get("stop_sign_pending"))
+                    remaining = max(
+                        0.0,
+                        float(behavior.get(
+                            "stop_sign_delay_remaining_s",
+                            stop_sign.get("delay_remaining_s", 0.0),
+                        ) or 0.0),
+                    )
                     color = (0, 0, 255) if latched else (0, 165, 255)
+                    label = (
+                        "STOP SIGN · LATCHED" if latched else
+                        "STOP SIGN · STOP IN {:.1f}s".format(remaining) if pending else
+                        "STOP SIGN · CANDIDATE"
+                    )
                     cv2.rectangle(image, (x1, y1), (x2, y2), color, 3, cv2.LINE_AA)
                     cv2.putText(
-                        image,
-                        "STOP SIGN" + (" · LATCHED" if latched else " · CANDIDATE"),
+                        image, label,
                         (x1, max(18, y1 - 7)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2, cv2.LINE_AA,
                     )
@@ -271,6 +283,10 @@ def _draw_avis_road_rule_debug(
         ("STOP SIGN", (
             "LATCHED · STOP UNTIL RESET"
             if behavior.get("stop_sign_latched") else
+            "STOP IN {:.1f}s".format(float(
+                behavior.get("stop_sign_delay_remaining_s", 0.0) or 0.0
+            ))
+            if behavior.get("stop_sign_pending") else
             "CANDIDATE {}/{}".format(
                 int(behavior.get("stop_sign_candidate_frames", 0) or 0),
                 int(behavior.get("stop_sign_detection", {}).get("confirmation_required", 2) or 2),
@@ -280,8 +296,10 @@ def _draw_avis_road_rule_debug(
             "HSV DISABLED"
             if not behavior.get("stop_sign_hsv_enabled", False) else "SEARCHING IN ST ROI"
         ), (0, 0, 255) if behavior.get("stop_sign_latched") else
-            (0, 165, 255) if isinstance(behavior.get("stop_sign_detection"), dict)
-            and behavior.get("stop_sign_detection", {}).get("detected") else (105, 120, 138)),
+            (0, 165, 255) if behavior.get("stop_sign_pending") or (
+                isinstance(behavior.get("stop_sign_detection"), dict)
+                and behavior.get("stop_sign_detection", {}).get("detected")
+            ) else (105, 120, 138)),
         ("TRAFFIC LIGHT", light_text,
          (0, 0, 220) if light_color == "RED" else
          (40, 190, 80) if light_color == "GREEN" else (105, 120, 138)),
