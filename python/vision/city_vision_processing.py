@@ -358,6 +358,9 @@ class VisionProcessor:
                 cw_scale = min(1.0, max(0.25, cw_scale))
 
                 cw_processing_frame = cw_frame
+                cw_scale_x = 1.0
+                cw_scale_y = 1.0
+                cw_detector_scale = cw_scale
                 if cw_scale < 0.999:
                     scaled_width = max(1, int(round(cw_frame.shape[1] * cw_scale)))
                     scaled_height = max(1, int(round(cw_frame.shape[0] * cw_scale)))
@@ -366,6 +369,11 @@ class VisionProcessor:
                         (scaled_width, scaled_height),
                         interpolation=cv2.INTER_AREA,
                     )
+                    # Account for integer resize rounding independently on
+                    # each axis so published line coordinates remain exact.
+                    cw_scale_x = scaled_width / float(cw_frame.shape[1])
+                    cw_scale_y = scaled_height / float(cw_frame.shape[0])
+                    cw_detector_scale = math.sqrt(cw_scale_x * cw_scale_y)
 
                 # Apply the trapezoid to a one-channel image, rather than
                 # allocating and masking a three-channel BGR crop.
@@ -398,16 +406,18 @@ class VisionProcessor:
                         edges,
                         1,
                         np.pi / 180,
-                        threshold=max(1, int(round(20 * cw_scale))),
-                        minLineLength=max(1, int(round(5 * cw_scale))),
-                        maxLineGap=max(0, int(round(5 * cw_scale))),
+                        threshold=max(1, int(round(20 * cw_detector_scale))),
+                        minLineLength=max(1, int(round(5 * cw_detector_scale))),
+                        maxLineGap=max(0, int(round(5 * cw_detector_scale))),
                     )
 
                 # All subsequent filters, safety thresholds and overlays use
                 # the original crop coordinate system, independent of scale.
                 if lines is not None and cw_scale < 0.999:
                     lines = np.asarray(lines, dtype=np.float32).copy()
-                    lines.reshape(-1, 4)[:] /= cw_scale
+                    points = lines.reshape(-1, 4)
+                    points[:, [0, 2]] /= cw_scale_x
+                    points[:, [1, 3]] /= cw_scale_y
 
                 vertical = 0
                 horizontal = 0
