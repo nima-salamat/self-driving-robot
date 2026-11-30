@@ -333,7 +333,11 @@ function collectSimulatorSettings(){
       throw new Error(label+" is outside its allowed range or step.");
     }
     if(control.type==="checkbox")values[name]=!!control.checked;
-    else if(control.type==="number")values[name]=readSettingNumber(control.id);
+    else if(control.type==="number"){
+      const numericValue=readSettingNumber(control.id);
+      // STOP sign area is shown as a percentage in the UI but stored as a 0..1 ratio.
+      values[name]=name==="SIMULATOR_STOP_SIGN_MIN_AREA_RATIO"?numericValue/100:numericValue;
+    }
     else values[name]=String(control.value??"").trim();
   });
   if(values.SIMULATOR_VEHICLE_FILTER!==undefined&&!values.SIMULATOR_VEHICLE_FILTER){
@@ -469,7 +473,11 @@ function populate(s){
     "mr-top":"MR_TOP_ROI","mr-bottom":"MR_BOTTOM_ROI","mr-left":"MR_LEFT_ROI","mr-right":"MR_RIGHT_ROI",
     "cw-top":"CW_TOP_ROI","cw-bottom":"CW_BOTTOM_ROI","cw-left":"CW_LEFT_ROI","cw-right":"CW_RIGHT_ROI"
   };
-  Object.keys(fields).forEach(function(id){ if($(id)&&s[fields[id]]!==undefined) $(id).value=s[fields[id]]; });
+  Object.keys(fields).forEach(function(id){
+    if(!$(id)||s[fields[id]]===undefined)return;
+    // Convert the stored 0..1 ratio back to a human-readable percentage.
+    $(id).value=id==="stop-sign-area-ratio"?(Number(s[fields[id]])*100):s[fields[id]];
+   });
   ["lidar-enabled","stop-lost-lane","stop-crosswalk","steering-inverted","use-bev","debug-overlay","ml-lane-enabled",
    "hough-morph-close","cw-trapezoid","old-method","cw-old-method","roi-resizable","hall-line-tracking",
    "pid-enabled","pid-auto-kp","obstacle-avoidance-enabled","obstacle-hall-handoff-enabled",
