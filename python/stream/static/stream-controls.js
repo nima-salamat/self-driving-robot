@@ -248,6 +248,8 @@ function loadAdvanced(){
         if(j && j.advanced){
             advanced = j.advanced;
             advInputs.lane_threshold.value = advanced.LANE_THRESHOLD;
+            const visionLaneThreshold = document.getElementById('wb_lane_threshold');
+            if(visionLaneThreshold) visionLaneThreshold.value = String(advanced.LANE_THRESHOLD);
             advInputs.cross_thresh.value = advanced.CROSSWALK_THRESHOLD;
             advInputs.cross_sleep.value = advanced.CROSSWALK_SLEEP;
             advInputs.cross_thresh_spend.value = advanced.CROSSWALK_THRESH_SPEND;
