@@ -2390,10 +2390,10 @@ class AVISBehaviorCoordinator:
             if fill_ratio < minimum_shape_fill:
                 continue
 
-            # Compare the complete detected sign bounding box with the full
-            # ST ROI area. Contour area is only used for shape/noise filtering;
-            # using it here underestimates the visible sign size.
-            area_ratio = box_area / roi_area
+            # Measure the actual red STOP-sign contour against the complete
+            # configured ST ROI. The bounding box is retained only for drawing;
+            # it must not inflate the apparent area of red background objects.
+            area_ratio = area / roi_area
             candidate = {
                 "detected": True,
                 "visible": True,
@@ -2434,7 +2434,7 @@ class AVISBehaviorCoordinator:
             }
             return dict(self.last_stop_sign_detection)
 
-        candidate = max(candidates, key=lambda item: item["bbox_area"])
+        candidate = max(candidates, key=lambda item: item["contour_area"])
         large_enough = candidate["roi_area_ratio"] >= minimum_area_ratio
         token = (
             getattr(frame, "sequence", None)
@@ -2448,8 +2448,10 @@ class AVISBehaviorCoordinator:
         else:
             self.stop_sign_candidate_frames = 0
             self._stop_sign_last_frame_token = token
+            candidate["detected"] = False
+            candidate["visible"] = False
             candidate["reason"] = (
-                "STOP-sign bounding box is below the configured full ST ROI area threshold"
+                "STOP-sign contour area is below the configured full ST ROI area threshold"
             )
         candidate["candidate_frames"] = int(self.stop_sign_candidate_frames)
         candidate["confirmation_required"] = confirmation_required
