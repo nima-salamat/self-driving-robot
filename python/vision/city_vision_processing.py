@@ -6,6 +6,7 @@ from modes.city.config_city import (
 
 import modes.city.config_city as conf
 import math
+import time
 import cv2
 import numpy as np
 
@@ -227,7 +228,9 @@ class VisionProcessor:
 
         rl_frame = frame[rl_top:rl_bottom, rl_left:rl_right_].copy()
         ll_frame = frame[ll_top:ll_bottom, ll_left_:ll_right].copy()
-        cw_frame = frame[cw_top:cw_bottom, cw_left:cw_right].copy()
+        # Crosswalk detection only reads this crop; keep it as a view and
+        # allocate a smaller working image only when downsampling is enabled.
+        cw_frame = frame[cw_top:cw_bottom, cw_left:cw_right]
 
         rl_frame = rl_frame if (rl_frame is not None and rl_frame.size != 0) else None
         ll_frame = ll_frame if (ll_frame is not None and ll_frame.size != 0) else None
@@ -259,19 +262,6 @@ class VisionProcessor:
                 ], np.int32)
                 mask_ll = np.zeros((ll_h, ll_w), dtype=np.uint8)
                 cv2.fillPoly(mask_ll, [pts_ll], 255)
-
-        if hasattr(conf, 'CW_TRAPEZOID_MODE') and conf.CW_TRAPEZOID_MODE:
-            if cw_frame is not None:
-                cw_h, cw_w = cw_frame.shape[:2]
-                pts_cw = np.array([
-                    [int(cw_w * (1 - conf.CW_TOP_WIDTH_FACTOR) / 2), 0], 
-                    [int(cw_w * (1 + conf.CW_TOP_WIDTH_FACTOR) / 2), 0], 
-                    [cw_w, cw_h],                                      
-                    [0, cw_h]                                          
-                ], np.int32)
-                mask_cw = np.zeros((cw_h, cw_w), dtype=np.uint8)
-                cv2.fillPoly(mask_cw, [pts_cw], 255)
-                cw_frame = cv2.bitwise_and(cw_frame, cw_frame, mask=mask_cw)
 
         def process_roi(roi, mask=None):
             if bool(getattr(conf, "OLD_METHOD", OLD_METHOD)):
@@ -354,54 +344,116 @@ class VisionProcessor:
         cw_lines = []
 
         if cw_frame is not None:
-            if bool(getattr(conf, "CW_OLD_METHOD", CW_OLD_METHOD)):
-                gray = cv2.cvtColor(cw_frame, cv2.COLOR_BGR2GRAY)
-                _, gray = cv2.threshold(gray, conf.CROSSWALK_THRESHOLD, 255, cv2.THRESH_BINARY)
-                edges = cv2.Canny(gray, 100, 150)
+            crosswalk_started = time.monotonic()
+            try:
+                # City previously ran LSD/Canny over the full-resolution CW
+                # crop on every control cycle. Downsample only this auxiliary
+                # detector; lane ROIs and the camera/control cadence are unchanged.
+                try:
+                    cw_scale = float(getattr(conf, "CROSSWALK_PROCESS_SCALE", 0.5))
+                except (TypeError, ValueError):
+                    cw_scale = 0.5
+                if not math.isfinite(cw_scale):
+                    cw_scale = 0.5
+                cw_scale = min(1.0, max(0.25, cw_scale))
 
-                lines = self._lsd.detect(edges)[0] 
-            else:
-                gray = cv2.cvtColor(cw_frame, cv2.COLOR_BGR2GRAY)
-                _, gray = cv2.threshold(gray, conf.CROSSWALK_THRESHOLD, 255, cv2.THRESH_BINARY)
-                edges = cv2.Canny(gray, 100, 150)
-                lines = cv2.HoughLinesP(edges, 1, np.pi/180, threshold=20,
-                                        minLineLength=5, maxLineGap=5)
-            
-            vertical = 0
-            horizontal = 0
-            cw_roi_diagonal = math.sqrt(math.pow(cw_right - cw_left, 2) + math.pow(cw_bottom - cw_top, 2))
-            crosswalk_pixel_dist = (0.7) * (cw_bottom - cw_top) 
-            line_min_length = max(cw_roi_diagonal / 10, 10)
-            lowest_horizontal_line = None
-            
-            if lines is not None:
-                for line in lines:
-                    x0, y0, x1, y1 = self._extract_line(line)
-                    slope = (y1 - y0) / (x1 - x0 + 1e-6)
-                    angle = abs(np.arctan(slope) * 180 / np.pi)
-                    length = math.hypot(x1 - x0, y1 - y0)
-                    
-                    if length >= line_min_length:
-                        if angle <= 30:
-                            horizontal += 1
-                            cw_lines.append(line)
-                            if lowest_horizontal_line is not None:
-                                _, ly0, _, ly1 = self._extract_line(lowest_horizontal_line)
-                                if max(y0, y1) > max(ly0, ly1):
+                cw_processing_frame = cw_frame
+                if cw_scale < 0.999:
+                    scaled_width = max(1, int(round(cw_frame.shape[1] * cw_scale)))
+                    scaled_height = max(1, int(round(cw_frame.shape[0] * cw_scale)))
+                    cw_processing_frame = cv2.resize(
+                        cw_frame,
+                        (scaled_width, scaled_height),
+                        interpolation=cv2.INTER_AREA,
+                    )
+
+                # Apply the trapezoid to a one-channel image, rather than
+                # allocating and masking a three-channel BGR crop.
+                mask_cw = None
+                if bool(getattr(conf, "CW_TRAPEZOID_MODE", False)):
+                    cw_h, cw_w = cw_processing_frame.shape[:2]
+                    pts_cw = np.array([
+                        [int(cw_w * (1 - conf.CW_TOP_WIDTH_FACTOR) / 2), 0],
+                        [int(cw_w * (1 + conf.CW_TOP_WIDTH_FACTOR) / 2), 0],
+                        [cw_w, cw_h],
+                        [0, cw_h],
+                    ], np.int32)
+                    mask_cw = np.zeros((cw_h, cw_w), dtype=np.uint8)
+                    cv2.fillPoly(mask_cw, [pts_cw], 255)
+
+                gray = cv2.cvtColor(cw_processing_frame, cv2.COLOR_BGR2GRAY)
+                if mask_cw is not None:
+                    gray = cv2.bitwise_and(gray, gray, mask=mask_cw)
+                _, binary = cv2.threshold(
+                    gray, conf.CROSSWALK_THRESHOLD, 255, cv2.THRESH_BINARY
+                )
+                edges = cv2.Canny(binary, 100, 150)
+
+                if bool(getattr(conf, "CW_OLD_METHOD", CW_OLD_METHOD)):
+                    lines = self._lsd.detect(edges)[0]
+                else:
+                    # Scale pixel-based Hough settings with the working image
+                    # so their effective source-frame geometry stays similar.
+                    lines = cv2.HoughLinesP(
+                        edges,
+                        1,
+                        np.pi / 180,
+                        threshold=max(1, int(round(20 * cw_scale))),
+                        minLineLength=max(1, int(round(5 * cw_scale))),
+                        maxLineGap=max(0, int(round(5 * cw_scale))),
+                    )
+
+                # All subsequent filters, safety thresholds and overlays use
+                # the original crop coordinate system, independent of scale.
+                if lines is not None and cw_scale < 0.999:
+                    lines = np.asarray(lines, dtype=np.float32).copy()
+                    lines.reshape(-1, 4)[:] /= cw_scale
+
+                vertical = 0
+                horizontal = 0
+                cw_roi_diagonal = math.hypot(
+                    cw_right - cw_left, cw_bottom - cw_top
+                )
+                crosswalk_pixel_dist = 0.7 * (cw_bottom - cw_top)
+                line_min_length = max(cw_roi_diagonal / 10, 10)
+                lowest_horizontal_line = None
+
+                if lines is not None:
+                    for line in lines:
+                        x0, y0, x1, y1 = self._extract_line(line)
+                        slope = (y1 - y0) / (x1 - x0 + 1e-6)
+                        angle = abs(np.arctan(slope) * 180 / np.pi)
+                        length = math.hypot(x1 - x0, y1 - y0)
+
+                        if length >= line_min_length:
+                            if angle <= 30:
+                                horizontal += 1
+                                cw_lines.append(line)
+                                if lowest_horizontal_line is not None:
+                                    _, ly0, _, ly1 = self._extract_line(lowest_horizontal_line)
+                                    if max(y0, y1) > max(ly0, ly1):
+                                        lowest_horizontal_line = line
+                                else:
                                     lowest_horizontal_line = line
-                            else:
-                                lowest_horizontal_line = line
-                                    
-                        elif angle >= 60:
-                            vertical += 1
-                            cw_lines.append(line)
-                        
-            if (vertical >= conf.CROSSWALK_VERTICAL_MIN_LINES and
-                    horizontal >= conf.CROSSWALK_HORIZONTAL_MIN_LINES):
-                if lowest_horizontal_line is not None:
+                            elif angle >= 60:
+                                vertical += 1
+                                cw_lines.append(line)
+
+                if (
+                    vertical >= conf.CROSSWALK_VERTICAL_MIN_LINES
+                    and horizontal >= conf.CROSSWALK_HORIZONTAL_MIN_LINES
+                    and lowest_horizontal_line is not None
+                ):
                     _, ly0, _, ly1 = self._extract_line(lowest_horizontal_line)
                     if max(ly0, ly1) > crosswalk_pixel_dist:
                         crosswalk = True
+            finally:
+                metrics = getattr(conf, "runtime_metrics", None)
+                if metrics is not None:
+                    metrics.record_stage(
+                        "crosswalk",
+                        (time.monotonic() - crosswalk_started) * 1000.0,
+                    )
 
         rl_x_mid = self._best_mid_x(
             rl_lines, rl_current_w, height * abs(conf.RL_BOTTOM_ROI - conf.RL_TOP_ROI),
