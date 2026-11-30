@@ -32,6 +32,7 @@ import cv2
 import numpy as np
 import time
 import threading
+import queue
 from functools import wraps
 from utils.fps import FPS
 from utils.processing_rate import ProcessingRateController, DEFAULT_TARGET_FPS
@@ -251,6 +252,20 @@ class Robot:
             from utils.health import HealthState
             self.health.set_lifecycle(HealthState.READY)
 
+        # Stream rendering must never hold up the perception/control loop.
+        # A one-item queue intentionally drops stale previews in favor of the
+        # newest frame while the dashboard renderer catches up.
+        self._stream_render_queue = queue.Queue(maxsize=1)
+        self._stream_render_stop = threading.Event()
+        self._stream_render_thread = None
+        self._stream_render_next_at = 0.0
+        if config_city.STREAM and not config_city.DEBUG:
+            self._stream_render_thread = threading.Thread(
+                target=self._stream_render_loop,
+                name="city-stream-render",
+                daemon=True,
+            )
+            self._stream_render_thread.start()
 
         config_city.runtime_robot = self
 
@@ -1673,8 +1688,104 @@ class Robot:
         return tag_id, stop_seen, debug_frame, coordinate
 
 
-    @_measure_stage("debug_stream")
     def handle_debug_stream(self, result, frame, angle, crosswalk, status, sign_text):
+        if not (config_city.DEBUG or config_city.STREAM):
+            return
+
+        worker = getattr(self, "_stream_render_thread", None)
+        render_queue = getattr(self, "_stream_render_queue", None)
+        output = getattr(self, "output", None)
+        recording_active = bool(getattr(config_city, "RECORD_VIDEO", False))
+        if output is not None:
+            try:
+                recording_active = recording_active or bool(output.is_recording())
+            except Exception:
+                # Fall back to the synchronous path if recording state is unknown.
+                recording_active = True
+        capture_requested = bool(getattr(config_city, "TAKE_PICTURE", False))
+
+        if (
+            config_city.STREAM
+            and not config_city.DEBUG
+            and worker is not None
+            and worker.is_alive()
+            and render_queue is not None
+            and not recording_active
+            and not capture_requested
+        ):
+            try:
+                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 12.0))
+            except (TypeError, ValueError, OverflowError):
+                preview_fps = 12.0
+            if not 1.0 <= preview_fps <= 30.0:
+                preview_fps = 12.0
+
+            now = time.monotonic()
+            if now < self._stream_render_next_at:
+                return
+            self._stream_render_next_at = now + (1.0 / preview_fps)
+
+            debug = result.get("debug") if isinstance(result, dict) else None
+            if not isinstance(debug, dict):
+                debug = {}
+            source_frame = debug.get("combined")
+            if source_frame is None:
+                source_frame = frame
+            if source_frame is None:
+                return
+
+            # Copy once before handing ownership to the render thread. The
+            # controller can immediately continue with the next camera frame.
+            result_snapshot = {
+                "error": result.get("error") if isinstance(result, dict) else None,
+                "lane_type": result.get("lane_type") if isinstance(result, dict) else None,
+                "debug": {
+                    "combined": source_frame.copy(),
+                    "draw_data": debug.get("draw_data"),
+                },
+            }
+            payload = (
+                result_snapshot, result_snapshot["debug"]["combined"],
+                angle, crosswalk, status, sign_text,
+            )
+            try:
+                render_queue.put_nowait(payload)
+            except queue.Full:
+                # Keep the queue bounded to one waiting frame. A stale
+                # dashboard image is less useful than the newest preview.
+                try:
+                    render_queue.get_nowait()
+                    render_queue.task_done()
+                except queue.Empty:
+                    pass
+                try:
+                    render_queue.put_nowait(payload)
+                except queue.Full:
+                    pass
+            return
+
+        # On the transition to recording or a requested snapshot, finish any
+        # queued preview first so the synchronous recording path stays ordered.
+        if worker is not None and worker.is_alive() and render_queue is not None:
+            render_queue.join()
+        self._render_debug_stream(result, frame, angle, crosswalk, status, sign_text)
+
+    def _stream_render_loop(self):
+        render_queue = self._stream_render_queue
+        while not self._stream_render_stop.is_set() or not render_queue.empty():
+            try:
+                payload = render_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            try:
+                self._render_debug_stream(*payload)
+            except Exception:
+                logger.exception("Asynchronous City Stream rendering failed")
+            finally:
+                render_queue.task_done()
+
+    @_measure_stage("debug_stream")
+    def _render_debug_stream(self, result, frame, angle, crosswalk, status, sign_text):
         if not (config_city.DEBUG or config_city.STREAM):
             return
         frame = normalize_display_frame(frame, config_city)
@@ -1809,6 +1920,17 @@ class Robot:
                         logger.error(f"stop_recording failed: {e}")
 
     def close(self, keep_dashboard=False):
+        stream_stop = getattr(self, "_stream_render_stop", None)
+        stream_worker = getattr(self, "_stream_render_thread", None)
+        if stream_stop is not None:
+            stream_stop.set()
+        if (
+            stream_worker is not None
+            and stream_worker.is_alive()
+            and stream_worker is not threading.current_thread()
+        ):
+            stream_worker.join(timeout=1.0)
+
         if self.health is not None and not keep_dashboard:
             from utils.health import HealthState
             self.health.set_lifecycle(HealthState.SHUTTING_DOWN)
