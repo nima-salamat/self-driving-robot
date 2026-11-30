@@ -12,6 +12,8 @@ function fill(fields,data){fields.forEach(([key,id])=>{if($(id)&&data[key]!=null
 async function refreshVision(){
  try{
   const d=await api('/api/vision/tuning'),s=d.settings||{};fill(hough,s);if(mode==='city')fill(blsf,s);
+  const legacyThreshold=$('lane_threshold');
+  if(legacyThreshold&&s.LANE_THRESHOLD!=null)legacyThreshold.value=String(s.LANE_THRESHOLD);
   $('wb_lane_method').value=s.OLD_METHOD?'legacy':'sobel';
   $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;$('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
   $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
@@ -21,7 +23,8 @@ async function refreshVision(){
   const blsfOption=$('wb_detector').querySelector('option[value="blsf-beta"]');if(blsfOption)blsfOption.disabled=mode!=='city';
   const mlOption=$('wb_detector').querySelector('option[value="ml"]');if(mlOption)mlOption.disabled=mode==='city';
   updateDetectorControls();
-  msg('wb_vision_status','Mode '+d.mode+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only')+' · Apply requires RUN_LVL=STOP.');
+  const laneMethod=s.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
+  msg('wb_vision_status','Mode '+d.mode+' · '+laneMethod+' · LANE_THRESHOLD='+s.LANE_THRESHOLD+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only')+' · Apply requires RUN_LVL=STOP.');
  }catch(e){msg('wb_vision_status','Vision settings failed: '+e.message,true);}
 }
 function updateDetectorControls(){
@@ -56,7 +59,6 @@ async function applyVision(){
   const threshold=String(settings.LANE_THRESHOLD);
   const legacyInput=$('lane_threshold');
   if(legacyInput)legacyInput.value=threshold;
-  if(window.advanced&&typeof window.advanced==='object')window.advanced.LANE_THRESHOLD=Number(settings.LANE_THRESHOLD);
  }
  const restart=d.restart_required||[];
  const laneMethod=settings.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
