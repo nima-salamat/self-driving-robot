@@ -152,6 +152,10 @@ LANE_WIDTH = 30 # cm
 # Static Threshold
 LANE_THRESHOLD = 180  # [JSON] pixel-intensity threshold used by classical lane detection
 CROSSWALK_THRESHOLD = 180  # [JSON] pixel threshold used by crosswalk detection
+# Linear working scale for the auxiliary City crosswalk detector (0.25-1.0).
+# 0.5 processes one quarter of the original crop's pixels while still checking
+# every camera frame; set to 1.0 to restore full-resolution processing.
+CROSSWALK_PROCESS_SCALE = 0.5
 CROSSWALK_VERTICAL_MIN_LINES = 6  # [JSON] minimum vertical line segments required to classify a crosswalk
 CROSSWALK_HORIZONTAL_MIN_LINES = 3  # [JSON] minimum horizontal line segments required to classify a crosswalk
 
