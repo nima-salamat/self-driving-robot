@@ -413,6 +413,13 @@ async function sendAdvanced(payload) {
             return false;
         }
         advanced = data.advanced;
+        if(data.advanced && Number.isFinite(Number(data.advanced.LANE_THRESHOLD))){
+            const laneThreshold = String(data.advanced.LANE_THRESHOLD);
+            const legacyThresholdInput = document.getElementById('lane_threshold');
+            const visionThresholdInput = document.getElementById('wb_lane_threshold');
+            if(legacyThresholdInput) legacyThresholdInput.value = laneThreshold;
+            if(visionThresholdInput) visionThresholdInput.value = laneThreshold;
+        }
         updateShapeUIFromData();
         showToast('Advanced settings saved');
         return true;
