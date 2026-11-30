@@ -188,5 +188,58 @@ class CityVisionLineExtractionTests(unittest.TestCase):
 
         self.assertIsNone(result["debug"])
 
+    def test_crosswalk_detector_downscales_roi_and_restores_original_coordinates(self):
+        from unittest.mock import Mock, patch
+        import modes.city.config_city as city_config
+
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        values = {
+            "USE_BEV": False,
+            "DEBUG": True,
+            "STREAM": False,
+            "HALL_LINE_TRACKING_ENABLED": False,
+            "OLD_METHOD": True,
+            "LANE_ROI_MODE": "rectangle",
+            "RL_TOP_ROI": 0.8,
+            "RL_BOTTOM_ROI": 1.0,
+            "RL_LEFT_ROI": 0.6,
+            "RL_RIGHT_ROI": 0.9,
+            "LL_TOP_ROI": 0.8,
+            "LL_BOTTOM_ROI": 1.0,
+            "LL_LEFT_ROI": 0.2,
+            "LL_RIGHT_ROI": 0.5,
+            "CW_TOP_ROI": 0.0,
+            "CW_BOTTOM_ROI": 1.0,
+            "CW_LEFT_ROI": 0.0,
+            "CW_RIGHT_ROI": 1.0,
+            "CW_TRAPEZOID_MODE": False,
+            "CW_OLD_METHOD": True,
+            "CROSSWALK_PROCESS_SCALE": 0.5,
+            "CROSSWALK_THRESHOLD": 100,
+            "CROSSWALK_VERTICAL_MIN_LINES": 6,
+            "CROSSWALK_HORIZONTAL_MIN_LINES": 3,
+        }
+        with patch.multiple(city_config, create=True, **values):
+            processor = VisionProcessor()
+            detector = Mock()
+            detector.detect.return_value = (
+                np.array([[[10.0, 20.0, 60.0, 20.0]]], dtype=np.float32),
+                None,
+                None,
+            )
+            processor._lsd = detector
+
+            result = processor.detect(frame)
+
+        detector.detect.assert_called_once()
+        edges = detector.detect.call_args.args[0]
+        self.assertEqual(edges.shape, (60, 80))
+        detected = np.asarray(result["debug"]["draw_data"]["lines"]["CW"])
+        np.testing.assert_allclose(
+            detected.reshape(-1, 4)[0],
+            [20.0, 40.0, 120.0, 40.0],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
