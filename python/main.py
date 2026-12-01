@@ -1,11 +1,9 @@
 import importlib
 import os
 import signal
-import sys
 import threading
 import math
 
-from arduino.hardware_contract import ArduinoHardwareConfigError
 from utils import json_config
 from utils.config_mode import set_city_mode, set_race_mode
 from utils.health import HealthMonitor
@@ -73,8 +71,6 @@ def _apply_cli_overrides(config, args):
             if getattr(args, "sign_intra_op_threads", None) is not None
             else 2
         ) if getattr(args, "multiprocess_camera", False) else None,
-        "ARDUINO_CONFIG": args.arduino_config,
-        "ARDUINO_CONTRACT_TIMEOUT": args.arduino_contract_timeout,
         "CITY_LANE_DETECTOR": getattr(args, "city_lane_detector", None),
         "STREAM_HOST": getattr(args, "stream_host", None),
         # Request access logs are a strict CLI opt-in. An omitted flag must
@@ -155,10 +151,6 @@ def _apply_cli_overrides(config, args):
         ("OBSTACLE_CLEARANCE_CM", getattr(args, "obstacle_clearance_cm", None)),
     ):
         setattr(config, name, value)
-
-    # Only an explicit CLI path may enable the strict hello/cfg handshake.
-    # Do not allow a stale city.json/race.json value to turn it on implicitly.
-    config.ARDUINO_CONFIG = getattr(args, "arduino_config", None)
 
     if getattr(args, "ml_lane_model", None) is not None:
         config.USE_ML_LANE_DETECTOR = True
@@ -354,8 +346,6 @@ if __name__ == "__main__":
     if args.city_lane_detector is not None and args.mode not in {"city", "carla", "avis"}:
         raise SystemExit("--city-lane-detector is supported only with City vision (city, carla or avis mode)")
 
-    if spec.runtime_kind == "simulation" and args.arduino_config:
-        raise SystemExit("--arduino-config is unavailable in simulator modes; virtual actuator I/O is used")
     if spec.runtime_kind != "simulation" and any(
         getattr(args, name, None) is not None
         for name in (
@@ -413,14 +403,6 @@ if __name__ == "__main__":
                 and args.simulator_timeout > 1.0):
             raise SystemExit("--simulator-timeout must be at most 1 second for AVIS Engine")
 
-    if args.arduino_config and args.without_arduino:
-        raise SystemExit("--arduino-config cannot be used together with --without-arduino")
-    if os.name == "nt" and args.arduino_config:
-        raise SystemExit(
-            "--arduino-config is not supported on Windows because the Arduino "
-            "serial transport is disabled on this platform."
-        )
-
     if args.camera_index is not None and args.camera_index < 0:
         raise SystemExit("--camera-index must be a non-negative integer")
 
@@ -449,8 +431,4 @@ if __name__ == "__main__":
     base_config.SHUTDOWN_EVENT = shutdown_event
     _install_shutdown_handlers(shutdown_event)
 
-    try:
-        start()
-    except ArduinoHardwareConfigError as exc:
-        print(f"[ARDUINO HARDWARE CONTRACT ERROR] {exc}", file=sys.stderr, flush=True)
-        raise SystemExit(2)
+    start()

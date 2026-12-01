@@ -36,7 +36,7 @@ CLI options are grouped around:
 - mode selection, logging, FPS display and performance diagnostics;
 - camera backend/index and the desired processing-cycle rate;
 - optional Stream hosting and read-only/control behavior;
-- Arduino enablement, telemetry output and the opt-in strict hardware contract;
+- Arduino serial enablement and telemetry output;
 - experimental multiprocessing camera/sign inference and optional lane models;
 - simulator endpoint, vehicle, sensor and control settings;
 - optional diagnostics and mode-specific safety/behavior features.
@@ -321,50 +321,6 @@ The CLI camera options override the corresponding JSON values.
 
 When \`CAMERA_MODE=picam\`, \`--camera-index\` has no effect.
 
-## Arduino hardware contract
-
-The strict hardware contract is opt-in and is enabled only by explicitly passing
-`--arduino-config PATH` on the command line. Values left in `city.json` or
-`race.json` cannot enable the handshake implicitly. The handshake requires
-firmware implementing the `hello`/`cfg` protocol.
-
-For EEPROM/set-based firmware such as
-`arduino/main/main.ino`, omit
-`--arduino-config`. City and Race send their hardcoded pulse sequences using
-`set left` and `set right` at startup; Race persists both sequences with the
-firmware's single `save` command. This path does not use a hardware-contract handshake.
-
-Example:
-
-~~~bash
-python main.py \
-  --mode race \
-  --arduino-config arduino_configs/mega2560_default.json
-~~~
-
-This requires \`arduino/main_configurable_v1.ino\`.
-
-Python verifies:
-
-1. Arduino firmware ID.
-2. Protocol version.
-3. Board ID.
-4. Module and pin acknowledgements.
-5. Configuration fingerprint.
-
-Any contract error stops startup before Race or City begins.
-
-The timeout can be changed with:
-
-~~~bash
-python main.py \
-  --mode race \
-  --arduino-config arduino_configs/mega2560_default.json \
-  --arduino-contract-timeout 5
-~~~
-
-The strict contract cannot be combined with \`--without-arduino\`.
-
 ## Common run examples
 
 ### City
@@ -409,24 +365,6 @@ python main.py --mode race
 python main.py --mode race --camera-mode webcam --camera-index 0
 ~~~
 
-### Race with strict Arduino validation
-
-~~~bash
-python main.py \
-  --mode race \
-  --arduino-config arduino_configs/mega2560_default.json
-~~~
-
-### Race with strict Arduino validation and webcam
-
-~~~bash
-python main.py \
-  --mode race \
-  --arduino-config arduino_configs/mega2560_default.json \
-  --camera-mode webcam \
-  --camera-index 0
-~~~
-
 ### Hardware-free run
 
 ~~~bash
@@ -439,7 +377,12 @@ python main.py --mode race --without-arduino
 python main.py --mode race --preflight
 ~~~
 
-Preflight enumerates the configured serial port without opening it, because opening some Arduino boards resets the MCU. If `--arduino-config` is selected, it validates that profile locally, but it does not verify the attached firmware identity or execute the live `hello/cfg` handshake. A successful preflight therefore does not certify hardware-contract compatibility. When Stream is enabled, preflight also checks that non-loopback binding has both login credentials configured.
+Preflight enumerates the configured serial port without opening it because
+opening some Arduino boards resets the MCU. It does not read back the firmware
+binary or identify the sketch flashed on the board; before physical operation,
+upload the single supported sketch at `arduino/main/main.ino`. When Stream is
+enabled, preflight also checks that non-loopback binding has both login
+credentials configured.
 
 ### Performance diagnostics
 
@@ -471,7 +414,7 @@ Enable the map and Stream server with:
 python main.py --mode race --stream --encoder-map
 ~~~
 
-The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` already emits the `ODOM1` extension when requested.
+The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` emits the `ODOM1` extension when requested.
 
 ## Classical BLSF lane detection — City beta
 
@@ -512,13 +455,7 @@ Run the hardware-free unit suite from the repository root:
 PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_*.py' -v
 ~~~
 
-The configurable Arduino firmware also has a GitHub Actions compile workflow:
-
-~~~text
-.github/workflows/arduino-configurable.yml
-~~~
-
-The CI workflow compiles \`main_configurable_v1.ino\` for Arduino Mega 2560.
+The GitHub Actions Arduino build compiles the single supported firmware sketch at `arduino/main/main.ino` for the Mega 2560.
 
 ## Project structure
 
@@ -530,7 +467,6 @@ python/
 ├── race.json
 ├── arduino/
 │   ├── arduino_connection.py
-│   └── hardware_contract.py
 ├── arduino_configs/
 │   └── mega2560_default.json
 ├── controller/
@@ -544,7 +480,6 @@ python/
 
 The current serial transport is asynchronous. Telemetry is drained by a background reader, and the controller does not wait for a response after every command.
 
-The strict Arduino contract is intentionally separate from normal operation so existing deployments can continue using their current firmware. It can be enabled explicitly when a robot is known to use \`main_configurable_v1.ino\`.
 
 ## Traffic-sign dataset collection
 

@@ -224,34 +224,12 @@ def _check_arduino(report, config):
         )
         return
 
-    # Validate the selected profile locally without sending hello/cfg commands.
-    # A preflight should not configure actuators or claim that the connected
-    # board matches the profile; the runtime owns the strict handshake.
-    profile_path = getattr(config, "ARDUINO_CONFIG", None)
-    if profile_path:
-        try:
-            from arduino.hardware_contract import load_hardware_config
-
-            profile = load_hardware_config(profile_path)
-            expected_firmware = profile["firmware"]["id"]
-            report.add(
-                "Arduino hardware profile",
-                True,
-                f"configuration is valid for firmware {expected_firmware}; device identity is not checked by preflight",
-            )
-        except Exception as exc:
-            report.add(
-                "Arduino hardware profile",
-                False,
-                f"{type(exc).__name__}: {exc}",
-            )
-    else:
-        report.add(
-            "Arduino firmware contract",
-            True,
-            "no strict profile selected; firmware identity and protocol compatibility are not verified by preflight",
-            critical=False,
-        )
+    report.add(
+        "Arduino firmware",
+        True,
+        "expected source: arduino/main/main.ino; preflight does not read back the flashed firmware",
+        critical=False,
+    )
 
     port = str(getattr(config, "SERIAL_PORT", "/dev/ttyUSB0"))
     try:

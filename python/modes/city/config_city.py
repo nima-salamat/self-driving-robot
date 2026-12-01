@@ -22,7 +22,6 @@ CAMERA_FPS = 60.0
 APPLY_CAMERA_CALIBRATION = True
 CAMERA_CALIBRATION_FILE = "assets/camera_calibrations/camera_calibration.npz"  # [JSON] active camera intrinsic/distortion model
 
-
 # --- ROI Shape Features ---
 # Values are normalized (0.0 – 1.0), multiplied by frame width/height
 
@@ -128,7 +127,6 @@ MOTOR_COMMAND_REFRESH_INTERVAL = 0.1  # Retry steady motor setpoints every 100 m
 CROSSWALK_SLEEP = 3  # [JSON] delay after handling a crosswalk, in seconds
 CROSSWALK_THRESH_SPEND = 8  # [JSON] crosswalk re-detection cooldown window, in seconds
 
-
 # Stream (enable/disable) 
 STREAM = False
 ENCODER_MAP_ENABLED = False
@@ -160,7 +158,6 @@ RUN_LVL = "MOVE"  # [JSON] runtime level selected by legacy/dashboard controls: 
 STOP_COMMAND_REFRESH_INTERVAL = 0.25
 SEND_TRAFFIC_STOP_COMMAND = False
 
-
 # Change Configs based on json file
 CHANGE_WITH_JSON = True
 
@@ -183,9 +180,6 @@ STRAIGHT = 4  # [JSON] numeric AprilTag ID interpreted as STRAIGHT
 STOP = 5  # [JSON] numeric AprilTag ID interpreted as STOP
 
 # without arduino
-# Strict hello/cfg hardware handshake is opt-in via --arduino-config PATH.
-ARDUINO_CONFIG = None
-ARDUINO_CONTRACT_TIMEOUT = 3.0
 WITHOUT_ARDUINO = os.name == "nt"
 
 # Serial recovery / telemetry
@@ -208,7 +202,6 @@ MOTION_HISTORY_MAX_EVENTS = 128
 PID_MIN_DT = 0.001  # [JSON] minimum accepted PID sample interval in seconds
 PID_MAX_DT = 0.2  # [JSON] maximum accepted PID sample interval in seconds
 PID_DERIVATIVE_FILTER = 0.25  # [JSON] derivative smoothing factor, from 0 to 1
-
 
 # Control-loop target period (seconds)
 CONTROL_PERIOD = 0.01
@@ -292,7 +285,6 @@ SHUTDOWN_EVENT = None
 PERFORMANCE = False
 
 SIGN_RESULT_MAX_AGE = 0.75
-
 
 # Optional City-only traffic-light gate; activation is explicit CLI opt-in.
 TRAFFIC_LIGHTS_ENABLED = False

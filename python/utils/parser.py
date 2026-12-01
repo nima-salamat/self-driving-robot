@@ -230,25 +230,6 @@ def parse_args(argv=None):
     )
 
     parser.add_argument(
-        "--arduino-config",
-        default=None,
-        metavar="PATH",
-        help=(
-            "Opt in to the strict hello/cfg hardware handshake using PATH. "
-            "Only use with firmware that implements the hardware-contract protocol; "
-            "EEPROM/set-based firmware should omit this option."
-        ),
-    )
-
-    parser.add_argument(
-        "--arduino-contract-timeout",
-        type=float,
-        default=None,
-        metavar="SECONDS",
-        help="Timeout for each Arduino hardware-contract exchange (default: 3 seconds).",
-    )
-
-    parser.add_argument(
         "--multiprocess-camera",
         "--multiprocess",
         dest="multiprocess_camera",

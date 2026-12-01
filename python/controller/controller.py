@@ -1,10 +1,6 @@
 import logging
 import time
 from arduino.arduino_connection import ArduinoConnection
-from arduino.hardware_contract import (
-    ArduinoHardwareConfigError,
-    perform_hardware_handshake,
-)
 from controller.pid_controller import PIDController
 from controller.motion_history import MotionHistory
 
@@ -60,29 +56,9 @@ class RobotController:
         self.connection.set_print_telemetry(
             bool(getattr(self.config, "READ_ARDUINO_OUTPUT", False))
         )
-        contract_path = getattr(self.config, "ARDUINO_CONFIG", None)
         if not self.without_arduino:
             startup_wait = max(0.0, float(getattr(self.config, "SERIAL_STARTUP_WAIT", 3.0)))
-            if contract_path:
-                if not self.connection.wait_until_connected(startup_wait):
-                    raise ArduinoHardwareConfigError(
-                        "Arduino did not connect before the strict hardware contract startup deadline"
-                    )
-                report = perform_hardware_handshake(
-                    self.connection,
-                    contract_path,
-                    timeout=getattr(self.config, "ARDUINO_CONTRACT_TIMEOUT", 3.0),
-                )
-                self._arduino_contract_ready = True
-                print(
-                    "[Arduino contract] OK "
-                    f"firmware={report['firmware_id']} "
-                    f"protocol={report['protocol']} "
-                    f"board={report['board']} "
-                    f"config={report['config_id']} "
-                    f"fingerprint={report['fingerprint']}"
-                )
-            elif startup_wait and not self.connection.wait_until_connected(startup_wait):
+            if startup_wait and not self.connection.wait_until_connected(startup_wait):
                 print("Arduino not connected during startup; recovery continues in background.")
         self.current_angle = self.servo_center
         self.current_speed = 0
@@ -110,7 +86,6 @@ class RobotController:
         self._adaptive_mode_ready = False
         self._telemetry_parse_failures = 0
         self.last_command = None
-        self._arduino_contract_ready = not bool(getattr(self.config, "ARDUINO_CONFIG", None))
         self.motion_history = MotionHistory(
             max_pulses=getattr(self.config, "MOTION_HISTORY_MAX_PULSES", 200),
             max_events=getattr(self.config, "MOTION_HISTORY_MAX_EVENTS", 128),
@@ -183,9 +158,8 @@ class RobotController:
     @staticmethod
     def parse_status_line(line):
         fields = str(line).split()
-        # The City main_nonBlocking firmware reports six fields:
-        # lane, motor, right range, left range, loop FPS, pulse-active.
-        # Race/extended firmware adds side range before FPS (seven fields).
+        # The selected firmware reports seven legacy fields and may append
+        # ODOM1 when encoder telemetry is explicitly enabled.
         if len(fields) == 6:
             try:
                 return {
@@ -413,21 +387,8 @@ class RobotController:
                 self._connection_reestablished = True
 
             if not connected:
-                self._arduino_contract_ready = not bool(
-                    getattr(self.config, "ARDUINO_CONFIG", None)
-                )
                 self._adaptive_mode_ready = False
                 self._encoder_telemetry_ready = False
-
-        if connected and not self._arduino_contract_ready:
-            contract_path = getattr(self.config, "ARDUINO_CONFIG", None)
-            if contract_path:
-                perform_hardware_handshake(
-                    self.connection,
-                    contract_path,
-                    timeout=getattr(self.config, "ARDUINO_CONTRACT_TIMEOUT", 3.0),
-                )
-                self._arduino_contract_ready = True
         if connected and getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False) and not getattr(self, "_adaptive_mode_ready", False):
             self._adaptive_mode_ready = self.request_adaptive_lane_mode(
                 getattr(self.config, "OBSTACLE_STOP_DISTANCE_CM", 4.0)
