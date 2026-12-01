@@ -466,9 +466,7 @@ python/
 ├── city.json
 ├── race.json
 ├── arduino/
-│   ├── arduino_connection.py
-├── arduino_configs/
-│   └── mega2560_default.json
+│   └── arduino_connection.py
 ├── controller/
 ├── modes/
 ├── vision/

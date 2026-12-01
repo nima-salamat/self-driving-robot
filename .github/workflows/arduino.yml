@@ -1,5 +1,7 @@
 name: Arduino firmware
 
+# Build the one supported Mega2560 sketch only.
+
 on:
   push:
     paths:
