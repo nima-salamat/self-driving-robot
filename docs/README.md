@@ -22,7 +22,6 @@ This directory contains the architecture and engineering guides for the current 
 
 - [Python runtime guide](../python/README.md)
 - [Arduino firmware overview and protocol notes](../arduino/README.md)
-- [Selected adaptive-PWM firmware notes](../arduino/README-adaptive-features.md)
 - [Root quick start](../README.md)
 
 ## Documentation rules

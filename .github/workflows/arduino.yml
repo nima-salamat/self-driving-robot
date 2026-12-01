@@ -1,0 +1,37 @@
+name: Arduino firmware
+
+on:
+  push:
+    paths:
+      - "arduino/main/main.ino"
+      - "arduino/libraries/Encoder.zip"
+      - "arduino/libraries/PulseQueue.zip"
+      - ".github/workflows/arduino.yml"
+  pull_request:
+    paths:
+      - "arduino/main/main.ino"
+      - "arduino/libraries/Encoder.zip"
+      - "arduino/libraries/PulseQueue.zip"
+      - ".github/workflows/arduino.yml"
+
+jobs:
+  compile-main:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install AVR core and sketch libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli lib install Servo
+          arduino-cli config set library.enable_unsafe_install true
+          arduino-cli lib install --zip-path arduino/libraries/Encoder.zip
+          arduino-cli lib install --zip-path arduino/libraries/PulseQueue.zip
+
+      - name: Compile the only supported Mega2560 sketch
+        run: arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 arduino/main

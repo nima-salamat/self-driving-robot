@@ -1,84 +1,83 @@
 # Arduino Integration
 
+## Supported firmware
+
+The repository supports one physical Arduino firmware sketch:
+
+```text
+arduino/main/main.ino
+```
+
+It targets an Arduino Mega 2560 and is the firmware used by Python City and Race modes. Open the `arduino/main` directory as the sketch in Arduino IDE; do not combine it with other sketch sources.
+
+Install the bundled `Encoder.zip` and `PulseQueue.zip` libraries from `arduino/libraries/` through **Sketch → Include Library → Add .ZIP Library**. The AVR core supplies `Servo` and `EEPROM`.
+
 ## Responsibility boundary
 
-Python owns high-level perception and driving decisions. The Arduino firmware owns low-level motor outputs, steering-servo writes, sensor polling, encoder pulse counting and the safety mechanisms implemented by that particular sketch.
+Python owns camera capture, perception, lane/sign decisions, high-level route selection and steering requests. The Arduino owns low-level motor outputs, steering-servo writes, ultrasonic sensor polling, encoder pulse counting, pulse-sequence execution and firmware-side safety behavior.
 
 The main Python boundary consists of:
 
 - `python/arduino/arduino_connection.py`: serial transport, connection state, background telemetry draining, heartbeat/reconnect lifecycle and command writes.
-- `python/controller/controller.py`: high-level movement/steering methods and the controller's use of the serial transport.
-- `python/arduino/hardware_contract.py`: optional strict firmware identity and hardware-profile negotiation.
-- `python/arduino_configs/mega2560_default.json`: example profile for the configurable-firmware workflow.
+- `python/controller/controller.py`: high-level movement/steering methods and use of the serial transport.
+- `arduino/main/main.ino`: the single supported Mega 2560 firmware.
 
-The transport is asynchronous: the background reader drains telemetry, while the controller does not require a response after each ordinary command. Telemetry status and command-send success are not equivalent to physical actuator feedback.
+The transport is asynchronous. Command-write success means the host wrote bytes to the serial connection; it does not prove that the motor moved, the servo reached its requested angle, or an encoder maneuver completed.
 
-## Firmware generations are not interchangeable
+## Serial and pulse protocol
 
-The repository contains several independent sketches. Read [the Arduino firmware overview](../arduino/README.md) and the selected sketch before uploading firmware or enabling a protocol option.
+The serial rate is 115200 baud. The firmware accepts newline-delimited ASCII commands, including motor/servo control, `stop`, `heartbeat`, left/right route configuration, `save` and lane-control commands.
 
-In particular:
-
-- `arduino/main/main.ino` is the selected EEPROM/set-based adaptive-PWM firmware for the physical City/Race workflow. Open the `arduino/main` folder as the sketch.
-- `arduino/main_configurable_v1.ino` implements a separate strict hardware-contract handshake. It identifies its firmware, accepts a profile, validates the proposed pins/modules/options and reports a configuration fingerprint.
-- Fixed-pin sketches such as `main_nonBlocking.ino`, `main_nonBlocking_v2.ino` and `race_final_code.ino` are separate generations. Do not assume that they implement the selected sketch's EEPROM behaviour or every telemetry/ACK extension.
-
-Keep handshake/configuration synchronization disabled unless the uploaded sketch is known to implement the matching contract. The explicit `--arduino-config PATH` option is not a universal auto-detection mechanism.
-
-## Serial transport
-
-The default project serial rate is 115200 baud. The connection module manages reconnect state, buffered newline-delimited telemetry, heartbeat scheduling and connection shutdown. The reader and writer share synchronized serial access to avoid interleaving operations.
-
-Useful diagnostics include:
-
-- `--without-arduino` to run perception/control logic without opening the serial connection.
-- `--preflight` to run startup checks and exit before entering the control loop.
-- `--read-arduino-output` to print telemetry lines for diagnosis.
-- `--log-level DEBUG` for detailed application logs.
-
-The serial device path is platform-specific; check the active mode configuration and operating-system device list instead of assuming `/dev/ttyUSB0` is universal.
-
-## Pulse sequences and motion commands
-
-The pulse-sequence format used by the EEPROM/set-based workflow is a sequence of four-token groups:
+A pulse group uses four tokens:
 
 ```text
-f <speed> <pulses> <servo-angle>
-b <speed> <pulses> <servo-angle>
+f <PWM> <encoder-pulses> <servo-angle>
+b <PWM> <encoder-pulses> <servo-angle>
 ```
 
-- `f` indicates forward motion; `b` indicates reverse motion.
-- Speed is a PWM-style command.
-- Pulses define the segment length used by the selected firmware's encoder logic.
-- Servo angle is a requested steering command, not a measurement of the actual road-wheel angle.
+Multiple groups can be sent in one sequence line. The firmware validates route commands and executes them through its encoder pulse queue. It stores left/right lane routes in EEPROM.
 
-Multiple groups may be placed in one configured sequence. JSON validation enforces the format and bounds before accepted configuration values are applied. Do not assume that similarly named commands have identical semantics in every firmware generation.
+## Telemetry and odometry
 
-## Strict configurable-firmware contract
+The default status output is the legacy seven-field line consumed by the Python controller. The explicit `encoder telemetry on` command enables the optional `ODOM1` extension. This contains a cumulative signed pulse estimate, raw segment counter, last servo command, counter epoch and ultrasonic validity/sample-age metadata.
 
-When using `main_configurable_v1.ino`, pass the corresponding JSON hardware profile explicitly:
+The signed pulse estimate uses the commanded motor direction at synchronization boundaries. It is not quadrature direction sensing; wheel slip, coast, reversal, missed encoder edges and host disconnection remain sources of uncertainty. Likewise, the servo field is the last command sent to the servo, not physical angle feedback.
+
+## Startup and safety
+
+The firmware retains an active pulse step when encoder startup feedback is late. It increases PWM and retries that same step rather than moving to the next sequence entry. The separate host-heartbeat watchdog, obstacle pause logic, physical TM1638 force-stop (when wired), and external power cutoff remain safety controls.
+
+A pulse command cannot make a mechanically jammed motor move or repair a defective encoder. High-PWM repeated retries can heat the motor and driver. Perform initial validation with the wheels raised, direct supervision and a reachable physical power cutoff.
+
+## Python runtime and preflight
+
+Useful commands:
 
 ```bash
-python python/main.py --mode race --arduino-config python/arduino_configs/mega2560_default.json
+# Normal physical City/Race runtime
+python python/main.py --mode city
+python python/main.py --mode race
+
+# Vision/runtime checks without opening the Arduino serial connection
+python python/main.py --mode city --without-arduino
+
+# Enumerate the serial port and run other startup diagnostics
+python python/main.py --mode race --preflight
+
+# Print lines received from the Arduino
+python python/main.py --mode race --read-arduino-output
 ```
 
-The profile describes supported modules such as motors, servos, ultrasonic sensors, encoders and optional TM1638 controls. Firmware validates module limits, IDs, pin conflicts, PWM/interrupt capabilities, servo ranges and supported safety options before accepting the configuration.
-
-The contract requires the reported firmware ID, protocol version, board ID, accepted module/option echoes and final fingerprint to match. A failed contract must not be treated as permission to continue normal motion.
-
-## Telemetry and optional extensions
-
-Telemetry fields and extensions vary by sketch. The adaptive-PWM firmware notes describe the legacy seven-field status line and the opt-in `ODOM1` encoder telemetry extension. The latter includes signed estimated pulses, sample sequence/age and validity fields; it is not equivalent to a direction-sensing encoder or verified physical odometry.
-
-An `ACK RECEIVED` response, where supported, means the firmware consumed a command line; it does not prove the actuator reached a target or a maneuver completed. See [adaptive firmware notes](../arduino/README-adaptive-features.md) and verify extension support in the exact uploaded sketch.
+Preflight enumerates the configured serial device without opening it because opening some Arduino boards resets the MCU. It does not read back or identify the flashed firmware. Confirm that the board has `arduino/main/main.ino` uploaded before a physical run.
 
 ## Hardware validation checklist
 
-Before connecting a wheel-driven robot:
+1. Confirm the board is an Arduino Mega 2560 and upload the single supported sketch.
+2. Install the bundled Encoder and PulseQueue libraries and compile successfully.
+3. Confirm serial device path and 115200 baud.
+4. Verify servo center/limits and motor direction with the wheels raised.
+5. Check every ultrasonic sensor's location and validity; no-echo must not be interpreted as clear space.
+6. Verify encoder pulse counting and pulse completion at low speed.
+7. Test STOP, obstacle pause/resume and host disconnect behavior before normal driving.
 
-1. Confirm board type, uploaded sketch, serial port, baud rate and pin mapping.
-2. Verify that the configured servo center and limits match the actual linkage.
-3. Check each sensor's validity and orientation; missing/no-echo measurements must not be interpreted as free space.
-4. Test stop, resume and reconnection behavior with the wheels raised or motion mechanically constrained.
-5. Start at low speed and verify forward/reverse, steering direction and obstacle-stop response.
-6. Do not rely on a software Stream stop or an ACK as a substitute for a physical emergency stop.
+A successful compile or software test does not establish that the real robot has safe stopping distance or correctly wired sensors. Never substitute a software STOP or serial write for a physical emergency stop.

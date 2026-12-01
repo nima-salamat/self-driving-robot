@@ -25,11 +25,11 @@ python python/main.py --mode race --preflight
 ```
 
 Preflight enumerates the configured serial device without opening it, because
-opening some Arduino boards resets the MCU. When `--arduino-config` is supplied,
-it also validates the hardware profile locally. It deliberately does not run the
-`hello/cfg` handshake or configure the board; the runtime performs that
-contract check before normal control. A serial-port enumeration pass is not
-proof that the device is writable or that the attached firmware matches.
+opening some Arduino boards resets the MCU. It does not read back the firmware
+image or prove which sketch is flashed. Confirm that the physical board runs
+`arduino/main/main.ino` before motion tests. A serial-port enumeration pass is
+not proof that the device is writable or that the attached board is the expected
+Mega 2560.
 
 For an initial vision/runtime test without serial actuation:
 
@@ -41,9 +41,9 @@ The hardware-free suite cannot validate a physical camera, serial adapter, firmw
 
 ## Arduino checks
 
-The workflow `.github/workflows/arduino-configurable.yml` compiles `arduino/main_configurable_v1.ino` for an Arduino Mega 2560. Passing that check does not compile every firmware generation or prove compatibility with a different uploaded sketch.
+The workflow `.github/workflows/arduino.yml` compiles the single supported sketch `arduino/main/main.ino` for an Arduino Mega 2560. Passing that check does not prove that the same binary is currently flashed on the physical board.
 
-When changing firmware protocol or pin validation, test the exact firmware/profile pair. Record the selected board and firmware generation because configurable, fixed-pin and EEPROM/set-based sketches implement different contracts.
+When changing the firmware or serial protocol, compile this exact sketch and verify the host/firmware command contract. Physical behavior still requires a controlled hardware check.
 
 ## Stream UI checks
 

@@ -134,9 +134,9 @@ For the EEPROM/set-based physical City/Race workflow, the selected Arduino sketc
 arduino/main/main.ino
 ```
 
-Open the **`arduino/main` folder** in Arduino IDE (or compile it with Arduino CLI). It is a standalone sketch folder containing the maintained adaptive-PWM firmware, EEPROM lane-sequence commands, City/Race pulse-chain protocol and optional `ODOM1` telemetry. Leave `--arduino-config` out: the strict `hello`/`cfg` hardware handshake belongs to the separate `arduino/main_configurable_v1.ino` firmware.
+Open the **`arduino/main` folder** in Arduino IDE. This is the only Arduino firmware sketch in the repository. It is the known-working EEPROM/set-based adaptive-PWM firmware used by physical City and Race modes. Install the two bundled libraries in `arduino/libraries/` (Encoder and PulseQueue) through Arduino IDE's **Sketch → Include Library → Add .ZIP Library**. Servo and EEPROM are provided by the AVR core.
 
-The selected sketch's adaptive-PWM and optional encoder-telemetry behavior, sensor validity details, and limitations are described in [`arduino/README-adaptive-features.md`](arduino/README-adaptive-features.md). Firmware variants and general protocol notes are in [`arduino/README.md`](arduino/README.md).
+The selected firmware and its Python serial protocol are documented in [`arduino/README.md`](arduino/README.md). The flashed board must run this exact sketch; the Python preflight checks the serial device but does not read back the firmware image.
 
 ## Tests
 
@@ -164,7 +164,6 @@ Tests do not replace hardware validation. Before a real run, check steering dire
 - [Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md)
 - [Python runtime reference](python/README.md)
 - [Arduino firmware reference](arduino/README.md)
-- [Selected adaptive-PWM firmware notes](arduino/README-adaptive-features.md)
 
 ## License
 
