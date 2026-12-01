@@ -874,7 +874,7 @@ void loop() {
         Serial.println("LANE ADAPTIVE RELEASE ACK");
       }
     }
-    else if (work == "stop") {
+    else if (work == "stop" || work == "motor 0") {
       queue.clear();
       stopMotor();
       targetPulses = 0;
@@ -1045,7 +1045,8 @@ void loop() {
       !pulseObstacle &&
       (long)(millis() - pulseStartupRetryAt) >= 0) {
     pulseStartupRetryPending = false;
-    pulseStartupInitialEncoderCount = getPulseCount();
+    // Keep pulseStartupInitialEncoderCount unchanged across startup retries.
+    // Cumulative encoder progress from earlier attempts still counts.
     initiateAdaptiveStartup(savedPulseSpeed, true);
   }
 
