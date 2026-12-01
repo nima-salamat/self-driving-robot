@@ -10,9 +10,10 @@
 // Adaptive Startup Parameters
 const int STARTUP_PWM_STEP = 5;               // PWM increment step when motor is stalled
 const int STARTUP_CHECK_INTERVAL_MS = 400;      // Time interval (ms) between movement checks
-const int STARTUP_MIN_PULSES = 3;              // Minimum encoder pulses to consider motor "moving"
+const int STARTUP_MIN_PULSES = 3;              // Cumulative pulses required to confirm pulse-step movement
 const int MAX_ALLOWED_PWM = 255;               // Maximum allowed PWM during adaptive startup
-const int STARTUP_TIMEOUT_MS = 1000;            // Timeout (ms) to abort adaptive startup if stuck
+const int STARTUP_TIMEOUT_MS = 1000;            // Startup attempt window; pulse steps are retried, not discarded
+const unsigned long PULSE_STARTUP_RETRY_DELAY_MS = 750UL; // Motor-off cooldown between failed pulse-start attempts
 
 /* =========================
 EEPROM LANE CONFIGURATION
@@ -506,6 +507,12 @@ long startupLastEncoderCount = 0;
 bool startupDirectionPositive = true;
 bool isAdaptiveStartupPulseMode = false;
 
+// Keep the active pulse step alive across startup timeouts. The queue must not
+// advance until this step reaches its encoder target or an explicit STOP arrives.
+long pulseStartupInitialEncoderCount = 0;
+bool pulseStartupRetryPending = false;
+unsigned long pulseStartupRetryAt = 0;
+
 // Direct motor commands received from Python use the requested PWM as a FLOOR.
 // adaptiveDirectBoostPWM is the extra PWM learned during startup (0..255).
 // Repeated host commands do not restart the startup timer.
@@ -785,6 +792,7 @@ void stopMotor() {
   movingByPulses = false;
   isPulsePaused = false;
   inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
   adaptiveDirectControlActive = false;
   adaptiveRequestedSpeed = 0;
   adaptiveDirectBoostPWM = 0;
@@ -794,6 +802,7 @@ void pausePulseMotor() {
   safeMotorDirectionChange(0);
   isPulsePaused = true;
   inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
 
   // Track ONLY the remaining distance.
   long pulsesTravelled = abs(getPulseCount());
@@ -804,9 +813,12 @@ void pausePulseMotor() {
   noInterrupts();
   resetPulseCount();
   interrupts();
+  pulseStartupInitialEncoderCount = getPulseCount();
 }
 
 void resumePulseMotor() {
+  pulseStartupInitialEncoderCount = getPulseCount();
+  pulseStartupRetryPending = false;
   initiateAdaptiveStartup(savedPulseSpeed, true);
   isPulsePaused = false;
 }
@@ -828,6 +840,8 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
   targetPulses = pulses;
   movingByPulses = true;
   isPulsePaused = false;
+  pulseStartupInitialEncoderCount = getPulseCount();
+  pulseStartupRetryPending = false;
   adaptiveDirectControlActive = false;
   adaptiveRequestedSpeed = 0;
   adaptiveDirectBoostPWM = 0;
@@ -994,9 +1008,27 @@ void applyAdaptiveStartupPWM() {
   unsigned long now = millis();
   if (now - lastStartupCheckTime >= (unsigned long)STARTUP_CHECK_INTERVAL_MS) {
     long currentCount = getPulseCount();
+    bool movementDetected = false;
 
-    if (ensureMotorIsMoving(currentCount, startupLastEncoderCount, STARTUP_MIN_PULSES)) {
-      // Movement achieved: retain the working PWM for subsequent commands.
+    if (isAdaptiveStartupPulseMode && movingByPulses) {
+      // Pulse steps use cumulative progress from the beginning of the active
+      // step. Slow movement across several check windows must not look like a stall.
+      long requiredPulses = STARTUP_MIN_PULSES;
+      if (targetPulses > 0 && targetPulses < requiredPulses) {
+        requiredPulses = targetPulses;
+      }
+      if (requiredPulses < 1) requiredPulses = 1;
+
+      long totalStartupProgress = abs(currentCount - pulseStartupInitialEncoderCount);
+      movementDetected = totalStartupProgress >= requiredPulses;
+    } else {
+      movementDetected = ensureMotorIsMoving(
+        currentCount, startupLastEncoderCount, STARTUP_MIN_PULSES
+      );
+    }
+
+    if (movementDetected) {
+      // Movement achieved: retain the PWM that actually started the motor.
       inAdaptiveStartup = false;
       if (isAdaptiveStartupPulseMode) {
         savedPulseSpeed = startupCurrentPWM * (startupDirectionPositive ? 1 : -1);
@@ -1006,9 +1038,22 @@ void applyAdaptiveStartupPWM() {
         if (adaptiveDirectBoostPWM < 0) adaptiveDirectBoostPWM = 0;
       }
     } else if (now - startupStartTime >= (unsigned long)STARTUP_TIMEOUT_MS) {
-      // Encoder did not confirm movement before timeout: fail safe.
       inAdaptiveStartup = false;
-      stopMotor();
+
+      if (isAdaptiveStartupPulseMode && movingByPulses) {
+        // Never discard a pulse-sequence step because startup feedback was late.
+        // Escalate that same step to maximum PWM, briefly de-energize the motor,
+        // then retry it. movingByPulses stays true, so later queue entries cannot
+        // overtake this command. Progress already counted is preserved.
+        startupCurrentPWM = MAX_ALLOWED_PWM;
+        savedPulseSpeed = MAX_ALLOWED_PWM * (startupDirectionPositive ? 1 : -1);
+        safeMotorDirectionChange(0);
+        pulseStartupRetryPending = true;
+        pulseStartupRetryAt = now + PULSE_STARTUP_RETRY_DELAY_MS;
+      } else {
+        // Keep the existing timeout behavior for direct/manual motor commands.
+        stopMotor();
+      }
     } else {
       int requestedPWM = adaptiveDirectControlActive ? abs(adaptiveRequestedSpeed) : 0;
       int minimumPWM = requestedPWM;
@@ -1018,8 +1063,9 @@ void applyAdaptiveStartupPWM() {
         startupCurrentPWM += STARTUP_PWM_STEP;
         if (startupCurrentPWM > MAX_ALLOWED_PWM) startupCurrentPWM = MAX_ALLOWED_PWM;
       }
-      // Do not turn off startup monitoring at MAX_ALLOWED_PWM. If still stuck,
-      // the timeout above will stop the motor instead of leaving it running forever.
+
+      // Increase PWM while the active step is not yet moving. Once it reaches
+      // the ceiling, keep the same PWM until movement or the retry timeout.
       safeMotorDirectionChange(startupCurrentPWM * (startupDirectionPositive ? 1 : -1));
     }
 
@@ -1058,9 +1104,9 @@ void loop() {
     return;
   }
 
-  // Discard every serial byte while the hardcoded queue owns motion.
-  if (hardcodeSequenceActive) clearSerialBuffers();
-  else serialEvent();
+  // Always read serial input so an explicit STOP can interrupt a hardcoded
+  // sequence. Ordinary host commands remain ignored while the queue owns motion.
+  serialEvent();
 
   synchronizeOdometry();
   if (hostAdaptiveMode && currentMotorSpeed != 0 &&
@@ -1081,7 +1127,10 @@ void loop() {
     inputString = "";
     stringComplete = false;
 
-    if (work == "heartbeat") {
+    if (hardcodeSequenceActive && work != "stop" && work != "motor 0") {
+      // Keep exclusive motion ownership, but never block an emergency STOP.
+    }
+    else if (work == "heartbeat") {
       lastHostHeartbeatMs = millis();
     }
     else if (work == "encoder telemetry on") {
@@ -1279,6 +1328,15 @@ void loop() {
         startLaneChangeLeft();
       }
     }
+  }
+
+  // Retry the same pulse step after its startup timeout. Do not dequeue or
+  // start a later command while this active step is waiting for its retry.
+  if (pulseStartupRetryPending && movingByPulses && !isPulsePaused &&
+      !pulseObstacle &&
+      (long)(millis() - pulseStartupRetryAt) >= 0) {
+    pulseStartupRetryPending = false;
+    initiateAdaptiveStartup(savedPulseSpeed, true);
   }
 
   // --- 10-PULSE SIDE SENSOR LOGIC ---
