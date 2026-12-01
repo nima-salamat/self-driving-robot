@@ -1,9 +1,28 @@
-# Selected adaptive-PWM firmware extension
+# Selected adaptive-PWM firmware
 
-The `ODOM1` telemetry contract described here is implemented by the EEPROM/set-based adaptive-PWM sketches, including `new_main_adaptive_pwm_with_savingPulseInEEPROM` and the active `new_main_adaptive_pwm_with_savingPulseInEEPROM_FIX` variant.
+The maintained physical firmware is `arduino/main/main.ino`. The previous
+`arduino/new_main_adaptive_pwm_with_savingPulseInEEPROM_FIX` path remains as
+a compatibility symlink to the selected sketch. The older extensionless
+`new_main_adaptive_pwm_with_savingPulseInEEPROM` file remains a historical
+snapshot.
+
+The `ODOM1` telemetry contract is implemented by the selected firmware.
 
 The sketch preserves its default seven-field status output. The explicit host
-command `encoder telemetry on` enables the `ODOM1` version extension:
+command `encoder telemetry on` enables the `ODOM1` version extension.
+
+Pulse startup no longer discards an active sequence step when encoder progress
+is missing. It raises PWM to 255 and retries the same step indefinitely, with
+a motor-off exponential cooldown that caps at 10 seconds. A separate progress
+watchdog also detects stalls after a step has initially begun moving. This
+cannot force a physically jammed motor to move; emergency STOP, host-heartbeat
+loss and obstacle pauses remain authoritative.
+
+The MCU validates incoming pulse groups, reads one bounded serial line at a
+time, services host heartbeat during active sequences, and stops an interrupted
+sequence if the supervising host disappears for 500 ms. Obstacle-pause recovery
+waits for new valid clear readings from the sensor or sensors that triggered
+the pause.
 
 ```text
 <lane> <motion> <right_cm> <left_cm> <rear_left_cm> <loop_hz> <pulse_active> ODOM1 <cumulative_signed_pulses> <raw_segment_count> <servo_command> <epoch> <front_valid> <front_sample_seq> <front_age_ms> <rear_left_valid> <rear_left_sample_seq> <rear_left_age_ms>

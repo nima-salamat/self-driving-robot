@@ -329,7 +329,7 @@ The strict hardware contract is opt-in and is enabled only by explicitly passing
 firmware implementing the `hello`/`cfg` protocol.
 
 For EEPROM/set-based firmware such as
-`arduino/new_main_adaptive_pwm_with_savingPulseInEEPROM`, omit
+`arduino/main/main.ino`, omit
 `--arduino-config`. City and Race send their hardcoded pulse sequences using
 `set left` and `set right` at startup; Race persists both sequences with the
 firmware's single `save` command. This path does not use a hardware-contract handshake.
@@ -471,7 +471,7 @@ Enable the map and Stream server with:
 python main.py --mode race --stream --encoder-map
 ~~~
 
-The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/new_main_adaptive_pwm_with_savingPulseInEEPROM_FIX` already emits the `ODOM1` extension when requested.
+The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` already emits the `ODOM1` extension when requested.
 
 ## Classical BLSF lane detection — City beta
 

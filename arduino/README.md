@@ -2,24 +2,39 @@
 
 This directory contains multiple independent firmware generations. Existing firmware files are kept intact unless explicitly documented otherwise.
 
-## Firmware matrix
+## Selected physical firmware
 
-| Firmware | Hardware configuration | Python contract | Main purpose |
-|---|---|---|---|
-| \`main.ino\` | Hard-coded in firmware | No | Legacy firmware |
-| \`main_Blocking.ino\` | Hard-coded in firmware | No | Blocking legacy implementation |
-| \`main_nonBlocking.ino\` | Hard-coded in firmware | No | Original non-blocking implementation |
-| \`main_nonBlocking_v2.ino\` | Hard-coded in firmware | No | Hardened fixed-pin non-blocking implementation |
-| \`main_configurable_v1.ino\` | Supplied by Python at startup | Yes | Configurable firmware with strict hardware validation |
+The default physical City/Race workflow uses the maintained EEPROM/set-based adaptive-PWM sketch:
 
-## Recommended development model
+```text
+arduino/main/main.ino
+```
 
-\`main_configurable_v1.ino\` separates two concerns:
+Open the `arduino/main` folder in Arduino IDE. This folder contains one standalone sketch entry point. Do not open the whole `arduino` directory as a sketch: it contains independent historical firmware generations.
 
-1. The firmware implements hardware capabilities and safety logic.
-2. Python supplies the physical hardware layout for a specific robot.
+The selected firmware preserves the Python-compatible serial protocol:
+- `motor <signed PWM>`, `servo <angle>`, `stop`, `motion enable` and `heartbeat`.
+- `set left <pulse groups>`, `set right <pulse groups>`, `save` and `lane auto/manual`.
+- Pulse groups use `f|b PWM PULSES SERVO`; the queue supports up to 16 groups per sequence.
+- Default telemetry remains seven fields; `encoder telemetry on` enables optional `ODOM1`.
 
-Changing the wiring therefore does not require creating another firmware build, as long as the new layout is supported by the firmware.
+Do not pass `--arduino-config` with this firmware. The strict hardware handshake is a separate protocol.
+
+## Firmware generations retained in the repository
+
+| Firmware | Purpose | Status |
+|---|---|---|
+| `main/main.ino` | EEPROM/set-based adaptive-PWM firmware for physical City/Race | **Selected** |
+| `main.ino` | Original legacy sketch | Retained for reference |
+| `main_Blocking.ino` | Blocking legacy implementation | Retained for reference |
+| `main_nonBlocking.ino` | Earlier non-blocking implementation with optional command ACK support | Separate protocol |
+| `main_nonBlocking_v2.ino` | Fixed-pin hardened implementation | Separate protocol |
+| `main_configurable_v1.ino` | Profile-driven firmware with strict hardware validation/handshake | Separate protocol |
+| `race_final_code.ino` | Race-specific generation with ACK support | Separate protocol |
+| `new_main_adaptive_pwm_with_savingPulseInEEPROM` | Earlier EEPROM/adaptive snapshot | Historical snapshot |
+| `new_main_non-blocking_with_adaptive-pwm.ino` | Earlier non-blocking adaptive-PWM generation | Historical snapshot |
+
+The `new_main_non-blocking_with_pid_adaptive_pwm.ino` file was byte-identical to `new_main_non-blocking_with_adaptive-pwm.ino`; the redundant copy is removed. Other sketches are retained because their behaviour or serial contracts differ. Never compile multiple firmware generations into one sketch build.
 
 ## Supported modules
 

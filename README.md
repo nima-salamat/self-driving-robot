@@ -128,13 +128,13 @@ See [Performance and frame freshness](docs/PERFORMANCE.md) for the process layou
 
 ## Arduino firmware
 
-For the EEPROM/set-based setup used by this project, the selected sketch is:
+For the EEPROM/set-based physical City/Race workflow, the selected Arduino sketch is:
 
 ```text
-arduino/new_main_adaptive_pwm_with_savingPulseInEEPROM
+arduino/main/main.ino
 ```
 
-This file is stored without a `.ino` extension. With this firmware, leave `--arduino-config` out: City and Race send their configured pulse sequences through `set left` and `set right`, and Race uses the firmware's `save` command to persist them. The strict `hello`/`cfg` hardware-contract handshake is a separate path for `arduino/main_configurable_v1.ino` and must not be assumed to apply to the selected EEPROM/set-based firmware.
+Open the **`arduino/main` folder** in Arduino IDE (or compile it with Arduino CLI). It is a standalone sketch folder containing the maintained adaptive-PWM firmware, EEPROM lane-sequence commands, City/Race pulse-chain protocol and optional `ODOM1` telemetry. Leave `--arduino-config` out: the strict `hello`/`cfg` hardware handshake belongs to the separate `arduino/main_configurable_v1.ino` firmware.
 
 The selected sketch's adaptive-PWM and optional encoder-telemetry behavior, sensor validity details, and limitations are described in [`arduino/README-adaptive-features.md`](arduino/README-adaptive-features.md). Firmware variants and general protocol notes are in [`arduino/README.md`](arduino/README.md).
 

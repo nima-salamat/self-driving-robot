@@ -19,9 +19,9 @@ The repository contains several independent sketches. Read [the Arduino firmware
 
 In particular:
 
-- The EEPROM/set-based adaptive-PWM sketch named `arduino/new_main_adaptive_pwm_with_savingPulseInEEPROM` is the selected setup described by the root README for the project's pulse-sequence workflow. It is stored without a `.ino` suffix.
+- `arduino/main/main.ino` is the selected EEPROM/set-based adaptive-PWM firmware for the physical City/Race workflow. Open the `arduino/main` folder as the sketch.
 - `arduino/main_configurable_v1.ino` implements a separate strict hardware-contract handshake. It identifies its firmware, accepts a profile, validates the proposed pins/modules/options and reports a configuration fingerprint.
-- Fixed-pin sketches such as `main_nonBlocking.ino` and `main_nonBlocking_v2.ino` are separate generations. Do not assume that they implement the configurable handshake or every telemetry/ACK extension.
+- Fixed-pin sketches such as `main_nonBlocking.ino`, `main_nonBlocking_v2.ino` and `race_final_code.ino` are separate generations. Do not assume that they implement the selected sketch's EEPROM behaviour or every telemetry/ACK extension.
 
 Keep handshake/configuration synchronization disabled unless the uploaded sketch is known to implement the matching contract. The explicit `--arduino-config PATH` option is not a universal auto-detection mechanism.
 
