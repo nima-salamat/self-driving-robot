@@ -185,7 +185,7 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "_workspace.html").read_text(encoding="utf-8")
         javascript = (PYTHON_ROOT / "stream" / "static" / "stream-runtime.js").read_text(encoding="utf-8")
-        stylesheet = (PYTHON_ROOT / "stream" / "static" / "stream.css").read_text(encoding="utf-8")
+        stylesheet = (PYTHON_ROOT / "stream" / "static" / "css" / "stream-panels.css").read_text(encoding="utf-8")
         telemetry_pos = template.index('<span>Arduino Telemetry</span>')
         policy_pos = template.index('id="arduino_auto_commands_enabled"')
         commands_pos = template.index('class="console-body console-command-body"')
