@@ -11,7 +11,7 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/utils/parser.py` | CLI flags and argument-value validation. Run `python python/main.py --help` for the live interface. |
 | `python/utils/config_mode.py` | Selects the active City or Race configuration module for shared code. |
 | `python/utils/json_config.py` | Loads and validates JSON settings, including constrained values and pulse-sequence fields. |
-| `python/utils/preflight.py` | Checks startup prerequisites such as dependencies, storage, model files, camera, serial-port enumeration, Stream network security and simulator endpoint; validates an optional Arduino profile without opening the port. |
+| `python/utils/preflight.py` | Checks startup prerequisites such as dependencies, storage, model files, camera, serial-port enumeration, Stream network security and simulator endpoint. It does not open the Arduino port or inspect the firmware image. |
 | `python/modes/registry.py` | Declarative mode metadata: configuration profile, vision profile, runtime kind, backend and editor capabilities. |
 | `python/modes/city/` | City defaults and the City control/perception orchestration. |
 | `python/modes/race/` | Race defaults and Race control/perception orchestration. |
@@ -40,9 +40,8 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/controller/pid_controller.py` | PID update/reset logic for steering correction. |
 | `python/controller/odometry.py` and related controller helpers | Encoder-derived path estimates and motion/planning helpers when enabled. Confirm the exact helper selected by the mode before changing behavior. |
 | `python/arduino/arduino_connection.py` | Thread-safe serial connection, background telemetry reading, heartbeat/reconnect lifecycle and command writes. |
-| `python/arduino/hardware_contract.py` | Optional strict hardware identity/configuration handshake for matching firmware. |
-| `python/arduino_configs/` | Example hardware profile(s), including the Mega 2560 configuration. |
-| `arduino/` | Independent Arduino firmware generations. Each sketch has its own compatibility expectations; see the Arduino README. |
+| `arduino/main/main.ino` | The single supported Arduino Mega 2560 firmware sketch for physical City/Race modes. |
+| `arduino/README.md` | Setup, library installation, serial command and telemetry contract for the selected firmware. |
 
 ## Asynchronous work, health and output
 
@@ -87,7 +86,7 @@ This is a navigation guide to the implementation. It groups files by responsibil
 |---|---|
 | `python/test/` | Hardware-free unit tests for core behavior, API contracts and simulator logic. |
 | `.github/workflows/python-tests.yml` | Python compilation, hardware-free test suite and Stream UI smoke checks in CI. |
-| `.github/workflows/arduino-configurable.yml` | Compile check for the configurable Arduino firmware. |
+| `.github/workflows/arduino.yml` | Compile check for the single supported Arduino firmware sketch. |
 
 ## Change-impact guide
 

@@ -52,7 +52,7 @@ Prefer deterministic fakes and simulation. Avoid brittle sleeps; use events, bou
 
 Do not run a command that can actuate motors, steering, pulse sequences, or firmware changes as a routine test. Such a test requires explicit user authorization and controlled physical setup.
 
-Before an explicitly requested hardware test, review the exact command and active configuration, ensure the wheels/drive mechanism are safely restrained or lifted as appropriate, keep speed low, provide a reachable power cutoff, and make sure the area is clear. Verify firmware identity and protocol compatibility before enabling any hardware contract. Do not flash firmware or push new pin configuration merely to make a test pass unless specifically requested.
+Before an explicitly requested hardware test, review the exact command and active configuration, ensure the wheels/drive mechanism are safely restrained or lifted as appropriate, keep speed low, provide a reachable power cutoff, and make sure the area is clear. Verify that the Mega 2560 has `arduino/main/main.ino` uploaded; the repository preflight cannot read back the flashed firmware. Do not flash firmware or push new pin configuration merely to make a test pass unless specifically requested.
 
 A replay test validates software against recorded input; it does not establish real-time camera quality, sensor correctness, or safe physical vehicle behavior.
 

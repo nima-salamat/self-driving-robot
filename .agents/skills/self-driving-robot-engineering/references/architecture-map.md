@@ -57,16 +57,16 @@ Mode and detector boundaries matter:
 ## Arduino and controller boundary
 
 - `python/arduino/arduino_connection.py`: serial transport, command writes, telemetry buffering/draining, heartbeat, reconnection, and lifecycle.
-- `python/arduino/hardware_contract.py`: optional hardware-contract handshake and profile validation.
-- `arduino/main_nonBlocking_v2.ino`: fixed-pin non-blocking firmware generation.
-- `arduino/main_configurable_v1.ino`: separate configurable firmware generation documented as using the explicit Python hardware contract.
+- `python/arduino/arduino_connection.py`: asynchronous serial transport, heartbeat, reconnect and telemetry buffering.
+- `arduino/main/main.ino`: the only supported Arduino Mega 2560 firmware sketch.
+- `arduino/libraries/Encoder.zip` and `PulseQueue.zip`: local dependencies required by the selected sketch.
 - `arduino/README.md`: firmware-generation and command-contract distinctions.
 
 The runtime protocol is documented as line-based text at 115200 baud. Existing commands include motor/servo, stop, turns, pulse sequences, status, and heartbeat; exact grammar and behavior must be read from the firmware and Python writer before modifying anything.
 
 The active fixed-pin v2 firmware is documented as using a 500 ms host-heartbeat watchdog that stops motion and centers steering when host liveness expires during motion/pulse activity. Confirm the checked-out firmware before relying on that exact timing.
 
-**Hardware-contract safety boundary:** do not enable handshake/config sync implicitly. The explicit `--arduino-config` path is for firmware that implements the contract protocol. Do not assume `main_nonBlocking_v2.ino` supports that protocol; preserve normal operation without the opt-in argument. A profile, handshake, pin map, or firmware identity must not be inferred and pushed automatically.
+**Firmware boundary:** keep the repository to the single supported sketch `arduino/main/main.ino`. Do not reintroduce configurable profile files, alternate firmware generations, firmware handshakes or automatic pin configuration. Confirm the exact sketch is flashed before physical testing; source control cannot inspect the MCU's installed program.
 
 ## Dashboard, health, and performance
 

@@ -39,7 +39,7 @@ python python/main.py --mode race --without-arduino --performance
 
 - Check board, cable, serial device path, baud rate and operating-system port permissions.
 - A partially failed City/Race startup attempts to close resources it already created; inspect the first initialization error, not only later disconnect messages.
-- Confirm the firmware generation before enabling `--arduino-config`; the strict hardware contract only applies to matching configurable firmware.
+- Confirm that `arduino/main/main.ino` is the sketch uploaded to the Mega 2560. Preflight only enumerates the serial port and cannot inspect the flashed firmware image.
 - Enable `--read-arduino-output` or DEBUG logs to inspect telemetry/connection state.
 - Use `--without-arduino` only for diagnostics; it does not validate physical actuation.
 - Do not assume a reconnect or a successful serial write means the robot is safely stopped. Test reconnection behavior on the actual firmware with motion constrained.

@@ -1,6 +1,6 @@
 ---
 name: self-driving-robot-engineering
-description: Use when understanding, debugging, testing, reviewing, or modifying the self-driving-robot repository, especially Python runtime startup, City/Race control loops, camera and frame streaming, lane/sign/AprilTag perception, configuration, Arduino serial communication, hardware contracts, calibration, or runtime diagnostics.
+description: Use when understanding, debugging, testing, reviewing, or modifying the self-driving-robot repository, especially Python runtime startup, City/Race control loops, camera and frame streaming, lane/sign/AprilTag perception, configuration, the selected Arduino serial firmware, calibration, or runtime diagnostics.
 ---
 
 # Self-Driving Robot Engineering
@@ -71,7 +71,7 @@ Never say a test passed unless it actually ran and passed. If the available envi
 ## Non-negotiable hardware and configuration rules
 
 1. **Do not move the physical robot as part of routine validation.** Prefer unit tests, fakes, replay, preflight, and read-only diagnostics. Real hardware tests require an explicit user request and a controlled setup.
-2. **Do not silently enable Arduino hardware configuration synchronization or handshake.** The hardware-contract flow is opt-in via its explicit CLI/profile path and is intended for firmware implementing that protocol. The fixed-pin `main_nonBlocking_v2.ino` path must not be assumed to support it. Never add automatic handshake attempts to ordinary City/Race startup unless the user explicitly requests that behavior and the firmware compatibility is verified.
+2. **Use one supported Arduino firmware.** Physical City/Race modes target `arduino/main/main.ino`; do not add alternate firmware sketches, board-profile JSON files, pin handshakes or firmware auto-detection. Before physical testing, verify that this exact sketch has been uploaded to the Mega 2560. The Python preflight checks serial-port availability only and cannot read back the flashed program.
 3. **Keep safety behavior intact.** If lane perception is invalid or the control path cannot justify movement, do not weaken the stop/fail-safe behavior merely to keep the robot moving.
 4. **Do not treat a host-side stop command as the only watchdog.** Understand the firmware heartbeat watchdog and its limits before changing communications or shutdown behavior.
 5. **Do not expose unauthenticated control dashboards to untrusted networks.** Existing bind defaults and endpoint behavior must be inspected for the checked-out version before proposing deployment changes.

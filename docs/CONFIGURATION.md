@@ -30,7 +30,6 @@ The simulator profiles are intentionally separate from physical City/Race files.
 - **Multiprocessing:** `--multiprocess` (alias `--multiprocess-camera`) opts into process-isolated camera capture and sign inference. Do not enable it by putting a default in JSON.
 - **City traffic-light gate:** `--traffic-lights` is required; the gate is City-only. The optional `--traffic-light-wait-before-check` flag delays the first observation but does not reduce the GREEN-confirmation requirement.
 - **Stream HTTP access logs:** `--stream-request-logs` opts into per-request log output; access logging is quiet by default.
-- **Strict Arduino hardware contract:** `--arduino-config PATH` is for matching configurable firmware. It is not a generic switch for every Arduino sketch.
 - **Experimental lane detectors:** BLSF is selected with `--city-lane-detector blsf-beta`; ML lane detection is selected with `--ml-lane-model` and a supported model name.
 
 ## Camera FPS versus processing FPS

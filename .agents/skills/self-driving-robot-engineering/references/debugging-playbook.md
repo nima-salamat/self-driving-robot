@@ -72,7 +72,7 @@ Check the actual firmware flashed to the board, not only which file appears in G
 
 For reconnect issues, inspect event set/clear order, worker loop conditions, retry/backoff timing, exception branches, connection state transitions, serial object lifetime, and shutdown races. Test with a fake serial port where feasible.
 
-For a hardware-contract error, verify both firmware identity/protocol support and the explicit config/profile argument. Do not "fix" the error by silently enabling or bypassing handshake, accepting a mismatched fingerprint, or synchronizing fixed pins from a profile.
+For a firmware/serial error, verify both firmware identity/protocol support and the explicit config/profile argument. Do not "fix" the error by silently enabling or bypassing handshake, accepting a mismatched fingerprint, or synchronizing fixed pins from a profile.
 
 ## Dashboard configuration updates are inconsistent
 
