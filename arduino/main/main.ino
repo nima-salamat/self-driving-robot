@@ -618,6 +618,469 @@ void exitForceStop();
 void clearSerialBuffers();
 void handleTmButtons();
 
+bool ensureMotorIsMoving(long currentCount, long lastCount, int minPulses);
+void applyAdaptiveStartupPWM();
+int clampPWM(int pwm);
+
+/* =========================
+SETUP
+========================= */
+void setup() {
+  Serial.begin(115200);
+  while (!Serial) {}
+
+  // Initialize Lane Parameters from EEPROM
+  loadConfig();
+
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(M1, OUTPUT);
+  pinMode(M2, OUTPUT);
+
+  encoder.begin();
+  lastHostHeartbeatMs = millis();
+  hostHeartbeatSeen = false;
+
+  ultraLeft.begin(ULTRA_LEFT_TRIG, ULTRA_LEFT_ECHO, ULTRA_TIMEOUT_US, ULTRA_INTERVAL_MS, 0);
+  ultraRight.begin(ULTRA_RIGHT_TRIG, ULTRA_RIGHT_ECHO, ULTRA_TIMEOUT_US, ULTRA_INTERVAL_MS, 40);
+  ultraSide.begin(ULTRA_SIDE_TRIG, ULTRA_SIDE_ECHO, ULTRA_TIMEOUT_US, ULTRA_INTERVAL_MS, 80);
+
+  myServo.attach(SERVO_PIN);
+  myServo.write(servoCurrent);
+
+  panel.begin(TM_STB_PIN, TM_CLK_PIN, TM_DIO_PIN);
+  panel.clearPanel();
+  lastLoopHzTime = millis();
+}
+
+/* =========================
+HELPERS
+========================= */
+int clampPWM(int pwm) {
+  if (pwm > MAX_ALLOWED_PWM) return MAX_ALLOWED_PWM;
+  if (pwm < -MAX_ALLOWED_PWM) return -MAX_ALLOWED_PWM;
+  return pwm;
+}
+
+long getPulseCount() {
+  return encoder.getCount();
+}
+
+// Counts each raw delta once, assigning sign from commanded motor direction.
+// This is not quadrature direction sensing; coast/reversal pulses are uncertain.
+void synchronizeOdometry() {
+  long raw = getPulseCount();
+  long delta = raw - lastRawForOdometry;
+  // Encoder.h exposes AVR `int` storage (16-bit on the target Mega). Repair
+  // only its natural signed wrap; discontinuities are otherwise left to host.
+  if (delta > 30000L) delta -= 65536L;
+  else if (delta < -30000L) delta += 65536L;
+  if (delta > 0 || delta < 0) {
+    int direction = motorDirection;
+    if (currentMotorSpeed < 0) direction = -1;
+    else if (currentMotorSpeed > 0) direction = 1;
+    cumulativeSignedPulses += (long long)abs(delta) * direction;
+  }
+  lastRawForOdometry = raw;
+}
+
+void resetPulseCount() {
+  synchronizeOdometry();
+  encoder.reset();
+  lastRawForOdometry = 0;
+}
+
+/**
+ * Protects the H-bridge from instant direction reversals.
+ */
+void safeMotorDirectionChange(int speed) {
+  speed = clampPWM(speed);
+
+  // Do not discard actuator ownership when a new ordinary command arrives.
+  if (hostAdaptiveMode && speed != 0 &&
+      (adaptiveEmergencyLatched || adaptiveWatchdogLatched ||
+       millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+    speed = 0;
+  }
+
+  // Account for all pulses in the old direction before the transition.
+  synchronizeOdometry();
+  int newDir = (speed >= 0) ? HIGH : LOW;
+  int absSpeed = abs(speed);
+
+  // If changing direction while moving, safely stop first.
+  if (currentMotorSpeed != 0 && speed != 0) {
+    int currentDir = (currentMotorSpeed >= 0) ? HIGH : LOW;
+    if (newDir != currentDir) {
+      analogWrite(IN1, 0);
+      analogWrite(IN2, 0);
+      delay(30);
+      // Attribute reversal-settling pulses to the old commanded direction.
+      synchronizeOdometry();
+    }
+  }
+
+  digitalWrite(M1, newDir);
+  digitalWrite(M2, newDir);
+  analogWrite(IN1, absSpeed);
+  analogWrite(IN2, absSpeed);
+
+  currentMotorSpeed = speed;
+  if (speed != 0) motorDirection = speed > 0 ? 1 : -1;
+}
+
+/**
+ * Start the adaptive PWM check at the requested speed. The requested speed
+ * is the lower bound; startup may only increase PWM, never reduce it.
+ * Pulse-queue motion uses the same startup ramp but has separate ownership.
+ */
+void initiateAdaptiveStartup(int targetSpeed, bool isPulse) {
+  targetSpeed = clampPWM(targetSpeed);
+  if (targetSpeed == 0) {
+    safeMotorDirectionChange(0);
+    inAdaptiveStartup = false;
+    return;
+  }
+
+  inAdaptiveStartup = true;
+  startupStartTime = millis();
+  lastStartupCheckTime = millis();
+  startupCurrentPWM = abs(targetSpeed);
+  startupLastEncoderCount = getPulseCount();
+  startupDirectionPositive = (targetSpeed >= 0);
+  isAdaptiveStartupPulseMode = isPulse;
+
+  // Start at exactly the requested PWM; later checks can only raise it.
+  safeMotorDirectionChange(targetSpeed);
+}
+
+/**
+ * Direct serial/Python motor commands treat their absolute value as a PWM floor.
+ * Example: 225 starts at 225 and may be boosted up to 255; 255 is always 255.
+ * Repeated commands (common in a host control loop) do not restart the encoder
+ * observation window, and the learned boost is retained while the motor runs.
+ */
+void setMotorSpeed(int speed) {
+  speed = clampPWM(speed);
+
+  if (speed == 0) {
+    stopMotor();
+    return;
+  }
+
+  const bool requestedPositive = speed > 0;
+  const bool sameDirection = currentMotorSpeed != 0 &&
+                             ((currentMotorSpeed > 0) == requestedPositive);
+
+  // A new launch or a direction reversal starts from the new Python request.
+  if (!adaptiveDirectControlActive || !sameDirection) {
+    adaptiveDirectControlActive = true;
+    adaptiveRequestedSpeed = speed;
+    adaptiveDirectBoostPWM = 0;
+    initiateAdaptiveStartup(speed, false);
+    return;
+  }
+
+  int oldRequestedPWM = abs(adaptiveRequestedSpeed);
+  int boostToKeep = adaptiveDirectBoostPWM;
+
+  // If still checking startup, preserve the extra PWM already applied above
+  // the previous request while adopting the latest requested speed.
+  if (inAdaptiveStartup) {
+    boostToKeep = startupCurrentPWM - oldRequestedPWM;
+    if (boostToKeep < 0) boostToKeep = 0;
+  }
+
+  adaptiveRequestedSpeed = speed;
+  adaptiveDirectBoostPWM = boostToKeep;
+
+  int effectivePWM = abs(speed) + adaptiveDirectBoostPWM;
+  if (effectivePWM > MAX_ALLOWED_PWM) effectivePWM = MAX_ALLOWED_PWM;
+
+  if (inAdaptiveStartup) {
+    startupCurrentPWM = effectivePWM;
+    startupDirectionPositive = requestedPositive;
+    // Do not reset startupStartTime, lastStartupCheckTime, or the encoder
+    // baseline here: frequent Python updates must not starve the detector.
+  }
+
+  safeMotorDirectionChange(requestedPositive ? effectivePWM : -effectivePWM);
+}
+
+void stopMotor() {
+  safeMotorDirectionChange(0);
+  movingByPulses = false;
+  isPulsePaused = false;
+  inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
+  pulseStartupRetryCount = 0;
+  pulsePauseLeftRequired = false;
+  pulsePauseRightRequired = false;
+  adaptiveDirectControlActive = false;
+  adaptiveRequestedSpeed = 0;
+  adaptiveDirectBoostPWM = 0;
+}
+
+void pausePulseMotor() {
+  pulsePauseLeftRequired =
+    ultraLeft.sampleValid && ultraLeft.getCm() > 0 &&
+    ultraLeft.getCm() <= PULSE_STOP_DISTANCE_CM;
+  pulsePauseRightRequired =
+    ultraRight.sampleValid && ultraRight.getCm() > 0 &&
+    ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM;
+  pulsePauseLeftSampleSeq = ultraLeft.sampleSeq;
+  pulsePauseRightSampleSeq = ultraRight.sampleSeq;
+
+  safeMotorDirectionChange(0);
+  isPulsePaused = true;
+  inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
+
+  // Track ONLY the remaining distance.
+  long pulsesTravelled = abs(getPulseCount());
+  targetPulses = targetPulses - pulsesTravelled;
+  if (targetPulses < 0) targetPulses = 0;
+
+  // Reset encoder so resume starts from 0 counting towards remaining distance.
+  noInterrupts();
+  resetPulseCount();
+  interrupts();
+  pulseStartupInitialEncoderCount = getPulseCount();
+  pulseLastProgressCount = getPulseCount();
+  pulseLastProgressAt = millis();
+}
+
+void resumePulseMotor() {
+  pulseStartupInitialEncoderCount = getPulseCount();
+  pulseLastProgressCount = getPulseCount();
+  pulseLastProgressAt = millis();
+  pulseStartupRetryPending = false;
+  pulsePauseLeftRequired = false;
+  pulsePauseRightRequired = false;
+  initiateAdaptiveStartup(savedPulseSpeed, true);
+  isPulsePaused = false;
+}
+
+void startServoMoveImmediate(int target) {
+  if (target < SERVO_MIN) target = SERVO_MIN;
+  if (target > SERVO_MAX) target = SERVO_MAX;
+  myServo.write(target);
+  servoCurrent = target;
+}
+
+void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) {
+  if (hostAdaptiveMode || pulses <= 0) return;
+
+  noInterrupts();
+  resetPulseCount();
+  interrupts();
+
+  targetPulses = pulses;
+  movingByPulses = true;
+  isPulsePaused = false;
+  pulseStartupInitialEncoderCount = getPulseCount();
+  pulseStartupRetryPending = false;
+  pulseStartupRetryCount = 0;
+  pulseLastProgressCount = getPulseCount();
+  pulseLastProgressAt = millis();
+  pulsePauseLeftRequired = false;
+  pulsePauseRightRequired = false;
+  adaptiveDirectControlActive = false;
+  adaptiveRequestedSpeed = 0;
+  adaptiveDirectBoostPWM = 0;
+  motorDirection = (tolower((unsigned char)dirChar) == 'f') ? 1 : -1;
+
+  int boundedSpeed = abs(clampPWM(speedVal));
+  if (boundedSpeed == 0) boundedSpeed = 1;
+  savedPulseSpeed = boundedSpeed * motorDirection;
+  initiateAdaptiveStartup(savedPulseSpeed, true);
+  startServoMoveImmediate(servoAngle);
+}
+
+/* =========================
+FORCE STOP / RESUME
+========================= */
+void clearSerialBuffers() {
+  inputString = "";
+  stringComplete = false;
+  serialInputOverflow = false;
+  while (Serial.available()) Serial.read();
+}
+
+void enterForceStop() {
+  emergencyStopActive = true;
+  if (hostAdaptiveMode) adaptiveWatchdogLatched = true;
+  hostAdaptiveMode = false;
+  hostStopRequested = true;
+  queue.clear();
+  hardcodeSequenceActive = false;
+  stopMotor();
+  targetPulses = 0;
+  laneState = LANE_NORMAL;
+  lane = 'R';
+  laneChangeStart = 0;
+  sidePassState = SIDE_WAITING_OBSTACLE;
+  startServoMoveImmediate(SERVO_CENTER);
+  clearSerialBuffers();
+  panel.setForceStop();
+}
+
+void exitForceStop() {
+  emergencyStopActive = false;
+  clearSerialBuffers();
+  panel.clearPanel();
+}
+
+/* =========================
+TM1638 BUTTON HANDLING
+========================= */
+void handleTmButtons() {
+  uint8_t keys = panel.readButtons();
+  uint8_t rising = keys & ~lastKeyMask;
+  lastKeyMask = keys;
+
+  if (rising & (1 << TM_FORCE_STOP_KEY_BIT)) enterForceStop();
+  if (rising & (1 << TM_RESUME_KEY_BIT)) exitForceStop();
+}
+
+/* =========================
+LANE FUNCTIONS
+========================= */
+void startLaneChangeLeft() {
+  if (laneState != LANE_NORMAL || movingByPulses ||
+      hardcodeSequenceActive || queue.count() > 0 || hostStopRequested) return;
+
+  String sequence(currentConfig.leftSequence);
+  if (!validatePulseSequence(sequence)) {
+    stopMotor();
+    queue.clear();
+    hostStopRequested = true;
+    panel.setStop();
+    Serial.println("LANE LEFT SEQUENCE REJECTED");
+    return;
+  }
+
+  queue.clear();
+  queue.parseAndEnqueue(sequence);
+  if (queue.count() == 0) {
+    hostStopRequested = true;
+    panel.setStop();
+    Serial.println("LANE LEFT SEQUENCE EMPTY");
+    return;
+  }
+
+  hardcodeSequenceActive = true;
+  laneState = LANE_LEFT;
+  lane = 'L';
+  laneChangeStart = millis();
+  sidePassState = SIDE_WAITING_OBSTACLE;
+  panel.setLeft();
+}
+
+void startReturnToRightLane() {
+  if (laneState == LANE_RETURNING || hostStopRequested) return;
+
+  if (movingByPulses) {
+    if (isPulsePaused || abs(getPulseCount()) < targetPulses) return;
+    stopMotor();
+  } else if (queue.count() > 0) {
+    return;
+  }
+
+  String sequence(currentConfig.rightSequence);
+  if (!validatePulseSequence(sequence)) {
+    queue.clear();
+    hardcodeSequenceActive = false;
+    hostStopRequested = true;
+    panel.setStop();
+    Serial.println("LANE RIGHT SEQUENCE REJECTED");
+    return;
+  }
+
+  queue.clear();
+  queue.parseAndEnqueue(sequence);
+  if (queue.count() == 0) {
+    hardcodeSequenceActive = false;
+    hostStopRequested = true;
+    panel.setStop();
+    Serial.println("LANE RIGHT SEQUENCE EMPTY");
+    return;
+  }
+
+  hardcodeSequenceActive = true;
+  laneState = LANE_RETURNING;
+  laneChangeStart = millis();
+  sidePassState = SIDE_WAITING_OBSTACLE;
+  panel.setRight();
+}
+
+void finishLaneReturn() {
+  laneState = LANE_NORMAL;
+  lane = 'R';
+}
+
+void startSideForwardPulseStep() {
+  if (movingByPulses) return;
+  startMotorByPulses('f', SIDE_PASS_FORWARD_SPEED, SIDE_PASS_FORWARD_PULSES, SERVO_CENTER);
+  sidePassState = SIDE_MOVING_FORWARD_10_PULSES;
+  panel.clearPanel();
+}
+
+/* =========================
+TELEMETRY HELPERS
+========================= */
+char motionChar() {
+  if (currentMotorSpeed == 0) return 'S';
+  if (currentMotorSpeed > 0) return 'F';
+  return 'B';
+}
+
+void sendStatus() {
+  int rdist = ultraRight.getCm();
+  int ldist = ultraLeft.getCm();
+  Serial.print(lane);
+  Serial.print(' ');
+  Serial.print(motionChar());
+  Serial.print(' ');
+  Serial.print(rdist);
+  Serial.print(' ');
+  Serial.print(ldist);
+  Serial.print(' ');
+  Serial.print(ultraSide.getCm());
+  Serial.print(' ');
+  Serial.print(loopHz);
+  Serial.print(' ');
+  Serial.print(movingByPulses ? 1 : 0);
+  if (encoderTelemetryEnabled) {
+    synchronizeOdometry();
+    Serial.print(" ODOM1 ");
+    Serial.print(cumulativeSignedPulses);
+    Serial.print(' ');
+    Serial.print(getPulseCount());
+    Serial.print(' ');
+    Serial.print(servoCurrent);
+    Serial.print(' ');
+    Serial.print(odometryEpoch);
+    Serial.print(' ');
+    Serial.print(ultraRight.sampleValid ? 1 : 0);
+    Serial.print(' ');
+    Serial.print(ultraRight.sampleSeq);
+    Serial.print(' ');
+    Serial.print(ultraRight.sampleSeq ? (unsigned long)(millis() - ultraRight.lastReadMs) : 0xFFFFFFFFUL);
+    Serial.print(' ');
+    Serial.print(ultraSide.sampleValid ? 1 : 0);
+    Serial.print(' ');
+    Serial.print(ultraSide.sampleSeq);
+    Serial.print(' ');
+    Serial.print(ultraSide.sampleSeq ? (unsigned long)(millis() - ultraSide.lastReadMs) : 0xFFFFFFFFUL);
+  }
+  Serial.println();
+}
+
+/* ==========================================================================
+   MOTION LOGIC
+   ========================================================================== */
+
 bool ensureMotorIsMoving(long currentCount, long lastCount, int minPulses) {
   return abs(currentCount - lastCount) >= minPulses;
 }
@@ -822,7 +1285,7 @@ void loop() {
       hostHeartbeatSeen = true;
     }
     else if (hardcodeSequenceActive && work != "stop" && work != "motor 0") {
-      // The active route owns actuators; heartbeat and STOP are handled above.
+      // The active route owns actuators; heartbeat and STOP are serviced above.
     }
     else if (work == "motion enable") {
       if (adaptiveEmergencyLatched || adaptiveWatchdogLatched) {
@@ -985,9 +1448,7 @@ void loop() {
       queue.clear();
       queue.parseAndEnqueue(work);
       if (queue.count() > 0) hardcodeSequenceActive = true;
-      else if (looksLikePulseGroups(work)) {
-        Serial.println("PULSE SEQUENCE REJECTED EMPTY QUEUE");
-      }
+      else if (looksLikePulseGroups(work)) Serial.println("PULSE SEQUENCE REJECTED EMPTY QUEUE");
     }
   }
 
@@ -1045,8 +1506,8 @@ void loop() {
       !pulseObstacle &&
       (long)(millis() - pulseStartupRetryAt) >= 0) {
     pulseStartupRetryPending = false;
-    // Keep pulseStartupInitialEncoderCount unchanged across startup retries.
-    // Cumulative encoder progress from earlier attempts still counts.
+    // Keep pulseStartupInitialEncoderCount unchanged across startup retries:
+    // slow progress from earlier attempts still counts toward this step.
     initiateAdaptiveStartup(savedPulseSpeed, true);
   }
 
@@ -1117,7 +1578,6 @@ SERIAL EVENT
 ========================= */
 void serialEvent() {
   if (stringComplete) return;
-
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') {
@@ -1130,7 +1590,6 @@ void serialEvent() {
       if (inputString.length() > 0) stringComplete = true;
       return;
     }
-
     if (serialInputOverflow) continue;
     if (inputString.length() < MAX_SERIAL_INPUT_LENGTH) {
       inputString += c;
@@ -1152,22 +1611,18 @@ bool looksLikePulseGroups(const String &line) {
 
 bool validatePulseSequence(const String &sequence) {
   if (sequence.length() == 0 || sequence.length() > MAX_SERIAL_INPUT_LENGTH) return false;
-
   unsigned int position = 0;
   unsigned int tokenCount = 0;
   while (position < sequence.length()) {
     while (position < sequence.length() &&
            isspace((unsigned char)sequence.charAt(position))) ++position;
     if (position >= sequence.length()) break;
-
     unsigned int start = position;
     while (position < sequence.length() &&
            !isspace((unsigned char)sequence.charAt(position))) ++position;
-
     unsigned int tokenLength = position - start;
     if (tokenLength == 0 || tokenLength > 5 || tokenCount >= 64) return false;
     String token = sequence.substring(start, position);
-
     if ((tokenCount % 4) == 0) {
       if (tokenLength != 1 ||
           (token.charAt(0) != 'f' && token.charAt(0) != 'b')) return false;
