@@ -108,7 +108,7 @@ class SecondPassStreamTests(unittest.TestCase):
 
         self.assertTrue(config.WITHOUT_ARDUINO)
 
-    def test_non_windows_platform_default_preserves_arduino_config(self):
+    def test_non_windows_platform_keeps_arduino_enabled_by_default(self):
         import types
         from main import _apply_platform_defaults
 

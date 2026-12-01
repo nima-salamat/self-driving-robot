@@ -107,7 +107,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertFalse(args.stream)
         self.assertIsNone(args.camera_mode)
         self.assertIsNone(args.camera_index)
-        self.assertIsNone(args.arduino_config)
 
     def test_explicit_flags_are_recorded(self):
         with patch.object(
@@ -120,8 +119,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
                 "webcam",
                 "--camera-index",
                 "2",
-                "--arduino-config",
-                "profile.json",
             ],
         ):
             args = parse_args()
@@ -129,7 +126,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertTrue(args.debug)
         self.assertEqual(args.camera_mode, "webcam")
         self.assertEqual(args.camera_index, 2)
-        self.assertEqual(args.arduino_config, "profile.json")
 
     def test_multiprocess_alias_enables_camera_and_sign_worker(self):
         for flag in ("--multiprocess-camera", "--multiprocess"):
@@ -210,8 +206,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
             STREAM_ALLOW_CONTROL=False,
             CAMERA_MODE="picam",
             USBCAM_ADDR=0,
-            ARDUINO_CONFIG=None,
-            ARDUINO_CONTRACT_TIMEOUT=3.0,
         )
         args = types.SimpleNamespace(
             debug=None,
@@ -223,8 +217,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
             stream_control=None,
             camera_mode="webcam",
             camera_index=2,
-            arduino_config="robot.json",
-            arduino_contract_timeout=5.0,
             ml_lane_model=None,
         )
 
@@ -235,8 +227,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertTrue(config.PERFORMANCE)
         self.assertEqual(config.CAMERA_MODE, "webcam")
         self.assertEqual(config.USBCAM_ADDR, 2)
-        self.assertEqual(config.ARDUINO_CONFIG, "robot.json")
-        self.assertEqual(config.ARDUINO_CONTRACT_TIMEOUT, 5.0)
 
 
 if __name__ == "__main__":

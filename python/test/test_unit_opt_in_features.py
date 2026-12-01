@@ -52,7 +52,7 @@ class OptInFeatureTests(unittest.TestCase):
         args = types.SimpleNamespace(debug=None, stream=False, fps=None,
             performance=None, without_arduino=None, read_arduino_output=None,
             send_traffic_stop_command=None, stream_control=None, camera_mode=None,
-            camera_index=None, arduino_config=None, arduino_contract_timeout=None,
+            camera_index=None,
             city_lane_detector=None, stream_host=None, ml_lane_model=None,
             traffic_lights=False, traffic_light_wait_before_check=False,
             encoder_map=False, confidence_aware=False,
@@ -73,7 +73,7 @@ class OptInFeatureTests(unittest.TestCase):
         config = types.SimpleNamespace(MODE="race", KP=1, KI=0, KD=0, KT=0,
             OUTPUT_LIMITS=(-80, 80), MIN_SERVO_ANGLE=55, MAX_SERVO_ANGLE=125,
             SERVO_CENTER=95, SERVO_DIRECTION="ltr", WITHOUT_ARDUINO=False,
-            SERIAL_STARTUP_WAIT=0, ARDUINO_CONFIG=None)
+            SERIAL_STARTUP_WAIT=0)
         with patch("controller.controller.ArduinoConnection", FakeConnection):
             robot = RobotController(config)
         self.assertEqual(robot.current_angle, 95)
@@ -125,8 +125,7 @@ class OptInFeatureTests(unittest.TestCase):
         _validate_opt_in_features(config, override_args)
 
     def test_selected_fix_firmware_reports_cumulative_pulses_and_servo_command(self):
-        firmware = (ROOT.parent / "arduino" /
-                    "new_main_adaptive_pwm_with_savingPulseInEEPROM_FIX").read_text(encoding="utf-8")
+        firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(encoding="utf-8")
         for required in (
             'work == "encoder telemetry on"',
             'if (encoderTelemetryEnabled)',
@@ -337,7 +336,7 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertEqual(client.post("/api/encoder-map/reset-origin").status_code, 403)
 
     def test_exact_firmware_neutral_and_legacy_sensor_guard_contract(self):
-        firmware = (ROOT.parent / "arduino" / "new_main_adaptive_pwm_with_savingPulseInEEPROM").read_bytes().decode("latin-1")
+        firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_bytes().decode("latin-1")
         self.assertIn("const int SERVO_CENTER = 95;", firmware)
         self.assertIn("int servoCurrent = 95;", firmware)
         self.assertIn("startServoMoveImmediate(SERVO_CENTER);", firmware)

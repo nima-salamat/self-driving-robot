@@ -175,7 +175,6 @@ class ControllerAdversarialTests(unittest.TestCase):
 
         with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
             config = make_controller_config("city")
-            config.ARDUINO_CONFIG = None
             controller = controller_module.RobotController(config=config)
 
             self.assertTrue(

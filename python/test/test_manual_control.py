@@ -1271,7 +1271,6 @@ def _initialize_runtime():
     global hw,cam
     config_city.ENCODER_MAP_ENABLED=False
     config_city.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=False
-    if hasattr(config_city,"ARDUINO_CONFIG"):config_city.ARDUINO_CONFIG=None
     config_city.SEND_AUTOMATIC_ARDUINO_COMMANDS=True
     hw=ProjectController(config=config_city) if ProjectController is not None else _DummyHW()
     manual_encoder_map.set_controller(hw)
