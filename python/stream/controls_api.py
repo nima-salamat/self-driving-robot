@@ -133,7 +133,14 @@ class StreamControlsMixin:
                 data.update(existing)
 
             data.update({var: self.get_base_var(var) for var in VARIABLES})
-            data.update(self.get_all_advanced())
+            advanced_values = self.get_all_advanced()
+            # A partial config object may not expose mode-specific attributes.
+            # In that case preserve an existing persisted value rather than
+            # replacing it with a dashboard schema default during an unrelated save.
+            for key in tuple(advanced_values):
+                if not hasattr(self.config, key) and key in data:
+                    advanced_values.pop(key)
+            data.update(advanced_values)
             camera = getattr(self.config, "camera", None)
             camera_controls = getattr(camera, "_dashboard_image_controls", None)
             if camera_controls:

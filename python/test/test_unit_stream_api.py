@@ -55,6 +55,23 @@ class StreamApiTests(unittest.TestCase):
         )
         return "\n".join((root / name).read_text(encoding="utf-8") for name in names)
 
+    def read_stream_runtime_js_source(self):
+        root = PYTHON_ROOT / "stream" / "static"
+        names = (
+            "stream-state.js", "stream-core.js", "stream-camera.js",
+            "stream-overlays.js", "stream-controls.js", "stream-runtime.js",
+            "stream-workbench.js",
+        )
+        return "\n".join((root / name).read_text(encoding="utf-8") for name in names)
+
+    def read_stream_css_source(self):
+        static = PYTHON_ROOT / "stream" / "static"
+        names = (
+            "stream.css", "css/stream-base.css", "css/stream-workspace.css",
+            "css/stream-responsive.css", "css/stream-panels.css", "css/stream-vision.css",
+        )
+        return "\n".join((static / name).read_text(encoding="utf-8") for name in names)
+
     def read_stream_template_source(self):
         root = PYTHON_ROOT / "stream" / "templates"
         partials = root / "stream" / "partials"
@@ -506,10 +523,10 @@ class StreamApiTests(unittest.TestCase):
 
     def test_exit_stream_has_a_custom_confirmation_dialog_and_endpoint_binding(self):
         stream_dir = PYTHON_ROOT / "stream"
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
 
         self.assertIn('data-action="exit-stream"', template)
         self.assertIn('id="ext_stream_exit_dialog"', template)
@@ -534,7 +551,7 @@ class StreamApiTests(unittest.TestCase):
     def test_fullscreen_exit_uses_a_complete_minimize_icon(self):
         stream_dir = PYTHON_ROOT / "stream"
         template = self.read_stream_template_source()
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
 
         self.assertIn(
             'd="M8 3v5H3M21 8h-5V3M3 16h5v5M16 21v-5h5"',
@@ -546,7 +563,7 @@ class StreamApiTests(unittest.TestCase):
         stream_dir = PYTHON_ROOT / "stream"
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
 
         self.assertIn('id="console_resize_handle"', template)
         self.assertIn('role="separator" aria-orientation="horizontal"', template)
@@ -682,8 +699,8 @@ class StreamApiTests(unittest.TestCase):
         stream_dir = PYTHON_ROOT / "stream"
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
+        core = self.read_stream_runtime_js_source()
 
         for menu_id, mnemonic in (("file", "F"), ("edit", "E"), ("view", "V"), ("tools", "T"), ("help", "H")):
             self.assertIn('data-menu-id="' + menu_id + '"', template)
@@ -877,7 +894,7 @@ class StreamApiTests(unittest.TestCase):
         stream_dir = PYTHON_ROOT / "stream"
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
 
         self.assertIn('id="panel_resize_handle"', template)
         self.assertIn('role="separator" aria-orientation="vertical"', template)
@@ -898,7 +915,7 @@ class StreamApiTests(unittest.TestCase):
 
     def test_arduino_manual_command_history_supports_up_down_and_persisted_successes(self):
         stream_dir = PYTHON_ROOT / "stream"
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         state = (stream_dir / "static" / "stream-state.js").read_text(encoding="utf-8")
         template = self.read_stream_template_source()
         self.assertIn("self-driving-robot:arduino-command-history:", core)
@@ -924,10 +941,10 @@ class StreamApiTests(unittest.TestCase):
 
     def test_stream_editor_precision_and_layout_hooks_are_present(self):
         stream_dir = PYTHON_ROOT / "stream"
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
 
         self.assertIn("if(!showRectsCheckbox.checked)return {type:'none'}", core)
         self.assertIn("let streamDisplayFps = 8.3", core)
@@ -1094,7 +1111,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("#video_canvas.crosshair-active { cursor: crosshair !important; }", css)
 
     def test_frame_refresh_recovers_from_stalled_requests_and_unrelated_api_failures(self):
-        core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         self.assertIn("const FRAME_REQUEST_TIMEOUT_MS = 8000", core)
         self.assertIn("if(!syncActive || frameRequestInFlight) return;", core)
         self.assertNotIn("if(!syncActive || frameRequestInFlight || !dashboardApiOnline) return;", core)
@@ -1104,7 +1121,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("window.addEventListener('online'", core)
 
     def test_cursor_readout_keeps_frame_relative_coordinates_outside_frame(self):
-        core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         self.assertIn("function clearCadReadout()", core)
         self.assertIn("canvas.addEventListener('mouseleave',clearCadReadout", core)
         self.assertIn("window.addEventListener('blur',clearCadReadout", core)
@@ -1287,7 +1304,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("This only changes JPEG encoding for dashboard frames", html)
         self.assertIn('/static/stream-core.js', html)
         self.assertIn('/static/stream-workbench.js', html)
-        core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         extensions = self.read_stream_extension_modules()
         self.assertIn("refreshStreamJpegQualityFromServer()", extensions)
         self.assertIn("nativeFetch('/api/stream/quality'", extensions)
@@ -1306,7 +1323,7 @@ class StreamApiTests(unittest.TestCase):
         response = WebStreamer(self.make_config()).app.test_client().get("/")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
 
         self.assertIn('/static/stream-core.js', html)
         self.assertIn("async function fetchDashboardJson", core)
@@ -1331,8 +1348,8 @@ class StreamApiTests(unittest.TestCase):
         response = WebStreamer(self.make_config()).app.test_client().get("/")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        css = (PYTHON_ROOT / "stream" / "static" / "stream.css").read_text(encoding="utf-8")
-        core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
+        core = self.read_stream_runtime_js_source()
 
         self.assertIn('/static/stream.css', html)
         canvas_css = re.search(r"(?m)^canvas\s*\{([^}]*)\}", css)
@@ -2241,7 +2258,7 @@ class StreamApiTests(unittest.TestCase):
 
     def test_dashboard_request_pause_is_distinct_from_robot_stop(self):
         stream_dir = PYTHON_ROOT / "stream"
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         template = self.read_stream_template_source()
         self.assertIn("Pause Dashboard Requests", template)
         self.assertIn("Resume Dashboard Requests", core)
@@ -2319,8 +2336,8 @@ class StreamApiTests(unittest.TestCase):
 
         stream_dir = PYTHON_ROOT / "stream"
         template = self.read_stream_template_source()
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
+        css = self.read_stream_css_source()
         self.assertIn('data-console-tab="python"', template)
         self.assertIn('id="console_python"', template)
         self.assertIn("fetch('/api/logs?limit=200'", core)
@@ -2367,10 +2384,10 @@ class StreamApiTests(unittest.TestCase):
 
     def test_toolbar_active_state_tooltips_and_view_permissions_stay_in_sync(self):
         stream_dir = PYTHON_ROOT / "stream"
-        core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
+        core = self.read_stream_runtime_js_source()
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        css = self.read_stream_css_source()
 
         # The same toolbar pressed-state styling is used by Pan/Select and Console.
         self.assertIn("toolButton.setAttribute('aria-pressed',String(visible))", core)
@@ -2404,9 +2421,7 @@ class StreamApiTests(unittest.TestCase):
     def test_header_controls_stay_left_while_panel_toggle_is_pinned_right(self):
         stream_dir = PYTHON_ROOT / "stream"
         template = self.read_stream_template_source()
-        css = (stream_dir / "static" / "stream.css").read_text(
-            encoding="utf-8"
-        )
+        css = self.read_stream_css_source()
 
         header_start = template.index('<div class="controls editor-controls"')
         header_end = template.index('<div class="workspace-main">', header_start)

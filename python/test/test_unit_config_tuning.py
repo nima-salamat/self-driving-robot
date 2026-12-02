@@ -81,7 +81,15 @@ class ConfigTuningTests(unittest.TestCase):
         city_source = (PYTHON_ROOT / "modes" / "city" / "city.py").read_text(encoding="utf-8")
         vision_source = (PYTHON_ROOT / "vision" / "city_vision_processing.py").read_text(encoding="utf-8")
         race_source = (PYTHON_ROOT / "modes" / "race" / "race.py").read_text(encoding="utf-8")
-        template = (PYTHON_ROOT / "stream" / "templates" / "stream.html").read_text(encoding="utf-8")
+        template_root = PYTHON_ROOT / "stream" / "templates" / "stream"
+        partials = template_root / "partials"
+        template = "\n".join(
+            (partials / filename).read_text(encoding="utf-8")
+            for filename in (
+                "_menubar.html", "_workspace.html", "_workspace_header.html",
+                "_workspace_canvas.html", "_workspace_dock.html", "_workspace_overlays.html",
+            )
+        )
         self.assertIn("config_city.CITY_CROSSWALK_TURN_RIGHT_SEQUENCE", city_source)
         self.assertIn("config_city.CITY_CROSSWALK_TURN_LEFT_SEQUENCE", city_source)
         self.assertIn("config_city.CITY_CROSSWALK_STRAIGHT_SEQUENCE", city_source)
@@ -102,7 +110,14 @@ class ConfigTuningTests(unittest.TestCase):
         self.assertIn('id="console_count_events"', template)
         self.assertIn('id="console_count_api"', template)
         self.assertIn('id="console_count_python"', template)
-        stream_core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
+        stream_core = "\n".join(
+            (PYTHON_ROOT / "stream" / "static" / filename).read_text(encoding="utf-8")
+            for filename in (
+                "stream-state.js", "stream-core.js", "stream-camera.js",
+                "stream-overlays.js", "stream-controls.js", "stream-runtime.js",
+                "stream-workbench.js",
+            )
+        )
         self.assertIn("function updateConsoleTabCounts()", stream_core)
         self.assertIn("count>99?'+99':String(count)", stream_core)
 
