@@ -1029,8 +1029,9 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("svg.replaceChildren()", extensions)
         self.assertIn("readout.x.textContent='X: '+Math.round(u*source.width)+' px'", core)
         self.assertIn("outside=u<0||u>1||v<0||v>1", core)
-        self.assertIn('minimum, maximum = (-1000000.0, 1000000.0) if space == "image" else (0.0, 1.0)', (PYTHON_ROOT / "stream" / "configuration_api.py").read_text(encoding="utf-8"))
-        self.assertIn("annotation coordinates are out of range for ", (PYTHON_ROOT / "stream" / "configuration_api.py").read_text(encoding="utf-8"))
+        workspace_api = (PYTHON_ROOT / "stream" / "workspace_api.py").read_text(encoding="utf-8")
+        self.assertIn('minimum, maximum = (-1000000.0, 1000000.0) if space == "image" else (0.0, 1.0)', workspace_api)
+        self.assertIn("annotation coordinates are out of range for ", workspace_api)
         self.assertIn("keyboardNudgePx", extensions)
         self.assertIn("streamFps:streamFps", extensions)
         self.assertIn("viewLocked:typeof window.isWorkspaceViewLocked", extensions)
@@ -1113,7 +1114,7 @@ class StreamApiTests(unittest.TestCase):
     def test_frame_refresh_recovers_from_stalled_requests_and_unrelated_api_failures(self):
         core = self.read_stream_runtime_js_source()
         self.assertIn("const FRAME_REQUEST_TIMEOUT_MS = 8000", core)
-        self.assertIn("if(!syncActive || frameRequestInFlight) return;", core)
+        self.assertIn("if(!syncActive || document.hidden || frameRequestInFlight) return;", core)
         self.assertNotIn("if(!syncActive || frameRequestInFlight || !dashboardApiOnline) return;", core)
         self.assertIn("controller.abort()", core)
         self.assertIn("finishFrameRequest(new Error(", core)
@@ -1339,7 +1340,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("if(document.hidden || Date.now() < dashboardApiRetryAt) return null;", core)
         camera = (PYTHON_ROOT / "stream" / "static" / "stream-camera.js").read_text(encoding="utf-8")
         self.assertIn("if(!syncActive || document.hidden || frameRequestInFlight) return;", camera)
-        self.assertIn("if(!syncActive || frameRequestInFlight) return;", core)
+        self.assertIn("if(!syncActive || document.hidden || frameRequestInFlight) return;", core)
         self.assertNotIn("if(!syncActive || frameRequestInFlight || !dashboardApiOnline) return;", core)
 
     def test_camera_canvas_preserves_source_frame_aspect_ratio(self):
@@ -1752,7 +1753,8 @@ class StreamApiTests(unittest.TestCase):
             json={"LANE_THRESHOLD": 160, "WITH_SIGN": True, "WITH_APRILTAG": True},
         )
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("RUN_LVL=STOP", response.get_json()["message"])
         self.assertEqual(config.LANE_THRESHOLD, 125)
         self.assertFalse(config.WITH_SIGN)
         self.assertFalse(config.WITH_APRILTAG)

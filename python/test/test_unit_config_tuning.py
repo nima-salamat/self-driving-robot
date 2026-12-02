@@ -100,9 +100,11 @@ class ConfigTuningTests(unittest.TestCase):
 
         # City route cards are arranged like road directions: left, straight, right.
         heading = template.index("<h3>City · Pedestrian / Crosswalk Routes</h3>")
-        grid_start = template.index('<div class="maneuver-grid">', heading)
-        grid_end = template.index('<h3 style="margin-top:18px">Crosswalk Line-count Thresholds</h3>', grid_start)
-        city_routes = template[grid_start:grid_end]
+        tabs_start = template.index('<div class="crosswalk-route-tabs"', heading)
+        grid_end = template.index('<h3 style="margin-top:18px">Crosswalk Line-count Thresholds</h3>', tabs_start)
+        city_routes = template[tabs_start:grid_end]
+        self.assertLess(city_routes.index('data-chain-route="left"'), city_routes.index('data-chain-route="straight"'))
+        self.assertLess(city_routes.index('data-chain-route="straight"'), city_routes.index('data-chain-route="right"'))
         self.assertLess(city_routes.index('id="maneuver_city_left"'), city_routes.index('id="maneuver_city_straight"'))
         self.assertLess(city_routes.index('id="maneuver_city_straight"'), city_routes.index('id="maneuver_city_right"'))
 
