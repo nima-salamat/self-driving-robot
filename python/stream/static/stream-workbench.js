@@ -18,6 +18,7 @@ async function refreshVision(){
   $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;$('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
   $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
   $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED||4);
+  $('wb_hall_tracking_reacquire_frames').value=String(s.HALL_LINE_TRACKING_REACQUIRE_FRAMES||1);
   $('wb_sign_min_area').value=String(s.SIGN_AREA_MIN_PX2);$('wb_sign_targets').value=(s.SIGN_AREA_FILTER_TARGETS||['STOP']).join(', ');
   $('wb_detector').value=mode==='city'?(s.CITY_LANE_DETECTOR||'default'):(s.USE_ML_LANE_DETECTOR?'ml':'default');
   const blsfOption=$('wb_detector').querySelector('option[value="blsf-beta"]');if(blsfOption)blsfOption.disabled=mode!=='city';
@@ -46,6 +47,7 @@ function readVision(){
  s.HOUGH_MORPH_CLOSE=$('wb_hough_morph').checked;s.SIGN_AREA_FILTER_ENABLED=$('wb_sign_area_enabled').checked;
  s.HALL_LINE_TRACKING_ENABLED=$('wb_hall_tracking_enabled').checked;
  s.HALL_LINE_TRACKING_MAX_MISSED=Number($('wb_hall_tracking_max_missed').value);
+ s.HALL_LINE_TRACKING_REACQUIRE_FRAMES=Number($('wb_hall_tracking_reacquire_frames').value);
  s.SIGN_AREA_MIN_PX2=Number($('wb_sign_min_area').value);s.SIGN_AREA_FILTER_TARGETS=$('wb_sign_targets').value.split(',').map(v=>v.trim()).filter(Boolean);
  if(mode==='city'){blsf.forEach(([k,id])=>s[k]=Number($(id).value));s.CITY_LANE_DETECTOR=$('wb_detector').value;}
  else s.USE_ML_LANE_DETECTOR=$('wb_detector').value==='ml';

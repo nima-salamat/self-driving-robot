@@ -1,0 +1,23 @@
+<details class="dock-panel" id="ext_profiles_bundle_panel"><summary class="dock-summary"><span>Complete Profiles & Diagnostics</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">Unified profiles</div><p class="small-muted">A profile bundles active mode settings, detector tuning, workspace layout, grid scale and annotations. Loading requires RUN_LVL=STOP and never resumes motion.</p>
+      <label class="property-field">Profile name<input id="wb_profile_name" type="text" maxlength="48" placeholder="e.g. indoor-track"></label>
+      <label class="property-field" style="margin-top:8px">Saved profiles<select id="wb_profile_select" style="width:100%"><option value="">Loading profiles…</option></select></label>
+      <div class="form-row" style="margin-top:8px"><button type="button" class="ghost" id="wb_profile_save" {% if not stream_control %}disabled{% endif %}>Save Current</button><button type="button" class="btn" id="wb_profile_load" {% if not stream_control %}disabled{% endif %}>Load Selected</button><button type="button" class="ghost" id="wb_profile_delete" {% if not stream_control %}disabled{% endif %}>Delete</button></div>
+      <div class="form-row"><button type="button" class="ghost" id="wb_profile_export">Export JSON</button><button type="button" class="ghost" id="wb_profile_import" {% if not stream_control %}disabled{% endif %}>Import JSON</button><input id="wb_profile_file" type="file" accept=".json,application/json" hidden></div>
+      <div class="small status-line" id="wb_profile_status" role="status" aria-live="polite">Loading profiles…</div>
+      <div class="section-title" style="margin-top:14px">Diagnostic bundle</div><p class="small-muted">The ZIP always includes configuration, Vision settings, runtime/health details, Workspace metadata and recent log text. It may reveal file paths, robot setup or environment details. Secret redaction is best-effort, not anonymization; inspect the archive before sharing. Image options default to off for a text/JSON-only export.</p>
+      <label class="wb-check"><input id="wb_diagnostics_include_frame" type="checkbox"> Include the current camera frame</label>
+      <label class="wb-check"><input id="wb_diagnostics_include_stages" type="checkbox"> Include up to 12 available Vision stage images</label>
+      <button type="button" class="ghost" id="wb_diagnostics_btn">Export Diagnostics ZIP</button><div class="small status-line" id="wb_diagnostics_status" role="status" aria-live="polite">Ready. Image export is off by default.</div>
+      <div class="section-title" style="margin-top:10px">Configuration Presets</div>
+      <div class="form-row"><input type="text" id="ext_preset_name" placeholder="Preset name" maxlength="48" style="min-width:0;width:100%"></div>
+      <div class="form-row"><select id="ext_preset_select" style="width:100%"><option value="">No saved presets</option></select></div>
+      <div class="form-row"><button type="button" class="ghost" id="ext_preset_save">Save Preset</button><button type="button" class="ghost" id="ext_preset_apply">Apply</button><button type="button" class="ghost" id="ext_preset_delete">Delete</button></div>
+      <div class="section-title" style="margin-top:10px">Compare Current vs Preset</div>
+      <pre id="ext_config_diff" class="ext-pre">Choose a preset and select Compare.</pre>
+      <div class="form-row"><button type="button" class="ghost" id="ext_compare_preset">Compare</button><button type="button" class="ghost" id="ext_history_refresh">Refresh History</button></div>
+      <div class="section-title" style="margin-top:10px">Persistent History</div>
+      <div class="form-row"><select id="ext_history_select" style="width:100%"><option value="">No history entries</option></select></div>
+      <div class="form-row"><button type="button" class="ghost" id="ext_history_restore">Restore Selected Snapshot</button></div>
+      <div class="small-muted">History and presets are mode-specific files on the robot. Import is validated against the active mode and supported controls.</div>
+    </div></details>

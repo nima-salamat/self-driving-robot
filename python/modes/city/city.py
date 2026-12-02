@@ -23,7 +23,7 @@ from traffic_sign_detector.stop_hold import StopSignHold
 from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from modes.city.config_city import (
-    SPEED, HARDCODE_SPEED, SERVO_CENTER,
+    SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
 from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug, start_stream, stop_stream
 from vision.frame_health import is_camera_frame_obscured
@@ -1441,7 +1441,8 @@ class Robot:
                     sign_text,
                 )
 
-                target_speed = SPEED
+                # Stream changes are reflected in the active mode config module.
+                target_speed = getattr(config_city, "SPEED", SPEED)
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_city.speed_decision = {"target": target_speed, "reason": reason}

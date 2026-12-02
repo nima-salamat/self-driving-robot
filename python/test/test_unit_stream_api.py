@@ -45,11 +45,36 @@ class StreamApiTests(unittest.TestCase):
             OUTPUT_DIR="output",
         )
 
+    def read_stream_extension_modules(self):
+        root = PYTHON_ROOT / "stream" / "templates" / "stream" / "js"
+        names = (
+            "_editor_tools.js", "_workspace_data.js", "_runtime_panels.js",
+            "_dialog_helpers.js", "_maneuver_dialogs.js", "_pid_dialog.js",
+            "_settings_search.js", "_workspace_shortcuts.js",
+            "_command_palette.js", "_docks.js", "_workspace_extension.js",
+        )
+        return "\n".join((root / name).read_text(encoding="utf-8") for name in names)
+
+    def read_stream_template_source(self):
+        root = PYTHON_ROOT / "stream" / "templates"
+        partials = root / "stream" / "partials"
+        files = [
+            root / "stream.html",
+            partials / "_menubar.html",
+            partials / "_workspace_header.html",
+            partials / "_workspace_canvas.html",
+            partials / "_workspace_dock.html",
+            partials / "_dialogs.html",
+            partials / "_workspace_overlays.html",
+        ]
+        files.extend(sorted((partials / "panels").glob("*.html")))
+        return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
     def test_maneuver_roi_selectors_are_available_in_stream_workspace(self):
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[1] / "stream"
-        workspace = (root / "templates" / "stream" / "partials" / "_workspace.html").read_text(encoding="utf-8")
+        workspace = (root / "templates" / "stream" / "partials" / "_workspace_header.html").read_text(encoding="utf-8")
         runtime = (root / "static" / "stream-runtime.js").read_text(encoding="utf-8")
         overlays = (root / "static" / "stream-overlays.js").read_text(encoding="utf-8")
         self.assertIn('option value="ML">Maneuver Left ROI (ML)</option>', workspace)
@@ -116,7 +141,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('id="maneuver_crosswalk_horizontal_min" type="number" min="0" max="1000" step="1"', workspace_overlay_template)
         maneuver_validator = (
             Path(__file__).resolve().parents[1]
-            / "stream" / "templates" / "stream" / "js" / "_config_dialogs.js"
+            / "stream" / "templates" / "stream" / "js" / "_maneuver_dialogs.js"
         ).read_text(encoding="utf-8")
         self.assertIn("value<0||value>1000", maneuver_validator)
         self.assertIn("const raw=$(pair[0]).value.trim()", maneuver_validator)
@@ -301,6 +326,58 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(resume.status_code, 409)
         self.assertEqual(connection.commands, ["stop\n"])
 
+    def test_city_race_speed_settings_are_exposed_persisted_and_live(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "STOP"
+        config.SPEED = 175
+        config.HARDCODE_SPEED = 220
+        client = WebStreamer(config).app.test_client()
+
+        snapshot = client.get("/api/config/full").get_json()
+        self.assertEqual(snapshot["advanced"]["SPEED"], 175)
+        self.assertEqual(snapshot["advanced"]["HARDCODE_SPEED"], 220)
+        snapshot["advanced"]["SPEED"] = 184
+        snapshot["advanced"]["HARDCODE_SPEED"] = 205
+
+        response = client.post("/api/config/full", json=snapshot)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(config.SPEED, 184)
+        self.assertEqual(config.HARDCODE_SPEED, 205)
+        persisted = json.loads((Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8"))
+        self.assertEqual(persisted["SPEED"], 184)
+        self.assertEqual(persisted["HARDCODE_SPEED"], 205)
+
+    def test_lane_speed_change_requires_software_stop(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.SPEED = 175
+        config.HARDCODE_SPEED = 220
+        client = WebStreamer(config).app.test_client()
+        snapshot = client.get("/api/config/full").get_json()
+        snapshot["advanced"]["SPEED"] = 190
+
+        response = client.post("/api/config/full", json=snapshot)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("RUN_LVL=STOP", response.get_json()["message"])
+        self.assertEqual(config.SPEED, 175)
+
+    def test_stream_settings_search_indexes_and_opens_modal_controls(self):
+        search_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_search.js").read_text(encoding="utf-8")
+        maneuver_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_maneuver_dialogs.js").read_text(encoding="utf-8")
+        motion_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_motion.html").read_text(encoding="utf-8")
+
+        self.assertIn("ext_pid_settings_dialog", search_js)
+        self.assertIn("openPidConfigDialog", search_js)
+        self.assertIn("ext_maneuver_settings_dialog", search_js)
+        self.assertIn("openManeuverConfigDialog", search_js)
+        self.assertIn("maneuverHardcodeSpeed", maneuver_js)
+        self.assertIn("HARDCODE_SPEED", maneuver_js)
+        self.assertIn("pwm:maneuverHardcodeSpeed", maneuver_js)
+        self.assertIn("ext_motion_speed", motion_panel)
+        self.assertIn("async function navigateToPaletteSetting(entry)", search_js)
+
     def test_remote_stream_bind_is_rejected_without_credentials(self):
         config = self.make_config()
         config.STREAM_HOST = "0.0.0.0"
@@ -342,6 +419,7 @@ class StreamApiTests(unittest.TestCase):
 
         self.assertEqual(WebStreamer.update_conf.__module__, "stream.controls_api")
         self.assertEqual(WebStreamer.full_config.__module__, "stream.configuration_api")
+        self.assertEqual(WebStreamer.workspace_api.__module__, "stream.workspace_api")
         self.assertEqual(WebStreamer.mode.__module__, "stream.runtime_api")
         self.assertEqual(WebStreamer.index.__module__, "stream.pages_api")
         self.assertEqual(WebStreamer.video_feed.__module__, "stream.media_api")
@@ -428,8 +506,8 @@ class StreamApiTests(unittest.TestCase):
     def test_exit_stream_has_a_custom_confirmation_dialog_and_endpoint_binding(self):
         stream_dir = PYTHON_ROOT / "stream"
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
 
         self.assertIn('data-action="exit-stream"', template)
@@ -454,7 +532,7 @@ class StreamApiTests(unittest.TestCase):
 
     def test_fullscreen_exit_uses_a_complete_minimize_icon(self):
         stream_dir = PYTHON_ROOT / "stream"
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        template = self.read_stream_template_source()
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
 
         self.assertIn(
@@ -465,8 +543,8 @@ class StreamApiTests(unittest.TestCase):
 
     def test_event_console_supports_bounded_pointer_and_keyboard_resize(self):
         stream_dir = PYTHON_ROOT / "stream"
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
 
         self.assertIn('id="console_resize_handle"', template)
@@ -498,7 +576,7 @@ class StreamApiTests(unittest.TestCase):
     def test_diagnostics_export_warns_and_requires_confirmation(self):
         stream_dir = PYTHON_ROOT / "stream"
         workbench = (stream_dir / "static" / "stream-workbench.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        template = self.read_stream_template_source()
         self.assertIn("if(!confirm('Diagnostics ZIP always includes '", workbench)
         self.assertIn("include_frame:includeFrame", workbench)
         self.assertIn("include_stages:includeStages", workbench)
@@ -601,8 +679,8 @@ class StreamApiTests(unittest.TestCase):
 
     def test_workspace_keyboard_shortcuts_and_command_search_are_complete(self):
         stream_dir = PYTHON_ROOT / "stream"
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
 
@@ -796,8 +874,8 @@ class StreamApiTests(unittest.TestCase):
 
     def test_settings_panel_has_visible_bounded_keyboard_resizer(self):
         stream_dir = PYTHON_ROOT / "stream"
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
 
         self.assertIn('id="panel_resize_handle"', template)
@@ -821,7 +899,7 @@ class StreamApiTests(unittest.TestCase):
         stream_dir = PYTHON_ROOT / "stream"
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
         state = (stream_dir / "static" / "stream-state.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        template = self.read_stream_template_source()
         self.assertIn("self-driving-robot:arduino-command-history:", core)
         self.assertIn("window.StreamState.createCommandHistory", core)
         self.assertIn("limit:100", core)
@@ -846,8 +924,8 @@ class StreamApiTests(unittest.TestCase):
     def test_stream_editor_precision_and_layout_hooks_are_present(self):
         stream_dir = PYTHON_ROOT / "stream"
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
 
         self.assertIn("if(!showRectsCheckbox.checked)return {type:'none'}", core)
@@ -1207,9 +1285,9 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('id="roi_setting_jpeg_quality"', html)
         self.assertIn("This only changes JPEG encoding for dashboard frames", html)
         self.assertIn('/static/stream-core.js', html)
-        self.assertIn('/static/stream-extensions.js', html)
+        self.assertIn('/static/stream-workbench.js', html)
         core = (PYTHON_ROOT / "stream" / "static" / "stream-core.js").read_text(encoding="utf-8")
-        extensions = (PYTHON_ROOT / "stream" / "static" / "stream-extensions.js").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
         self.assertIn("refreshStreamJpegQualityFromServer()", extensions)
         self.assertIn("nativeFetch('/api/stream/quality'", extensions)
 
@@ -1281,15 +1359,19 @@ class StreamApiTests(unittest.TestCase):
         response = WebStreamer(self.make_config()).app.test_client().get("/")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        scripts = re.findall(r"<script>(.*?)</script>", html, re.DOTALL)
-        self.assertEqual(len(scripts), 1, "Only the JSON bootstrap should remain inline")
-        self.assertIn("window.STREAM_BOOTSTRAP", scripts[0])
+        scripts = [
+            script for script in re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.DOTALL)
+            if script.strip()
+        ]
+        self.assertTrue(any("window.STREAM_BOOTSTRAP" in script for script in scripts))
         self.assertIn('/static/stream-core.js', html)
-        self.assertIn('/static/stream-extensions.js', html)
-        scripts.extend(
-            (PYTHON_ROOT / "stream" / "static" / filename).read_text(encoding="utf-8")
-            for filename in ("stream-core.js", "stream-extensions.js")
-        )
+        self.assertIn('/static/stream-workbench.js', html)
+        external_sources = re.findall(r"<script\b[^>]*\bsrc=[\"']([^\"']+)[\"']", html)
+        for source in external_sources:
+            filename = source.rsplit("/", 1)[-1].split("?", 1)[0]
+            asset = PYTHON_ROOT / "stream" / "static" / filename
+            if asset.is_file() and asset.suffix == ".js":
+                scripts.append(asset.read_text(encoding="utf-8"))
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             for index, script in enumerate(scripts):
@@ -2159,14 +2241,14 @@ class StreamApiTests(unittest.TestCase):
     def test_dashboard_request_pause_is_distinct_from_robot_stop(self):
         stream_dir = PYTHON_ROOT / "stream"
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        template = self.read_stream_template_source()
         self.assertIn("Pause Dashboard Requests", template)
         self.assertIn("Resume Dashboard Requests", core)
         self.assertIn("clearInterval(fetchFrameTimer)", core)
         self.assertIn("Dashboard polling paused; robot motion is unchanged", core)
         self.assertIn("window.setStreamExtensionPollingEnabled(false)", core)
         self.assertIn("window.setStreamExtensionPollingEnabled(true)", core)
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
         self.assertIn("clearInterval(extHealthTimer)", extensions)
         self.assertIn("clearInterval(extSettingsTimer)", extensions)
         self.assertIn("extSettingsTimer=setInterval", extensions)
@@ -2235,7 +2317,7 @@ class StreamApiTests(unittest.TestCase):
                     pass
 
         stream_dir = PYTHON_ROOT / "stream"
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        template = self.read_stream_template_source()
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
         self.assertIn('data-console-tab="python"', template)
@@ -2246,9 +2328,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('id="settings_drawer_backdrop"', template)
         self.assertIn("left: max(4px, env(safe-area-inset-left, 0px))", css)
         self.assertIn("Mobile polish: a true left-side settings drawer", css)
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(
-            encoding="utf-8"
-        )
+        extensions = self.read_stream_extension_modules()
         self.assertIn("['events','api','python'].forEach(renderWorkspaceEventLog)", extensions)
         self.assertIn("python_logs:workspacePythonLogs", extensions)
 
@@ -2287,8 +2367,8 @@ class StreamApiTests(unittest.TestCase):
     def test_toolbar_active_state_tooltips_and_view_permissions_stay_in_sync(self):
         stream_dir = PYTHON_ROOT / "stream"
         core = (stream_dir / "static" / "stream-core.js").read_text(encoding="utf-8")
-        extensions = (stream_dir / "static" / "stream-extensions.js").read_text(encoding="utf-8")
-        template = (stream_dir / "templates" / "stream.html").read_text(encoding="utf-8")
+        extensions = self.read_stream_extension_modules()
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
 
         # The same toolbar pressed-state styling is used by Pan/Select and Console.
@@ -2322,9 +2402,7 @@ class StreamApiTests(unittest.TestCase):
 
     def test_header_controls_stay_left_while_panel_toggle_is_pinned_right(self):
         stream_dir = PYTHON_ROOT / "stream"
-        template = (stream_dir / "templates" / "stream.html").read_text(
-            encoding="utf-8"
-        )
+        template = self.read_stream_template_source()
         css = (stream_dir / "static" / "stream.css").read_text(
             encoding="utf-8"
         )

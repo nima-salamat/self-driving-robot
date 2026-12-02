@@ -110,8 +110,8 @@ HALL_LINE_TRACKING_MAX_MISSED = 4  # [JSON] tolerated missed frames before LOST
 HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit confirms a returning boundary
 
 # --- Speed Config ---
-SPEED = 255
-HARDCODE_SPEED = 220
+SPEED = 255  # [JSON] default Race lane-following motor PWM command (-255..255)
+HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
 OBSTACLE_LANE_LEFT_SEQUENCE = "f 230 48 60 f 230 48 120"  # [JSON] left/pass sequence; preserves the previous 48-pulse default
 OBSTACLE_LANE_RIGHT_SEQUENCE = "f 230 48 120 f 230 48 60"  # [JSON] right/return sequence; preserves the previous 48-pulse default

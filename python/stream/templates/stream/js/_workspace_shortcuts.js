@@ -1,0 +1,189 @@
+function isPaletteCommandActive(name){
+  if(name==='view-lock')return typeof window.isWorkspaceViewLocked==='function'&&window.isWorkspaceViewLocked();
+  if(name==='select')return editorTool==='select';
+  if(name==='pan')return editorTool==='pan';
+  if(name==='annotate')return editorTool==='annotate';
+  if(name==='ruler')return editorTool==='ruler';
+  if(name==='grid')return !!($('ext_grid')&&$('ext_grid').checked);
+  if(name==='crosshair')return !!($('ext_crosshair')&&$('ext_crosshair').checked);
+  if(name==='overlays')return !!($('ext_overlays')&&$('ext_overlays').checked);
+  if(name==='profile')return !!($('ext_editor_panel')&&$('ext_editor_panel').open&&document.activeElement===$('ext_profile_name'));
+  if(name==='preset')return !!($('ext_config_panel')&&$('ext_config_panel').open&&document.activeElement===$('ext_preset_name'));
+  return false;
+}
+function isEditableKeyboardTarget(target){
+  return !!(target&&(
+    target.isContentEditable||
+    ['INPUT','TEXTAREA','SELECT'].includes(target.tagName)||
+    target.closest&&target.closest('[contenteditable="true"]')
+  ));
+}
+function toggleSettingsPanels(){
+  const button=$('toggle_dock_btn');
+  if(button)button.click();
+}
+function focusPanelNavigation(){
+  const container=document.querySelector('.container');
+  if(typeof window.ensureStreamDockVisible==='function')window.ensureStreamDockVisible();
+  else if(container&&(container.classList.contains('dock-hidden')||(window.matchMedia('(max-width: 720px)').matches&&!container.classList.contains('show-dock'))))toggleSettingsPanels();
+  window.requestAnimationFrame(function(){
+    const first=document.querySelector('.right-panel details.dock-panel > summary');
+    if(first)first.focus();
+    else showToast('Settings panel navigation is unavailable.');
+  });
+}
+function adjustSettingsPanelWidth(direction){
+  if(window.innerWidth<721)return;
+  const container=document.querySelector('.container');
+  const panel=document.querySelector('.right-panel');
+  if(!container||!panel||container.classList.contains('dock-hidden'))return;
+  const current=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'))||panel.getBoundingClientRect().width||315;
+  const minimum=250,maximum=Math.max(minimum,Math.min(700,window.innerWidth-360));
+  const width=Math.round(Math.max(minimum,Math.min(maximum,current+(direction>0?24:-24))));
+  container.style.setProperty('--right-pane-width',width+'px');
+  const handle=$('panel_resize_handle');
+  if(handle){
+    handle.setAttribute('aria-valuenow',String(width));
+    handle.setAttribute('aria-valuetext',width+' pixels wide');
+  }
+  if(typeof scheduleWorkspaceSave==='function')scheduleWorkspaceSave();
+}
+function consoleResizeLimits(){
+  const mobile=window.matchMedia('(max-width: 720px)').matches;
+  const shortLandscape=window.matchMedia('(max-width: 900px) and (orientation: landscape) and (max-height: 520px)').matches;
+  const minimum=mobile?84:96;
+  const maximum=Math.max(minimum,Math.min(shortLandscape?200:(mobile?360:520),window.innerHeight*(shortLandscape?0.42:(mobile?0.55:0.62)),window.innerHeight-(mobile?80:120)));
+  return {minimum:minimum,maximum:maximum};
+}
+function changeConsoleHeight(direction){
+  const dock=$('bottom_console'),toggle=$('console_toggle_btn'),handle=$('console_resize_handle');
+  if(!dock||!toggle)return;
+  const bounds=consoleResizeLimits(),isOpen=dock.classList.contains('console-open');
+  let current=parseFloat(dock.style.getPropertyValue('--console-resize-height'));
+  if(!Number.isFinite(current))current=isOpen?(dock.getBoundingClientRect().height||178):178;
+  if(direction>0){
+    if(!isOpen){
+      const height=Math.max(bounds.minimum,Math.min(bounds.maximum,178));
+      dock.style.setProperty('--console-resize-height',height+'px');
+      toggle.click();
+      if(handle){handle.setAttribute('aria-valuenow',String(height));handle.setAttribute('aria-valuetext',height+' pixels tall');}
+    }else{
+      const height=Math.max(bounds.minimum,Math.min(bounds.maximum,current+24));
+      dock.style.setProperty('--console-resize-height',height+'px');
+      if(handle){handle.setAttribute('aria-valuenow',String(height));handle.setAttribute('aria-valuetext',height+' pixels tall');}
+    }
+  }else if(isOpen){
+    if(current<=bounds.minimum+24){
+      toggle.click();
+      if(handle)handle.setAttribute('aria-valuetext','Closed. Drag upward to open and downward to close.');
+    }else{
+      const height=Math.max(bounds.minimum,current-24);
+      dock.style.setProperty('--console-resize-height',height+'px');
+      if(handle){handle.setAttribute('aria-valuenow',String(height));handle.setAttribute('aria-valuetext',height+' pixels tall');}
+    }
+  }
+  if(typeof scheduleWorkspaceSave==='function')scheduleWorkspaceSave();
+}
+function openTopMenu(menuId){
+  const menu=document.querySelector('.app-menubar .menu-group[data-menu-id="'+menuId+'"]');
+  if(!menu)return;
+  document.querySelectorAll('.app-menubar .menu-group').forEach(function(item){item.open=item===menu;});
+  const first=menu.querySelector('.menu-dropdown button:not(:disabled)');
+  const summary=menu.querySelector(':scope > summary');
+  if(first)first.focus();else if(summary)summary.focus();
+}
+function installWorkspaceKeyboardShortcuts(){
+  const menuKeyMap={KeyF:'file',KeyE:'edit',KeyV:'view',KeyT:'tools',KeyH:'help'};
+  function isAltGraph(event){return !!(event.getModifierState&&event.getModifierState('AltGraph'));}
+  function syncMnemonicHints(event){
+    const bar=document.querySelector('.app-menubar');
+    if(bar)bar.classList.toggle('shortcuts-visible',!!(event&&event.ctrlKey&&event.altKey&&!event.metaKey&&!isAltGraph(event)));
+  }
+  document.addEventListener('keydown',function(event){
+    syncMnemonicHints(event);
+    const target=event.target;
+    const menuItem=target&&target.closest?target.closest('.menu-dropdown button'):null;
+    if(menuItem&&menuItem.closest('.menu-group[open]')){
+      const menu=menuItem.closest('.menu-group[open]');
+      const items=Array.from(menu.querySelectorAll('.menu-dropdown button:not(:disabled)'));
+      const index=items.indexOf(menuItem);
+      if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+        event.preventDefault();
+        let next=index;
+        if(event.key==='ArrowDown')next=(index+1)%items.length;
+        else if(event.key==='ArrowUp')next=(index-1+items.length)%items.length;
+        else if(event.key==='Home')next=0;
+        else next=items.length-1;
+        if(items[next])items[next].focus();
+        return;
+      }
+      if(event.key==='Escape'){
+        event.preventDefault();event.stopPropagation();menu.open=false;
+        const summary=menu.querySelector(':scope > summary');if(summary)summary.focus();
+        return;
+      }
+    }
+    if(target&&target.matches&&target.matches('.right-panel .dock-panel > summary')){
+      const summaries=Array.from(document.querySelectorAll('.right-panel .dock-panel > summary'));
+      const index=summaries.indexOf(target);
+      if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+        event.preventDefault();
+        const delta=event.key==='ArrowDown'?1:-1;
+        const next=(index+delta+summaries.length)%summaries.length;
+        if(summaries[next])summaries[next].focus();
+        return;
+      }
+      if(event.key==='Home'||event.key==='End'){
+        event.preventDefault();
+        const next=event.key==='Home'?summaries[0]:summaries[summaries.length-1];
+        if(next)next.focus();
+        return;
+      }
+      // Space and Enter keep native <summary> toggle behaviour.
+    }
+    const palette=$('ext_command_palette');
+    if(palette&&palette.style.display==='flex')return;
+    if(!(event.ctrlKey&&event.altKey&&!event.metaKey)||isAltGraph(event))return;
+    const menuId=menuKeyMap[event.code];
+    if(event.repeat&&(menuId||['KeyP','KeyC','KeyR'].includes(event.code)))return;
+    if(menuId){
+      if(isEditableKeyboardTarget(target))return;
+      event.preventDefault();event.stopPropagation();
+      openTopMenu(menuId);
+      return;
+    }
+    if(isEditableKeyboardTarget(target))return;
+    switch(event.code){
+      case 'KeyP':
+        event.preventDefault();event.stopPropagation();
+        if(event.shiftKey)focusPanelNavigation();
+        else toggleSettingsPanels();
+        return;
+      case 'KeyC':
+        event.preventDefault();event.stopPropagation();
+        if($('console_toggle_btn'))$('console_toggle_btn').click();
+        return;
+      case 'KeyW':
+        event.preventDefault();event.stopPropagation();changeConsoleHeight(1);return;
+      case 'KeyS':
+        event.preventDefault();event.stopPropagation();changeConsoleHeight(-1);return;
+      case 'KeyA':
+        event.preventDefault();event.stopPropagation();adjustSettingsPanelWidth(1);return;
+      case 'KeyD':
+        event.preventDefault();event.stopPropagation();adjustSettingsPanelWidth(-1);return;
+      case 'KeyR':
+        event.preventDefault();event.stopPropagation();
+        if($('refresh_vals'))$('refresh_vals').click();
+        else showToast('Configuration refresh control is unavailable.');
+        return;
+    }
+  },true);
+  document.addEventListener('keyup',syncMnemonicHints,true);
+  window.addEventListener('blur',function(){
+    const bar=document.querySelector('.app-menubar');if(bar)bar.classList.remove('shortcuts-visible');
+  });
+  document.addEventListener('visibilitychange',function(){
+    if(document.hidden){const bar=document.querySelector('.app-menubar');if(bar)bar.classList.remove('shortcuts-visible');}
+  });
+}
+

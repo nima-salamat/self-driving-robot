@@ -99,6 +99,35 @@ class StreamVisionSettingsTests(unittest.TestCase):
         self.assertGreater(payload["summary"]["candidate_count_right"], 0)
         self.assertIn("Green = Hough candidates", payload["summary"]["preview_note"])
 
+    def test_hall_reacquire_frames_are_exposed_and_range_validated(self):
+        api = self.api()
+        module = SimpleNamespace(
+            HALL_LINE_TRACKING_ENABLED=True,
+            HALL_LINE_TRACKING_MAX_MISSED=4,
+            HALL_LINE_TRACKING_REACQUIRE_FRAMES=3,
+        )
+        api._vision_mode_module = lambda: module
+        settings = api._vision_tuning_snapshot()
+        self.assertEqual(settings["HALL_LINE_TRACKING_REACQUIRE_FRAMES"], 3)
+        self.assertEqual(
+            api._normalize_vision_settings({"HALL_LINE_TRACKING_REACQUIRE_FRAMES": 3}),
+            {"HALL_LINE_TRACKING_REACQUIRE_FRAMES": 3},
+        )
+        with self.assertRaisesRegex(ValueError, "between 1 and 10"):
+            api._normalize_vision_settings({"HALL_LINE_TRACKING_REACQUIRE_FRAMES": 11})
+        with self.assertRaisesRegex(ValueError, "between 1 and 10"):
+            api._normalize_vision_settings({"HALL_LINE_TRACKING_REACQUIRE_FRAMES": 0})
+
+    def test_hall_reacquire_control_is_wired_in_stream_vision_lab(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1] / "stream"
+        panel = (root / "templates" / "stream" / "partials" / "panels" / "_vision_lab.html").read_text(encoding="utf-8")
+        script = (root / "static" / "stream-workbench.js").read_text(encoding="utf-8")
+        self.assertIn('id="wb_hall_tracking_reacquire_frames"', panel)
+        self.assertIn("s.HALL_LINE_TRACKING_REACQUIRE_FRAMES", script)
+        self.assertIn("HALL_LINE_TRACKING_REACQUIRE_FRAMES=Number", script)
+
     def test_detector_selection_and_sign_filter_contracts(self):
         self.assertEqual(self.api()._normalize_vision_settings({"CITY_LANE_DETECTOR": "blsf-beta"})["CITY_LANE_DETECTOR"], "blsf-beta")
         with self.assertRaisesRegex(ValueError, "City lane detector"):

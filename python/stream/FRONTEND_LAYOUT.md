@@ -4,8 +4,8 @@ The Stream UI is split by responsibility while preserving the runtime contracts 
 
 ## Main Stream dashboard
 
-- `templates/stream.html` is the document shell and includes the semantic HTML partials under `templates/stream/partials/`.
-- `templates/stream/js/` contains the ordered JavaScript fragments for the Extensions IIFE. These files are Jinja partials, not standalone browser scripts: keep their include order and their single shared IIFE in `_scripts.html`.
+- `templates/stream.html` is the document shell. `partials/_workspace.html` composes separate header, camera/canvas and settings-dock partials; each right-dock panel is further isolated under `partials/panels/`.
+- `templates/stream/js/` contains focused workspace, modal, PID, maneuver, settings-search, shortcut and command-palette fragments for the Extensions IIFE. These are Jinja partials, not standalone browser scripts: preserve their include order and single shared IIFE in `_scripts.html`.
 - `static/stream.css` is the compatibility stylesheet manifest. It imports the ordered layers from `static/css/`.
 - The global dashboard runtime is loaded in order: state helpers, core, camera loop, overlays, controls, and runtime. These are classic scripts and intentionally share the page's global lexical environment; do not add `async` or `type="module"` without migrating those contracts first.
 - `stream-auth.js` centralizes the optional 401-to-login redirect. `stream-workbench.js` remains the final dashboard enhancement layer.
@@ -27,3 +27,7 @@ node python/test/test_stream_browser.test.js
 ```
 
 The Python test workflow also runs the hardware-free unit suite and checks all static JavaScript files.
+
+## Python Stream modules
+
+- `workspace_api.py` owns layout and workspace-profile persistence separately from runtime configuration snapshots and validation.

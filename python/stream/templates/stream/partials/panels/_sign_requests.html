@@ -1,0 +1,6 @@
+<details class="dock-panel" id="ext_sign_requests_panel"><summary class="dock-summary"><span>Sign Detection Compute Control</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div id="ext_sign_requests_state" class="status-line">Reading sign detector request state…</div>
+      <div class="form-row"><button type="button" class="btn" id="ext_sign_requests_pause">Pause Sign Requests</button><button type="button" class="ghost" id="ext_sign_requests_resume">Resume Sign Requests</button></div>
+      <div class="small-muted">Pause blocks new frames from being submitted to the asynchronous sign-detection worker and drops queued frames. An inference already in progress may finish. This does not change RUN_LVL or stop robot movement; sign-based detection is unavailable while requests are paused.</div>
+      <div class="small-muted" style="margin-top:6px">Robot movement is controlled separately: Force Stop sets RUN_LVL=STOP. Ctrl+Shift+Space toggles motion; resuming a stopped robot requires confirmation. The Resume Motion button remains available separately.</div>
+    </div></details>

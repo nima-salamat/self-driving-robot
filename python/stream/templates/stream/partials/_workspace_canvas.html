@@ -1,0 +1,75 @@
+    <div class="workspace-main">
+<aside class="left-toolbar" aria-label="Tools">
+<button type="button" class="tool-button" data-tool="select" aria-pressed="true" aria-label="Select / Edit ROI (V)">↖<span class="tool-tip">Select / Edit ROI · V</span></button>
+<button type="button" class="tool-button" data-tool="pan" aria-pressed="false" aria-label="Pan view (H); middle mouse also pans">✋<span class="tool-tip">Hand / Pan · H · Middle mouse</span></button><div class="tool-separator"></div>
+<button type="button" class="tool-button" data-action="zoom-in" aria-label="Zoom in (+)">＋<span class="tool-tip">Zoom In · +</span></button>
+<button type="button" class="tool-button" data-action="zoom-out" aria-label="Zoom out (-)">−<span class="tool-tip">Zoom Out · -</span></button>
+<button type="button" class="tool-button view-lock-button" id="workspace_view_lock" aria-pressed="false" aria-label="Lock zoom and camera position">
+  <svg class="toolbar-icon view-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path id="workspace_lock_shackle" d="M7 10V7a5 5 0 0 1 9.5-2"/><circle cx="12" cy="15" r="1.25" fill="currentColor" stroke="none"/></svg>
+  <span id="workspace_view_lock_label" class="tool-tip">Lock View</span>
+</button>
+<button type="button" class="tool-button" data-action="fit-view" aria-label="Fit view (0)">⌗<span class="tool-tip">Fit / Reset View · 0</span></button><div class="tool-separator"></div>
+<button type="button" class="tool-button" id="tool_overlays_btn" aria-pressed="true" aria-label="Show ROI overlays">◉<span class="tool-tip">Show / Hide Overlays · O</span></button>
+<button type="button" class="tool-button" data-action="properties" aria-label="Properties panel">☷<span class="tool-tip">Properties Panel</span></button><div class="tool-separator"></div>
+<button type="button" class="tool-button" data-action="toggle-console" aria-label="Open Event Console" aria-pressed="false"><svg class="toolbar-icon toolbar-icon-console" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 9h16M7 13h3M7 16h6"/></svg><span class="tool-tip">Event Console · Ctrl+Backtick</span></button></aside>
+<div class="workspace-stage-column">
+    <div id="active_tool_banner" class="active-tool-banner" hidden role="status" aria-live="polite">
+      <span class="active-tool-dot" aria-hidden="true"></span>
+      <span id="active_tool_label">Tool mode active</span>
+      <span class="active-tool-spacer"></span>
+      <span class="active-tool-hint">Esc to exit</span>
+      <button type="button" id="active_tool_cancel" title="Exit active tool" aria-label="Exit active tool">×</button>
+    </div>
+    <div id="canvas_stage" class="canvas-stage">
+      <button id="camera_fullscreen_btn" class="canvas-fullscreen-btn" type="button" aria-label="Expand camera frame to fullscreen" aria-pressed="false" title="Expand camera frame to fullscreen"><svg class="toolbar-icon canvas-fullscreen-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path id="camera_fullscreen_expand_icon" d="M8 3H3v5M3 3l6 6M16 3h5v5m0-5-6 6M8 21H3v-5m0 5 6-6m8 6h4v-5m0 5-6-6"/><path id="camera_fullscreen_collapse_icon" d="M8 3v5H3M21 8h-5V3M3 16h5v5M16 21v-5h5" style="display:none"/></svg><span id="camera_fullscreen_label">Fullscreen</span></button>
+      <canvas id="video_canvas" width="900" height="600"></canvas>
+      <svg id="ext_precision_overlay" aria-hidden="true" focusable="false"></svg>
+    </div>
+    <div class="workspace-statusbar" aria-live="off">
+      <span id="cad_cursor_x">X: — px</span>
+      <span id="cad_cursor_y">Y: — px</span>
+      <span id="cad_cursor_u">U: — %</span>
+      <span id="cad_cursor_v">V: — %</span><span id="cad_cursor_z" title="Normal 2D camera pixels do not include depth">Z: —</span>
+      <span class="workspace-status-spacer" aria-hidden="true"></span>
+      <label class="small editor-zoom-label" for="workspace_zoom">View Zoom <input id="workspace_zoom" type="range" min="0.3" max="4.0" step="0.1" value="1.0"></label>
+      <input id="workspace_zoom_percent" class="zoom-percent" type="text" value="100%" aria-label="View zoom percentage" title="Type 30%–400%, then press Enter or click outside to apply" inputmode="decimal" autocomplete="off" spellcheck="false">
+      <span id="cad_selected_area" class="cad-area">Object: None</span>
+    </div>
+
+</div>
+<section class="bottom-console" id="bottom_console" aria-label="Recent workspace events">
+<div class="console-resize-handle" id="console_resize_handle" role="separator" aria-orientation="horizontal" aria-label="Resize Event Console" aria-valuemin="96" aria-valuemax="520" aria-valuenow="96" aria-valuetext="Closed. Drag upward to open and resize." tabindex="0" title="Drag upward to open and downward to close. Use Up/Down arrow keys to resize."><span aria-hidden="true"></span></div>
+<div class="console-titlebar"><button class="console-toggle" id="console_toggle_btn" type="button" aria-expanded="false" aria-label="Toggle Event Console"><svg class="console-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 9h16M7 13h3M7 16h6"/></svg><span>EVENT CONSOLE</span></button><button class="console-tab" type="button" data-console-tab="events" aria-selected="true">Events<sup class="console-tab-count" id="console_count_events" title="0 events">0</sup></button><button class="console-tab" type="button" data-console-tab="api" aria-selected="false">Requests<sup class="console-tab-count" id="console_count_api" title="0 requests">0</sup></button><button class="console-tab" type="button" data-console-tab="python" aria-selected="false">Python Log<sup class="console-tab-count" id="console_count_python" title="0 Python logs">0</sup></button><button class="console-tab" type="button" data-console-tab="arduino" aria-selected="false">Arduino</button><button class="console-tab" type="button" data-console-tab="arduino-commands" aria-selected="false">Arduino Commands</button><input id="console_filter" type="search" placeholder="Filter console…" aria-label="Filter console" style="width:135px;min-width:80px;font-size:10px;padding:4px"><select id="console_level" aria-label="Console log level" style="font-size:10px;padding:3px"><option value="ALL">All levels</option><option value="INFO">Info</option><option value="WARN">Warn</option><option value="ERROR">Error</option></select><label class="small-muted" style="display:flex;align-items:center;gap:3px;white-space:nowrap"><input type="checkbox" id="console_pause">Pause</label><label class="small-muted" style="display:flex;align-items:center;gap:3px;white-space:nowrap"><input type="checkbox" id="console_autoscroll" checked>Auto-scroll</label><button class="console-clear" id="console_export_btn" type="button">Export</button><span class="console-flex"></span><button class="console-clear" id="console_clear_btn" type="button">Clear</button></div>
+<div class="console-body" id="console_events" role="log" aria-live="off"><div class="console-empty">Waiting for workspace events…</div></div>
+<div class="console-body" id="console_api" role="log" aria-live="off" hidden><div class="console-empty">Request diagnostics will appear here.</div></div>
+<div class="console-body" id="console_python" role="log" aria-live="off" hidden><div class="console-empty">Select Python Log to load recent runtime logs.</div></div>
+<div class="console-body console-arduino-body" id="console_arduino" role="log" aria-live="off" hidden><div id="console_arduino_notice" class="arduino-hardware-notice" data-tone="info" role="status" aria-live="polite">Checking Arduino connection state…</div><div class="console-empty">Waiting for Arduino serial output…</div><pre id="arduino_output" aria-label="Arduino serial log"></pre></div>
+<div class="console-body console-command-body" id="console_arduino_commands" hidden>
+  <div class="arduino-command-panel">
+    <div id="arduino_commands_hardware_notice" class="arduino-hardware-notice" data-tone="info" role="status" aria-live="polite">Checking Arduino connection state…</div>
+    <p class="arduino-command-note">Custom commands entered here bypass the automatic Python-command setting in the Arduino Telemetry panel. A live Arduino serial connection is still required. A successful response confirms the host serial write only; firmware acknowledgement and execution completion are not confirmed by this endpoint. Motion commands can move the robot; stop it or lift the wheels before testing.</p>
+    <form id="arduino_command_form" autocomplete="off">
+      <label for="arduino_custom_command">Custom Arduino command</label>
+      <div class="arduino-command-input-row">
+        <input id="arduino_custom_command" name="command" type="text" maxlength="256" spellcheck="false" placeholder="Enter one command, e.g. servo 95" aria-label="Custom Arduino command">
+        <button type="submit" class="btn" id="arduino_command_send_btn">Send to Arduino</button>
+      </div>
+      <div class="small-muted">↑ / ↓ recalls previously sent commands. Recalling only fills this field; press Enter or Send to transmit. Commands are saved in this browser for this mode. Send sends one ASCII command line; the automatic-command toggle does not block manual sends.</div>
+    </form>
+    <div class="arduino-command-history-tools">
+      <details id="arduino_command_history_panel">
+        <summary>Recent commands <span class="arduino-command-history-count" id="arduino_command_history_count">0</span></summary>
+        <ol id="arduino_command_history_list" aria-label="Previously sent Arduino commands"></ol>
+      </details>
+      <button type="button" class="ghost" id="arduino_command_history_clear">Clear history</button>
+      <button type="button" class="ghost" id="arduino_command_favorite_add" disabled>Save input as favorite</button>
+    </div>
+    <details id="arduino_command_favorites_panel" class="arduino-command-favorites">
+      <summary>Favorite commands <span class="arduino-command-history-count" id="arduino_command_favorite_count">0</span></summary>
+      <ol id="arduino_command_favorites_list" aria-label="Named favorite Arduino commands"></ol>
+    </details>
+    <div class="arduino-command-feedback" id="arduino_command_feedback" role="status" aria-live="polite">Ready. Connect Arduino and stop/lift the wheels before testing motion commands.</div>
+  </div>
+</div>
+</section>
+</div>

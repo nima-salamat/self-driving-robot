@@ -26,7 +26,7 @@ from controller.odometry import EncoderOdometry
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.adaptive_obstacle import AdaptiveObstaclePlanner
 from modes.race.config_race import (
-    SPEED, HARDCODE_SPEED, SERVO_CENTER,
+    SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
 from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug, start_stream, stop_stream
 from vision.frame_health import is_camera_frame_obscured
@@ -1040,7 +1040,7 @@ class Robot:
                 target_speed = (
                     finish_state.finish_speed
                     if finish_state is not None and finish_state.finishing
-                    else SPEED
+                    else getattr(config_race, "SPEED", SPEED)
                 )
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)

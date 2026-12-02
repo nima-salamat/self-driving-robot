@@ -1,0 +1,257 @@
+const CROSSWALK_CHAIN_LIMIT=16;
+const CROSSWALK_CHAIN_ROUTES=String(window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='race'
+  ? {
+      left:{key:'OBSTACLE_LANE_LEFT_SEQUENCE',label:'OBSTACLE LEFT',textarea:'maneuver_obstacle_left'},
+      right:{key:'OBSTACLE_LANE_RIGHT_SEQUENCE',label:'OBSTACLE RIGHT',textarea:'maneuver_obstacle_right'}
+    }
+  : {
+      left:{key:'CITY_CROSSWALK_TURN_LEFT_SEQUENCE',label:'LEFT',textarea:'maneuver_city_left'},
+      straight:{key:'CITY_CROSSWALK_STRAIGHT_SEQUENCE',label:'STRAIGHT',textarea:'maneuver_city_straight'},
+      right:{key:'CITY_CROSSWALK_TURN_RIGHT_SEQUENCE',label:'RIGHT',textarea:'maneuver_city_right'}
+    };
+let maneuverCrosswalkChains={left:[],straight:[],right:[]};
+let maneuverActiveChainRoute='left';
+let maneuverEncoderPulseCm=0.4;
+let maneuverServoCenter=95;
+let maneuverHardcodeSpeed=220;
+
+function crosswalkChainDefaultStep(){
+  return {direction:'f',distanceM:0.20,pwm:maneuverHardcodeSpeed,servo:maneuverServoCenter};
+}
+function crosswalkChainPulseCount(distanceM){
+  if(!Number.isFinite(maneuverEncoderPulseCm)||maneuverEncoderPulseCm<=0)throw new Error('ENCODER_PULSE_DISTANCE_CM must be a positive calibrated value.');
+  const count=Math.round(Number(distanceM)*100/maneuverEncoderPulseCm);
+  if(!Number.isFinite(count)||count<1||count>10000)throw new Error('This distance converts to an invalid pulse count (allowed: 1–10000).');
+  return count;
+}
+function parseCrosswalkChain(sequence){
+  const raw=String(sequence||'').trim();
+  if(!raw)return [crosswalkChainDefaultStep()];
+  const tokens=raw.split(/\s+/);
+  if(tokens.length%4!==0||tokens.length>64)throw new Error('Existing chain must contain up to 16 groups of four tokens.');
+  const steps=[];
+  for(let i=0;i<tokens.length;i+=4){
+    const direction=tokens[i].toLowerCase();
+    const pwm=Number(tokens[i+1]),pulses=Number(tokens[i+2]),servo=Number(tokens[i+3]);
+    if(!['f','b'].includes(direction)||![pwm,pulses,servo].every(Number.isInteger)||pwm<0||pwm>255||pulses<1||pulses>10000||servo<0||servo>180){
+      throw new Error('Invalid existing Arduino command group: '+tokens.slice(i,i+4).join(' '));
+    }
+    steps.push({direction:direction,distanceM:(pulses*maneuverEncoderPulseCm)/100,pwm:pwm,servo:servo});
+  }
+  return steps;
+}
+function serializeCrosswalkChain(route){
+  const steps=maneuverCrosswalkChains[route]||[];
+  if(!steps.length)throw new Error(CROSSWALK_CHAIN_ROUTES[route].label+' route needs at least one command step.');
+  if(steps.length>CROSSWALK_CHAIN_LIMIT)throw new Error('Firmware allows at most '+CROSSWALK_CHAIN_LIMIT+' command groups in one route.');
+  const builder=$('crosswalk_chain_builder');
+  const servoMin=Number(builder&&builder.dataset.servoMin)||0;
+  const servoMax=Number(builder&&builder.dataset.servoMax)||180;
+  const groups=steps.map(function(step,index){
+    const distance=Number(step.distanceM),pwm=Number(step.pwm),servo=Number(step.servo);
+    if(!['f','b'].includes(step.direction))throw new Error('Step '+(index+1)+': choose forward or reverse.');
+    if(!Number.isFinite(distance)||distance<0.05||distance>40)throw new Error('Step '+(index+1)+': distance must be between 0.05 and 40 metres.');
+    if(!Number.isInteger(pwm)||pwm<0||pwm>255)throw new Error('Step '+(index+1)+': PWM must be an integer from 0 to 255.');
+    if(!Number.isInteger(servo)||servo<servoMin||servo>servoMax)throw new Error('Step '+(index+1)+': servo command must be between '+servoMin+'° and '+servoMax+'° for this robot.');
+    const pulses=crosswalkChainPulseCount(distance);
+    return step.direction+' '+pwm+' '+pulses+' '+servo;
+  });
+  const sequence=groups.join(' ');
+  if(sequence.length>512)throw new Error(CROSSWALK_CHAIN_ROUTES[route].label+' route exceeds the 512-character Arduino sequence limit.');
+  return sequence;
+}
+function updateCrosswalkChainPreview(){
+  const route=maneuverActiveChainRoute;
+  const steps=maneuverCrosswalkChains[route]||[];
+  const count=$('crosswalk_chain_count');
+  const heading=$('crosswalk_chain_heading');
+  const preview=$('crosswalk_chain_preview');
+  const estimate=$('crosswalk_chain_estimate');
+  const add=$('crosswalk_chain_add');
+  if(count)count.textContent=steps.length+' / '+CROSSWALK_CHAIN_LIMIT+' steps';
+  if(heading)heading.textContent=CROSSWALK_CHAIN_ROUTES[route].label+' route · command chain';
+  if(add)add.disabled=!STREAM_CONTROL_ALLOWED||steps.length>=CROSSWALK_CHAIN_LIMIT;
+  if(preview){
+    try{preview.textContent=serializeCrosswalkChain(route);}
+    catch(error){preview.textContent='Configure a valid step to preview the Arduino command.';}
+  }
+  if(estimate){
+    try{
+      const pulseCounts=steps.map(function(step){return crosswalkChainPulseCount(Number(step.distanceM));});
+      const total=pulseCounts.reduce(function(sum,value){return sum+value;},0);
+      estimate.textContent=steps.length+' step(s) · '+total+' estimated encoder pulses at '+maneuverEncoderPulseCm.toFixed(4)+' cm/pulse. Actual travel depends on measured calibration, wheel slip and drivetrain response.';
+    }catch(error){estimate.textContent=error.message;}
+  }
+}
+function renderCrosswalkChainEditor(){
+  const host=$('crosswalk_chain_steps');
+  if(!host)return;
+  const builder=$('crosswalk_chain_builder');
+  const servoMin=Number(builder&&builder.dataset.servoMin)||0;
+  const servoMax=Number(builder&&builder.dataset.servoMax)||180;
+  host.replaceChildren();
+  Object.keys(CROSSWALK_CHAIN_ROUTES).forEach(function(route){
+    const tab=builder&&builder.querySelector('[data-chain-route="'+route+'"]');
+    if(tab){const active=route===maneuverActiveChainRoute;tab.classList.toggle('is-active',active);tab.setAttribute('aria-selected',active?'true':'false');tab.disabled=!STREAM_CONTROL_ALLOWED;}
+  });
+  (maneuverCrosswalkChains[maneuverActiveChainRoute]||[]).forEach(function(step,index){
+    const row=document.createElement('div');row.className='crosswalk-step-row';
+    const number=document.createElement('div');number.className='crosswalk-step-number';number.textContent='STEP '+(index+1);row.appendChild(number);
+    function addField(title,control){
+      const label=document.createElement('label');label.appendChild(document.createTextNode(title));label.appendChild(control);row.appendChild(label);
+    }
+    const direction=document.createElement('select');
+    [['f','Forward'],['b','Reverse']].forEach(function(option){const node=document.createElement('option');node.value=option[0];node.textContent=option[1];direction.appendChild(node);});
+    direction.value=step.direction;direction.disabled=!STREAM_CONTROL_ALLOWED;
+    direction.addEventListener('change',function(){step.direction=direction.value;updateCrosswalkChainPreview();});
+    addField('Direction',direction);
+
+    const distance=document.createElement('input');distance.type='number';distance.min='0.05';distance.max='40';distance.step='0.05';distance.value=Number(step.distanceM).toFixed(2);distance.disabled=!STREAM_CONTROL_ALLOWED;
+    const pulseHint=document.createElement('span');pulseHint.className='crosswalk-step-pulses';
+    function refreshPulseHint(){try{pulseHint.textContent='≈ '+crosswalkChainPulseCount(Number(distance.value))+' pulses';}catch(error){pulseHint.textContent='Pulse estimate unavailable';}}
+    distance.addEventListener('input',function(){step.distanceM=Number(distance.value);refreshPulseHint();updateCrosswalkChainPreview();});
+    refreshPulseHint();
+    const distanceWrap=document.createElement('div');distanceWrap.appendChild(distance);distanceWrap.appendChild(pulseHint);
+    addField('Distance (metres)',distanceWrap);
+
+    const speed=document.createElement('input');speed.type='number';speed.min='0';speed.max='255';speed.step='1';speed.value=String(step.pwm);speed.disabled=!STREAM_CONTROL_ALLOWED;
+    speed.addEventListener('input',function(){step.pwm=Number(speed.value);updateCrosswalkChainPreview();});
+    addField('Speed · PWM',speed);
+
+    const angle=document.createElement('input');angle.type='number';angle.min=String(servoMin);angle.max=String(servoMax);angle.step='1';angle.value=String(step.servo);angle.disabled=!STREAM_CONTROL_ALLOWED;
+    angle.addEventListener('input',function(){step.servo=Number(angle.value);updateCrosswalkChainPreview();});
+    addField('Servo angle · °',angle);
+
+    const remove=document.createElement('button');remove.type='button';remove.className='ghost crosswalk-step-remove';remove.textContent='Remove';remove.disabled=!STREAM_CONTROL_ALLOWED;
+    remove.addEventListener('click',function(){maneuverCrosswalkChains[maneuverActiveChainRoute].splice(index,1);renderCrosswalkChainEditor();});
+    row.appendChild(remove);
+    host.appendChild(row);
+  });
+  if(!(maneuverCrosswalkChains[maneuverActiveChainRoute]||[]).length){
+    const empty=document.createElement('p');empty.className='small-muted';empty.textContent='No steps yet. Add a command to build this route.';host.appendChild(empty);
+  }
+  updateCrosswalkChainPreview();
+}
+function initializeCrosswalkChains(advanced){
+  const builder=$('crosswalk_chain_builder');
+  if(!builder)return;
+  const calibration=Number(advanced.ENCODER_PULSE_DISTANCE_CM!=null?advanced.ENCODER_PULSE_DISTANCE_CM:builder.dataset.encoderPulseCm);
+  if(!Number.isFinite(calibration)||calibration<=0)throw new Error('A valid ENCODER_PULSE_DISTANCE_CM calibration is required before building metre-based routes.');
+  maneuverEncoderPulseCm=calibration;
+  maneuverServoCenter=Number(advanced.SERVO_CENTER==null?95:advanced.SERVO_CENTER);
+  maneuverHardcodeSpeed=Number(advanced.HARDCODE_SPEED==null?220:advanced.HARDCODE_SPEED);
+  const hardcodeInput=$('maneuver_hardcode_speed');
+  if(hardcodeInput)hardcodeInput.value=String(maneuverHardcodeSpeed);
+  const calibrationLabel=$('crosswalk_encoder_calibration');
+  if(calibrationLabel)calibrationLabel.textContent=maneuverEncoderPulseCm.toFixed(4)+' cm / pulse';
+  const metreCount=$('crosswalk_chain_builder').querySelector('.crosswalk-pulse-calibration .small-muted:last-child');
+  if(metreCount)metreCount.textContent='1 metre ≈ '+Math.round(100/maneuverEncoderPulseCm)+' pulses';
+  Object.keys(CROSSWALK_CHAIN_ROUTES).forEach(function(route){
+    const key=CROSSWALK_CHAIN_ROUTES[route].key;
+    const textarea=$(CROSSWALK_CHAIN_ROUTES[route].textarea);
+    const sequence=advanced[key]||(textarea?textarea.value:'');
+    maneuverCrosswalkChains[route]=parseCrosswalkChain(sequence);
+  });
+  maneuverActiveChainRoute='left';
+  renderCrosswalkChainEditor();
+}
+function syncCrosswalkChainsToTextareas(body){
+  Object.keys(CROSSWALK_CHAIN_ROUTES).forEach(function(route){
+    const sequence=serializeCrosswalkChain(route);
+    const key=CROSSWALK_CHAIN_ROUTES[route].key;
+    const textarea=$(CROSSWALK_CHAIN_ROUTES[route].textarea);
+    if(textarea)textarea.value=sequence;
+    body.advanced[key]=sequence;
+  });
+}
+
+async function openManeuverConfigDialog(){
+  try{
+    const fresh=await readConfig();currentConfig=jsonClone(fresh);
+    const a=fresh.advanced||{};
+    [
+      ['maneuver_obstacle_left','OBSTACLE_LANE_LEFT_SEQUENCE'],
+      ['maneuver_obstacle_right','OBSTACLE_LANE_RIGHT_SEQUENCE'],
+      ['maneuver_crosswalk_vertical_min','CROSSWALK_VERTICAL_MIN_LINES'],
+      ['maneuver_crosswalk_horizontal_min','CROSSWALK_HORIZONTAL_MIN_LINES']
+    ].forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
+    initializeCrosswalkChains(a);
+    setConfigDialogOpen('ext_maneuver_settings_dialog',true);
+    const first=$('maneuver_obstacle_left');if(first&&!first.disabled)first.focus();
+  }catch(error){showToast('Could not load maneuver configuration: '+error.message);}
+}
+async function saveManeuverConfigDialog(){
+  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
+  const fresh=await readConfig();currentConfig=jsonClone(fresh);
+  const body=jsonClone(fresh);body.advanced=body.advanced||{};
+  const isCity=String(window.STREAM_BOOTSTRAP.mode||'').toLowerCase()==='city';
+  const hardcodeSpeed=Number($('maneuver_hardcode_speed').value);
+  if(!Number.isInteger(hardcodeSpeed)||hardcodeSpeed<0||hardcodeSpeed>255)throw new Error('HARDCODE_SPEED must be an integer from 0 to 255.');
+  maneuverHardcodeSpeed=hardcodeSpeed;
+  body.advanced.HARDCODE_SPEED=hardcodeSpeed;
+  syncCrosswalkChainsToTextareas(body);
+  const required=[
+    ['maneuver_obstacle_left','OBSTACLE_LANE_LEFT_SEQUENCE'],
+    ['maneuver_obstacle_right','OBSTACLE_LANE_RIGHT_SEQUENCE']
+  ];
+  if(isCity){
+    body.advanced.ENCODER_PULSE_DISTANCE_CM=maneuverEncoderPulseCm;
+    [['maneuver_crosswalk_vertical_min','CROSSWALK_VERTICAL_MIN_LINES'],['maneuver_crosswalk_horizontal_min','CROSSWALK_HORIZONTAL_MIN_LINES']].forEach(function(pair){
+      const raw=$(pair[0]).value.trim();
+      if(!raw)throw new Error(pair[1]+' is required.');
+      const value=Number(raw);
+      if(!Number.isInteger(value)||value<0||value>1000)throw new Error(pair[1]+' must be an integer from 0 to 1000.');
+      body.advanced[pair[1]]=value;
+    });
+  }
+  required.forEach(function(pair){
+    const input=$(pair[0]);if(!input)return;
+    if(!input.value.trim())throw new Error(pair[1]+' cannot be empty.');
+    body.advanced[pair[1]]=input.value.trim();
+  });
+  await applyFullConfig(body,isCity?'Updated City crosswalk hardcode chains and thresholds':'Updated Race obstacle sequences',true);
+  setConfigDialogOpen('ext_maneuver_settings_dialog',false);
+  showToast(isCity?'Saved and applied to future City crosswalk detections. The robot never moves just because settings were saved.':'Saved to race.json. Arduino startup lane sequences are configured by the next robot initialization.');
+}
+async function applyServoCenter(){
+  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
+  const input=$('ext_servo_center'),status=$('ext_servo_center_status');
+  if(!input)throw new Error('Servo center control is unavailable.');
+  const center=Number(input.value),minimum=Number(input.min),maximum=Number(input.max);
+  if(!Number.isInteger(center)||!Number.isFinite(center)||center<=minimum||center>=maximum){
+    throw new Error('SERVO_CENTER must be an integer strictly between '+minimum+' and '+maximum+'.');
+  }
+  const fresh=await readConfig();
+  const advanced=fresh.advanced||{};
+  const current=Number(advanced.SERVO_CENTER==null?95:advanced.SERVO_CENTER);
+  const runLevel=String(advanced.RUN_LVL||'MOVE').trim().toUpperCase();
+  if(center!==current&&runLevel!=='STOP'){
+    throw new Error('Set RUN_LVL=STOP first. Servo center cannot be changed while the robot is in MOVE.');
+  }
+  const body=jsonClone(fresh);
+  body.advanced=body.advanced||{};
+  body.advanced.SERVO_CENTER=center;
+  await applyFullConfig(body,'Updated '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase()+' servo center',true);
+  input.value=String(center);
+  const mode=String(window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='race'?'race':'city';
+  if(status)status.textContent='Saved to '+mode+'.json and applied to the active steering calibration. No servo command was sent.';
+  showToast('SERVO_CENTER saved for '+mode+'.json: '+center+'°');
+}
+
+async function applyMotionSpeedSettings(){
+  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
+  const input=$('ext_motion_speed');
+  if(!input)throw new Error('SPEED control is unavailable.');
+  const speed=Number(input.value);
+  if(!Number.isInteger(speed)||speed< -255||speed>255)throw new Error('SPEED must be an integer from -255 to 255.');
+  const fresh=await readConfig();
+  const advanced=fresh.advanced||{};
+  const current=Number(advanced.SPEED==null?175:advanced.SPEED);
+  const runLevel=String(advanced.RUN_LVL||'MOVE').toUpperCase();
+  if(speed!==current&&runLevel!=='STOP')throw new Error('Set RUN_LVL=STOP before changing SPEED. Saving does not issue a motor command.');
+  const body=jsonClone(fresh);body.advanced=body.advanced||{};body.advanced.SPEED=speed;
+  await applyFullConfig(body,'Updated lane-following motor speed',true);
+  const status=$('ext_motion_speed_status');
+  if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM';
+  showToast('SPEED saved. The active City/Race control loop will use it after motion is resumed.');
+}

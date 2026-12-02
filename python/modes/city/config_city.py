@@ -111,8 +111,8 @@ HALL_LINE_TRACKING_MAX_MISSED = 4  # [JSON] tolerated missed frames before LOST
 HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit confirms a returning boundary
 
 # --- Speed Config ---
-SPEED = 175  # Normal City cruising PWM command (0-255)
-HARDCODE_SPEED = 220  # Crosswalk maneuver PWM command
+SPEED = 175  # [JSON] default City lane-following motor PWM command (-255..255)
+HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
 OBSTACLE_LANE_LEFT_SEQUENCE = "b 170 110 70 b 170 80 125"  # [JSON] startup sequence for the left lane maneuver
 OBSTACLE_LANE_RIGHT_SEQUENCE = "f 170 70 125 f 170 70 70"  # [JSON] startup sequence for the right lane maneuver

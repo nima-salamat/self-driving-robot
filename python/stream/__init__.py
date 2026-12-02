@@ -108,6 +108,8 @@ ADVANCED_VARS = {
     "CROSSWALK_SLEEP": 3.0,
     "CROSSWALK_THRESH_SPEND": 8.0,
     "RUN_LVL": "MOVE",
+    "SPEED": 175,
+    "HARDCODE_SPEED": 220,
     "WITH_SIGN": True,
     "WITH_APRILTAG": False,
     "READ_SIGN_THRESHOLD": 5,
@@ -167,13 +169,14 @@ CITY_ONLY_ADVANCED_VARS = frozenset({
 from .auth_api import StreamAuthMixin, register_auth_routes
 from .controls_api import StreamControlsMixin
 from .configuration_api import StreamConfigurationMixin
+from .workspace_api import StreamWorkspaceMixin, register_workspace_routes
 from .runtime_api import StreamRuntimeMixin
 from .pages_api import StreamPagesMixin
 from .media_api import StreamMediaMixin
 from .vision_api import StreamVisionMixin, register_vision_routes
 from .profiles_api import StreamProfilesMixin, register_profile_routes
 
-class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin, StreamRuntimeMixin, StreamPagesMixin, StreamMediaMixin, StreamVisionMixin, StreamProfilesMixin):
+class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin, StreamWorkspaceMixin, StreamRuntimeMixin, StreamPagesMixin, StreamMediaMixin, StreamVisionMixin, StreamProfilesMixin):
     def __init__(self, config):
         self.config = config
         self.app = Flask(__name__)
@@ -208,6 +211,7 @@ class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin
         register_media_routes(self.app, self)
         register_runtime_routes(self.app, self)
         register_configuration_routes(self.app, self)
+        register_workspace_routes(self.app, self)
         register_vision_routes(self.app, self)
         register_profile_routes(self.app, self)
         register_simulator_routes(self.app, self)

@@ -1,0 +1,167 @@
+<button type="button" class="settings-drawer-backdrop" id="settings_drawer_backdrop" aria-label="Close settings menu" hidden></button>
+<div class="panel-resize-handle" id="panel_resize_handle" role="separator" aria-orientation="vertical" aria-label="Resize Settings Panel" aria-valuemin="250" aria-valuemax="700" aria-valuenow="315" aria-valuetext="315 pixels wide" tabindex="0" title="Drag to resize the settings panel. Use left/right arrow keys to adjust width."><span aria-hidden="true"></span></div>
+<div class="right-panel">
+<details class="dock-panel properties-panel" open><summary class="dock-summary"><span>Properties</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+<div class="properties-mode" id="properties_mode">RL · ROI bounds</div>
+<label class="property-field" style="margin-bottom:8px;">Object / Point<select id="prop_target"><option value="NONE">No object selected</option><option value="RL">Right Lane ROI (RL)</option><option value="LL">Left Lane ROI (LL)</option><option value="CW">Crosswalk ROI (CW)</option><option value="ST">Sign / Tag ROI (ST)</option><option value="OBJ">Object ROI (OBJ)</option><option value="ML">Maneuver Left ROI (ML)</option><option value="MR">Maneuver Right ROI (MR)</option><option value="BEV_TL">BEV · Top Left</option><option value="BEV_TR">BEV · Top Right</option><option value="BEV_BR">BEV · Bottom Right</option><option value="BEV_BL">BEV · Bottom Left</option></select></label>
+<div class="properties-grid" id="prop_roi_fields"><label class="property-field">Left (U) <input id="prop_left" type="number" min="0" max="1" step="0.001"></label><label class="property-field">Top (V) <input id="prop_top" type="number" min="0" max="1" step="0.001"></label><label class="property-field">Right (U) <input id="prop_right" type="number" min="0" max="1" step="0.001"></label><label class="property-field">Bottom (V) <input id="prop_bottom" type="number" min="0" max="1" step="0.001"></label></div>
+<div class="properties-grid" id="prop_point_fields" hidden><label class="property-field">X / U <input id="prop_point_x" type="number" min="-5" max="5" step="0.001"></label><label class="property-field">Y / V <input id="prop_point_y" type="number" min="-5" max="5" step="0.001"></label></div>
+<div class="property-actions"><button type="button" class="btn" id="prop_apply_btn">Apply</button><button type="button" class="ghost" id="prop_revert_btn">Reload</button></div><div class="mirror-actions" id="roi_mirror_actions" hidden><button type="button" class="ghost mirror-button" id="mirror_selected_to_opposite" title="Mirror the selected lane ROI to the opposite lane" aria-label="Mirror the selected lane ROI to the opposite lane"><svg class="mirror-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18" stroke-dasharray="2 2"></path><path d="M8 7H4m0 0 3-3M4 7l3 3M16 7h4m0 0-3-3m3 3-3 3M8 17H4m0 0 3-3m-3 3 3 3M16 17h4m0 0-3-3m3 3-3 3"></path></svg><span>Mirror opposite ROI</span></button></div><div class="property-hint" id="prop_hint">Normalized camera coordinates (0–1). Select a region to inspect or edit.</div>
+</div></details>
+    <details class="dock-panel"><summary class="dock-summary"><span>Arduino Telemetry</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div id="control_notice" class="notice" style="margin-bottom:10px;"></div>
+      <div class="section-title">Arduino Telemetry</div>
+      <div id="arduino_status" class="small status-line">Waiting for serial state...</div>
+      <div id="arduino_hardware_notice" class="arduino-hardware-notice" data-tone="info" role="status" aria-live="polite">Checking whether Arduino hardware is enabled for this run…</div>
+      <div class="arduino-policy-control">
+        <div class="arduino-policy-copy">
+          <strong>Send automatic Python control/configuration commands</strong>
+          <span id="arduino_command_policy_status" role="status" aria-live="polite">Loading automatic-command policy…</span>
+        </div>
+        <button type="button" id="arduino_auto_commands_enabled" class="arduino-policy-toggle" aria-pressed="{{ 'true' if advanced.get('SEND_AUTOMATIC_ARDUINO_COMMANDS', true) else 'false' }}" aria-describedby="arduino_command_policy_status" title="Toggle automatic Python control/configuration commands">{{ 'ON · ENABLED' if advanced.get('SEND_AUTOMATIC_ARDUINO_COMMANDS', true) else 'OFF · SUPPRESSED' }}</button>
+      </div>
+      <p class="arduino-policy-note">ON allows ordinary Python-generated control and configuration commands. OFF suppresses those commands, but manual commands in Event Console → Arduino Commands still work whenever Arduino is connected. Heartbeat and reconnection traffic are unaffected. In a <code>--without-arduino</code> run, this preference can still be saved but cannot send anything to hardware.</p>
+      <div class="small-muted" style="margin-top:8px">Full serial output is available in Event Console → Arduino.</div>
+    </div></details>
+
+  
+      <details class="dock-panel"><summary class="dock-summary"><span>Runtime Health</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+        <div class="section-title">Runtime Health</div>
+        <div id="health_state" class="status-line">State: UNKNOWN</div>
+        <div id="health_faults" class="small">Faults: none</div>
+        <div id="health_metrics" class="small" style="margin-top:6px;"></div>
+      </div></details>
+
+    <details class="dock-panel"><summary class="dock-summary"><span>Bird's Eye View (BEV) Config</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">Bird's Eye View (BEV) Config</div>
+      <div class="form-row" style="margin-bottom: 10px;">
+        <label class="label" style="color:var(--txt); font-weight:bold;">Enable BEV System</label>
+        <input type="checkbox" id="use_bev_toggle">
+      </div>
+      
+      <div class="inputs" id="bev_inputs_container" style="max-height:160px; overflow-y:auto; font-size:12px;">
+        <div class="input-wrap"><div class="label">TL_X</div><input id="BEV_SRC_TL_X" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">TL_Y</div><input id="BEV_SRC_TL_Y" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">TR_X</div><input id="BEV_SRC_TR_X" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">TR_Y</div><input id="BEV_SRC_TR_Y" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">BR_X</div><input id="BEV_SRC_BR_X" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">BR_Y</div><input id="BEV_SRC_BR_Y" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">BL_X</div><input id="BEV_SRC_BL_X" type="number" step="0.01" class="counter"></div>
+        <div class="input-wrap"><div class="label">BL_Y</div><input id="BEV_SRC_BL_Y" type="number" step="0.01" class="counter"></div>
+      </div>
+      <div style="margin-top:10px">
+         <button id="confirm_bev_inputs" class="btn">Apply BEV Inputs</button>
+      </div>
+    </div></details>
+
+    <details class="dock-panel"><summary class="dock-summary"><span>ROI Shape & Factors</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">ROI Shape & Factors</div>
+      <div class="form-row"><label class="label">Lane Mode</label>
+        <select id="lane_roi_mode" style="width: 140px;">
+          <option value="rectangle">Rectangle</option><option value="trapezoid">Trapezoid</option>
+        </select>
+      </div>
+      <div class="form-row"><label class="label">RL Top factor</label><input id="rl_factor" type="range" min="0.0" max="1.0" step="0.02" style="width: 100px;"><span id="rl_factor_val" class="small" style="width:30px;"></span></div>
+      <div class="form-row"><label class="label">LL Top factor</label><input id="ll_factor" type="range" min="0.0" max="1.0" step="0.02" style="width: 100px;"><span id="ll_factor_val" class="small" style="width:30px;"></span></div>
+      <hr style="border-color: rgba(255,255,255,0.05); margin: 8px 0;">
+      <div class="form-row"><label class="label">Crosswalk Trapezoid</label><input type="checkbox" id="cw_trap_mode"></div>
+      <div class="form-row"><label class="label">CW Top Factor</label><input id="cw_factor" type="range" min="0.0" max="1.0" step="0.02" style="width: 100px;"><span id="cw_factor_val" class="small" style="width:30px;"></span></div>
+      <hr style="border-color: rgba(255,255,255,0.05); margin: 8px 0;">
+      <div class="form-row"><label class="label">Sign/Tag Trapezoid</label><input type="checkbox" id="st_trap_mode"></div>
+      <div class="form-row"><label class="label">ST Top Factor</label><input id="st_factor" type="range" min="0.0" max="1.0" step="0.02" style="width: 100px;"><span id="st_factor_val" class="small" style="width:30px;"></span></div>
+      <hr style="border-color: rgba(255,255,255,0.05); margin: 8px 0;">
+      <div class="form-row"><label class="label">Object Trapezoid</label><input type="checkbox" id="obj_trap_mode"></div>
+      <div class="form-row"><label class="label">OBJ Top Factor</label><input id="obj_factor" type="range" min="0.0" max="1.0" step="0.02" style="width: 100px;"><span id="obj_factor_val" class="small" style="width:30px;"></span></div>
+      <div style="margin-top:10px"><button id="confirm_shape" class="btn">Save Shapes to System</button></div>
+    </div></details>
+
+    <details class="dock-panel"><summary class="dock-summary"><span>Bounding Box Adjustments</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">Bounding Box Adjustments</div>
+      <div class="inputs" id="inputs_container">
+        {% for var in variables %}
+        <div class="input-wrap">
+          <div class="label">{{ var }}</div>
+          <input name="{{ var }}" type="number" step="0.01" min="0" max="1" class="counter" value="{{ '%.2f' % values[var] }}">
+          <button type="button" class="ghost btn-inc" data-var="{{ var }}" data-delta="0.05">+0.05</button>
+          <button type="button" class="ghost btn-inc" data-var="{{ var }}" data-delta="-0.05">-0.05</button>
+        </div>
+        {% endfor %}
+      </div>
+    </div></details>
+
+    <details class="dock-panel"><summary class="dock-summary"><span>Display & Colors</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content"> <div class="section-title">Display & Colors</div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_rl" checked> Right Lane</label><input type="color" id="color_rl" value="{{ ui.colors.RL }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_ll" checked> Left Lane</label><input type="color" id="color_ll" value="{{ ui.colors.LL }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_cw" checked> Crosswalk</label><input type="color" id="color_cw" value="{{ ui.colors.CW }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_st" checked> Sign/Tag</label><input type="color" id="color_st" value="{{ ui.colors.ST }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_obj" checked> Object</label><input type="color" id="color_obj" value="{{ ui.colors.OBJ }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_ml" checked> Maneuver Left ROI</label><input type="color" id="color_ml" value="{{ ui.colors.ML }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_mr" checked> Maneuver Right ROI</label><input type="color" id="color_mr" value="{{ ui.colors.MR }}"></div>
+      <div class="toggle-row"><label><input type="checkbox" id="vis_bev" checked> BEV Area</label><input type="color" id="color_bev" value="{{ ui.colors.BEV }}"></div>
+    </div></details>
+
+    <details class="dock-panel"><summary class="dock-summary"><span>Vision Advanced Limits</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">Vision Advanced Limits</div>
+      <div class="inputs" style="max-height:200px; overflow-y:auto; font-size:12px;">
+        <div class="form-row"><label class="label">LANE_THRESHOLD</label><input id="lane_threshold" type="number" min="0" max="255" step="1" class="counter"></div>
+        <div class="form-row"><label class="label">CW_THRESHOLD</label><input id="cross_thresh" type="number" min="0" max="255" step="1" class="counter"></div>
+        <div class="form-row"><label class="label">CW_SLEEP (s)</label><input id="crosswalk_sleep" type="number" min="0" step="0.1" class="counter"></div>
+        <div class="form-row"><label class="label">CW_THRESH_SPEND</label><input id="crosswalk_thresh_spend" type="number" min="0" step="0.1" class="counter"></div>
+        <div class="form-row"><label class="label">READ_SIGN_THRESH</label><input id="read_sign_threshold" type="number" min="0" step="1" class="counter"></div>
+        <div class="form-row"><label class="label">TURN_RIGHT Lvl</label><input id="turn_right" type="number" min="0" step="1" class="counter"></div>
+        <div class="form-row"><label class="label">TURN_LEFT Lvl</label><input id="turn_left" type="number" min="0" step="1" class="counter"></div>
+        <div class="form-row"><label class="label">STRAIGHT Lvl</label><input id="straight" type="number" min="0" step="1" class="counter"></div>
+        <div class="form-row"><label class="label">STOP Lvl</label><input id="stop_lvl" type="number" min="0" step="1" class="counter"></div>
+        
+        <div class="small-muted">Robot motion and software STOP are controlled from the persistent safety controls in the workspace toolbar. Vision settings do not change RUN_LVL.</div>
+        <div class="form-row"><label class="label">Use Signs Vision</label><input type="checkbox" id="with_sign"></div>
+        <div class="form-row"><label class="label">Use AprilTag</label><input type="checkbox" id="with_apriltag"></div>
+      </div>
+      <div class="small-muted">LANE_THRESHOLD can only be changed while RUN_LVL=STOP. It affects the Classical/Hough lane pipeline; City BLSF and Race ML use separate settings and ignore it.</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button id="confirm_advanced" class="btn">Confirm Advanced Limits</button></div>
+    </div></details>
+
+    <details class="dock-panel"><summary class="dock-summary"><span>Stream Controls</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">Stream Controls</div>
+      <div class="form-row">
+        <button id="take_picture_btn" class="btn">Take Picture</button>
+        <button id="toggle_record_btn" class="btn">Start Recording</button>
+        <div id="record_status" class="small-muted status-line" style="margin-left: 10px;">Recording: No</div>
+      </div>
+      <div class="form-row">
+        <button id="freeze_btn" class="ghost">Freeze Frame</button>
+        <button id="unfreeze_btn" class="ghost">Unfreeze Frame</button>
+      </div>
+      <hr style="border-color: rgba(255,255,255,0.05); margin: 8px 0;">
+      <div class="form-row">
+        <button id="stop_all_btn" class="btn" style="background:#ef4444; color:white; width:100%;">Pause Dashboard Requests</button>
+        <div class="small-muted" style="margin-top:8px;">Pauses camera-frame, configuration, health and Arduino dashboard polling to reduce dashboard requests. It does not stop the robot or change RUN_LVL; use Force Stop for robot motion.</div>
+      </div>
+    </div></details>
+
+
+    {% include "stream/partials/panels/_layers.html" %}
+
+    {% include "stream/partials/panels/_editor.html" %}
+
+    {% include "stream/partials/panels/_vision_lab.html" %}
+    {% include "stream/partials/panels/_profiles.html" %}
+
+
+    {% include "stream/partials/panels/_motion.html" %}
+
+    {% include "stream/partials/panels/_runtime.html" %}
+
+    {% include "stream/partials/panels/_camera.html" %}
+
+    {% include "stream/partials/panels/_live_features.html" %}
+
+    {% include "stream/partials/panels/_server_logs.html" %}
+
+    {% include "stream/partials/panels/_frame_gallery.html" %}
+
+    {% include "stream/partials/panels/_sign_requests.html" %}
+
+
+
+  </div>

@@ -1,0 +1,11 @@
+<details class="dock-panel" id="ext_runtime_panel"><summary class="dock-summary"><span>Runtime & Performance</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <div class="section-title">Runtime Health</div><div id="ext_health_summary" class="small status-line">Waiting for runtime telemetry…</div>
+      <div class="ext-charts"><div><div class="small-muted">Processing FPS</div><canvas id="ext_fps_chart" width="300" height="58"></canvas></div><div><div class="small-muted">Loop latency · ms</div><canvas id="ext_latency_chart" width="300" height="58"></canvas></div><div><div class="small-muted">Perception latency · ms</div><canvas id="ext_perception_chart" width="300" height="58"></canvas></div></div>
+      <pre class="ext-pre" id="ext_runtime_details">Runtime detail is loading…</pre>
+      <div class="section-title" style="margin-top:10px">Sign Detector Worker</div><pre class="ext-pre" id="ext_sign_status">Waiting…</pre>
+      <div class="section-title" style="margin-top:10px">Confidence / Speed Decision</div><pre class="ext-pre" id="ext_confidence_status">Inactive or unavailable</pre>
+      <div class="section-title" style="margin-top:10px">Adaptive Obstacle Avoidance</div><pre class="ext-pre" id="ext_obstacle_status">Inactive or unavailable</pre>
+      <div class="section-title" style="margin-top:10px">Traffic Light · City</div><pre class="ext-pre" id="ext_traffic_status">Not active in this mode / unavailable</pre>
+      <div class="section-title" style="margin-top:10px">Race Lifecycle</div><pre class="ext-pre" id="ext_race_status">Not active in this mode / unavailable</pre>
+      <div class="section-title" style="margin-top:10px">Encoder Odometry</div><div id="ext_encoder_status" class="small-muted">Encoder map is opt-in.</div><div id="ext_encoder_embed" hidden><iframe title="Encoder odometry map" id="ext_encoder_frame" loading="lazy" style="width:100%;height:240px;border:1px solid var(--border);border-radius:6px;background:#080d14"></iframe><button type="button" class="ghost" id="ext_encoder_reset">Reset displayed origin</button></div>
+    </div></details>

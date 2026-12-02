@@ -56,6 +56,7 @@
             <strong>Build a direction-specific hardcode chain</strong>
             <p class="settings-note">Choose LEFT, STRAIGHT or RIGHT, then add as many steps as needed. Each step can drive forward or reverse with its own distance, PWM and servo angle.</p>
           </div>
+          <label class="sequence-card">Default new-step PWM · HARDCODE_SPEED<input id="maneuver_hardcode_speed" type="number" min="0" max="255" step="1" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %}><span class="small-muted">Only newly added steps use this default. Saved step speeds are preserved.</span></label>
           <div class="crosswalk-pulse-calibration">
             <span class="small-muted">Active encoder calibration</span>
             <strong id="crosswalk_encoder_calibration">{{ '%.4f'|format(advanced.get('ENCODER_PULSE_DISTANCE_CM', 0.4)) }} cm / pulse</strong>
@@ -96,6 +97,55 @@
       <h3 style="margin-top:18px">Crosswalk Line-count Thresholds</h3>
       <p class="settings-note">The detector checks how many vertical and horizontal line segments appear in the crosswalk region, then performs its existing lowest-horizontal-line position check. Defaults preserve the current condition: at least 6 vertical and 3 horizontal lines.</p>
       <div class="pid-grid pid-grid-two"><label>Minimum vertical lines<input id="maneuver_crosswalk_vertical_min" type="number" min="0" max="1000" step="1"></label><label>Minimum horizontal lines<input id="maneuver_crosswalk_horizontal_min" type="number" min="0" max="1000" step="1"></label></div>
+    </div>
+    {% else %}
+    <div class="settings-section">
+      <h3>Race · Obstacle lane sequences</h3>
+      <p class="settings-note">Edit the ordered left/pass and right/return maneuver commands used by Race obstacle avoidance. Each step retains its own speed, distance and steering angle.</p>
+      <div class="crosswalk-chain-builder" id="crosswalk_chain_builder"
+           data-servo-min="{{ servo_min_angle }}" data-servo-max="{{ servo_max_angle }}"
+           data-encoder-pulse-cm="{{ advanced.get('ENCODER_PULSE_DISTANCE_CM', 0.4) }}">
+        <div class="crosswalk-chain-intro">
+          <div>
+            <strong>Build an obstacle maneuver command chain</strong>
+            <p class="settings-note">Choose the left or right route, then add forward or reverse commands in order.</p>
+          </div>
+          <label class="sequence-card">Default new-step PWM · HARDCODE_SPEED<input id="maneuver_hardcode_speed" type="number" min="0" max="255" step="1" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %}><span class="small-muted">Only newly added steps use this default. Saved step speeds are preserved.</span></label>
+          <div class="crosswalk-pulse-calibration">
+            <span class="small-muted">Active encoder calibration</span>
+            <strong id="crosswalk_encoder_calibration">{{ '%.4f'|format(advanced.get('ENCODER_PULSE_DISTANCE_CM', 0.4)) }} cm / pulse</strong>
+            <span class="small-muted">1 metre ≈ {{ (100 / (advanced.get('ENCODER_PULSE_DISTANCE_CM', 0.4)|float))|round(0)|int }} pulses</span>
+          </div>
+        </div>
+        <div class="crosswalk-route-tabs" role="tablist" aria-label="Race obstacle sequence direction">
+          <button type="button" class="crosswalk-route-tab is-active" data-chain-route="left" role="tab" aria-selected="true">↰ OBSTACLE LEFT</button>
+          <button type="button" class="crosswalk-route-tab" data-chain-route="right" role="tab" aria-selected="false">↱ OBSTACLE RIGHT</button>
+        </div>
+        <div class="crosswalk-chain-toolbar">
+          <div>
+            <strong id="crosswalk_chain_heading">OBSTACLE LEFT · command chain</strong>
+            <span class="small-muted" id="crosswalk_chain_count">0 / 16 steps</span>
+          </div>
+          <button type="button" class="btn" id="crosswalk_chain_add">＋ Add command</button>
+        </div>
+        <div id="crosswalk_chain_steps" class="crosswalk-chain-steps" aria-live="polite"></div>
+        <div class="crosswalk-chain-preview">
+          <div class="crosswalk-chain-preview-head"><strong>Arduino command preview</strong><span class="small-muted">f/b · PWM · pulses · servo</span></div>
+          <code id="crosswalk_chain_preview">f 220 50 95</code>
+          <p id="crosswalk_chain_estimate" class="small-muted">Distances convert into encoder pulses using the active calibration. Actual travel depends on measured pulse distance and wheel slip.</p>
+        </div>
+        <div class="crosswalk-chain-help">
+          <div><strong>Direction</strong><span><code>f</code> moves forward; <code>b</code> reverses.</span></div>
+          <div><strong>Distance</strong><span>Metres are converted into encoder pulses using the current calibration.</span></div>
+          <div><strong>Speed (PWM)</strong><span>0–255. Each saved step keeps its own PWM; HARDCODE_SPEED is only the default for new steps.</span></div>
+          <div><strong>Steering angle</strong><span>Servo command in degrees, not the road-wheel turn angle. The configured center is straight.</span></div>
+          <div><strong>Chain limit</strong><span>Firmware pulse queue supports at most 16 groups per route.</span></div>
+        </div>
+        <div class="crosswalk-chain-raw" aria-hidden="true">
+          <textarea id="maneuver_obstacle_left" rows="2" tabindex="-1"></textarea>
+          <textarea id="maneuver_obstacle_right" rows="2" tabindex="-1"></textarea>
+        </div>
+      </div>
     </div>
     {% endif %}
     <div class="settings-section"><h3>Command Format Help</h3><div class="sequence-help">

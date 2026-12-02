@@ -183,7 +183,11 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertTrue(payload["connected"])
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
-        template = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "_workspace.html").read_text(encoding="utf-8")
+        template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+        template = "\\n".join(
+            (template_root / filename).read_text(encoding="utf-8")
+            for filename in ("_workspace_canvas.html", "_workspace_dock.html")
+        )
         javascript = (PYTHON_ROOT / "stream" / "static" / "stream-runtime.js").read_text(encoding="utf-8")
         stylesheet = (PYTHON_ROOT / "stream" / "static" / "css" / "stream-panels.css").read_text(encoding="utf-8")
         telemetry_pos = template.index('<span>Arduino Telemetry</span>')
