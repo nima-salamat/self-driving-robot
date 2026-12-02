@@ -61,6 +61,7 @@ class StreamApiTests(unittest.TestCase):
         files = [
             root / "stream.html",
             partials / "_menubar.html",
+            partials / "_workspace.html",
             partials / "_workspace_header.html",
             partials / "_workspace_canvas.html",
             partials / "_workspace_dock.html",
