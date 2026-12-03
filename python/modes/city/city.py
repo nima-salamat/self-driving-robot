@@ -596,6 +596,11 @@ class Robot:
             except Exception:
                 logger.exception("Retrying the camera-occlusion stop command failed")
 
+        if not bool(getattr(self, "_camera_obscured_stop_confirmed", False)):
+            stop_for_actuator_failure(
+                self, config_city, "Camera-occlusion safety STOP"
+            )
+
         if config_city.STREAM or config_city.DEBUG:
             center = int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER))
             angle = getattr(self.control, "last_angle", None)
@@ -1124,7 +1129,10 @@ class Robot:
                     if not self.camera.last_capture_valid or frame_resized is None:
                         if getattr(self, "_physical_lane_policy", None) is not None:
                             self._physical_lane_policy.reset()
-                        self.control.stop()
+                        if not self.control.stop(reason="camera_frame_invalid"):
+                            stop_for_actuator_failure(
+                                self, config_city, "Invalid-camera-frame STOP"
+                            )
                         self._pace_control_loop()
                         continue
                     if is_camera_frame_obscured(frame):
@@ -1297,7 +1305,10 @@ class Robot:
                             self._fail_crosswalk_hardcode(
                                 "Camera frame became unavailable while the pulse chain was running."
                             )
-                        self.control.stop()
+                        if not self.control.stop(reason="crosswalk_camera_invalid"):
+                            stop_for_actuator_failure(
+                                self, config_city, "Crosswalk camera-loss STOP"
+                            )
                         self._pace_control_loop()
                         continue
                     if is_camera_frame_obscured(frame):
@@ -1305,7 +1316,10 @@ class Robot:
                             self._fail_crosswalk_hardcode(
                                 "Camera view became obscured while the pulse chain was running."
                             )
-                            self.control.stop()
+                            if not self.control.stop(reason="crosswalk_camera_obscured"):
+                                stop_for_actuator_failure(
+                                    self, config_city, "Crosswalk camera-obscuration STOP"
+                                )
                         self._handle_camera_obscured_frame(frame_resized)
                         self._pace_control_loop()
                         continue
@@ -1365,7 +1379,10 @@ class Robot:
                             self._fail_crosswalk_hardcode(
                                 "A new STOP marker took priority while the crosswalk chain was running."
                             )
-                            self.control.stop()
+                            if not self.control.stop(reason="crosswalk_stop_marker_priority"):
+                                stop_for_actuator_failure(
+                                    self, config_city, "Crosswalk preemption STOP"
+                                )
                         self._keep_stop_hold()
                         if config_city.DEBUG or config_city.STREAM:
                             self.handle_debug_stream(

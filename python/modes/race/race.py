@@ -596,6 +596,11 @@ class Robot:
             except Exception:
                 logger.exception("Retrying the camera-occlusion stop command failed")
 
+        if not bool(getattr(self, "_camera_obscured_stop_confirmed", False)):
+            stop_for_actuator_failure(
+                self, config_race, "Camera-occlusion safety STOP"
+            )
+
         if config_race.STREAM or config_race.DEBUG:
             center = int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER))
             angle = getattr(self.control, "last_angle", None)
@@ -953,7 +958,10 @@ class Robot:
                 if not self.camera.last_capture_valid or frame_resized is None:
                     if getattr(self, "_physical_lane_policy", None) is not None:
                         self._physical_lane_policy.reset()
-                    self.control.stop()
+                    if not self.control.stop(reason="camera_frame_invalid"):
+                        stop_for_actuator_failure(
+                            self, config_race, "Invalid-camera-frame STOP"
+                        )
                     self._pace_control_loop()
                     continue
                 if is_camera_frame_obscured(frame):
@@ -1117,7 +1125,10 @@ class Robot:
                             getattr(self.control, "_connection_reestablished", False)):
                         self.odometry.mark_discontinuity("serial disconnect/reboot during active planner")
                         decision = self.obstacle_planner._safe("serial reconnect requires fresh initialization and new route decision")
-                        self.control.stop(reason=decision["reason"])
+                        if not self.control.stop(reason=decision["reason"]):
+                            stop_for_actuator_failure(
+                                self, config_race, "Serial-reconnect safety STOP"
+                            )
                         config_race.obstacle_diagnostics = {"state": decision["state"], "reason": decision["reason"]}
                         self.control._connection_reestablished = False
                         self._pace_control_loop()
@@ -1416,7 +1427,10 @@ class Robot:
         }
 
         if decision["state"] == "SAFE_STOP":
-            self.control.stop(reason=decision["reason"])
+            if not self.control.stop(reason=decision["reason"]):
+                stop_for_actuator_failure(
+                    self, config_race, "Adaptive-obstacle safety STOP"
+                )
             return
         steering = max(
             self.control.min_servo_angle,
@@ -1425,7 +1439,6 @@ class Robot:
         if not self.control.set_angle(steering):
             decision = self.obstacle_planner._safe("steering target was not acknowledged")
             stop_for_actuator_failure(self, config_race, "Steering")
-            self.control.stop(reason=decision["reason"])
             config_race.obstacle_diagnostics.update(
                 {"state": decision["state"], "reason": decision["reason"]}
             )

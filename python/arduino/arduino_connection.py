@@ -279,14 +279,17 @@ class ArduinoConnection:
                 break
 
     def _establish_safe_state(self):
-        """Send a safe stop/center sequence before normal control resumes."""
+        """Send STOP before exposing a new serial generation to the controller.
+
+        Firmware STOP also centers the servo and latches host motion. A separate
+        servo command after STOP is rejected until an explicit motion-enable ACK.
+        """
         try:
             with self._serial_lock:
                 connection = self.serial_connection
                 if connection is None or not connection.is_open:
                     return False
                 self._write_all(connection, b"stop\n")
-                self._write_all(connection, f"servo {self.servo_center}\n".encode("ascii"))
             return True
         except Exception as exc:
             self._mark_disconnected(exc, expected_connection=self.serial_connection)
