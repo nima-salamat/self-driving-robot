@@ -182,11 +182,13 @@ async function safetyAction(action,options){
     const state=await stateResponse.json();
     if(!stateResponse.ok)throw new Error(state.message||('HTTP '+stateResponse.status));
     const obstacleLocked=!!state.obstacle_operator_ack_required;
-    const prompt=obstacleLocked
-      ? 'Adaptive obstacle SAFE_STOP is latched. Resume only after manually checking that the obstacle/route is clear, the front sonar reading is valid, and the vehicle is physically safe. This acknowledges the planner lock and requests a fresh route assessment. Continue?'
-      : 'Resume motion? Confirm the track is clear and the robot is safe to move.';
-    if(!confirm(prompt))return;
-    operatorConfirmed=true;
+    if(obstacleLocked){
+      const prompt='Adaptive obstacle SAFE_STOP is latched. Resume only after manually checking that the obstacle/route is clear, the front sonar reading is valid, and the vehicle is physically safe. This acknowledges the planner lock and requests a fresh route assessment. Continue?';
+      if(!confirm(prompt))return;
+      operatorConfirmed=true;
+    }else{
+      if(action==='resume'&&!confirm('Resume motion? Confirm the track is clear and the robot is safe to move.'))return;
+    }
   }
   const data=await nativeFetch('/api/safety',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,operator_confirmed:operatorConfirmed})}).then(async function(r){const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;});
   
