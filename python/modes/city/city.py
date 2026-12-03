@@ -1226,7 +1226,10 @@ class Robot:
                         self, config_city, result, getattr(config_city, "SPEED", SPEED)
                     )
                     if lane_state == "SAFE_STOP":
-                        self.control.stop()
+                        if not self.control.stop(reason="perception_safety_stop"):
+                            stop_for_actuator_failure(
+                                self, config_city, "Perception safety STOP"
+                            )
                         if config_city.STREAM or config_city.DEBUG:
                             self.handle_debug_stream(
                                 result,

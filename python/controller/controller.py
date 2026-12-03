@@ -234,11 +234,11 @@ class RobotController:
             self.motion_inhibit_reason = reason
             return True
 
-        if not self.motion_inhibited:
+        if not self.motion_inhibited and not self._motion_release_required:
             return True
 
-        # Send the existing explicit release command before clearing the Python
-        # gate. A successful serial write does not confirm MCU acceptance.
+        # A release is required after every STOP or serial reconnect, even when
+        # the Python inhibit flag was already cleared. Only a firmware ACK clears it.
         if not self.without_arduino:
             if not self._send_command(
                 "motion enable",
@@ -442,9 +442,8 @@ class RobotController:
         return self.without_arduino or self.connection.connected
 
     def servo(self, angle: int):
-        if self.motion_inhibited:
-            return False
-        if self._motion_release_required:
+        self._sync_connection_state()
+        if self.motion_inhibited or self._motion_release_required:
             return False
         if angle < self.min_servo_angle:
             angle = self.min_servo_angle
@@ -496,25 +495,24 @@ class RobotController:
         return success
 
     def stop(self, reason=None):
-        """Stop the robot and optionally record a semantic stop event."""
+        """Stop the robot and optionally record whether firmware confirmed it."""
         self.current_speed = 0
         self._motion_release_required = True
         self.last_angle = None
         self.current_angle = None
         self._last_motor_command_at = None
         self.pid.reset()
+        confirmed = self._send_command("stop", expected_ack="STOPPED")
         if reason is not None:
             self.record_event(
-                "stop",
-                {"reason": str(reason), "angle": self.current_angle},
+                "stop" if confirmed else "stop_unconfirmed",
+                {"reason": str(reason), "firmware_acknowledged": bool(confirmed)},
             )
-        return self._send_command("stop", expected_ack="STOPPED")
+        return confirmed
 
     def set_angle(self, angle: int):
-        if self.motion_inhibited or self._motion_release_required:
-            return False
         self._sync_connection_state()
-        if self.motion_inhibited:
+        if self.motion_inhibited or self._motion_release_required:
             return False
         angle = max(self.min_servo_angle, min(self.max_servo_angle, angle))
         if self.last_angle == angle:
@@ -543,6 +541,7 @@ class RobotController:
         return self.motor(-abs(speed))
         
     def forward_pulse(self, s, event="forward_pulse", metadata=None):
+        self._sync_connection_state()
         if self.motion_inhibited or self._motion_release_required:
             return False
         return self._send_command(
@@ -554,6 +553,7 @@ class RobotController:
         )
     
     def backward_pulse(self, s, event="backward_pulse", metadata=None):
+        self._sync_connection_state()
         if self.motion_inhibited or self._motion_release_required:
             return False
         return self._send_command(
@@ -588,19 +588,14 @@ class RobotController:
         return steering_angle
     
     def set_angle_by_error(self, error, lane_type):
+        self._sync_connection_state()
         if self.motion_inhibited:
             return False
         if lane_type == "none":
-            # Do not reset the actuator to a stop just because lane pixels are
-            # temporarily absent. Hold the last applied servo angle and reset
-            # PID history so the next valid measurement cannot cause a spike.
+            # A short dropout needs no new servo write. Hold only a steering
+            # value previously acknowledged by the firmware.
             self.pid.reset()
-            held_angle = self.last_angle
-            if held_angle is None:
-                held_angle = self.current_angle
-            if held_angle is None:
-                held_angle = self.servo_center
-            return self.set_angle(held_angle)
+            return self.last_angle is not None
         return self.set_angle(self.calculate_angle_by_error(error))
 
     def signal_left(self):

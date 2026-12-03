@@ -428,6 +428,15 @@ class ArduinoConnection:
     def send_confirmed_command(self, command, expected_status, timeout=0.5):
         if not self.automatic_commands_enabled:
             return False
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(timeout):
+            return False
+        timeout = max(0.01, min(timeout, 5.0))
+        if not isinstance(expected_status, str) or not expected_status.strip():
+            return False
         with self._ack_lock:
             command_id = self._next_ack_id
             self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
@@ -505,6 +514,12 @@ class ArduinoConnection:
     def close(self):
         self._stop_event.set()
         self._reconnect_requested.set()
+
+        # Do not leave a controller blocked until its ACK timeout after shutdown.
+        with self._ack_lock:
+            for pending in self._pending_acks.values():
+                pending["status"] = None
+                pending["event"].set()
 
         with self._serial_lock:
             connection = self.serial_connection

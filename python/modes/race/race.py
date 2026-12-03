@@ -677,24 +677,73 @@ class Robot:
             logger.error("Race start/finish requires controller motion inhibition")
             return False
         try:
+            inhibited = bool(inhibited)
+            without_arduino = bool(getattr(self.control, "without_arduino", False))
+            connection = getattr(self.control, "connection", None)
+            connected = without_arduino or bool(getattr(connection, "connected", False))
+            generation = getattr(connection, "connection_generation", None)
+
+            # A STOP ACK is valid only for the connection generation on which
+            # it was received. Reconnects invalidate the previous confirmation.
+            if not inhibited:
+                stop_confirmed = bool(getattr(self, "_race_stop_acknowledged", False))
+                confirmed_generation = getattr(self, "_race_stop_connection_generation", None)
+                if not without_arduino and (
+                    not stop_confirmed or not connected or confirmed_generation != generation
+                ):
+                    return False
+
             already_inhibited = bool(getattr(self.control, "motion_inhibited", False))
             prior_reason = getattr(self.control, "motion_inhibit_reason", None)
-            success = bool(inhibit(bool(inhibited), reason=reason))
-            if inhibited and (not already_inhibited or prior_reason != reason):
-                self.control.stop(reason=reason)
-            return success
+            if not inhibit(inhibited, reason=reason):
+                return False
+
+            if inhibited:
+                stop_confirmed = bool(getattr(self, "_race_stop_acknowledged", False))
+                confirmed_generation = getattr(self, "_race_stop_connection_generation", None)
+                stop_is_current = (
+                    stop_confirmed
+                    and (without_arduino or (connected and confirmed_generation == generation))
+                    and getattr(self, "_race_stop_reason", None) == reason
+                )
+                if not stop_is_current or not already_inhibited or prior_reason != reason:
+                    if without_arduino:
+                        stop_confirmed = True
+                    elif connected:
+                        stop_confirmed = bool(self.control.stop(reason=reason))
+                    else:
+                        stop_confirmed = False
+                    self._race_stop_acknowledged = stop_confirmed
+                    self._race_stop_connection_generation = generation if stop_confirmed else None
+                    self._race_stop_reason = reason if stop_confirmed else None
+                return bool(stop_confirmed)
+
+            self._race_stop_acknowledged = False
+            self._race_stop_connection_generation = None
+            self._race_stop_reason = None
+            return True
         except Exception:
             logger.exception("Failed to apply Race motion inhibition (%s)", reason)
             return False
 
     def _run_race_start_gate_cycle(self):
-        self._set_race_inhibited(True, "race_start_gate")
+        stop_confirmed = self._set_race_inhibited(True, "race_start_gate")
         gate = self.race_start_gate
 
         # A gate may have reached its timing condition while an asynchronous
         # inference is still active. Keep motion inhibited until queued work is
         # discarded and any already-started inference has finished.
         if gate.released:
+            if not stop_confirmed:
+                self._set_mode_runtime_fault(
+                    "motion_gate_release",
+                    True,
+                    "Race start-gate STOP is not confirmed by the current firmware connection; motion remains inhibited.",
+                )
+                if self._wait_for_processing_slot():
+                    self._run_inhibited_diagnostic_cycle(update_sign=False)
+                self._pace_control_loop()
+                return
             detector = getattr(self, "sign_detector", None)
             if detector is not None:
                 detector.pause()
@@ -988,7 +1037,10 @@ class Robot:
                 if lane_state == "SAFE_STOP":
                     if getattr(self, "obstacle_planner", None) is not None:
                         self.obstacle_planner._safe("lane perception unavailable")
-                    self.control.stop()
+                    if not self.control.stop(reason="perception_safety_stop"):
+                        stop_for_actuator_failure(
+                            self, config_race, "Perception safety STOP"
+                        )
                     if config_race.STREAM or config_race.DEBUG:
                         self.handle_debug_stream(
                             result,
