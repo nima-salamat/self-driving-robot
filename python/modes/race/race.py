@@ -24,6 +24,7 @@ from train_sign_detector.labels import SIGN_LABELS
 from controller import RobotController
 from controller.odometry import EncoderOdometry
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
+from controller.physical_lane_policy import apply_physical_lane_policy, stop_for_actuator_failure
 from controller.adaptive_obstacle import AdaptiveObstaclePlanner
 from modes.race.config_race import (
     SPEED, SERVO_CENTER,
@@ -901,10 +902,14 @@ class Robot:
                 frame, frame_resized = self.camera.capture_frame(with_resize=True)
                 self.camera.last_frame = frame
                 if not self.camera.last_capture_valid or frame_resized is None:
+                    if getattr(self, "_physical_lane_policy", None) is not None:
+                        self._physical_lane_policy.reset()
                     self.control.stop()
                     self._pace_control_loop()
                     continue
                 if is_camera_frame_obscured(frame):
+                    if getattr(self, "_physical_lane_policy", None) is not None:
+                        self._physical_lane_policy.reset()
                     self._handle_camera_obscured_frame(frame_resized)
                     self._pace_control_loop()
                     continue
@@ -976,11 +981,13 @@ class Robot:
                                 sample, received_at=sample["received_at"]
                             )
 
-                # On a valid camera frame, temporarily missing lane markings
-                # must not stop Race mode. Keep the last applied steering angle
-                # and continue at race speed, just as City mode does.
                 lane_missing = self._hold_last_steering_if_lane_missing(result)
-                if not result.get("perception_valid", False) and not lane_missing:
+                lane_speed_limit, lane_state = apply_physical_lane_policy(
+                    self, config_race, result, getattr(config_race, "SPEED", SPEED)
+                )
+                if lane_state == "SAFE_STOP":
+                    if getattr(self, "obstacle_planner", None) is not None:
+                        self.obstacle_planner._safe("lane perception unavailable")
                     self.control.stop()
                     if config_race.STREAM or config_race.DEBUG:
                         self.handle_debug_stream(
@@ -1004,6 +1011,10 @@ class Robot:
                     self.control.update_kp(result["kp"])
                 
                 control_started = time.monotonic()
+                if not self.control.release_motion():
+                    stop_for_actuator_failure(self, config_race, "Motion release")
+                    self._pace_control_loop()
+                    continue
                 if getattr(self, "obstacle_planner", None) is not None:
                     # Adaptive planner supplies the sole actuator target.
                     pass
@@ -1013,6 +1024,7 @@ class Robot:
                         result["lane_type"],
                     )
                     if not control_ok:
+                        stop_for_actuator_failure(self, config_race, "Steering")
                         # Diagnostic streaming must keep publishing frames even when
                         # an actuator command is unavailable or rejected (for example,
                         # the intentional --without-arduino Windows runtime).
@@ -1024,6 +1036,7 @@ class Robot:
                 else:
                     control_ok = self.control.set_angle(result["steering_angle"])
                     if not control_ok:
+                        stop_for_actuator_failure(self, config_race, "Steering")
                         # Diagnostic streaming must keep publishing frames even when
                         # an actuator command is unavailable or rejected (for example,
                         # the intentional --without-arduino Windows runtime).
@@ -1042,6 +1055,7 @@ class Robot:
                     if finish_state is not None and finish_state.finishing
                     else getattr(config_race, "SPEED", SPEED)
                 )
+                target_speed = max(-lane_speed_limit, min(lane_speed_limit, target_speed))
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_race.speed_decision = {"target": target_speed, "reason": reason}
@@ -1063,7 +1077,8 @@ class Robot:
                     self._pace_control_loop()
                     continue
                 self.handle_debug_stream(result, frame, angle, status, sign_text)
-                self.control.set_speed(target_speed)
+                if not self.control.set_speed(target_speed):
+                    stop_for_actuator_failure(self, config_race, "Motor")
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
                         (time.monotonic() - control_started) * 1000.0
@@ -1357,12 +1372,18 @@ class Robot:
         )
         if not self.control.set_angle(steering):
             decision = self.obstacle_planner._safe("steering target was not acknowledged")
+            stop_for_actuator_failure(self, config_race, "Steering")
             self.control.stop(reason=decision["reason"])
             config_race.obstacle_diagnostics.update(
                 {"state": decision["state"], "reason": decision["reason"]}
             )
             return
-        self.control.set_speed(decision["speed"])
+        if not self.control.set_speed(decision["speed"]):
+            stop_for_actuator_failure(self, config_race, "Motor")
+            decision = self.obstacle_planner._safe("motor target was not acknowledged")
+            config_race.obstacle_diagnostics.update(
+                {"state": decision["state"], "reason": decision["reason"]}
+            )
 
     @_measure_stage("sign_consume")
     def handle_read_sign_or_tag(self, frame, debug_frame, force_check=False, phase_only=None):

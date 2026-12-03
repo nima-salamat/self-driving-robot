@@ -22,6 +22,7 @@ from traffic_sign_detector.area_filter import (
 from traffic_sign_detector.stop_hold import StopSignHold
 from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
+from controller.physical_lane_policy import apply_physical_lane_policy, stop_for_actuator_failure
 from modes.city.config_city import (
     SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
@@ -693,7 +694,7 @@ class Robot:
             {
                 "planned_duration_s": float(getattr(config_city, "CROSSWALK_SLEEP", 3.0)),
                 "last_tag": self.last_tag,
-                "stop_confirmed_by_serial_write": True,
+                "stop_confirmed_by_firmware_ack": True,
             },
         )
         logger.info(
@@ -805,6 +806,11 @@ class Robot:
 
         sent_at = getattr(self, "_crosswalk_hardcode_sent_at", None)
         connection = getattr(self.control, "connection", None)
+        if (not getattr(connection, "connected", False) or
+                getattr(connection, "connection_generation", None) !=
+                getattr(self, "_crosswalk_connection_generation", None)):
+            self._fail_crosswalk_hardcode("Serial connection changed during the pulse sequence.")
+            return False
         telemetry_records = getattr(connection, "telemetry_records", None)
         if sent_at is None or not callable(telemetry_records):
             self._fail_crosswalk_hardcode(
@@ -836,6 +842,11 @@ class Robot:
             if received_at <= max(last_at, sent_at):
                 continue
             line = str(record.get("line", ""))
+            if line in {"HOST_WATCHDOG_STOP", "PULSE_STARTUP_FAULT", "PULSE_PROGRESS_FAULT",
+                        "FRONT_SENSOR_INVALID_STOP", "ADAPTIVE EMERGENCY STOP",
+                        "ADAPTIVE FRONT SENSOR INVALID STOP"}:
+                self._fail_crosswalk_hardcode("Firmware reported " + line)
+                return False
             status = self.control.parse_status_line(line)
             if status is None:
                 continue
@@ -960,6 +971,10 @@ class Robot:
             "crosswalk_maneuver_started",
             {"tag": route_tag, "route": route_name, "hold_elapsed_s": round(elapsed, 3)},
         )
+        self._crosswalk_connection_generation = getattr(self.control.connection, "connection_generation", None)
+        if not self.control.release_motion():
+            self._fail_crosswalk_hardcode("Firmware did not confirm motion release.")
+            return False
         if not self.control.forward_pulse(
             sequence,
             event=event_name,
@@ -1107,10 +1122,14 @@ class Robot:
                     frame, frame_resized = self.camera.capture_frame(with_resize=True)
                     self.camera.last_frame = frame
                     if not self.camera.last_capture_valid or frame_resized is None:
+                        if getattr(self, "_physical_lane_policy", None) is not None:
+                            self._physical_lane_policy.reset()
                         self.control.stop()
                         self._pace_control_loop()
                         continue
                     if is_camera_frame_obscured(frame):
+                        if getattr(self, "_physical_lane_policy", None) is not None:
+                            self._physical_lane_policy.reset()
                         self._handle_camera_obscured_frame(frame_resized)
                         self._pace_control_loop()
                         continue
@@ -1202,12 +1221,11 @@ class Robot:
                         self._pace_control_loop()
                         continue
 
-                    # Missing lane markings in a valid camera frame are common
-                    # through bends. Hold the last actuator angle and continue
-                    # at cruising speed instead of treating lane_type="none" as
-                    # a camera/perception-system failure.
                     lane_missing = result.get("lane_type") == "none"
-                    if not result.get("perception_valid", False) and not lane_missing:
+                    lane_speed_limit, lane_state = apply_physical_lane_policy(
+                        self, config_city, result, getattr(config_city, "SPEED", SPEED)
+                    )
+                    if lane_state == "SAFE_STOP":
                         self.control.stop()
                         if config_city.STREAM or config_city.DEBUG:
                             self.handle_debug_stream(
@@ -1397,12 +1415,17 @@ class Robot:
                     self.control.update_kp(result["kp"])
                 
                 control_started = time.monotonic()
+                if not self.control.release_motion():
+                    stop_for_actuator_failure(self, config_city, "Motion release")
+                    self._pace_control_loop()
+                    continue
                 if config_city.USE_PID:
                     control_ok = self.control.set_angle_by_error(
                         result["error"],
                         result["lane_type"],
                     )
                     if not control_ok:
+                        stop_for_actuator_failure(self, config_city, "Steering")
                         # Keep the vision/debug page live when steering cannot be
                         # sent; diagnostic rendering must not depend on hardware ACKs.
                         self.handle_debug_stream(
@@ -1418,6 +1441,7 @@ class Robot:
                 else:
                     control_ok = self.control.set_angle(result["steering_angle"])
                     if not control_ok:
+                        stop_for_actuator_failure(self, config_city, "Steering")
                         # Keep the vision/debug page live when steering cannot be
                         # sent; diagnostic rendering must not depend on hardware ACKs.
                         self.handle_debug_stream(
@@ -1443,10 +1467,12 @@ class Robot:
 
                 # Stream changes are reflected in the active mode config module.
                 target_speed = getattr(config_city, "SPEED", SPEED)
+                target_speed = max(-lane_speed_limit, min(lane_speed_limit, target_speed))
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_city.speed_decision = {"target": target_speed, "reason": reason}
-                self.control.set_speed(target_speed)
+                if not self.control.set_speed(target_speed):
+                    stop_for_actuator_failure(self, config_city, "Motor")
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
                         (time.monotonic() - control_started) * 1000.0

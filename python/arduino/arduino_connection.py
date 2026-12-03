@@ -1,4 +1,5 @@
 import logging
+import math
 import serial
 import threading
 import time
@@ -40,7 +41,9 @@ class ArduinoConnection:
         self.reboot_wait = max(0.0, float(reboot_wait))
         self.reconnect_interval = max(0.05, float(reconnect_interval))
         self.reconnect_timeout = max(0.05, float(reconnect_timeout))
-        self.command_write_timeout = max(0.01, float(command_write_timeout))
+        self.command_write_timeout = float(command_write_timeout)
+        if not math.isfinite(self.command_write_timeout) or not 0.01 <= self.command_write_timeout <= 0.2:
+            raise ValueError("command_write_timeout must be between 0.01 and 0.2 seconds")
         self.heartbeat_interval = max(0.05, float(heartbeat_interval))
         self.enabled = bool(enabled)
         self.automatic_commands_enabled = bool(automatic_commands_enabled)
@@ -50,6 +53,11 @@ class ArduinoConnection:
         self._state = self.DISCONNECTED
         self._state_lock = threading.RLock()
         self._serial_lock = threading.RLock()
+        self._priority_lock = threading.Lock()
+        self._priority_writers = 0
+        self._ack_lock = threading.Lock()
+        self._pending_acks = {}
+        self._next_ack_id = 1
         self._reconnect_lock = threading.Lock()
         self._reconnect_requested = threading.Event()
         self._stop_event = threading.Event()
@@ -59,6 +67,7 @@ class ArduinoConnection:
         self._heartbeat_thread = None
         self._telemetry_thread_started = False
         self._rx_buffer = bytearray()
+        self._rx_discarding_line = False
         self._telemetry = deque(maxlen=max(1, int(telemetry_buffer_size)))
         self._telemetry_records = deque(maxlen=max(1, int(telemetry_buffer_size)))
         self._telemetry_lock = threading.Lock()
@@ -73,6 +82,7 @@ class ArduinoConnection:
         self._telemetry_dropped_lines = 0
         self._last_telemetry_at = None
         self._connected_at = None
+        self._connection_generation = 0
 
         if self.enabled:
             self._reconnect_thread = threading.Thread(
@@ -103,6 +113,11 @@ class ArduinoConnection:
     def last_error(self):
         with self._state_lock:
             return self._last_error
+
+    @property
+    def connection_generation(self):
+        with self._state_lock:
+            return self._connection_generation
 
     def set_print_telemetry(self, enabled):
         self._print_telemetry = bool(enabled)
@@ -155,6 +170,8 @@ class ArduinoConnection:
         with self._state_lock:
             self._state = state
             self._last_error = str(error) if error else None
+            if state == self.CONNECTED:
+                self._connection_generation += 1
         if state == self.CONNECTED:
             self._connected_at = time.monotonic()
             self._connected_event.set()
@@ -191,12 +208,13 @@ class ArduinoConnection:
                     self.port,
                     self.baudrate,
                     timeout=min(self.timeout, self.reconnect_timeout),
-                    write_timeout=self.reconnect_timeout,
+                    write_timeout=self.command_write_timeout,
                 )
                 self.serial_connection = connection
                 # Never join a partial line from the previous serial generation
                 # to bytes emitted by a rebooted board.
                 self._rx_buffer.clear()
+                self._rx_discarding_line = False
 
             # Opening a USB Arduino can reset the board. Preserve the existing
             # reboot delay, but keep it entirely inside the recovery worker.
@@ -267,10 +285,8 @@ class ArduinoConnection:
                 connection = self.serial_connection
                 if connection is None or not connection.is_open:
                     return False
-                connection.write(b"stop\n")
-                connection.flush()
-                connection.write(f"servo {self.servo_center}\n".encode("ascii"))
-                connection.flush()
+                self._write_all(connection, b"stop\n")
+                self._write_all(connection, f"servo {self.servo_center}\n".encode("ascii"))
             return True
         except Exception as exc:
             self._mark_disconnected(exc, expected_connection=self.serial_connection)
@@ -289,7 +305,10 @@ class ArduinoConnection:
                 except Exception:
                     pass
 
-        self._set_state(self.DISCONNECTED, error)
+            self._set_state(self.DISCONNECTED, error)
+        with self._ack_lock:
+            for pending in self._pending_acks.values():
+                pending["event"].set()
         self._request_reconnect()
 
     def _reader_loop(self):
@@ -332,12 +351,19 @@ class ArduinoConnection:
             self._reader_thread.start()
 
     def _consume_bytes(self, data):
+        if self._rx_discarding_line:
+            newline = data.find(b"\n")
+            if newline < 0:
+                return
+            self._rx_discarding_line = False
+            data = data[newline + 1:]
         self._rx_buffer.extend(data)
         while True:
             newline = self._rx_buffer.find(b"\n")
             if newline < 0:
                 if len(self._rx_buffer) > self._max_telemetry_line_bytes:
                     self._rx_buffer.clear()
+                    self._rx_discarding_line = True
                     with self._telemetry_lock:
                         self._telemetry_dropped_lines += 1
                 break
@@ -354,6 +380,14 @@ class ArduinoConnection:
             if not line:
                 continue
 
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == "ACK" and parts[1].isdigit():
+                with self._ack_lock:
+                    pending = self._pending_acks.get(int(parts[1]))
+                    if pending is not None:
+                        pending["status"] = parts[2]
+                        pending["event"].set()
+
             with self._telemetry_lock:
                 self._telemetry_lines_received += 1
                 self._telemetry_bytes_received += len(raw) + 1
@@ -367,32 +401,7 @@ class ArduinoConnection:
                 print(f"[Arduino] {line}", flush=True)
 
     def _send_heartbeat(self):
-        if not self.enabled or not self.connected:
-            return False
-
-        try:
-            with self._serial_lock:
-                connection = self.serial_connection
-                if connection is None or not connection.is_open:
-                    raise serial.SerialException(
-                        "Arduino connection is not open"
-                    )
-                connection.write(b"heartbeat\n")
-                connection.flush()
-            return True
-        except (serial.SerialException, OSError, TimeoutError) as exc:
-            self._mark_disconnected(
-                exc,
-                expected_connection=connection,
-            )
-            return False
-        except Exception as exc:
-            logger.exception("Arduino heartbeat failed")
-            self._mark_disconnected(
-                exc,
-                expected_connection=connection,
-            )
-            return False
+        return self._send_serial_command(b"heartbeat\n")
 
     def _heartbeat_loop(self):
         while not self._stop_event.is_set():
@@ -416,6 +425,23 @@ class ArduinoConnection:
         """Send an explicit Stream-terminal command even when automatic sends are disabled."""
         return self._send_serial_command(command)
 
+    def send_confirmed_command(self, command, expected_status, timeout=0.5):
+        if not self.automatic_commands_enabled:
+            return False
+        with self._ack_lock:
+            command_id = self._next_ack_id
+            self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
+            pending = {"event": threading.Event(), "status": None}
+            self._pending_acks[command_id] = pending
+        try:
+            if not self._send_serial_command(f"@{command_id} {command}\n"):
+                return False
+            pending["event"].wait(timeout)
+            return pending["status"] == expected_status
+        finally:
+            with self._ack_lock:
+                self._pending_acks.pop(command_id, None)
+
     def _send_serial_command(self, command):
         if not self.enabled:
             return False
@@ -425,26 +451,47 @@ class ArduinoConnection:
 
         self._ensure_reader_started()
 
-        if not self.connected:
-            self._request_reconnect()
-            return False
-
+        with self._state_lock:
+            if self._state != self.CONNECTED:
+                self._request_reconnect()
+                return False
+            generation = self._connection_generation
+        verb = command.strip().lower()
+        if verb.startswith(b"@"):
+            verb = verb.partition(b" ")[2].strip()
+        priority = verb in {b"stop", b"heartbeat"}
+        if priority:
+            with self._priority_lock:
+                self._priority_writers += 1
         connection = None
         try:
-            with self._serial_lock:
+            if not self._serial_lock.acquire(timeout=self.command_write_timeout * 2):
+                return False
+            try:
+                with self._priority_lock:
+                    if not priority and self._priority_writers:
+                        return False
+                if self._stop_event.is_set() or not self.connected or generation != self.connection_generation:
+                    return False
                 connection = self.serial_connection
                 if connection is None or not connection.is_open:
                     raise serial.SerialException("Arduino connection is not open")
-                connection.write(command)
-                connection.flush()
-            return True
-        except (serial.SerialException, OSError, TimeoutError) as exc:
-            self._mark_disconnected(exc, expected_connection=connection)
-            return False
-        except Exception as exc:
-            logger.exception("Arduino command failed")
-            self._mark_disconnected(exc, expected_connection=connection)
-            return False
+                self._write_all(connection, command)
+                return True
+            except (serial.SerialException, OSError, TimeoutError) as exc:
+                self._mark_disconnected(exc, expected_connection=connection)
+                return False
+            finally:
+                self._serial_lock.release()
+        finally:
+            if priority:
+                with self._priority_lock:
+                    self._priority_writers -= 1
+
+    @staticmethod
+    def _write_all(connection, command):
+        if connection.write(command) != len(command):
+            raise serial.SerialTimeoutException("Incomplete Arduino command write")
 
     @if_is_not_windows
     def read_command(self):

@@ -14,6 +14,9 @@ const int STARTUP_MIN_PULSES = 3;              // Cumulative pulses required to 
 const int MAX_ALLOWED_PWM = 255;               // Maximum allowed PWM during adaptive startup
 const int STARTUP_TIMEOUT_MS = 1000;            // Startup attempt window; pulse steps are retried, not discarded
 const unsigned long PULSE_STARTUP_RETRY_DELAY_MS = 750UL; // Motor-off cooldown between failed pulse-start attempts
+const uint8_t PULSE_MAX_STARTUP_RETRIES = 1;
+const unsigned long PULSE_NO_PROGRESS_TIMEOUT_MS = 3000UL;
+const unsigned long PULSE_STEP_TIMEOUT_MS = 30000UL;
 
 /* =========================
 EEPROM LANE CONFIGURATION
@@ -423,6 +426,11 @@ struct NBUltrasonic {
   unsigned long intervalMs;
   unsigned long sampleSeq;
   bool sampleValid;
+  uint8_t invalidSamples;
+  uint8_t acquisitionState;
+  unsigned long acquisitionStartedUs;
+  unsigned long echoStartedUs;
+  unsigned long lastTriggerMs;
 
   NBUltrasonic() {}
 
@@ -435,31 +443,46 @@ struct NBUltrasonic {
     distanceCm = -1;
     sampleSeq = 0;
     sampleValid = false;
+    invalidSamples = 0;
+    acquisitionState = 0;
+    lastTriggerMs = lastReadMs;
     pinMode(trigPin, OUTPUT);
     pinMode(echoPin, INPUT);
     digitalWrite(trigPin, LOW);
   }
 
   void update(unsigned long nowMs) {
-    if ((long)(nowMs - lastReadMs) >= (long)intervalMs) {
-      lastReadMs = nowMs;
+    unsigned long nowUs = micros();
+    if (acquisitionState == 0) {
+      if ((long)(nowMs - lastTriggerMs) < (long)intervalMs) return;
+      lastTriggerMs = nowMs;
       digitalWrite(trigPin, LOW);
       delayMicroseconds(2);
       digitalWrite(trigPin, HIGH);
       delayMicroseconds(10);
       digitalWrite(trigPin, LOW);
-      unsigned long durationUs = pulseIn(echoPin, HIGH, timeoutUs);
-
-      if (durationUs == 0) {
-        distanceCm = -1;
-        sampleValid = false;
-      } else {
-        int cm = (int)(durationUs / 58UL);
-        if (cm <= 0) cm = -1;
-        distanceCm = cm;
-        sampleValid = cm > 0;
-      }
+      acquisitionStartedUs = micros();
+      acquisitionState = 1;
+      return;
+    }
+    if (nowUs - acquisitionStartedUs >= timeoutUs) {
+      distanceCm = -1;
+      sampleValid = false;
+      if (invalidSamples < 255) invalidSamples++;
+      lastReadMs = nowMs;
       sampleSeq++;
+      acquisitionState = 0;
+    } else if (acquisitionState == 1 && digitalRead(echoPin) == HIGH) {
+      echoStartedUs = nowUs;
+      acquisitionState = 2;
+    } else if (acquisitionState == 2 && digitalRead(echoPin) == LOW) {
+      int cm = (int)((nowUs - echoStartedUs) / 58UL);
+      distanceCm = cm > 0 ? cm : -1;
+      sampleValid = cm > 0;
+      invalidSamples = sampleValid ? 0 : min(255, invalidSamples + 1);
+      lastReadMs = nowMs;
+      sampleSeq++;
+      acquisitionState = 0;
     }
   }
 
@@ -488,6 +511,10 @@ bool encoderTelemetryEnabled = false;
 bool hostAdaptiveMode = false;
 bool adaptiveEmergencyLatched = false;
 bool adaptiveWatchdogLatched = false;
+bool hostWatchdogLatched = false;
+bool hostHeartbeatSeen = false;
+bool pulseFaultLatched = false;
+bool frontSensorFaultLatched = false;
 int adaptiveEmergencyDistanceCm = 4;
 unsigned long lastHostHeartbeatMs = 0;
 const unsigned long ADAPTIVE_HEARTBEAT_TIMEOUT_MS = 500UL;
@@ -512,6 +539,10 @@ bool isAdaptiveStartupPulseMode = false;
 long pulseStartupInitialEncoderCount = 0;
 bool pulseStartupRetryPending = false;
 unsigned long pulseStartupRetryAt = 0;
+uint8_t pulseStartupRetries = 0;
+unsigned long pulseStepStartedAt = 0;
+unsigned long pulseLastProgressAt = 0;
+long pulseLastProgressCount = 0;
 
 // Direct motor commands received from Python use the requested PWM as a FLOOR.
 // adaptiveDirectBoostPWM is the extra PWM learned during startup (0..255).
@@ -556,7 +587,10 @@ SidePassState sidePassState = SIDE_WAITING_OBSTACLE;
 /* =========================
 SERIAL / CONTROL STATE
 ========================= */
-String inputString = "";
+const size_t SERIAL_LINE_MAX = 512;
+char serialLine[SERIAL_LINE_MAX + 1];
+size_t serialLength = 0;
+bool serialOverflow = false;
 bool stringComplete = false;
 
 bool emergencyStopActive = false;
@@ -821,6 +855,7 @@ void resumePulseMotor() {
   pulseStartupRetryPending = false;
   initiateAdaptiveStartup(savedPulseSpeed, true);
   isPulsePaused = false;
+  pulseLastProgressAt = millis();
 }
 
 void startServoMoveImmediate(int target) {
@@ -842,6 +877,10 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
   isPulsePaused = false;
   pulseStartupInitialEncoderCount = getPulseCount();
   pulseStartupRetryPending = false;
+  pulseStartupRetries = 0;
+  pulseStepStartedAt = millis();
+  pulseLastProgressAt = pulseStepStartedAt;
+  pulseLastProgressCount = 0;
   adaptiveDirectControlActive = false;
   adaptiveRequestedSpeed = 0;
   adaptiveDirectBoostPWM = 0;
@@ -857,7 +896,9 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
 FORCE STOP / RESUME
 ========================= */
 void clearSerialBuffers() {
-  inputString = "";
+  serialLength = 0;
+  serialLine[0] = '\0';
+  serialOverflow = false;
   stringComplete = false;
   while (Serial.available()) Serial.read();
 }
@@ -1045,11 +1086,23 @@ void applyAdaptiveStartupPWM() {
         // Escalate that same step to maximum PWM, briefly de-energize the motor,
         // then retry it. movingByPulses stays true, so later queue entries cannot
         // overtake this command. Progress already counted is preserved.
-        startupCurrentPWM = MAX_ALLOWED_PWM;
-        savedPulseSpeed = MAX_ALLOWED_PWM * (startupDirectionPositive ? 1 : -1);
-        safeMotorDirectionChange(0);
-        pulseStartupRetryPending = true;
-        pulseStartupRetryAt = now + PULSE_STARTUP_RETRY_DELAY_MS;
+        if (pulseStartupRetries >= PULSE_MAX_STARTUP_RETRIES) {
+          queue.clear();
+          stopMotor();
+          hardcodeSequenceActive = false;
+          targetPulses = 0;
+          hostStopRequested = true;
+          pulseFaultLatched = true;
+          startServoMoveImmediate(SERVO_CENTER);
+          Serial.println("PULSE_STARTUP_FAULT");
+        } else {
+          pulseStartupRetries++;
+          startupCurrentPWM = MAX_ALLOWED_PWM;
+          savedPulseSpeed = MAX_ALLOWED_PWM * (startupDirectionPositive ? 1 : -1);
+          safeMotorDirectionChange(0);
+          pulseStartupRetryPending = true;
+          pulseStartupRetryAt = now + PULSE_STARTUP_RETRY_DELAY_MS;
+        }
       } else {
         // Keep the existing timeout behavior for direct/manual motor commands.
         stopMotor();
@@ -1109,29 +1162,115 @@ void loop() {
   serialEvent();
 
   synchronizeOdometry();
-  if (hostAdaptiveMode && currentMotorSpeed != 0 &&
-      millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+  if ((currentMotorSpeed != 0 || movingByPulses || isPulsePaused ||
+       pulseStartupRetryPending || hardcodeSequenceActive || queue.count() > 0) &&
+      (!hostHeartbeatSeen ||
+      millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+    queue.clear();
     stopMotor();
+    hardcodeSequenceActive = false;
+    targetPulses = 0;
     startServoMoveImmediate(SERVO_CENTER);
     adaptiveWatchdogLatched = true;
+    hostWatchdogLatched = true;
     hostStopRequested = true;
-    Serial.println("ADAPTIVE WATCHDOG STOP");
+    Serial.println("HOST_WATCHDOG_STOP");
   }
 
   // Serial commands are processed here only when no hardcoded queue owns motion.
   if (stringComplete) {
-    inputString.trim();
-    String work = inputString;
+    String work = String(serialLine);
+    work.trim();
     work.toLowerCase();
+    unsigned long commandId = 0;
+    if (work.startsWith("@")) {
+      int separator = work.indexOf(' ');
+      bool validId = separator > 1 && separator <= 11;
+      for (int index = 1; validId && index < separator; index++) {
+        if (!isDigit(work.charAt(index))) validId = false;
+      }
+      if (validId) {
+        commandId = work.substring(1, separator).toInt();
+        work = work.substring(separator + 1);
+        work.trim();
+      }
+      if (!validId || commandId == 0) {
+        work = "";
+        Serial.println("COMMAND ID REJECTED");
+      }
+    }
 
-    inputString = "";
+    serialLength = 0;
+    serialLine[0] = '\0';
     stringComplete = false;
 
-    if (hardcodeSequenceActive && work != "stop" && work != "motor 0") {
+    if (hardcodeSequenceActive && work != "stop" && work != "motor 0" &&
+        work != "heartbeat" && work != "status") {
       // Keep exclusive motion ownership, but never block an emergency STOP.
     }
     else if (work == "heartbeat") {
       lastHostHeartbeatMs = millis();
+      hostHeartbeatSeen = true;
+    }
+    else if (work == "watchdog reset") {
+      if (hostWatchdogLatched && hostHeartbeatSeen &&
+          millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
+          !adaptiveEmergencyLatched && !emergencyStopActive &&
+          currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
+        hostWatchdogLatched = false;
+        adaptiveWatchdogLatched = false;
+        Serial.println("HOST_WATCHDOG_RESET");
+      } else {
+        Serial.println("HOST_WATCHDOG_RESET_REJECTED");
+      }
+    }
+    else if (work == "pulse fault reset") {
+      if (pulseFaultLatched && hostHeartbeatSeen &&
+          millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
+          !hostWatchdogLatched && !adaptiveEmergencyLatched && !emergencyStopActive &&
+          currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
+        pulseFaultLatched = false;
+        Serial.println("PULSE_FAULT_RESET");
+      } else {
+        Serial.println("PULSE_FAULT_RESET_REJECTED");
+      }
+    }
+    else if (work == "front sensor reset") {
+      if (frontSensorFaultLatched && ultraRight.sampleValid &&
+          millis() - ultraRight.lastReadMs <= 2 * ULTRA_INTERVAL_MS &&
+          ultraRight.getCm() > PULSE_STOP_DISTANCE_CM && hostHeartbeatSeen &&
+          millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
+          !emergencyStopActive && currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
+        frontSensorFaultLatched = false;
+        Serial.println("FRONT_SENSOR_RESET");
+      } else {
+        Serial.println("FRONT_SENSOR_RESET_REJECTED");
+      }
+    }
+    else if (hostWatchdogLatched && work != "stop" && work != "status") {
+      Serial.println("HOST_WATCHDOG_LATCHED");
+      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+    }
+    else if (pulseFaultLatched && work != "stop" && work != "status") {
+      Serial.println("PULSE_FAULT_LATCHED");
+      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+    }
+    else if (frontSensorFaultLatched && work != "stop" && work != "status") {
+      Serial.println("FRONT_SENSOR_LATCHED");
+      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+    }
+    else if (work == "motion enable") {
+      if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive ||
+          !hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else {
+        hostStopRequested = false;
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTION_RELEASED"); }
+        Serial.println("MOTION ENABLED");
+      }
+    }
+    else if (work == "status") {
+      sendStatus();
     }
     else if (work == "encoder telemetry on") {
       encoderTelemetryEnabled = true;
@@ -1158,7 +1297,6 @@ void loop() {
         adaptiveEmergencyDistanceCm = threshold;
         hostAdaptiveMode = true;
         adaptiveWatchdogLatched = false;
-        hostStopRequested = false;
         lastHostHeartbeatMs = millis();
         Serial.println("LANE ADAPTIVE ACK");
       }
@@ -1168,12 +1306,12 @@ void loop() {
         Serial.println("LANE ADAPTIVE RELEASE REJECTED");
       } else {
         adaptiveEmergencyLatched = false;
-        hostStopRequested = false;
         Serial.println("LANE ADAPTIVE RELEASE ACK");
       }
     }
     else if (work == "stop") {
       queue.clear();
+      hardcodeSequenceActive = false;
       stopMotor();
       targetPulses = 0;
       laneState = LANE_NORMAL;
@@ -1183,6 +1321,7 @@ void loop() {
       hostStopRequested = true;
       startServoMoveImmediate(SERVO_CENTER);
       panel.setStop();
+      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" STOPPED"); }
     }
     else if (work == "lane manual" || work == "lane stop") {
       lane_changing_mode = false;
@@ -1224,6 +1363,11 @@ void loop() {
       if (hostAdaptiveMode) Serial.println("SAVE REJECTED ADAPTIVE OWNER");
       else saveConfig();
     }
+    else if (hostStopRequested && (work.startsWith("servo ") ||
+             (work.startsWith("motor ") && work != "motor 0") || looksLikePulseGroups(work))) {
+      Serial.println("MOTION INHIBITED");
+      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+    }
     else if (movingByPulses) {
       // Preserve ownership of motion by the active encoder pulse sequence.
     }
@@ -1255,6 +1399,7 @@ void loop() {
         hostStopRequested = true;
         startServoMoveImmediate(SERVO_CENTER);
         panel.setStop();
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
       } else {
         if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || (hostAdaptiveMode && millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
           stopMotor();
@@ -1263,20 +1408,45 @@ void loop() {
         }
       }
       if (requestedSpeed != 0) {
-        hostStopRequested = false;
-        // Adaptive PWM applies in BOTH manual and host-adaptive modes.
-        setMotorSpeed(requestedSpeed);
+        if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+          Serial.println("MOTOR REJECTED HOST HEARTBEAT");
+          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+        } else if (requestedSpeed > 0 && (!ultraRight.sampleValid ||
+                   millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
+                   ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM)) {
+          Serial.println("MOTOR REJECTED FRONT SENSOR");
+          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+        } else {
+          hostStopRequested = false;
+          setMotorSpeed(requestedSpeed);
+          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
+        }
       }
     }
     else if (work.startsWith("servo ")) {
       startServoMoveImmediate(work.substring(6).toInt());
+      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" SERVO_APPLIED"); }
     }
     else if (hostAdaptiveMode && looksLikePulseGroups(work)) {
       Serial.println("PULSE REJECTED ADAPTIVE OWNER");
     }
     else {
-      queue.parseAndEnqueue(work);
-      if (queue.count() > 0) hardcodeSequenceActive = true;
+      if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+        Serial.println("PULSE REJECTED HOST HEARTBEAT");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (!ultraRight.sampleValid || millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
+                 ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM) {
+        Serial.println("PULSE REJECTED FRONT SENSOR");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else {
+        queue.parseAndEnqueue(work);
+        if (queue.count() > 0) {
+          hardcodeSequenceActive = true;
+          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" PULSE_ACCEPTED"); }
+        } else if (commandId) {
+          Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
+        }
+      }
     }
   }
 
@@ -1286,6 +1456,39 @@ void loop() {
 
   bool normalObstacle = (dl > 0 && dl <= STOP_DISTANCE_CM) || (dr > 0 && dr <= STOP_DISTANCE_CM);
   bool pulseObstacle = (dl > 0 && dl <= PULSE_STOP_DISTANCE_CM) || (dr > 0 && dr <= PULSE_STOP_DISTANCE_CM);
+
+  if ((currentMotorSpeed > 0 || (movingByPulses && savedPulseSpeed > 0)) &&
+      (ultraRight.sampleSeq == 0 || ultraRight.invalidSamples >= 2 ||
+       millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS)) {
+    queue.clear();
+    stopMotor();
+    hardcodeSequenceActive = false;
+    targetPulses = 0;
+    hostStopRequested = true;
+    frontSensorFaultLatched = true;
+    startServoMoveImmediate(SERVO_CENTER);
+    Serial.println("FRONT_SENSOR_INVALID_STOP");
+  }
+
+  if (movingByPulses) {
+    long pulseCount = getPulseCount();
+    if (pulseCount != pulseLastProgressCount) {
+      pulseLastProgressCount = pulseCount;
+      pulseLastProgressAt = millis();
+    }
+    if (millis() - pulseStepStartedAt > PULSE_STEP_TIMEOUT_MS ||
+        (!isPulsePaused && !pulseStartupRetryPending &&
+         millis() - pulseLastProgressAt > PULSE_NO_PROGRESS_TIMEOUT_MS)) {
+      queue.clear();
+      stopMotor();
+      hardcodeSequenceActive = false;
+      targetPulses = 0;
+      hostStopRequested = true;
+      pulseFaultLatched = true;
+      startServoMoveImmediate(SERVO_CENTER);
+      Serial.println("PULSE_PROGRESS_FAULT");
+    }
+  }
 
   if (hostAdaptiveMode && currentMotorSpeed != 0 && ultraRight.sampleValid &&
       (millis() - ultraRight.lastReadMs) <= (2 * ULTRA_INTERVAL_MS) &&
@@ -1386,7 +1589,6 @@ void loop() {
   // Release serial control only after the active pulse and queued commands finish.
   // Drain bytes received during the sequence so they cannot execute afterward.
   if (hardcodeSequenceActive && !movingByPulses && queue.count() == 0) {
-    clearSerialBuffers();
     hardcodeSequenceActive = false;
   }
 
@@ -1400,14 +1602,28 @@ void loop() {
 SERIAL EVENT
 ========================= */
 void serialEvent() {
-  while (Serial.available()) {
+  size_t processed = 0;
+  while (!stringComplete && Serial.available() && processed++ < 128) {
     char c = Serial.read();
     if (emergencyStopActive) continue;
 
     if (c == '\n' || c == '\r') {
-      if (inputString.length()) stringComplete = true;
-    } else {
-      inputString += c;
+      if (serialOverflow) {
+        serialOverflow = false;
+        serialLength = 0;
+        serialLine[0] = '\0';
+        Serial.println("COMMAND TOO LONG");
+      } else if (serialLength) {
+        serialLine[serialLength] = '\0';
+        stringComplete = true;
+      }
+    } else if (!serialOverflow) {
+      if (serialLength < SERIAL_LINE_MAX && c >= 32 && c < 127) {
+        serialLine[serialLength++] = c;
+      } else {
+        serialOverflow = true;
+        serialLength = 0;
+      }
     }
   }
 }

@@ -15,6 +15,7 @@ class RobotController:
         self.config = config
         self.motion_inhibited = False
         self.motion_inhibit_reason = None
+        self._motion_release_required = True
 
         mode = getattr(self.config, 'MODE', 'unknown')
         print(f"Mode: {mode}")
@@ -39,6 +40,7 @@ class RobotController:
             reboot_wait=getattr(self.config, "SERIAL_REBOOT_WAIT", 2.0),
             reconnect_interval=getattr(self.config, "SERIAL_RECONNECT_INTERVAL", 0.5),
             reconnect_timeout=getattr(self.config, "SERIAL_RECONNECT_TIMEOUT", 0.5),
+            command_write_timeout=getattr(self.config, "SERIAL_COMMAND_WRITE_TIMEOUT", 0.1),
             telemetry_enabled=True,
             telemetry_buffer_size=getattr(self.config, "SERIAL_TELEMETRY_BUFFER_SIZE", 100),
             heartbeat_interval=getattr(self.config, "HOST_HEARTBEAT_INTERVAL", 0.1),
@@ -78,9 +80,11 @@ class RobotController:
         setattr(self.config, "robot_controller", self)
         setattr(self.config, "arduino_connection", self.connection)
 
-        self.last_angle = self.servo_center
+        self.last_angle = None
         self.current_angle = self.servo_center
         self._last_connection_state = bool(self.connection.connected)
+        self._last_connection_generation = getattr(self.connection, "connection_generation", None)
+        self._has_connected = self._last_connection_state
         self.command_sequence = 0
         self._encoder_telemetry_ready = False
         self._adaptive_mode_ready = False
@@ -221,6 +225,7 @@ class RobotController:
         reason = str(reason or "traffic_stop")
 
         if inhibited:
+            self._motion_release_required = True
             if not self.motion_inhibited:
                 self.current_speed = 0
                 self._last_motor_command_at = None
@@ -240,14 +245,30 @@ class RobotController:
                 event="motion_inhibit_released",
                 metadata={"reason": reason},
                 allow_while_inhibited=True,
+                expected_ack="MOTION_RELEASED",
             ):
                 return False
 
         self.motion_inhibited = False
+        self._motion_release_required = False
         self.motion_inhibit_reason = None
         self.current_speed = 0
         self._last_motor_command_at = None
         self.pid.reset()
+        return True
+
+    def release_motion(self):
+        self._sync_connection_state()
+        if self.motion_inhibited:
+            return False
+        if not self._motion_release_required:
+            return True
+        if self.without_arduino:
+            self._motion_release_required = False
+            return True
+        if not self._send_command("motion enable", expected_ack="MOTION_RELEASED"):
+            return False
+        self._motion_release_required = False
         return True
 
     def configure_lane_sequences(
@@ -310,6 +331,7 @@ class RobotController:
         record_motion=False,
         metadata=None,
         allow_while_inhibited=False,
+        expected_ack=None,
     ):
         command = cmd.strip()
         if (
@@ -333,7 +355,11 @@ class RobotController:
             return False
 
         started = time.monotonic()
-        success = self.connection.send_command(command + "\n")
+        if expected_ack is not None:
+            sender = getattr(self.connection, "send_confirmed_command", None)
+            success = bool(sender(command, expected_ack)) if callable(sender) else False
+        else:
+            success = self.connection.send_command(command + "\n")
         finished = time.monotonic()
 
         metrics = getattr(self.config, "runtime_metrics", None)
@@ -345,6 +371,7 @@ class RobotController:
             "sequence": self.command_sequence,
             "command": command,
             "success": bool(success),
+            "firmware_acknowledged": bool(success) if expected_ack is not None else None,
             "generated_at": started,
             "transmitted_at": finished if success else None,
             "latency_ms": (finished - started) * 1000.0,
@@ -370,23 +397,30 @@ class RobotController:
 
     def _sync_connection_state(self):
         connected = bool(self.connection.connected)
-        if connected != self._last_connection_state:
-            had_connection = bool(self._last_connection_state)
+        generation = getattr(self.connection, "connection_generation", None)
+        generation_changed = generation != self._last_connection_generation
+        if connected != self._last_connection_state or generation_changed:
             odometry = getattr(self.config, "encoder_odometry", None)
             if odometry is not None:
                 odometry.mark_discontinuity(
                     "serial reconnect/loss; physical motion during outage is unknown"
                 )
             self.last_angle = None
+            self._motion_release_required = True
             self.current_angle = None
             self.current_speed = 0
             self._last_motor_command_at = None
             self.pid.reset()
             self._last_connection_state = connected
-            if had_connection and connected:
+            self._last_connection_generation = generation
+            if connected and self._has_connected:
                 self._connection_reestablished = True
+                self.motion_inhibited = True
+                self.motion_inhibit_reason = "serial_reconnect"
+                self.config.RUN_LVL = "STOP"
+            self._has_connected = self._has_connected or connected
 
-            if not connected:
+            if not connected or generation_changed:
                 self._adaptive_mode_ready = False
                 self._encoder_telemetry_ready = False
         if connected and getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False) and not getattr(self, "_adaptive_mode_ready", False):
@@ -410,21 +444,28 @@ class RobotController:
     def servo(self, angle: int):
         if self.motion_inhibited:
             return False
+        if self._motion_release_required:
+            return False
         if angle < self.min_servo_angle:
             angle = self.min_servo_angle
         elif angle > self.max_servo_angle:
             angle = self.max_servo_angle
 
-        return self._send_command(f"servo {angle}")
+        return self._send_command(f"servo {angle}", expected_ack="SERVO_APPLIED")
 
     def motor(self, speed: int):
         if self.motion_inhibited:
             return False
         self._sync_connection_state()
+        if self.motion_inhibited or self._motion_release_required:
+            return False
         if speed > 255:
             speed = 255
         elif speed < -255:
             speed = -255
+
+        if speed == 0:
+            return self.stop()
 
         if speed != 0 and not self.without_arduino and not self.connection.connected:
             self.connection.send_command("stop\n")
@@ -444,7 +485,7 @@ class RobotController:
         ):
             return True
 
-        success = self._send_command(f"motor {speed}")
+        success = self._send_command(f"motor {speed}", expected_ack="MOTOR_APPLIED")
         if success:
             self.current_speed = speed
             self._last_motor_command_at = time.monotonic()
@@ -456,8 +497,10 @@ class RobotController:
 
     def stop(self, reason=None):
         """Stop the robot and optionally record a semantic stop event."""
-        self._sync_connection_state()
         self.current_speed = 0
+        self._motion_release_required = True
+        self.last_angle = None
+        self.current_angle = None
         self._last_motor_command_at = None
         self.pid.reset()
         if reason is not None:
@@ -465,12 +508,14 @@ class RobotController:
                 "stop",
                 {"reason": str(reason), "angle": self.current_angle},
             )
-        return self._send_command("stop")
+        return self._send_command("stop", expected_ack="STOPPED")
 
     def set_angle(self, angle: int):
-        if self.motion_inhibited:
+        if self.motion_inhibited or self._motion_release_required:
             return False
         self._sync_connection_state()
+        if self.motion_inhibited:
+            return False
         angle = max(self.min_servo_angle, min(self.max_servo_angle, angle))
         if self.last_angle == angle:
             return True
@@ -485,36 +530,38 @@ class RobotController:
         return success
     
     def set_speed(self, speed: int):
-        self.motor(speed)
+        return self.motor(speed)
     
     def forward(self, speed: int = None):
         if speed is None:
             speed = self.current_speed if self.current_speed > 0 else 150
-        self.motor(abs(speed))
+        return self.motor(abs(speed))
     
     def backward(self, speed: int = None):
         if speed is None:
             speed = self.current_speed if self.current_speed < 0 else -150
-        self.motor(-abs(speed))
+        return self.motor(-abs(speed))
         
     def forward_pulse(self, s, event="forward_pulse", metadata=None):
-        if self.motion_inhibited:
+        if self.motion_inhibited or self._motion_release_required:
             return False
         return self._send_command(
             s,
             event=event,
             record_motion=True,
             metadata=metadata,
+            expected_ack="PULSE_ACCEPTED",
         )
     
     def backward_pulse(self, s, event="backward_pulse", metadata=None):
-        if self.motion_inhibited:
+        if self.motion_inhibited or self._motion_release_required:
             return False
         return self._send_command(
             s,
             event=event,
             record_motion=True,
             metadata=metadata,
+            expected_ack="PULSE_ACCEPTED",
         )
         
     def read(self):
