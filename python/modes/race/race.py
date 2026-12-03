@@ -684,8 +684,17 @@ class Robot:
         try:
             inhibited = bool(inhibited)
             without_arduino = bool(getattr(self.control, "without_arduino", False))
+            has_connection_contract = hasattr(self.control, "connection")
             connection = getattr(self.control, "connection", None)
-            connected = without_arduino or bool(getattr(connection, "connected", False))
+            # A real RobotController always exposes its serial connection. A
+            # connectionless control adapter may still provide an authoritative
+            # stop() result, but cannot claim a serial generation.
+            connectionless_adapter = not has_connection_contract
+            connected = (
+                without_arduino
+                or connectionless_adapter
+                or bool(getattr(connection, "connected", False))
+            )
             generation = getattr(connection, "connection_generation", None)
 
             # A STOP ACK is valid only for the connection generation on which
@@ -693,8 +702,13 @@ class Robot:
             if not inhibited:
                 stop_confirmed = bool(getattr(self, "_race_stop_acknowledged", False))
                 confirmed_generation = getattr(self, "_race_stop_connection_generation", None)
+                generation_matches = (
+                    connectionless_adapter and confirmed_generation is None
+                ) or (
+                    has_connection_contract and connected and confirmed_generation == generation
+                )
                 if not without_arduino and (
-                    not stop_confirmed or not connected or confirmed_generation != generation
+                    not stop_confirmed or not generation_matches
                 ):
                     return False
 
@@ -706,9 +720,14 @@ class Robot:
             if inhibited:
                 stop_confirmed = bool(getattr(self, "_race_stop_acknowledged", False))
                 confirmed_generation = getattr(self, "_race_stop_connection_generation", None)
+                generation_matches = (
+                    without_arduino
+                    or (connectionless_adapter and confirmed_generation is None)
+                    or (has_connection_contract and connected and confirmed_generation == generation)
+                )
                 stop_is_current = (
                     stop_confirmed
-                    and (without_arduino or (connected and confirmed_generation == generation))
+                    and generation_matches
                     and getattr(self, "_race_stop_reason", None) == reason
                 )
                 if not stop_is_current or not already_inhibited or prior_reason != reason:
@@ -1266,10 +1285,13 @@ class Robot:
 
         frame = getattr(self.camera, "last_frame", None)
         now = time.monotonic()
+        frame_captured_at = getattr(self.camera, "last_capture_at", None)
         camera_fresh = bool(
-            self.camera.last_capture_valid
-            and self.camera.last_capture_at is not None
-            and now - self.camera.last_capture_at <= 0.25
+            getattr(self.camera, "last_capture_valid", False)
+            and isinstance(frame_captured_at, (int, float))
+            and not isinstance(frame_captured_at, bool)
+            and math.isfinite(float(frame_captured_at))
+            and 0.0 <= now - float(frame_captured_at) <= 0.25
         )
         lane_segments = list(result.get("lane_segments_px") or [])
         if frame is None:
@@ -1285,9 +1307,15 @@ class Robot:
                 for x1, y1, x2, y2 in lane_segments
             ]
 
+        observed_boundaries = result.get("observed_lane_boundaries", 0)
+        observed_pair = (
+            isinstance(observed_boundaries, int)
+            and not isinstance(observed_boundaries, bool)
+            and observed_boundaries >= 2
+        )
         lane_bounds_ok = bool(
             frame is not None and result.get("lane_type") == "both"
-            and result.get("perception_valid")
+            and result.get("perception_valid") and observed_pair
             and self.object_detector.lane_bounds_at_y(
                 lane_segments, frame.shape,
                 max(1, int(frame.shape[0] * 0.90)),
@@ -1394,7 +1422,10 @@ class Robot:
             "obstacle_lane_relation": relation,
             "camera_fresh": camera_fresh,
             "camera_geometry_valid": lane_bounds_ok,
-            "frame_token": self.camera.last_capture_at if camera_fresh else None,
+            "frame_token": (
+                getattr(self.camera, "frame_sequence", None)
+                if camera_fresh else None
+            ),
             "passage_options": passage_options,
             "path_servo": path_servo,
             "steering_calibrated": bool(self.odometry is not None and self.odometry.calibrated),
