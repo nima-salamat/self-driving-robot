@@ -182,8 +182,15 @@ async function safetyAction(action,options){
     const state=await stateResponse.json();
     if(!stateResponse.ok)throw new Error(state.message||('HTTP '+stateResponse.status));
     const obstacleLocked=!!state.obstacle_operator_ack_required;
-    if(obstacleLocked){
-      const prompt='Adaptive obstacle SAFE_STOP is latched. Resume only after manually checking that the obstacle/route is clear, the front sonar reading is valid, and the vehicle is physically safe. This acknowledges the planner lock and requests a fresh route assessment. Continue?';
+    const firmwareLocked=!!state.firmware_operator_ack_required;
+    if(obstacleLocked||firmwareLocked){
+      const prompt=[
+        obstacleLocked?'Adaptive obstacle SAFE_STOP is latched.':'',
+        firmwareLocked?'A firmware watchdog, pulse or range-sensor safety latch requires recovery.':'',
+        'Resume only after manually checking that the route and obstacle area are clear, the front sonar is valid, the camera feed is current, and the vehicle is physically safe.',
+        'This acknowledges the fault; movement remains blocked until the firmware confirms its reset and the mode completes its normal release handshake.',
+        'Continue?'
+      ].filter(Boolean).join(' ');
       if(!confirm(prompt))return;
       operatorConfirmed=true;
     }else{

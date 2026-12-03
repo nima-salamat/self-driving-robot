@@ -85,6 +85,22 @@ The main Stream server binds to loopback by default. Any non-loopback bind requi
 
 Use `--stream-read-only` for monitoring that does not require mutations. Keep credentials, private images, raw datasets and calibration artifacts out of public commits unless they are intentionally meant to be shared.
 
+## Firmware safety-latch recovery
+
+The Stream Resume action can request recovery for the firmware's host-watchdog,
+pulse-progress and front-range latches only after explicit operator confirmation.
+It requires the software run level to be STOP, a fresh valid camera frame, a
+fresh front-sonar sample showing clearance, and a fresh MCU STOP acknowledgement.
+Python then sends the firmware's allow-listed reset command and waits for the
+corresponding reset status before returning control to the normal City/Race
+release handshake. A successful reset does not itself command motion.
+
+A reset reply that is missing or rejected leaves the software stop and motion
+inhibit active. A physical TM1638 force-stop, power fault or other hardware
+interlock is not cleared by the dashboard; use the physical recovery procedure
+and emergency power isolation appropriate to the robot. Do not treat dashboard
+Resume as a hardware emergency-stop reset.
+
 ## Traffic-light gate
 
 The City traffic-light crosswalk gate is disabled unless `--traffic-lights` is specified. With the gate enabled, it requires 8 GREEN observations among 10 distinct fresh frames and the latest result must also be GREEN. The wait-before-check option does not bypass this confirmation. Validate HSV thresholds, lighting, camera exposure and the full gating path using representative recordings and controlled tests before considering physical operation.

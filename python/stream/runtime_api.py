@@ -432,6 +432,16 @@ class StreamRuntimeMixin:
             planner = getattr(robot, "obstacle_planner", None) if robot is not None else None
             obstacle_state = str(getattr(planner, "state", "DISABLED"))
             obstacle_safe_stop = obstacle_state == "SAFE_STOP"
+            control = getattr(robot, "control", None) if robot is not None else None
+            try:
+                firmware_faults = control.firmware_safety_faults() if control is not None else []
+            except Exception:
+                logger.exception("Could not read firmware safety-latch state")
+                firmware_faults = ["status_unavailable"]
+            firmware_recovery_pending = bool(
+                getattr(robot, "_firmware_safety_recovery_pending", False)
+            ) if robot is not None else False
+            firmware_operator_ack_required = bool(firmware_faults) or firmware_recovery_pending
             return jsonify(
                 controls_enabled=self._control_allowed(),
                 run_level=level,
@@ -439,6 +449,8 @@ class StreamRuntimeMixin:
                 obstacle_state=obstacle_state,
                 obstacle_reason=getattr(planner, "reason", None),
                 obstacle_operator_ack_required=obstacle_safe_stop,
+                firmware_safety_faults=firmware_faults,
+                firmware_operator_ack_required=firmware_operator_ack_required,
                 disclaimer="RUN_LVL STOP is processed by the active Python control loop to stop robot motion; it is not a hardware emergency stop. Sign-inference request pausing is separate at /api/sign-requests.",
             )
         if not self._control_allowed():
@@ -457,23 +469,40 @@ class StreamRuntimeMixin:
             and planner is not None
             and str(getattr(planner, "state", "")) == "SAFE_STOP"
         )
+        control = getattr(robot, "control", None) if robot is not None else None
+        connection = getattr(control, "connection", None) if control is not None else None
+        try:
+            firmware_faults = control.firmware_safety_faults() if control is not None else []
+        except Exception:
+            logger.exception("Could not inspect firmware safety latches before resume")
+            firmware_faults = ["status_unavailable"]
+        firmware_recovery_pending = bool(
+            getattr(robot, "_firmware_safety_recovery_pending", False)
+        ) if robot is not None else False
+        firmware_ack_required = bool(firmware_faults) or firmware_recovery_pending
+        manual_safety_ack_required = planner_safe_stop or firmware_ack_required
         reset_planner = False
+        reset_firmware = False
+        planner_reason_before_reset = (
+            str(getattr(planner, "reason", "adaptive obstacle planner SAFE_STOP"))
+            if planner_safe_stop else None
+        )
 
-        if planner_safe_stop:
+        if manual_safety_ack_required:
             if body.get("operator_confirmed") is not True:
                 return jsonify(
                     success=False,
-                    message="Adaptive obstacle SAFE_STOP requires explicit operator confirmation.",
-                    obstacle_operator_ack_required=True,
+                    message="A latched physical safety fault requires explicit operator confirmation.",
+                    obstacle_operator_ack_required=planner_safe_stop,
+                    firmware_operator_ack_required=firmware_ack_required,
+                    firmware_safety_faults=firmware_faults,
                 ), 409
             if previous_level != "STOP":
                 return jsonify(
                     success=False,
-                    message="Adaptive obstacle SAFE_STOP is not in the software STOP state; refusing to resume.",
+                    message="A physical safety fault is not in the software STOP state; refusing to resume.",
                 ), 409
 
-            control = getattr(robot, "control", None)
-            connection = getattr(control, "connection", None)
             camera = getattr(robot, "camera", None)
             now = time.monotonic()
             captured_at = getattr(camera, "last_capture_at", None)
@@ -488,8 +517,9 @@ class StreamRuntimeMixin:
             if not camera_fresh:
                 return jsonify(
                     success=False,
-                    message="Cannot acknowledge obstacle SAFE_STOP: a fresh valid camera frame is required.",
-                    obstacle_operator_ack_required=True,
+                    message="Cannot acknowledge a physical safety fault: a fresh valid camera frame is required.",
+                    obstacle_operator_ack_required=planner_safe_stop,
+                    firmware_operator_ack_required=firmware_ack_required,
                 ), 409
             if (
                 control is None
@@ -499,8 +529,9 @@ class StreamRuntimeMixin:
             ):
                 return jsonify(
                     success=False,
-                    message="Cannot acknowledge obstacle SAFE_STOP: the physical Arduino connection is not ready.",
-                    obstacle_operator_ack_required=True,
+                    message="Cannot acknowledge a physical safety fault: the Arduino connection is not ready.",
+                    obstacle_operator_ack_required=planner_safe_stop,
+                    firmware_operator_ack_required=firmware_ack_required,
                 ), 409
 
             try:
@@ -526,6 +557,8 @@ class StreamRuntimeMixin:
                     and not isinstance(front_cm, bool)
                     and math.isfinite(float(front_cm))
                     and float(front_cm) > 10.0
+                    and isinstance(front_record.get("front_sequence"), int)
+                    and front_record.get("front_sequence") > 0
                     and math.isfinite(front_age)
                     and 0.0 <= front_age <= 0.35
                 )
@@ -535,16 +568,54 @@ class StreamRuntimeMixin:
             if not front_valid:
                 return jsonify(
                     success=False,
-                    message="Cannot acknowledge obstacle SAFE_STOP: fresh, valid front-sonar clearance above 10 cm is required.",
-                    obstacle_operator_ack_required=True,
+                    message="Cannot acknowledge a physical safety fault: fresh front-sonar clearance above 10 cm is required.",
+                    obstacle_operator_ack_required=planner_safe_stop,
+                    firmware_operator_ack_required=firmware_ack_required,
                 ), 409
 
-            try:
-                planner.reset_after_manual_clearance(operator_confirmed=True)
-                reset_planner = True
-            except Exception as exc:
-                logger.exception("Could not reset adaptive obstacle planner after operator confirmation")
-                return jsonify(success=False, message=str(exc)), 409
+            if firmware_ack_required and not firmware_recovery_pending:
+                try:
+                    # Reassert host-side inhibit and obtain a fresh STOP ACK
+                    # before asking the MCU to clear any resettable latch.
+                    control.set_motion_inhibited(
+                        True, reason="operator_firmware_fault_recovery"
+                    )
+                    if not control.stop(reason="operator_firmware_fault_recovery"):
+                        return jsonify(
+                            success=False,
+                            message="Firmware safety recovery refused: a fresh STOP acknowledgement was not received.",
+                            firmware_operator_ack_required=True,
+                        ), 409
+                    recovery = control.recover_firmware_safety_latches(
+                        operator_confirmed=True
+                    )
+                    if not recovery.get("success"):
+                        return jsonify(
+                            success=False,
+                            message="Firmware did not confirm every safety-latch reset; motion remains inhibited.",
+                            firmware_safety_faults=recovery.get("remaining", []),
+                            reset_faults=recovery.get("reset", []),
+                            firmware_operator_ack_required=True,
+                        ), 409
+                    setattr(robot, "_firmware_safety_recovery_pending", True)
+                    reset_firmware = True
+                except Exception:
+                    logger.exception("Firmware safety-latch recovery failed")
+                    return jsonify(
+                        success=False,
+                        message="Firmware safety-latch recovery failed; motion remains inhibited.",
+                        firmware_operator_ack_required=True,
+                    ), 409
+            elif firmware_recovery_pending:
+                reset_firmware = True
+
+            if planner_safe_stop:
+                try:
+                    planner.reset_after_manual_clearance(operator_confirmed=True)
+                    reset_planner = True
+                except Exception as exc:
+                    logger.exception("Could not reset adaptive obstacle planner after operator confirmation")
+                    return jsonify(success=False, message=str(exc)), 409
 
         setattr(self.config, "RUN_LVL", requested_level)
         if not self.save_conf_to_json():
@@ -553,8 +624,9 @@ class StreamRuntimeMixin:
             if action == "resume" and previous_level == "STOP":
                 setattr(self.config, "RUN_LVL", "STOP")
             if reset_planner:
-                reason = str(getattr(planner, "reason", "operator resume could not be persisted"))
-                planner._safe(reason)
+                planner._safe(
+                    planner_reason_before_reset or "operator resume could not be persisted"
+                )
                 if robot is not None:
                     fault_setter = getattr(robot, "_set_mode_runtime_fault", None)
                     if callable(fault_setter):
@@ -562,11 +634,18 @@ class StreamRuntimeMixin:
                             "adaptive_obstacle_safe_stop", True,
                             "Adaptive obstacle SAFE_STOP remains latched because the resume state could not be persisted.",
                         )
+            # Keep this flag set after a failed persistence attempt: the MCU
+            # reset replies are one-shot and must not be replayed as if the
+            # original fault were still latched.
+            if reset_firmware and robot is not None:
+                robot._firmware_safety_recovery_pending = True
             active_level = str(getattr(self.config, "RUN_LVL", "STOP"))
             logger.error("Could not persist software %s request; RUN_LVL remains %s", action, active_level)
             return jsonify(success=False, action=action, run_level=active_level,
                            software_stop_active=active_level == "STOP", persisted=False,
                            message="could not persist runtime control state"), 500
+        if reset_firmware and robot is not None:
+            robot._firmware_safety_recovery_pending = False
         if reset_planner and robot is not None:
             fault_setter = getattr(robot, "_set_mode_runtime_fault", None)
             if callable(fault_setter):

@@ -107,6 +107,52 @@ class RobotController:
                 parsed.append(sample)
         return parsed
 
+    def firmware_safety_faults(self):
+        snapshot = getattr(self.connection, "firmware_faults_snapshot", None)
+        return snapshot() if callable(snapshot) else []
+
+    def recover_firmware_safety_latches(self, *, operator_confirmed=False):
+        """Clear only known firmware latches after explicit operator approval.
+
+        This does not release host motion. The normal mode-owned MOTION_RELEASED
+        handshake must still succeed before City or Race can command movement.
+        """
+        connection = self.connection
+        if (
+            operator_confirmed is not True
+            or self.without_arduino
+            or not bool(getattr(connection, "connected", False))
+            or not self.motion_inhibited
+            or not self._motion_release_required
+            or self.current_speed != 0
+        ):
+            return {"success": False, "reset": [], "remaining": self.firmware_safety_faults()}
+
+        sender = getattr(connection, "send_safety_recovery_command", None)
+        if not callable(sender):
+            return {"success": False, "reset": [], "remaining": self.firmware_safety_faults()}
+
+        order = (
+            ("host_watchdog", "watchdog reset"),
+            ("pulse", "pulse fault reset"),
+            ("front_sensor", "front sensor reset"),
+            ("adaptive_emergency", "lane adaptive release"),
+        )
+        reset = []
+        for fault, command in order:
+            if fault not in self.firmware_safety_faults():
+                continue
+            if not sender(command):
+                return {
+                    "success": False,
+                    "reset": reset,
+                    "remaining": self.firmware_safety_faults(),
+                }
+            reset.append(fault)
+
+        remaining = self.firmware_safety_faults()
+        return {"success": not remaining, "reset": reset, "remaining": remaining}
+
     def request_encoder_telemetry(self, timeout=2.0):
         if self.without_arduino or not self.connection.connected:
             return False

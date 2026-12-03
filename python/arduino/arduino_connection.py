@@ -58,6 +58,9 @@ class ArduinoConnection:
         self._ack_lock = threading.Lock()
         self._pending_acks = {}
         self._next_ack_id = 1
+        self._safety_recovery_lock = threading.Lock()
+        self._firmware_fault_lock = threading.Lock()
+        self._firmware_faults = set()
         self._reconnect_lock = threading.Lock()
         self._reconnect_requested = threading.Event()
         self._stop_event = threading.Event()
@@ -383,6 +386,7 @@ class ArduinoConnection:
             if not line:
                 continue
 
+            self._update_firmware_faults(line)
             parts = line.split()
             if len(parts) == 3 and parts[0] == "ACK" and parts[1].isdigit():
                 with self._ack_lock:
@@ -402,6 +406,86 @@ class ArduinoConnection:
 
             if self._print_telemetry:
                 print(f"[Arduino] {line}", flush=True)
+
+    def _update_firmware_faults(self, line):
+        fault_events = {
+            "HOST_WATCHDOG_STOP": "host_watchdog",
+            "PULSE_STARTUP_FAULT": "pulse",
+            "PULSE_PROGRESS_FAULT": "pulse",
+            "FRONT_SENSOR_INVALID_STOP": "front_sensor",
+            "ADAPTIVE FRONT SENSOR INVALID STOP": "front_sensor",
+            "ADAPTIVE EMERGENCY STOP": "adaptive_emergency",
+        }
+        reset_events = {
+            "HOST_WATCHDOG_RESET": "host_watchdog",
+            "PULSE_FAULT_RESET": "pulse",
+            "FRONT_SENSOR_RESET": "front_sensor",
+            "LANE ADAPTIVE RELEASE ACK": "adaptive_emergency",
+        }
+        with self._firmware_fault_lock:
+            fault = fault_events.get(line)
+            if fault:
+                self._firmware_faults.add(fault)
+            reset = reset_events.get(line)
+            if reset:
+                self._firmware_faults.discard(reset)
+
+    def firmware_faults_snapshot(self):
+        with self._firmware_fault_lock:
+            return sorted(self._firmware_faults)
+
+    def send_safety_recovery_command(self, command, timeout=1.0):
+        """Send an allow-listed firmware reset and wait for its explicit reply.
+
+        The current sketch does not attach command IDs to reset replies. A
+        pre-send monotonic boundary plus a single-flight lock prevents an old
+        telemetry line or a concurrent reset from being mistaken for success.
+        """
+        protocol = {
+            "watchdog reset": ("HOST_WATCHDOG_RESET", "HOST_WATCHDOG_RESET_REJECTED"),
+            "pulse fault reset": ("PULSE_FAULT_RESET", "PULSE_FAULT_RESET_REJECTED"),
+            "front sensor reset": ("FRONT_SENSOR_RESET", "FRONT_SENSOR_RESET_REJECTED"),
+            "lane adaptive release": (
+                "LANE ADAPTIVE RELEASE ACK",
+                "LANE ADAPTIVE RELEASE REJECTED",
+            ),
+        }
+        expected = protocol.get(str(command).strip().lower())
+        if expected is None or not self.automatic_commands_enabled:
+            return False
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(timeout):
+            return False
+        timeout = max(0.05, min(timeout, 3.0))
+        if not self._safety_recovery_lock.acquire(timeout=min(timeout, 0.25)):
+            return False
+        try:
+            started = time.monotonic()
+            if not self.send_command(str(command).strip() + "\n"):
+                return False
+            deadline = started + timeout
+            while not self._stop_event.is_set() and time.monotonic() < deadline:
+                for record in self.telemetry_records(limit=128):
+                    received_at = record.get("received_at")
+                    if (
+                        isinstance(received_at, bool)
+                        or not isinstance(received_at, (int, float))
+                        or not math.isfinite(float(received_at))
+                        or float(received_at) <= started
+                    ):
+                        continue
+                    line = str(record.get("line", "")).strip()
+                    if line == expected[0]:
+                        return True
+                    if line == expected[1]:
+                        return False
+                time.sleep(0.005)
+            return False
+        finally:
+            self._safety_recovery_lock.release()
 
     def _send_heartbeat(self):
         return self._send_serial_command(b"heartbeat\n")
