@@ -355,6 +355,36 @@ class Robot:
                 health.set_fault(name, False)
             logger.info("%s", message)
 
+    def _latch_adaptive_obstacle_safe_stop(self, reason):
+        """Latch planner uncertainty until the operator explicitly resumes."""
+        reason = str(reason or "adaptive obstacle planner could not prove a safe path")
+        config_race.RUN_LVL = "STOP"
+        self._mcu_stop_latched = True
+        self._set_mode_runtime_fault(
+            "adaptive_obstacle_safe_stop",
+            True,
+            "Adaptive obstacle planner entered SAFE_STOP; operator acknowledgement is required. "
+            + reason,
+        )
+        inhibit = getattr(self.control, "set_motion_inhibited", None)
+        gate_ok = False
+        if callable(inhibit):
+            try:
+                gate_ok = bool(inhibit(True, reason="adaptive_obstacle_safe_stop"))
+            except Exception:
+                logger.exception("Could not latch the adaptive-obstacle controller gate")
+        try:
+            stop_confirmed = bool(self.control.stop(reason=reason))
+        except Exception:
+            logger.exception("Adaptive-obstacle STOP command raised an exception")
+            stop_confirmed = False
+        if not gate_ok or not stop_confirmed:
+            stop_for_actuator_failure(
+                self, config_race, "Adaptive-obstacle SAFE_STOP"
+            )
+            return False
+        return True
+
     def _run_inhibited_diagnostic_cycle(self, update_sign=True):
         """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
         frame, frame_resized = self.camera.capture_frame(with_resize=True)
@@ -1063,8 +1093,9 @@ class Robot:
                 )
                 if lane_state == "SAFE_STOP":
                     if getattr(self, "obstacle_planner", None) is not None:
-                        self.obstacle_planner._safe("lane perception unavailable")
-                    if not self.control.stop(reason="perception_safety_stop"):
+                        decision = self.obstacle_planner._safe("lane perception unavailable")
+                        self._latch_adaptive_obstacle_safe_stop(decision["reason"])
+                    elif not self.control.stop(reason="perception_safety_stop"):
                         stop_for_actuator_failure(
                             self, config_race, "Perception safety STOP"
                         )
@@ -1144,10 +1175,7 @@ class Robot:
                             getattr(self.control, "_connection_reestablished", False)):
                         self.odometry.mark_discontinuity("serial disconnect/reboot during active planner")
                         decision = self.obstacle_planner._safe("serial reconnect requires fresh initialization and new route decision")
-                        if not self.control.stop(reason=decision["reason"]):
-                            stop_for_actuator_failure(
-                                self, config_race, "Serial-reconnect safety STOP"
-                            )
+                        self._latch_adaptive_obstacle_safe_stop(decision["reason"])
                         config_race.obstacle_diagnostics = {"state": decision["state"], "reason": decision["reason"]}
                         self.control._connection_reestablished = False
                         self._pace_control_loop()
@@ -1458,10 +1486,7 @@ class Robot:
         }
 
         if decision["state"] == "SAFE_STOP":
-            if not self.control.stop(reason=decision["reason"]):
-                stop_for_actuator_failure(
-                    self, config_race, "Adaptive-obstacle safety STOP"
-                )
+            self._latch_adaptive_obstacle_safe_stop(decision["reason"])
             return
         steering = max(
             self.control.min_servo_angle,

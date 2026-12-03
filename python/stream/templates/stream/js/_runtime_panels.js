@@ -176,8 +176,19 @@ async function safetyAction(action,options){
   const settings=options||{};
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
   if(action==='stop'&&!settings.skipConfirm&&!confirm('Request the active Python mode loop to stop robot motion? This is software control, not a hardware E-stop.'))return;
-  if(action==='resume'&&!confirm('Resume motion? Confirm the track is clear and the robot is safe to move.'))return;
-  const data=await nativeFetch('/api/safety',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action})}).then(async function(r){const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;});
+  let operatorConfirmed=false;
+  if(action==='resume'){
+    const stateResponse=await nativeFetch('/api/safety',{cache:'no-store'});
+    const state=await stateResponse.json();
+    if(!stateResponse.ok)throw new Error(state.message||('HTTP '+stateResponse.status));
+    const obstacleLocked=!!state.obstacle_operator_ack_required;
+    const prompt=obstacleLocked
+      ? 'Adaptive obstacle SAFE_STOP is latched. Resume only after manually checking that the obstacle/route is clear, the front sonar reading is valid, and the vehicle is physically safe. This acknowledges the planner lock and requests a fresh route assessment. Continue?'
+      : 'Resume motion? Confirm the track is clear and the robot is safe to move.';
+    if(!confirm(prompt))return;
+    operatorConfirmed=true;
+  }
+  const data=await nativeFetch('/api/safety',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,operator_confirmed:operatorConfirmed})}).then(async function(r){const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;});
   
   showToast(action==='stop'?'Force Stop requested · RUN_LVL=STOP':'Motion resume requested');noteWorkspaceEvent(action==='stop'?'warn':'info','Dashboard RUN_LVL '+(action==='stop'?'STOP':'MOVE')+' requested'+(settings.source==='keyboard'?' via Ctrl+Shift+Space':settings.source==='command-palette'?' via Command Palette':''));await Promise.all([refreshSafety(),refreshSignRequests()]);
 }

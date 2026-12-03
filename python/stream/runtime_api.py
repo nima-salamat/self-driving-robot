@@ -1,7 +1,9 @@
 """StreamRuntime endpoints and state operations for the Stream dashboard."""
+import math
 import os
 import tempfile
 import sys as _sys
+import time
 
 # These methods were moved from WebStreamer without changing their behavior.
 # Bind shared Stream globals at import time; BASE_DIR is deliberately resolved
@@ -426,9 +428,19 @@ class StreamRuntimeMixin:
     def safety_api(self):
         if request.method == "GET":
             level = str(getattr(self.config, "RUN_LVL", "MOVE"))
-            return jsonify(controls_enabled=self._control_allowed(), run_level=level,
-                           software_stop_active=level == "STOP",
-                           disclaimer="RUN_LVL STOP is processed by the active Python control loop to stop robot motion; it is not a hardware emergency stop. Sign-inference request pausing is separate at /api/sign-requests.")
+            robot = getattr(self.config, "runtime_robot", None)
+            planner = getattr(robot, "obstacle_planner", None) if robot is not None else None
+            obstacle_state = str(getattr(planner, "state", "DISABLED"))
+            obstacle_safe_stop = obstacle_state == "SAFE_STOP"
+            return jsonify(
+                controls_enabled=self._control_allowed(),
+                run_level=level,
+                software_stop_active=level == "STOP",
+                obstacle_state=obstacle_state,
+                obstacle_reason=getattr(planner, "reason", None),
+                obstacle_operator_ack_required=obstacle_safe_stop,
+                disclaimer="RUN_LVL STOP is processed by the active Python control loop to stop robot motion; it is not a hardware emergency stop. Sign-inference request pausing is separate at /api/sign-requests.",
+            )
         if not self._control_allowed():
             return self._control_denied()
         body = request.get_json(silent=True) or {}
@@ -438,21 +450,145 @@ class StreamRuntimeMixin:
         # The mode loop owns the MCU latch; do not send a guessed raw serial command.
         previous_level = str(getattr(self.config, "RUN_LVL", "MOVE"))
         requested_level = "STOP" if action == "stop" else "MOVE"
+        robot = getattr(self.config, "runtime_robot", None)
+        planner = getattr(robot, "obstacle_planner", None) if robot is not None else None
+        planner_safe_stop = (
+            action == "resume"
+            and planner is not None
+            and str(getattr(planner, "state", "")) == "SAFE_STOP"
+        )
+        reset_planner = False
+
+        if planner_safe_stop:
+            if body.get("operator_confirmed") is not True:
+                return jsonify(
+                    success=False,
+                    message="Adaptive obstacle SAFE_STOP requires explicit operator confirmation.",
+                    obstacle_operator_ack_required=True,
+                ), 409
+            if previous_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="Adaptive obstacle SAFE_STOP is not in the software STOP state; refusing to resume.",
+                ), 409
+
+            control = getattr(robot, "control", None)
+            connection = getattr(control, "connection", None)
+            camera = getattr(robot, "camera", None)
+            now = time.monotonic()
+            captured_at = getattr(camera, "last_capture_at", None)
+            camera_fresh = bool(
+                camera is not None
+                and getattr(camera, "last_capture_valid", False)
+                and isinstance(captured_at, (int, float))
+                and not isinstance(captured_at, bool)
+                and math.isfinite(float(captured_at))
+                and 0.0 <= now - float(captured_at) <= 0.35
+            )
+            if not camera_fresh:
+                return jsonify(
+                    success=False,
+                    message="Cannot acknowledge obstacle SAFE_STOP: a fresh valid camera frame is required.",
+                    obstacle_operator_ack_required=True,
+                ), 409
+            if (
+                control is None
+                or bool(getattr(control, "without_arduino", False))
+                or connection is None
+                or not bool(getattr(connection, "connected", False))
+            ):
+                return jsonify(
+                    success=False,
+                    message="Cannot acknowledge obstacle SAFE_STOP: the physical Arduino connection is not ready.",
+                    obstacle_operator_ack_required=True,
+                ), 409
+
+            try:
+                telemetry = [
+                    item for item in control.encoder_telemetry(limit=8)
+                    if item.get("extended")
+                ]
+                front_record = telemetry[-1] if telemetry else {}
+                received_at = front_record.get("received_at")
+                front_cm = front_record.get("right_ultrasonic_dist")
+                reported_age = float(front_record.get("front_age_ms", 1_000_000)) / 1000.0
+                front_age = (
+                    reported_age + max(0.0, now - float(received_at))
+                    if isinstance(received_at, (int, float))
+                    and not isinstance(received_at, bool)
+                    and math.isfinite(float(received_at))
+                    and received_at <= now
+                    else float("inf")
+                )
+                front_valid = (
+                    front_record.get("front_valid") is True
+                    and isinstance(front_cm, (int, float))
+                    and not isinstance(front_cm, bool)
+                    and math.isfinite(float(front_cm))
+                    and float(front_cm) > 10.0
+                    and math.isfinite(front_age)
+                    and 0.0 <= front_age <= 0.35
+                )
+            except Exception:
+                logger.exception("Could not validate front sonar before obstacle SAFE_STOP acknowledgement")
+                front_valid = False
+            if not front_valid:
+                return jsonify(
+                    success=False,
+                    message="Cannot acknowledge obstacle SAFE_STOP: fresh, valid front-sonar clearance above 10 cm is required.",
+                    obstacle_operator_ack_required=True,
+                ), 409
+
+            try:
+                planner.reset_after_manual_clearance(operator_confirmed=True)
+                reset_planner = True
+            except Exception as exc:
+                logger.exception("Could not reset adaptive obstacle planner after operator confirmation")
+                return jsonify(success=False, message=str(exc)), 409
+
         setattr(self.config, "RUN_LVL", requested_level)
         if not self.save_conf_to_json():
             # Never undo a stop request because disk persistence failed. For a
             # resume request, retain the previous STOP state instead.
             if action == "resume" and previous_level == "STOP":
                 setattr(self.config, "RUN_LVL", "STOP")
+            if reset_planner:
+                reason = str(getattr(planner, "reason", "operator resume could not be persisted"))
+                planner._safe(reason)
+                if robot is not None:
+                    fault_setter = getattr(robot, "_set_mode_runtime_fault", None)
+                    if callable(fault_setter):
+                        fault_setter(
+                            "adaptive_obstacle_safe_stop", True,
+                            "Adaptive obstacle SAFE_STOP remains latched because the resume state could not be persisted.",
+                        )
             active_level = str(getattr(self.config, "RUN_LVL", "STOP"))
             logger.error("Could not persist software %s request; RUN_LVL remains %s", action, active_level)
             return jsonify(success=False, action=action, run_level=active_level,
                            software_stop_active=active_level == "STOP", persisted=False,
                            message="could not persist runtime control state"), 500
+        if reset_planner and robot is not None:
+            fault_setter = getattr(robot, "_set_mode_runtime_fault", None)
+            if callable(fault_setter):
+                fault_setter(
+                    "adaptive_obstacle_safe_stop", False,
+                    "Operator acknowledged manual obstacle clearance; waiting for fresh route observations.",
+                )
+            logger.warning(
+                "Operator acknowledged adaptive-obstacle SAFE_STOP (mode=%s); "
+                "motion will resume only through the mode-owned MCU release gate.",
+                self._mode_slug(),
+            )
         self._record_config_history("dashboard software " + action)
         logger.warning("Dashboard requested RUN_LVL %s (mode=%s)", requested_level, self._mode_slug())
-        return jsonify(success=True, action=action, run_level=getattr(self.config, "RUN_LVL"),
-                       software_stop_active=action == "stop", hardware_emergency_stop=False)
+        return jsonify(
+            success=True,
+            action=action,
+            run_level=getattr(self.config, "RUN_LVL"),
+            software_stop_active=action == "stop",
+            hardware_emergency_stop=False,
+            obstacle_state=getattr(planner, "state", "DISABLED"),
+        )
 
     def stop_stream_api(self):
         """Stop only the Stream HTTP server; leave the City/Race runtime alive."""
