@@ -766,7 +766,7 @@ class Robot:
         if not self.control.stop():
             self._crosswalk_last_stop_command_at = None
             self._fail_crosswalk_hardcode(
-                "Arduino completed the pulse sequence but the final STOP write failed."
+                "Arduino completed the pulse sequence but the final STOP was not acknowledged."
             )
             return False
 
@@ -1966,14 +1966,21 @@ class Robot:
             self.health.set_lifecycle(HealthState.SHUTTING_DOWN)
 
         cleanup = [
+            # Firmware STOP also commands the calibrated servo center. A second
+            # servo command after STOP is intentionally rejected by the motion
+            # release latch, so do not queue a misleading no-op here.
             ("stop", self.control.stop),
-            ("center servo", lambda: self.control.set_angle(self.control.servo_center)),
             ("camera release", self.camera.release),
             ("serial close", self.control.connection.close),
         ]
         for name, action in cleanup:
             try:
-                action()
+                outcome = action()
+                if name == "stop" and outcome is not True:
+                    logger.critical(
+                        "Shutdown STOP was not acknowledged by firmware; "
+                        "closing resources with the controller still inhibited."
+                    )
             except Exception:
                 logger.exception("Cleanup failed: %s", name)
 
