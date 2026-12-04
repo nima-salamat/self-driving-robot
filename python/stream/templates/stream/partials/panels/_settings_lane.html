@@ -38,4 +38,4 @@
 <label class="robot-settings-field">Steering smoothing<input id="wb_blsf_smoothing" type="number" min="0" max="1" step="0.01"></label>
 <label class="robot-settings-field">No-lane steering angle<input id="wb_blsf_no_lane" type="number" min="0" max="180" step="1"></label>
 </div></section>
-<section class="robot-settings-apply-row"><div><strong>Apply lane detection settings</strong><p>Validation and runtime safety checks are performed before the settings are saved.</p><div class="robot-settings-status" id="wb_vision_status" role="status" aria-live="polite">Loading lane detection settings…</div></div><button type="button" class="btn" id="wb_vision_apply" data-settings-searchable data-settings-search-terms="save apply validate lane detector hough blsf settings" {% if not stream_control %}disabled{% endif %}>Validate &amp; Apply</button></section>
+
