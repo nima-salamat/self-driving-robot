@@ -249,13 +249,16 @@ function streamTerminalCommonPrefix(values){
 function streamTerminalSyncInput(){
   const input=streamTerminalElement('ext_terminal_input'),typed=streamTerminalElement('ext_terminal_ghost_typed');
   const suffix=streamTerminalElement('ext_terminal_ghost_suffix');if(!input||!typed||!suffix)return;
-  typed.textContent=input.value;
+  const hasValue=!!input.value;
+  typed.textContent=hasValue?input.value:(input.placeholder||'robot.status');
+  typed.style.opacity=hasValue?'1':'0.34';
+  const ghost=streamTerminalElement('ext_terminal_ghost');if(ghost)ghost.hidden=false;
   const update=function(values){
     const matching=values.filter(function(item){return item.value.toLowerCase().indexOf(input.value.toLowerCase())===0;});
     let completion=matching.length===1?matching[0].value:streamTerminalCommonPrefix(matching.map(function(item){return item.value;}));
     if(completion.length<=input.value.length)completion='';
     suffix.textContent=completion?completion.slice(input.value.length):'';
-    const ghost=streamTerminalElement('ext_terminal_ghost');if(ghost)ghost.hidden=!completion;
+    if(ghost)ghost.hidden=false;
   };
   const maybe=streamTerminalCompletionValues(input.value);if(maybe&&typeof maybe.then==='function')maybe.then(update);else update(maybe);
 }
