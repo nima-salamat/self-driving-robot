@@ -107,6 +107,10 @@ class StreamRuntimeMixin:
         active_enabled = bool(
             getattr(self.config, "APPLY_CAMERA_CALIBRATION", True)
         )
+        # Exposed for status reporting only; configuration can be changed at
+        # any Run Level and this value is never used to reject calibration edits.
+        run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).strip().upper()
+
         def list_assets():
             items = []
             CALIBRATION_ASSET_DIR.mkdir(parents=True, exist_ok=True)
