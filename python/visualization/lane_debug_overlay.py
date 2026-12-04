@@ -76,19 +76,14 @@ def _finite_number(value):
     return number if math.isfinite(number) else None
 
 
-def resolve_visual_steering_angle(config, controller_angle, vision_angle):
-    """Choose the angle to visualize without fabricating an actuator value.
+def resolve_visual_steering_angle(config, controller_angle, vision_angle=None):
+    """Return only the controller's last successfully applied steering output.
 
-    Non-legacy paths use the last successfully applied servo angle. The
-    legacy angle calculation continues to show the detector's target.
+    The vision target remains accepted for call compatibility, but a
+    perception target is not an actuator command and must not replace a
+    missing controller output.
     """
-    # OLD_METHOD selects the legacy angle calculation. In every newer
-    # path, visualize the controller's last successfully applied angle,
-    # whether it came from PID error or a direct detector target.
-    use_controller = not bool(getattr(config, "OLD_METHOD", False))
-    if use_controller:
-        return _finite_number(controller_angle)
-    return _finite_number(vision_angle)
+    return _finite_number(controller_angle)
 
 
 def _extract_segment(line):
