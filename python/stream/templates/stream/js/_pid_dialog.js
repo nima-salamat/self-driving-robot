@@ -38,3 +38,47 @@ async function savePidConfigDialog(){
   setConfigDialogOpen('ext_pid_settings_dialog',false);
   showToast('PID settings saved to the active mode JSON and applied to the live controller.');
 }
+
+
+// Bind this dialog independently from the workspace extension. The latter also
+// wires optional workspace controls; one missing optional control must never
+// leave PID Save, Cancel, and Close without handlers.
+function bindPidConfigDialogControls(){
+  const openButton=$('ext_pid_settings_open');
+  const closeButton=$('ext_pid_settings_close');
+  const cancelButton=$('ext_pid_settings_cancel');
+  const applyButton=$('ext_pid_settings_apply');
+  const modal=$('ext_pid_settings_dialog');
+
+  if(openButton)openButton.addEventListener('click',function(){
+    openPidConfigDialog().catch(function(error){showToast('Could not load PID settings: '+error.message);});
+  });
+  const close=function(){setConfigDialogOpen('ext_pid_settings_dialog',false);};
+  if(closeButton)closeButton.addEventListener('click',close);
+  if(cancelButton)cancelButton.addEventListener('click',close);
+  if(modal)modal.addEventListener('click',function(event){if(event.target===modal)close();});
+
+  if(applyButton)applyButton.addEventListener('click',async function(){
+    if(applyButton.disabled)return;
+    const originalLabel=applyButton.textContent;
+    applyButton.disabled=true;
+    applyButton.textContent='Saving…';
+    try{
+      await savePidConfigDialog();
+    }catch(error){
+      showToast('Could not save PID settings: '+error.message);
+    }finally{
+      applyButton.textContent=originalLabel;
+      if(modal&&modal.classList.contains('is-open'))applyButton.disabled=!STREAM_CONTROL_ALLOWED;
+    }
+  });
+
+  // Prevent a PID dialog Escape from also closing the Settings center behind it.
+  document.addEventListener('keydown',function(event){
+    if(event.key!=='Escape'||!modal||!modal.classList.contains('is-open'))return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close();
+  });
+}
+bindPidConfigDialogControls();
