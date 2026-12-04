@@ -24,6 +24,11 @@ class PhysicalModeRuntimeMixin:
     def runtime_logger(self):
         return logging.getLogger(type(self).__module__)
 
+    @property
+    def runtime_processing_rate_factory(self):
+        """Factory hook kept mode-overridable for settings and test injection."""
+        return ProcessingRateController
+
     def _sleep_interruptible(self, seconds):
         event = getattr(self.runtime_config, "SHUTDOWN_EVENT", None)
         seconds = max(0.0, float(seconds))
@@ -46,7 +51,7 @@ class PhysicalModeRuntimeMixin:
         started = time.monotonic()
         try:
             if not getattr(self, "processing_rate", None):
-                self.processing_rate = ProcessingRateController(
+                self.processing_rate = self.runtime_processing_rate_factory(
                     getattr(
                         self.runtime_config,
                         "TARGET_PROCESSING_FPS",

@@ -143,6 +143,10 @@ class Robot(PhysicalModeRuntimeMixin):
     def runtime_config(self):
         return config_race
 
+    @property
+    def runtime_processing_rate_factory(self):
+        return ProcessingRateController
+
     def __init__(self):
         self.metrics = getattr(config_race, "runtime_metrics", None)
         self.health = getattr(config_race, "health_monitor", None)
