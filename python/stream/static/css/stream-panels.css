@@ -341,3 +341,19 @@
   min-height: 42px;
 }
 /* The dashed grip keeps identical styling in open and closed states. */
+
+/* Maneuver and PID editors keep their command bars fixed while long forms scroll. */
+.maneuver-config-modal .maneuver-config-card,
+.pid-config-modal .pid-config-card{
+ display:flex;flex-direction:column;max-height:min(88dvh,900px);overflow-y:auto;overscroll-behavior:contain;
+}
+.maneuver-config-modal .settings-header,
+.pid-config-modal .settings-header{
+ position:sticky;top:0;z-index:20;flex:0 0 auto;margin:0 0 12px;padding:8px 0 12px;
+ border-bottom:1px solid rgba(112,145,170,.25);background:#101a26;
+}
+.maneuver-config-modal .maneuver-config-card>.settings-footer,
+.pid-config-modal .pid-config-card>.settings-footer{
+ position:sticky;bottom:0;z-index:20;flex:0 0 auto;margin-top:12px;padding:12px 0 0;
+ border-top:1px solid rgba(112,145,170,.25);background:#101a26;
+}

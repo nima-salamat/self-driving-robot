@@ -193,39 +193,47 @@ document.getElementById('refresh_vals').addEventListener('click', ()=>{
 });
 document.getElementById('clear_selection').addEventListener('click',()=>{select.value='NONE';selectedVar='NONE';markerHighlight=null;document.getElementById('prop_target').value='NONE';if(window.syncPropertiesSelection)window.syncPropertiesSelection('NONE');renderWorkspaceCanvas();});
 
-/* ---------- Pause Dashboard Requests Logic (robot RUN_LVL is unchanged) ---------- */
+/* ---------- Dashboard request lifecycle (robot RUN_LVL is unchanged) ---------- */
 const stopAllBtn = document.getElementById('stop_all_btn');
-stopAllBtn.addEventListener('click', () => {
-    syncActive = !syncActive;
-    if(!syncActive) {
-        stopAllBtn.textContent = 'Resume Dashboard Requests';
-        stopAllBtn.style.background = '#22c55e'; // Green when resuming
-        clearInterval(fetchFrameTimer);
-        fetchFrameTimer = null;
-        clearInterval(valUpdateTimer);
-        valUpdateTimer = null;
-        clearInterval(healthUpdateTimer);
-        healthUpdateTimer = null;
-        clearInterval(arduinoUpdateTimer);
-        arduinoUpdateTimer = null;
-        if(typeof window.setStreamExtensionPollingEnabled==='function')window.setStreamExtensionPollingEnabled(false);
+function setDashboardRequestsActive(enabled, options) {
+    const settings = options || {};
+    syncActive = !!enabled;
+    if (!syncActive) {
+        clearInterval(fetchFrameTimer);fetchFrameTimer = null;
+        clearInterval(valUpdateTimer);valUpdateTimer = null;
+        clearInterval(healthUpdateTimer);healthUpdateTimer = null;
+        clearInterval(arduinoUpdateTimer);arduinoUpdateTimer = null;
+        if (typeof window.stopStreamFrameRequests === 'function') window.stopStreamFrameRequests();
+        if (typeof window.setStreamExtensionPollingEnabled === 'function') window.setStreamExtensionPollingEnabled(false);
         updateFrameModeText();
-        showToast('Dashboard polling paused; robot motion is unchanged');
+        if (settings.silent !== true) showToast('Dashboard polling paused; robot motion is unchanged');
     } else {
-        stopAllBtn.textContent = 'Pause Dashboard Requests';
-        stopAllBtn.style.background = '#ef4444'; // Red for pause
-        if(typeof window.setStreamExtensionPollingEnabled==='function')window.setStreamExtensionPollingEnabled(true);
+        if (typeof window.setStreamExtensionPollingEnabled === 'function') window.setStreamExtensionPollingEnabled(true);
         startFrameLoop();
-        if(!valUpdateTimer) valUpdateTimer = setInterval(fetchValuesLoop, 8000);
-        if(!healthUpdateTimer) healthUpdateTimer = setInterval(updateHealth, 2000);
-        if(!arduinoUpdateTimer) arduinoUpdateTimer = setInterval(updateArduinoOutput, 3000);
-        fetchValuesLoop();
-        updateHealth();
-        updateArduinoOutput();
-        updateFrameModeText();
-        showToast('Dashboard polling resumed; robot run state is unchanged');
+        if (!valUpdateTimer) valUpdateTimer = setInterval(fetchValuesLoop, 8000);
+        if (!healthUpdateTimer) healthUpdateTimer = setInterval(updateHealth, 2000);
+        if (!arduinoUpdateTimer) arduinoUpdateTimer = setInterval(updateArduinoOutput, 3000);
+        fetchValuesLoop();updateHealth();updateArduinoOutput();updateFrameModeText();
+        if (settings.silent !== true) showToast('Dashboard polling resumed; robot run state is unchanged');
     }
-});
+    if (stopAllBtn) {
+        stopAllBtn.textContent = syncActive ? 'Pause Dashboard Requests' : 'Resume Dashboard Requests';
+        stopAllBtn.style.background = syncActive ? '#ef4444' : '#22c55e';
+    }
+}
+let settingsPauseRestore = null;
+window.setDashboardRequestsActive = setDashboardRequestsActive;
+window.pauseStreamDashboardForSettings = function () {
+    if (settingsPauseRestore !== null) return;
+    settingsPauseRestore = !!syncActive;
+    if (settingsPauseRestore) setDashboardRequestsActive(false, {silent:true});
+};
+window.resumeStreamDashboardForSettings = function () {
+    const shouldResume = settingsPauseRestore === true;
+    settingsPauseRestore = null;
+    if (shouldResume && !syncActive) setDashboardRequestsActive(true, {silent:true});
+};
+if (stopAllBtn) stopAllBtn.addEventListener('click', () => setDashboardRequestsActive(!syncActive));
 
 /* ---------- Advanced API Sync ---------- */
 const advInputs = {

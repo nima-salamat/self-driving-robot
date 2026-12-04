@@ -210,6 +210,7 @@ async function saveManeuverConfigDialog(){
     body.advanced[pair[1]]=input.value.trim();
   });
   await applyFullConfig(body,isCity?'Updated City crosswalk hardcode chains and thresholds':'Updated Race obstacle sequences',true);
+  if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('maneuver');
   setConfigDialogOpen('ext_maneuver_settings_dialog',false);
   showToast(isCity?'Saved and applied to future City crosswalk detections. The robot never moves just because settings were saved.':'Saved to race.json. Arduino startup lane sequences are configured by the next robot initialization.');
 }
@@ -232,6 +233,7 @@ async function applyServoCenter(){
   body.advanced=body.advanced||{};
   body.advanced.SERVO_CENTER=center;
   await applyFullConfig(body,'Updated '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase()+' servo center',true);
+  if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-servo');
   input.value=String(center);
   const mode=String(window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='race'?'race':'city';
   if(status)status.textContent='Saved to '+mode+'.json and applied to the active steering calibration. No servo command was sent.';
@@ -251,6 +253,7 @@ async function applyMotionSpeedSettings(){
   if(speed!==current&&runLevel!=='STOP')throw new Error('Set RUN_LVL=STOP before changing SPEED. Saving does not issue a motor command.');
   const body=jsonClone(fresh);body.advanced=body.advanced||{};body.advanced.SPEED=speed;
   await applyFullConfig(body,'Updated lane-following motor speed',true);
+  if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-speed');
   const status=$('ext_motion_speed_status');
   if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM';
   showToast('SPEED saved. The active City/Race control loop will use it after motion is resumed.');

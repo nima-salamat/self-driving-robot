@@ -32,6 +32,7 @@ async function savePidConfigDialog(){
   Object.keys(values).forEach(function(key){body.advanced[key]=values[key];});
   body.advanced.OUTPUT_LIMITS=[low,high];body.advanced.USE_PID=$('pid_use_enabled').checked;
   await applyFullConfig(body,'Updated '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase()+' PID settings',true);
+  if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('pid');
   setConfigDialogOpen('ext_pid_settings_dialog',false);
   showToast('PID settings saved to the active mode JSON and applied to the live controller.');
 }

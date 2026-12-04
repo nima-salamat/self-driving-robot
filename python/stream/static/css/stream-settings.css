@@ -41,3 +41,51 @@
  .settings-center-footer-actions{gap:5px}
  .settings-center-footer-actions button{min-width:0;padding:6px 8px;font-size:9px}
 }
+
+/* Compact Settings command header: navigation, search and actions stay in one fixed band. */
+.settings-center-header{
+ display:grid;
+ grid-template-columns:minmax(205px,.92fr) minmax(270px,1fr) minmax(max-content,1.45fr);
+ grid-template-areas:"leading search actions" "feedback feedback feedback";
+ align-items:center;gap:7px 16px;min-height:0;padding:9px clamp(14px,2vw,28px) 7px;
+}
+.settings-center-header-leading{grid-area:leading;display:flex;align-items:center;gap:10px;min-width:0}
+.settings-center-back{display:flex;flex:0 0 34px;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:1px solid #3a4d61;border-radius:8px;color:#c5d5e3;background:#172535;font-size:23px;line-height:1;cursor:pointer}
+.settings-center-back:hover{color:#fff;border-color:#6b879f;background:#243b50}
+.settings-center-title-block{min-width:0}
+.settings-center-title-block p{margin:3px 0 0;font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.settings-center-mode{flex:0 0 auto;padding:5px 8px;font-size:8px}
+.settings-center-header-search{grid-area:search;position:relative;min-width:0;width:100%;z-index:12}
+.settings-center-search-shell{width:100%;min-height:38px;margin:0;padding:0 11px}
+.settings-center-search-shell input{min-height:35px;font-size:11px}
+.settings-center-search-shell kbd{padding:3px 6px}
+.settings-center-search-results{top:calc(100% - 1px);left:0;right:0;width:100%;max-height:min(46vh,400px)}
+.settings-center-header-actions{grid-area:actions;display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0;flex-wrap:nowrap}
+.settings-center-header-actions button{min-width:0;min-height:34px;padding:7px 10px;font-size:10px;white-space:nowrap}
+.settings-center-header-utility{border-color:#344b60;background:#142332}
+.settings-center-save-state{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;min-height:25px;padding:4px 8px;border:1px solid #3b5064;border-radius:20px;color:#a8bac9;background:#152331;font:700 8px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.07em;text-transform:uppercase;white-space:nowrap}
+.settings-center-save-state.is-unsaved,.settings-center-save-state[data-state="unsaved"]{border-color:rgba(222,164,76,.55);color:#f2c77f;background:rgba(222,164,76,.10)}
+.settings-center-header-feedback{grid-area:feedback;display:flex;align-items:center;min-width:0;min-height:13px;padding-left:44px}
+.settings-center-header-feedback .robot-settings-status{font-size:8px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.settings-center-footer{display:none!important}
+@media(max-width:1120px){
+ .settings-center-header{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"leading actions" "search search" "feedback feedback";gap:8px 12px;padding:9px 16px 7px}
+ .settings-center-header-actions{flex-wrap:wrap;gap:5px}
+ .settings-center-header-feedback{padding-left:0}
+}
+@media(max-width:680px){
+ .settings-center-header{grid-template-columns:minmax(0,1fr);grid-template-areas:"leading" "search" "actions" "feedback";gap:7px;padding:8px 10px 6px}
+ .settings-center-header-leading{gap:7px}
+ .settings-center-back{flex-basis:30px;width:30px;height:30px;font-size:21px}
+ .settings-center-header h1{font-size:17px}
+ .settings-center-title-block p{display:none}
+ .settings-center-mode{padding:4px 6px;font-size:7px}
+ .settings-center-header-actions{justify-content:flex-start;flex-wrap:wrap;gap:5px}
+ .settings-center-header-actions button{min-height:30px;padding:6px 8px;font-size:9px}
+ .settings-center-save-state{min-height:23px;padding:4px 7px;font-size:7px}
+ .settings-center-header-actions .settings-center-save-button{margin-left:auto}
+ .settings-center-header-feedback .robot-settings-status{font-size:8px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+ .settings-center-search-shell{min-height:36px}
+ .settings-center-search-shell input{min-height:33px;font-size:10px}
+ .settings-center-search-shell kbd{display:none}
+}

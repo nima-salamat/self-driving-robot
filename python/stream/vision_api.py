@@ -176,8 +176,6 @@ class StreamVisionMixin:
 
     def _apply_vision_settings(self, settings, persist=True):
         clean = self._normalize_vision_settings(settings)
-        if str(getattr(self.config, "RUN_LVL", "MOVE")).upper() != "STOP":
-            raise ValueError("Set RUN_LVL=STOP before applying perception settings.")
         module, filename = self._vision_mode_module(), self.config_filename()
         old = {key: getattr(module, key, getattr(self.config, key, None)) for key in clean}
         previous_file = None
@@ -236,7 +234,7 @@ class StreamVisionMixin:
         try:
             return jsonify(success=True, **self._apply_vision_settings(body.get("settings", body), persist=True))
         except (TypeError, ValueError) as exc:
-            return jsonify(success=False, message=str(exc)), (409 if "RUN_LVL=STOP" in str(exc) else 400)
+            return jsonify(success=False, message=str(exc)), 400
         except Exception:
             logger.exception("Failed to apply Stream vision settings")
             return jsonify(success=False, message="vision settings could not be persisted"), 500

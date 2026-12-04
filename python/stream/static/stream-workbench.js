@@ -95,7 +95,7 @@ async function preview(){
  finally{$('wb_preview_btn').disabled=false;}
 }
 async function refreshLiveDebug(){
- if(liveRequest)return;
+ if(liveRequest||(typeof window.isStreamSettingsCenterOpen==='function'&&window.isStreamSettingsCenterOpen()))return;
  liveRequest=true;
  try{
   const requested=$('wb_live_stage').value||'annotated';
@@ -127,10 +127,18 @@ async function refreshLiveDebug(){
 function updateLiveTimer(){
  if(liveTimer){clearInterval(liveTimer);liveTimer=null;}
  const auto=$('wb_live_auto'),panel=$('ext_vision_lab_panel');
- if(auto&&auto.checked&&panel&&panel.open){
-  liveTimer=setInterval(function(){if(document.visibilityState==='visible'&&$('wb_live_auto').checked&&$('ext_vision_lab_panel').open)refreshLiveDebug();},1500);
+ const settingsOpen=typeof window.isStreamSettingsCenterOpen==='function'&&window.isStreamSettingsCenterOpen();
+ if(!settingsOpen&&auto&&auto.checked&&panel&&panel.open){
+  liveTimer=setInterval(function(){
+   const settingsVisible=typeof window.isStreamSettingsCenterOpen==='function'&&window.isStreamSettingsCenterOpen();
+   if(document.visibilityState==='visible'&&!settingsVisible&&$('wb_live_auto').checked&&$('ext_vision_lab_panel').open)refreshLiveDebug();
+  },1500);
  }
 }
+window.setRobotSettingsPanelVisible=function(visible){
+ if(visible){if(liveTimer){clearInterval(liveTimer);liveTimer=null;}}
+ else updateLiveTimer();
+};
 async function refreshProfiles(){
  try{
   const d=await api('/api/profiles'),sel=$('wb_profile_select');sel.replaceChildren();

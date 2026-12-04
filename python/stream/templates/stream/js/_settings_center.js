@@ -4,7 +4,7 @@ const CATEGORIES=[
  {id:'lane',label:'Lane Detection',description:'Choose the perception pipeline and tune its edge and line detection parameters.'},
  {id:'tracking',label:'Line Tracking',description:'Configure temporal line identity and reacquisition between processed frames.'},
  {id:'signs',label:'Signs & Crosswalk',description:'Configure sign filtering, recognition thresholds and crosswalk decisions.'},
- {id:'motion',label:'Motion & Steering',description:'Tune motor speed, steering calibration, PID and preprogrammed maneuver routes.'}
+ {id:'motion',label:'Motion & Steering',description:'Configure motor speed and steering calibration. Use the header shortcuts for PID tuning and maneuver routes.'}
 ];
 const TERMS={
  wb_detector:'algorithm model pipeline classical hough blsf beta machine learning ml lane detection type',
@@ -28,6 +28,41 @@ const TERMS={
 };
 const $=function(id){return document.getElementById(id);};
 let isOpen=false,opener=null,searchIndex=[];
+const dirtyGroups=new Set();
+function updateSaveState(){
+ const badge=$('stream_settings_save_state');if(!badge)return;
+ const dirty=dirtyGroups.size>0;
+ badge.textContent=dirty?'Unsaved':'Saved';
+ badge.dataset.state=dirty?'unsaved':'saved';
+ badge.classList.toggle('is-unsaved',dirty);
+ badge.title=dirty?'One or more settings groups have changes that have not been saved.':'All tracked settings changes are saved.';
+}
+function markSettingsDirty(group){if(group){dirtyGroups.add(group);updateSaveState();}}
+function markSettingsSaved(group){if(group){dirtyGroups.delete(group);updateSaveState();}}
+function settingsDirtyGroup(control){
+ const page=control.closest&&control.closest('[data-settings-page]');
+ if(page){
+  if(page.dataset.settingsPage!=='motion')return 'perception';
+  if(control.id==='ext_motion_speed')return 'motion-speed';
+  if(control.id==='ext_servo_center')return 'motion-servo';
+  return null;
+ }
+ if(control.closest&&control.closest('#ext_pid_settings_dialog'))return 'pid';
+ if(control.closest&&control.closest('#ext_maneuver_settings_dialog'))return 'maneuver';
+ return null;
+}
+function trackSettingsEdit(event){
+ const control=event.target;
+ if(!control||!control.matches||!control.matches('input:not([type="hidden"]),select,textarea'))return;
+ markSettingsDirty(settingsDirtyGroup(control));
+}
+function installSettingsDirtyTracking(root){
+ ['input','change'].forEach(function(type){root.addEventListener(type,trackSettingsEdit);});
+ ['ext_pid_settings_dialog','ext_maneuver_settings_dialog'].forEach(function(id){
+  const modal=$(id);
+  if(modal)['input','change'].forEach(function(type){modal.addEventListener(type,trackSettingsEdit);});
+ });
+}
 function normalize(value){const raw=String(value==null?'':value);return (typeof raw.normalize==='function'?raw.normalize('NFKC'):raw).toLocaleLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();}
 function categorySpec(id){return CATEGORIES.find(function(category){return category.id===id;})||CATEGORIES[0];}
 function categoryFor(node){const page=node&&node.closest?node.closest('[data-settings-page]'):null;return page?page.dataset.settingsPage:'lane';}
@@ -110,12 +145,16 @@ function openSettingsCenter(){
  const mode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toUpperCase();
  const modeLabel=$('stream_settings_mode');if(modeLabel)modeLabel.textContent=mode+' MODE';
  overlay.hidden=false;overlay.classList.add('is-open');overlay.setAttribute('aria-hidden','false');isOpen=true;
+ if(typeof window.pauseStreamDashboardForSettings==='function')window.pauseStreamDashboardForSettings();
+ if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(true);
  const search=$('stream_settings_search');if(search){search.value='';renderSearchResults();}
  activateCategory('lane');updateCategoryCounts();
 }
 function closeSettingsCenter(){
  const overlay=$('stream_settings_center');if(!overlay||!isOpen)return;
  overlay.classList.remove('is-open');overlay.hidden=true;overlay.setAttribute('aria-hidden','true');isOpen=false;
+ if(typeof window.resumeStreamDashboardForSettings==='function')window.resumeStreamDashboardForSettings();
+ if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(false);
  const host=$('stream_settings_search_results');if(host){host.hidden=true;host.replaceChildren();}
  const input=$('stream_settings_search');if(input){input.value='';input.setAttribute('aria-expanded','false');}
  const target=opener;opener=null;
@@ -135,6 +174,9 @@ function handleSettingsEscape(){
 function initialize(){
  const root=$('stream_settings_center'),openButton=$('open-settings-center'),closeButton=$('stream_settings_close'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
  if(!root||!openButton||!closeButton||!doneButton||!search)return;
+ installSettingsDirtyTracking(root);updateSaveState();
+ window.markRobotSettingsDirty=markSettingsDirty;
+ window.markRobotSettingsSaved=markSettingsSaved;
  openButton.addEventListener('click',openSettingsCenter);closeButton.addEventListener('click',closeSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  search.addEventListener('input',renderSearchResults);

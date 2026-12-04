@@ -8,11 +8,3 @@
 <div class="robot-settings-fields single"><label class="robot-settings-field">SERVO_CENTER · degrees<input type="number" id="ext_servo_center" min="{{ servo_min_angle }}" max="{{ servo_max_angle }}" step="1" value="{{ advanced.get('SERVO_CENTER', 95) }}" aria-describedby="ext_servo_center_status" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="servo angle center steering calibration straight ahead"></label></div>
 <div class="robot-settings-action-line"><span class="robot-settings-status" id="ext_servo_center_status" role="status" aria-live="polite">Allowed range: strictly between {{ servo_min_angle }}° and {{ servo_max_angle }}°.</span><button type="button" class="btn" id="ext_apply_servo_center" data-settings-searchable data-settings-search-terms="apply save servo center steering calibration" {% if not stream_control %}disabled{% endif %}>Apply servo center</button></div>
 </section>
-<section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">09 · CLOSED-LOOP STEERING</span><h3>PID steering controller</h3><p>Adjust controller gains, timing safeguards and output correction limits for the active mode.</p></header>
-<div class="robot-settings-action-line"><span class="robot-settings-status">PID parameters are stored separately for City and Race.</span><button type="button" class="ghost" id="ext_pid_settings_open" data-settings-search-action="activate" data-settings-searchable data-settings-search-terms="pid controller proportional integral derivative kp ki kd output limits">Open PID settings</button></div>
-</section>
-<section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">10 · PREPROGRAMMED ROUTES</span><h3>Maneuver sequences</h3><p>Configure City crosswalk routes or Race obstacle lane-change command sequences. Saved sequences are transmitted at the next robot initialization.</p></header>
-<div class="robot-settings-action-line"><span class="robot-settings-status">Saving a sequence does not move the robot.</span><button type="button" class="ghost" id="ext_crosswalk_hardcode_open" data-settings-search-action="activate" data-settings-searchable data-settings-search-terms="maneuver crosswalk obstacle route lane change arduino sequence">Open Maneuver Editor</button></div>
-</section>

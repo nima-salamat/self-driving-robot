@@ -56,6 +56,16 @@ let hasRenderedFrame = false;
 let frameRequestFailures = 0;
 let frameRetryAt = 0;
 let lastRenderedFrameSequence = null;
+let activeFrameRequestController = null;
+let cancelActiveFrameRequest = null;
+window.stopStreamFrameRequests = function(){
+    if(fetchFrameTimer) clearInterval(fetchFrameTimer);
+    fetchFrameTimer = null;
+    const controller = activeFrameRequestController;
+    const cancel = cancelActiveFrameRequest;
+    if(controller) controller.abort();
+    if(cancel) cancel();
+};
 
 function showCameraConnectionState(message){
     if(hasRenderedFrame) return;
@@ -82,6 +92,7 @@ function fetchFrameOnce(){
     let timeoutHandle = null;
     let completed = false;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let cancelRequest = null;
 
     const finishFrameRequest = (error) => {
         if(completed) return;
@@ -96,6 +107,8 @@ function fetchFrameOnce(){
             objectUrl = null;
         }
         frameRequestInFlight = false;
+        if(activeFrameRequestController === controller) activeFrameRequestController = null;
+        if(cancelActiveFrameRequest === cancelRequest) cancelActiveFrameRequest = null;
 
         if(error) {
             lastRenderedFrameSequence = null;
@@ -121,6 +134,9 @@ function fetchFrameOnce(){
         if(recovered) noteWorkspaceEvent('info', 'Camera frame updates recovered');
     };
 
+    activeFrameRequestController = controller;
+    cancelRequest = () => finishFrameRequest();
+    cancelActiveFrameRequest = cancelRequest;
     timeoutHandle = setTimeout(() => {
         if(controller) controller.abort();
         finishFrameRequest(new Error(
@@ -191,8 +207,7 @@ function fetchFrameOnce(){
 // Force an immediate retry after browser timer throttling or network recovery.
 document.addEventListener('visibilitychange', () => {
     if(document.hidden) {
-        if(fetchFrameTimer) clearInterval(fetchFrameTimer);
-        fetchFrameTimer = null;
+        window.stopStreamFrameRequests();
         return;
     }
     frameRetryAt = 0;
