@@ -701,6 +701,8 @@ class StreamApiTests(unittest.TestCase):
         settings_shortcuts = (stream_dir / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
         shortcut_dialog = (stream_dir / "templates" / "stream" / "partials" / "_dialogs.html").read_text(encoding="utf-8")
         workspace_canvas = (stream_dir / "templates" / "stream" / "partials" / "_workspace_canvas.html").read_text(encoding="utf-8")
+        menubar_html = (stream_dir / "templates" / "stream" / "partials" / "_menubar.html").read_text(encoding="utf-8")
+        base_css = (stream_dir / "static" / "css" / "stream-base.css").read_text(encoding="utf-8")
         command_palette = (stream_dir / "templates" / "stream" / "js" / "_command_palette.js").read_text(encoding="utf-8")
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
@@ -732,6 +734,28 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("Event Console · Ctrl+Alt+C", workspace_canvas)
         self.assertIn("Ctrl+Alt+C','open close events log console'", command_palette)
         self.assertIn("refresh-config','Ctrl+Alt+R'", extensions)
+        for shortcut in ("Ctrl", "Shift", "Alt", "Ctrl", "Alt", "F1"):
+            self.assertIn('<kbd>' + shortcut + '</kbd>', menubar_html)
+        for action, shortcut in (
+            ('id="open-settings-center"', '<kbd>Ctrl</kbd><kbd>`</kbd>'),
+            ('data-action="export-config"', '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd>'),
+            ('data-action="refresh-config"', '<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd>'),
+            ('data-action="zoom-in"', '<kbd>+</kbd>'),
+            ('data-action="zoom-out"', '<kbd>−</kbd>'),
+            ('data-action="fit-view"', '<kbd>0</kbd>'),
+            ('data-action="toggle-fullscreen"', '<kbd>F</kbd>'),
+            ('data-action="toggle-overlays"', '<kbd>O</kbd>'),
+            ('data-action="toggle-console"', '<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd>'),
+            ('data-action="toggle-properties"', '<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd>'),
+            ('data-action="tool-select"', '<kbd>V</kbd>'),
+            ('data-action="tool-pan"', '<kbd>H</kbd>'),
+            ('data-action="help"', '<kbd>F1</kbd>'),
+        ):
+            button = menubar_html.split(action, 1)[1].split('</button>', 1)[0]
+            self.assertIn(shortcut, button, action)
+        self.assertIn(".menu-dropdown button{", base_css)
+        self.assertIn(".menu-shortcut kbd{", base_css)
+        self.assertNotIn("menu-shortcut", menubar_html.split('data-action="import-config"', 1)[1].split('</button>', 1)[0])
         self.assertIn("matchedCommands=commands.filter(function(entry){return !query||paletteNormalize(entry[0]+' '+entry[2]+' '+(entry[3]||'')).includes(query);})", extensions)
         self.assertIn("app-menubar.shortcuts-visible .menu-mnemonic", css)
         self.assertIn("Focus panel navigation; use ↑/↓, Space or Enter", template)
