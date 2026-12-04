@@ -94,6 +94,7 @@ function renderSearchResults(){
    input.value='';renderSearchResults();
    requestAnimationFrame(function(){
     const control=entry.control;if(!control||!control.isConnected)return;
+    if(control.dataset.settingsSearchAction==='activate'){control.click();return;}
     control.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'});
     if(!control.disabled&&typeof control.focus==='function'){try{control.focus({preventScroll:true});}catch(_error){control.focus();}}
     control.classList.remove('settings-search-highlight');void control.offsetWidth;control.classList.add('settings-search-highlight');
