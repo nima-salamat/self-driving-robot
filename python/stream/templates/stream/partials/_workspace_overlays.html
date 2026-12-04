@@ -167,7 +167,7 @@
 <div id="ext_pid_settings_dialog" class="settings-modal pid-config-modal" aria-hidden="true">
   <section class="settings-card pid-config-card" role="dialog" aria-modal="true" aria-labelledby="ext_pid_title" aria-describedby="ext_pid_description">
     <header class="settings-header"><div><h2 id="ext_pid_title">{{ mode|capitalize }} · PID Tuning</h2><p id="ext_pid_description">Tune the active mode’s steering correction gains and timing safeguards.</p></div><button type="button" class="ghost" id="ext_pid_settings_close" aria-label="Close PID tuning">×</button></header>
-    <div class="maneuver-warning"><strong>Driving safety:</strong> PID edits are applied to the live controller and reset its accumulated PID state. Adjust while stationary or with the wheels safely lifted, and tune gradually.</div>
+    <div class="maneuver-warning"><strong>Live update:</strong> Saving PID values updates the active controller and resets accumulated PID state. No Run Level change is required. Apply small adjustments and watch the steering response.</div>
     <div class="settings-section">
       <label class="settings-check"><input type="checkbox" id="pid_use_enabled"> Enable PID steering correction (USE_PID)</label>
       <div class="pid-grid">
