@@ -124,6 +124,10 @@ function closeSettingsCenter(){
 function focusSettingsSearch(){if(!isOpen)return false;const input=$('stream_settings_search');if(!input)return false;input.focus();input.select();return true;}
 function handleSettingsEscape(){
  if(!isOpen)return false;
+ const childModalOpen=Array.from(document.querySelectorAll('.settings-modal.is-open,.shortcut-modal.is-open')).length>0;
+ if(childModalOpen)return false;
+ const commandPalette=$('ext_command_palette');
+ if(commandPalette&&commandPalette.style.display==='flex')return false;
  const input=$('stream_settings_search');
  if(input&&input.value.trim()){input.value='';renderSearchResults();input.focus();return true;}
  closeSettingsCenter();return true;
