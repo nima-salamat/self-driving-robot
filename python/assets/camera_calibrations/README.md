@@ -7,7 +7,7 @@ This directory contains camera intrinsic/distortion models used by the City and 
 - `camera_calibration.npz` is the default profile selected by both `city.json` and `race.json`.
 - Each mode may select another validated `.npz` profile by changing `CAMERA_CALIBRATION_FILE` in Stream's **Camera & Processing Rate → Camera Calibration Profile** section.
 - Uploads from Stream are validated and stored here. Uploading only adds a profile; it does not activate it.
-- Selecting a profile, or toggling undistortion, requires `RUN_LVL=STOP`. When a live camera is available, the new model is applied to the camera capture path and persisted to the active mode's JSON file.
+- Selecting a profile, or toggling undistortion, updates the active camera capture path when a live camera is available and persists the setting to the active mode's JSON file. This configuration change does not issue a motor command or change `RUN_LVL`; restart the mode only when the camera is not exposed to Stream.
 
 ## Supported format
 
