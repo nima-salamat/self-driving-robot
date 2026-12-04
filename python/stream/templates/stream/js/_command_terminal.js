@@ -22,6 +22,7 @@ const STREAM_TERMINAL_COMMANDS = [
 ];
 let streamTerminalHistory=[],streamTerminalHistoryIndex=0,streamTerminalDraft='';
 let streamTerminalSuggestionsOpen=false,streamTerminalSuggestionIndex=0;
+let streamTerminalCompletionCycle=null;
 let streamTerminalOpener=null,streamTerminalHasWelcomed=false,streamTerminalConfigCache=null;
 let streamTerminalMode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toLowerCase();
 
@@ -41,16 +42,78 @@ function streamTerminalInsertOutputNode(output,node){
   else output.appendChild(node);
 }
 function streamTerminalClearOutput(){
-  const output=streamTerminalElement('ext_terminal_output');if(!output)return;
-  const activePrompt=streamTerminalElement('ext_terminal_form');
+  const output=streamTerminalElement('ext_terminal_output'),activePrompt=streamTerminalElement('ext_terminal_form');
+  const input=streamTerminalElement('ext_terminal_input'),suggestions=streamTerminalElement('ext_terminal_suggestions');
+  if(!output)return;
+  const selectionStart=input&&typeof input.selectionStart==='number'?input.selectionStart:0;
+  const selectionEnd=input&&typeof input.selectionEnd==='number'?input.selectionEnd:selectionStart;
+  streamTerminalHideSuggestions();
   output.replaceChildren();
+  if(suggestions)output.appendChild(suggestions);
   if(activePrompt)output.appendChild(activePrompt);
   output.scrollTop=output.scrollHeight;
+  if(input){
+    input.focus({preventScroll:true});
+    try{input.setSelectionRange(selectionStart,selectionEnd);}catch(_){}
+    streamTerminalSyncInput();
+  }
+}
+function streamTerminalAppendHighlightedCommand(target,line){
+  const tokenPattern=/("(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\\s+|[^\\s]+)/g;
+  const knownCommands=STREAM_TERMINAL_COMMANDS.map(function(item){return item.name.toLowerCase();});
+  let firstWord=true,match;
+  while((match=tokenPattern.exec(String(line||'')))!==null){
+    const token=match[0];
+    if(/^\\s+$/.test(token)){target.appendChild(document.createTextNode(token));continue;}
+    const span=document.createElement('span');
+    if(firstWord){
+      span.className=knownCommands.indexOf(token.toLowerCase())>=0?'terminal-token-command':'terminal-token-command-unknown';
+      firstWord=false;
+    }else if(/^["']/.test(token))span.className='terminal-token-string';
+    else if(/^--?[a-z0-9_-]+$/i.test(token))span.className='terminal-token-flag';
+    else if(/^[A-Z][A-Z0-9_]{2,}$/.test(token))span.className='terminal-token-setting';
+    else if(/^(true|false|on|off|status|enable|disable|freeze|live)$/i.test(token))span.className='terminal-token-keyword';
+    else if(/^[+-]?\\d+(?:\\.\\d+)?$/.test(token))span.className='terminal-token-number';
+    else if(token.indexOf('.')>=0)span.className='terminal-token-path';
+    else span.className='terminal-token-argument';
+    span.textContent=token;target.appendChild(span);
+  }
+}
+function streamTerminalAppendHighlightedOutput(target,message){
+  const lines=String(message==null?'':message).split('\\n');
+  const tokenPattern=/"(?:\\\\.|[^"])*"(?=\\s*:)|"(?:\\\\.|[^"])*"|'(?:\\\\.|[^'])*'|\\b(?:true|false|null|undefined|on|off|connected|disconnected|enabled|disabled|stop|race|city|unknown)\\b|-?\\b\\d+(?:\\.\\d+)?%?/gi;
+  lines.forEach(function(line,index){
+    if(index)target.appendChild(document.createTextNode('\\n'));
+    const alertPrefix=line.match(/^(\\s*)(\\[error\\]|error\\b)/i);
+    if(alertPrefix){
+      target.appendChild(document.createTextNode(alertPrefix[1]));
+      const alert=document.createElement('span');alert.className='terminal-token-error';alert.textContent=alertPrefix[2];target.appendChild(alert);
+      line=line.slice(alertPrefix[0].length);
+    }
+    const label=line.match(/^(\\s*)([A-Za-z][A-Za-z0-9 _./-]{0,40}?\\s*:)(\\s*)(.*)$/);
+    if(label){
+      target.appendChild(document.createTextNode(label[1]));
+      const key=document.createElement('span');key.className='terminal-token-output-label';key.textContent=label[2];target.appendChild(key);
+      target.appendChild(document.createTextNode(label[3]));line=label[4];
+    }
+    let cursor=0,match;
+    tokenPattern.lastIndex=0;
+    while((match=tokenPattern.exec(line))!==null){
+      if(match.index>cursor)target.appendChild(document.createTextNode(line.slice(cursor,match.index)));
+      const token=match[0],span=document.createElement('span');
+      if(/^["']/.test(token))span.className=/^["].*["]$/.test(token)&&/\\s*:/.test(line.slice(match.index+token.length,match.index+token.length+4))?'terminal-token-json-key':'terminal-token-string';
+      else if(/^(true|false|null|undefined)$/i.test(token))span.className='terminal-token-boolean';
+      else if(/^(on|off|connected|disconnected|enabled|disabled|stop|race|city|unknown)$/i.test(token))span.className='terminal-token-keyword';
+      else span.className='terminal-token-number';
+      span.textContent=token;target.appendChild(span);cursor=tokenPattern.lastIndex;
+    }
+    if(cursor<line.length)target.appendChild(document.createTextNode(line.slice(cursor)));
+  });
 }
 function streamTerminalPrint(message,tone){
   const output=streamTerminalElement('ext_terminal_output');if(!output)return;
-  const block=document.createElement('pre');block.className='terminal-output-line'+(tone?' is-'+tone:'');
-  block.textContent=String(message==null?'':message);streamTerminalInsertOutputNode(output,block);
+  const block=document.createElement('pre');block.className='terminal-output-line terminal-output-rich'+(tone?' is-'+tone:'');
+  streamTerminalAppendHighlightedOutput(block,message);streamTerminalInsertOutputNode(output,block);
   while(output.children.length>141)output.removeChild(output.firstElementChild);
   output.scrollTop=output.scrollHeight;
 }
@@ -58,10 +121,9 @@ function streamTerminalPrompt(line){
   const output=streamTerminalElement('ext_terminal_output');if(!output)return;
   const row=document.createElement('div');row.className='terminal-command-line';
   const prompt=document.createElement('span');prompt.className='terminal-command-prompt';prompt.textContent='robot@'+streamTerminalMode+':~$';
-  const command=document.createElement('code');command.textContent=String(line);
-  row.append(prompt,command);
-  streamTerminalInsertOutputNode(output,row);
-  output.scrollTop=output.scrollHeight;
+  const command=document.createElement('code');command.className='terminal-command-text';
+  streamTerminalAppendHighlightedCommand(command,line);row.append(prompt,command);
+  streamTerminalInsertOutputNode(output,row);output.scrollTop=output.scrollHeight;
 }
 function streamTerminalSetMode(mode){
   streamTerminalMode=String(mode||'city').toLowerCase();
@@ -270,10 +332,9 @@ function streamTerminalCommonPrefix(values){
 function streamTerminalSyncInput(){
   const input=streamTerminalElement('ext_terminal_input'),typed=streamTerminalElement('ext_terminal_ghost_typed');
   const suffix=streamTerminalElement('ext_terminal_ghost_suffix');if(!input||!typed||!suffix)return;
-  const query=input.value;
-  const ghost=streamTerminalElement('ext_terminal_ghost');
-  typed.textContent=query;
-  if(ghost)ghost.hidden=!query;
+  const query=input.value,ghost=streamTerminalElement('ext_terminal_ghost');
+  typed.replaceChildren();streamTerminalAppendHighlightedCommand(typed,query);
+  if(ghost){ghost.hidden=!query;ghost.style.transform='translateX(-'+(input.scrollLeft||0)+'px)';}
   if(!query){suffix.textContent='';return;}
   const update=function(values){
     if(input.value!==query)return;
@@ -308,11 +369,38 @@ function streamTerminalHideSuggestions(){
   const host=streamTerminalElement('ext_terminal_suggestions');if(host){host.hidden=true;host.replaceChildren();}
   streamTerminalSuggestionsOpen=false;streamTerminalSuggestionIndex=0;
 }
+function streamTerminalResetCompletionCycle(){streamTerminalCompletionCycle=null;}
 function streamTerminalChooseSuggestion(){
   const host=streamTerminalElement('ext_terminal_suggestions'),item=host&&host.querySelectorAll('.terminal-suggestion')[streamTerminalSuggestionIndex];
   const input=streamTerminalElement('ext_terminal_input');if(!item||!input)return false;
   const value=item.querySelector('code');if(!value)return false;
-  input.value=value.textContent;streamTerminalHideSuggestions();streamTerminalSyncInput();input.focus();return true;
+  streamTerminalResetCompletionCycle();input.value=value.textContent;
+  streamTerminalHideSuggestions();streamTerminalSyncInput();input.focus({preventScroll:true});
+  input.setSelectionRange(input.value.length,input.value.length);return true;
+}
+async function streamTerminalCycleCompletion(reverse){
+  const input=streamTerminalElement('ext_terminal_input');if(!input)return false;
+  if(input.selectionStart!==input.value.length||input.selectionEnd!==input.value.length)return false;
+  let cycle=streamTerminalCompletionCycle;
+  if(!cycle||cycle.applied!==input.value){
+    const source=input.value,values=await streamTerminalCompletionValues(source);
+    if(input.value!==source)return false;
+    const candidates=values.map(function(item){return item.value;});
+    if(!candidates.length)return false;
+    cycle={source:source,candidates:candidates,index:-1,applied:source};
+  }
+  cycle.index=(cycle.index+(reverse?-1:1)+cycle.candidates.length)%cycle.candidates.length;
+  cycle.applied=cycle.candidates[cycle.index];streamTerminalCompletionCycle=cycle;
+  input.value=cycle.applied;streamTerminalHideSuggestions();streamTerminalSyncInput();
+  input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
+  return true;
+}
+function streamTerminalAcceptInlineCompletion(input){
+  if(!input)return false;
+  const suffix=streamTerminalElement('ext_terminal_ghost_suffix');
+  if(!suffix||!suffix.textContent||input.selectionStart!==input.value.length||input.selectionEnd!==input.value.length)return false;
+  input.value+=suffix.textContent;streamTerminalResetCompletionCycle();streamTerminalSyncInput();
+  input.setSelectionRange(input.value.length,input.value.length);return true;
 }
 function openCommandTerminal(){
   const modal=streamTerminalElement('ext_command_terminal'),input=streamTerminalElement('ext_terminal_input');if(!modal||!input)return;
@@ -340,17 +428,24 @@ function installCommandTerminal(){
     streamTerminalHideSuggestions();input.value='';streamTerminalSyncInput();streamTerminalExecute(line);
   });
   input.addEventListener('input',function(){
-    streamTerminalHideSuggestions();streamTerminalHistoryIndex=streamTerminalHistory.length;streamTerminalDraft=input.value;streamTerminalSyncInput();
+    streamTerminalResetCompletionCycle();streamTerminalHideSuggestions();
+    streamTerminalHistoryIndex=streamTerminalHistory.length;streamTerminalDraft=input.value;streamTerminalSyncInput();
   });
+  input.addEventListener('scroll',function(){streamTerminalSyncInput();});
   input.addEventListener('keydown',function(event){
     if(event.ctrlKey&&event.code==='Space'){
       event.preventDefault();streamTerminalSuggestionsOpen=!streamTerminalSuggestionsOpen;
       if(streamTerminalSuggestionsOpen)streamTerminalRenderSuggestions();else streamTerminalHideSuggestions();return;
     }
-    if(event.key==='Tab'&&!event.shiftKey){
+    if(event.key==='Tab'){
+      event.preventDefault();
+      if(streamTerminalSuggestionsOpen&&streamTerminalChooseSuggestion())return;
+      streamTerminalCycleCompletion(event.shiftKey).catch(function(){});
+      return;
+    }
+    if(event.key==='ArrowRight'){
       if(streamTerminalSuggestionsOpen&&streamTerminalChooseSuggestion()){event.preventDefault();return;}
-      const suffix=streamTerminalElement('ext_terminal_ghost_suffix');
-      if(suffix&&suffix.textContent){event.preventDefault();input.value+=suffix.textContent;streamTerminalSyncInput();}return;
+      if(streamTerminalAcceptInlineCompletion(input)){event.preventDefault();return;}
     }
     if(event.key==='Escape'){
       event.preventDefault();if(streamTerminalSuggestionsOpen)streamTerminalHideSuggestions();else closeCommandTerminal();return;
