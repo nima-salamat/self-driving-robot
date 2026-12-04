@@ -1,9 +1,9 @@
 (function(){
 'use strict';
 const CATEGORIES=[
- {id:'lane',label:'Lane Detection',description:'Choose the perception pipeline and tune its edge and line detection parameters.'},
+ {id:'lane',label:'Lane & Crosswalk Detection',description:'Choose and tune the lane and crosswalk detection systems.'},
  {id:'tracking',label:'Line Tracking',description:'Configure temporal line identity and reacquisition between processed frames.'},
- {id:'signs',label:'Signs & Crosswalk',description:'Configure sign filtering, recognition thresholds and crosswalk decisions.'},
+ {id:'signs',label:'Signs & Tags',description:'Configure traffic-sign and AprilTag filtering and recognition thresholds.'},
  {id:'motion',label:'Motion & Steering',description:'Configure motor speed and steering calibration. Use the header shortcuts for PID tuning and maneuver routes.'}
 ];
 const TERMS={
@@ -21,6 +21,9 @@ const TERMS={
  wb_sign_area_enabled:'sign filter box area minimum size stop recognition',
  wb_sign_targets:'sign labels target classes stop traffic',
  wb_sign_min_area:'minimum detector box area pixel threshold',
+ cross_thresh:'crosswalk threshold pixel sensitivity detection',
+ crosswalk_sleep:'crosswalk wait delay sleep seconds',
+ crosswalk_thresh_spend:'crosswalk cooldown rediscovery interval',
  ext_motion_speed:'speed motor pwm throttle driving',
  ext_servo_center:'servo center steering calibration straight',
  ext_pid_settings_open:'pid controller proportional integral derivative kp ki kd output limits',
@@ -42,10 +45,15 @@ function markSettingsSaved(group){if(group){dirtyGroups.delete(group);updateSave
 function settingsDirtyGroup(control){
  const page=control.closest&&control.closest('[data-settings-page]');
  if(page){
-  if(page.dataset.settingsPage!=='motion')return 'perception';
-  if(control.id==='ext_motion_speed')return 'motion-speed';
-  if(control.id==='ext_servo_center')return 'motion-servo';
-  return null;
+  if(page.dataset.settingsPage==='motion'){
+   if(control.id==='ext_motion_speed')return 'motion-speed';
+   if(control.id==='ext_servo_center')return 'motion-servo';
+   return null;
+  }
+  if(page.dataset.settingsPage==='lane'&&control.closest('[data-settings-group="crosswalk"]'))return 'crosswalk';
+  if(page.dataset.settingsPage==='signs')return 'signs';
+  if(page.dataset.settingsPage==='tracking')return 'tracking';
+  return 'perception';
  }
  if(control.closest&&control.closest('#ext_pid_settings_dialog'))return 'pid';
  if(control.closest&&control.closest('#ext_maneuver_settings_dialog'))return 'maneuver';
