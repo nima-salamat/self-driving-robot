@@ -698,6 +698,10 @@ class StreamApiTests(unittest.TestCase):
 
     def test_workspace_keyboard_shortcuts_and_command_search_are_complete(self):
         stream_dir = PYTHON_ROOT / "stream"
+        settings_shortcuts = (stream_dir / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        shortcut_dialog = (stream_dir / "templates" / "stream" / "partials" / "_dialogs.html").read_text(encoding="utf-8")
+        workspace_canvas = (stream_dir / "templates" / "stream" / "partials" / "_workspace_canvas.html").read_text(encoding="utf-8")
+        command_palette = (stream_dir / "templates" / "stream" / "js" / "_command_palette.js").read_text(encoding="utf-8")
         extensions = self.read_stream_extension_modules()
         template = self.read_stream_template_source()
         css = self.read_stream_css_source()
@@ -716,6 +720,16 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("function focusPanelNavigation()", extensions)
         self.assertIn("function adjustSettingsPanelWidth(direction)", extensions)
         self.assertIn("function changeConsoleHeight(direction)", extensions)
+        self.assertIn("event.code==='Backquote'", settings_shortcuts)
+        self.assertIn("if(isOpen)closeSettingsCenter();else openSettingsCenter();", settings_shortcuts)
+        self.assertNotIn("e.code==='Backquote'", core)
+        self.assertIn("Open / close Settings center", shortcut_dialog)
+        self.assertIn("Open Terminal from Quick Find / Settings search (press again)", shortcut_dialog)
+        self.assertIn('<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd>', shortcut_dialog)
+        self.assertNotIn("Ctrl+Backtick", shortcut_dialog)
+        self.assertIn("Toggle robot motion (STOP / confirmed resume)", shortcut_dialog)
+        self.assertIn("Event Console · Ctrl+Alt+C", workspace_canvas)
+        self.assertIn("Ctrl+Alt+C','open close events log console'", command_palette)
         self.assertIn("refresh-config','Ctrl+Alt+R'", extensions)
         self.assertIn("matchedCommands=commands.filter(function(entry){return !query||paletteNormalize(entry[0]+' '+entry[2]+' '+(entry[3]||'')).includes(query);})", extensions)
         self.assertIn("app-menubar.shortcuts-visible .menu-mnemonic", css)
