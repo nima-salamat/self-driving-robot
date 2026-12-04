@@ -8,7 +8,7 @@ from vision.camera import Camera
 from vision.city_vision_processing import VisionProcessor
 from vision.blsf_lane import create_blsf_lane_detector
 from visualization.lane_debug_overlay import render_lane_debug_overlay, normalize_display_frame, resolve_visual_steering_angle, roi_color_bgr
-from visualization.frame_telemetry import build_frame_telemetry
+from visualization.frame_telemetry import build_frame_telemetry, draw_frame_telemetry
 from vision.apriltag import ApriltagDetector
 from vision.object_detector import ObjectDetector
 from vision.traffic_light import TrafficLightDetector, GreenConfirmationWindow
@@ -1545,6 +1545,14 @@ class Robot(PhysicalModeRuntimeMixin):
                 # Fall back to the synchronous path if recording state is unknown.
                 recording_active = True
         capture_requested = bool(getattr(config_city, "TAKE_PICTURE", False))
+        controller = getattr(self, "control", None)
+        fps_counter = getattr(self, "fps", None)
+        camera = getattr(self, "camera", None)
+        telemetry_snapshot = {
+            "applied_angle": getattr(controller, "last_angle", None),
+            "processing_fps": getattr(fps_counter, "second_fps", None),
+            "camera_fps": getattr(camera, "measured_frame_rate", None),
+        }
 
         if (
             config_city.STREAM
@@ -1588,7 +1596,7 @@ class Robot(PhysicalModeRuntimeMixin):
             }
             payload = (
                 result_snapshot, result_snapshot["debug"]["combined"],
-                angle, crosswalk, status, sign_text,
+                angle, crosswalk, status, sign_text, telemetry_snapshot,
             )
             try:
                 render_queue.put_nowait(payload)
@@ -1610,7 +1618,10 @@ class Robot(PhysicalModeRuntimeMixin):
         # queued preview first so the synchronous recording path stays ordered.
         if worker is not None and worker.is_alive() and render_queue is not None:
             render_queue.join()
-        self._render_debug_stream(result, frame, angle, crosswalk, status, sign_text)
+        self._render_debug_stream(
+            result, frame, angle, crosswalk, status, sign_text,
+            telemetry=telemetry_snapshot,
+        )
 
     def _stream_render_loop(self):
         render_queue = self._stream_render_queue
@@ -1627,7 +1638,9 @@ class Robot(PhysicalModeRuntimeMixin):
                 render_queue.task_done()
 
     @_measure_stage("debug_stream")
-    def _render_debug_stream(self, result, frame, angle, crosswalk, status, sign_text):
+    def _render_debug_stream(
+        self, result, frame, angle, crosswalk, status, sign_text, telemetry=None
+    ):
         if not (config_city.DEBUG or config_city.STREAM):
             return
         frame = normalize_display_frame(frame, config_city)
@@ -1640,7 +1653,16 @@ class Robot(PhysicalModeRuntimeMixin):
             source_frame = frame
         else:
             source_frame = normalize_display_frame(source_frame, config_city)
-        controller_angle = getattr(getattr(self, "control", None), "last_angle", None)
+        if not isinstance(telemetry, dict):
+            controller = getattr(self, "control", None)
+            fps_counter = getattr(self, "fps", None)
+            camera = getattr(self, "camera", None)
+            telemetry = {
+                "applied_angle": getattr(controller, "last_angle", None),
+                "processing_fps": getattr(fps_counter, "second_fps", None),
+                "camera_fps": getattr(camera, "measured_frame_rate", None),
+            }
+        controller_angle = telemetry.get("applied_angle")
         visual_angle = resolve_visual_steering_angle(
             config_city, controller_angle, angle
         )
@@ -1660,84 +1682,40 @@ class Robot(PhysicalModeRuntimeMixin):
                         "City lane debug overlay failed; continuing with the clean camera frame"
                     )
                 self._lane_overlay_error_active = True
+        debug = result.get("debug") or {}
+        display_source = debug.get("combined")
+        if display_source is None:
+            display_source = frame
+        if display_source is None:
+            return
+
+        texts = build_frame_telemetry(
+            config_city,
+            processing_fps=telemetry.get("processing_fps"),
+            camera_fps=telemetry.get("camera_fps"),
+            status=status,
+            applied_angle=controller_angle,
+            vision_angle=angle,
+            crosswalk=crosswalk,
+            sign=sign_text,
+            last_tag=getattr(self, "last_tag", None),
+            error=result.get("error"),
+            lane_type=result.get("lane_type"),
+            speed=getattr(getattr(self, "control", None), "current_speed", None),
+            confidence=getattr(config_city, "perception_confidence", None),
+            obstacle=getattr(config_city, "obstacle_diagnostics", None),
+        )
+        display_frame = draw_frame_telemetry(display_source, texts)
+
         if config_city.DEBUG:
-            debug = result.get("debug") or {}
-            if debug.get("combined") is not None:
-                cv2.imshow("combined", debug["combined"])
+            if display_frame is not None:
+                cv2.imshow("combined", display_frame)
             if frame is not None:
                 cv2.imshow("frame", frame)
-            
+
         if config_city.STREAM:
-            
-            debug = result.get("debug") or {}
-            source_frame = debug.get("combined")
-            if source_frame is None:
-                source_frame = frame
-            if source_frame is None:
+            if display_frame is None:
                 return
-            display_frame = source_frame.copy()
-            selected_angle = visual_angle
-            angle_text = (
-                f"{selected_angle:.1f}"
-                if isinstance(selected_angle, (int, float, np.number))
-                else "N/A"
-            )
-            vision_angle_text = (
-                f"{angle:.1f}"
-                if isinstance(angle, (int, float, np.number))
-                else "N/A"
-            )
-            real_angle = controller_angle
-            real_angle_text = (
-                f"{real_angle:.1f}"
-                if isinstance(real_angle, (int, float, np.number))
-                else "N/A"
-            )
-            angle_details = (
-                f"Angle:{angle_text}, RealAngle:{real_angle_text}"
-                if bool(getattr(config_city, "OLD_METHOD", False))
-                else f"Angle:{angle_text}, VisionAngle:{vision_angle_text}"
-            )
-            texts = build_frame_telemetry(
-                config_city,
-                instant_fps=getattr(self.fps, "instant_fps", None),
-                real_fps=getattr(self.fps, "second_fps", None),
-                status=status,
-                applied_angle=controller_angle,
-                vision_angle=angle,
-                crosswalk=crosswalk,
-                sign=sign_text,
-                last_tag=getattr(self, "last_tag", None),
-                error=result.get("error"),
-                lane_type=result.get("lane_type"),
-                speed=getattr(getattr(self, "control", None), "current_speed", None),
-                confidence=getattr(config_city, "perception_confidence", None),
-                obstacle=getattr(config_city, "obstacle_diagnostics", None),
-            )
-
-            font = cv2.FONT_HERSHEY_SIMPLEX
-            scale = 0.3
-            thickness = 1
-            line_height = 15 
-            org_x = 10
-            org_y_start = 20 
-
-            for i, text in enumerate(texts):
-                y_pos = org_y_start + (i * line_height)
-                
-                (text_width, text_height), baseline = cv2.getTextSize(text, font, scale, thickness)
-                pad = 4
-                x1, y1 = org_x - pad, y_pos - text_height - pad
-                x2, y2 = org_x + text_width + pad, y_pos + baseline + pad
-                
-                roi = display_frame[max(0, y1):y2, max(0, x1):x2]
-                if roi.size > 0:
-                    roi_blur = cv2.GaussianBlur(roi, (15, 15), 0)
-                    roi_white = cv2.addWeighted(roi_blur, 0.3, 255*np.ones_like(roi_blur, dtype=np.uint8), 0.7, 0)
-                    display_frame[max(0, y1):y2, max(0, x1):x2] = roi_white
-
-                cv2.putText(display_frame, text, (org_x, y_pos), font, scale, (0, 0, 0), thickness)
-
             self.update_debug_frames(display_frame)
 
             if getattr(config_city, "TAKE_PICTURE", False):
