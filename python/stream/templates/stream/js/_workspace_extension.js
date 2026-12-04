@@ -54,6 +54,7 @@ function installExtension(){
   $('ext_open_palette').onclick=openCommandPalette;
   $('ext_crosswalk_hardcode_open').onclick=function(){openManeuverConfigDialog();};
   $('ext_apply_motion_speed').onclick=function(){applyMotionSpeedSettings().catch(function(error){showToast('Could not apply SPEED: '+error.message);const status=$('ext_motion_speed_status');if(status)status.textContent=error.message;});};
+  $('ext_apply_hardcode_speed').onclick=function(){applyMotionHardcodeSpeedSettings().catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_status');if(status)status.textContent=error.message;});};
   const hardcodeSpeedInput=$('maneuver_hardcode_speed');
   if(hardcodeSpeedInput)hardcodeSpeedInput.addEventListener('input',function(){
     const value=Number(this.value);
