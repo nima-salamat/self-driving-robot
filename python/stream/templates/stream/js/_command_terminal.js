@@ -127,6 +127,7 @@ async function streamTerminalExecuteConfigSet(key,rawValue){
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
   const wanted=String(key).toUpperCase();
   if(wanted==='RUN_LVL')throw new Error('Use robot.stop or robot.resume. RUN_LVL cannot be changed through config.set.');
+  if(wanted==='SEND_AUTOMATIC_ARDUINO_COMMANDS')throw new Error('Use arduino.auto on/off so the terminal can apply the correct safety confirmation.');
   const cache=await streamTerminalLoadConfig(true);
   const advanced=Object.prototype.hasOwnProperty.call(cache.advanced,wanted),base=Object.prototype.hasOwnProperty.call(cache.values,wanted);
   if(!advanced&&!base)throw new Error('Unknown setting: '+wanted+'. Use config.list to see valid settings.');
@@ -160,6 +161,8 @@ async function streamTerminalExecute(line){
     }else if(name==='robot.status'){
       output=await streamTerminalRobotStatus();
     }else if(name==='robot.stop'||name==='robot.resume'){
+      const arduinoState=await streamTerminalRequest('/api/arduino-output');
+      if(!arduinoState.automatic_commands_enabled)throw new Error('Automatic Python-to-Arduino commands are suppressed. This dashboard safety action cannot be relied on to transmit the normal controller stop/resume command. Use the physical emergency stop for an immediate hazard, or run arduino.auto on before using robot.stop/robot.resume.');
       if(typeof safetyAction!=='function')throw new Error('The dashboard safety action is unavailable.');
       await safetyAction(name==='robot.stop'?'stop':'resume',{source:'command-terminal'});
       output='Safety action flow completed or was cancelled. Run robot.status to verify the current state.';
@@ -169,12 +172,16 @@ async function streamTerminalExecute(line){
       const action=String(tokens[0]||'status').toLowerCase();
       if(action==='status')output=streamTerminalFormatArduino(await streamTerminalRequest('/api/arduino-output'));
       else if(action==='on'||action==='enable')output=await streamTerminalSetAutomaticCommands(true);
-      else if(action==='off'||action==='disable')output=await streamTerminalSetAutomaticCommands(false);
+      else if(action==='off'||action==='disable'){
+        const accepted=window.confirm('Suppress automatic Python-to-Arduino commands? Normal Python motor/servo updates will stop. This does not issue a stop command. Secure the robot before continuing.');
+        output=accepted?await streamTerminalSetAutomaticCommands(false):'Cancelled. Automatic Python commands remain unchanged.';
+      }
       else throw new Error('Usage: arduino.auto <on|off|status>');
     }else if(name==='arduino.enable'){
       output=await streamTerminalSetAutomaticCommands(true);
     }else if(name==='arduino.disable'){
-      output=await streamTerminalSetAutomaticCommands(false);
+      const accepted=window.confirm('Suppress automatic Python-to-Arduino commands? Normal Python motor/servo updates will stop. This does not issue a stop command. Secure the robot before continuing.');
+      output=accepted?await streamTerminalSetAutomaticCommands(false):'Cancelled. Automatic Python commands remain unchanged.';
     }else if(name==='arduino.send'){
       const command=tokens.join(' ').trim();if(!command)throw new Error('Usage: arduino.send <serial command>');
       if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
