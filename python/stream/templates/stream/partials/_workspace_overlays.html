@@ -6,13 +6,7 @@
 </div>
 
 <style>
-.crosswalk-chain-modal{padding:16px}
-.crosswalk-chain-modal .maneuver-config-card{box-sizing:border-box;width:min(1120px,96vw);max-width:1120px;max-height:min(88dvh,900px);min-height:0;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain;padding:0}
-.crosswalk-chain-modal .maneuver-config-card>.settings-header{position:relative;top:auto;z-index:2;flex:0 0 auto;margin:0;padding:11px clamp(16px,2.4vw,30px);border-bottom:1px solid rgba(112,145,170,.25);background:#101a26}
-.crosswalk-chain-modal .maneuver-config-body{flex:1 1 auto;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:0 clamp(16px,2.4vw,30px) 18px;scrollbar-width:thin;scrollbar-color:#39536b transparent}
-.crosswalk-chain-modal .maneuver-config-card>.settings-footer{position:relative;bottom:auto;z-index:2;flex:0 0 auto;margin:0;padding:9px clamp(16px,2.4vw,30px) max(9px,env(safe-area-inset-bottom));border-top:1px solid rgba(112,145,170,.25);background:#101a26}
-.crosswalk-chain-modal .settings-footer button{min-height:36px}
-@media(max-width:560px){.crosswalk-chain-modal{padding:7px}.crosswalk-chain-modal .maneuver-config-card{width:100%;max-width:none;max-height:94dvh}.crosswalk-chain-modal .maneuver-config-card>.settings-header{padding:9px 13px}.crosswalk-chain-modal .maneuver-config-body{padding:0 13px 14px}.crosswalk-chain-modal .maneuver-config-card>.settings-footer{padding:8px 13px max(8px,env(safe-area-inset-bottom))}}
+.crosswalk-chain-modal .maneuver-config-card{width:min(1120px,96vw);max-width:1120px;max-height:min(88dvh,900px);display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;padding:clamp(16px,2.4vw,30px)}
 .crosswalk-chain-builder{display:flex;flex-direction:column;gap:12px;margin-top:12px}
 .crosswalk-chain-intro{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
 .crosswalk-pulse-calibration{display:flex;flex-direction:column;gap:3px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;min-width:190px}
@@ -40,7 +34,6 @@
 <div id="ext_maneuver_settings_dialog" class="settings-modal maneuver-config-modal crosswalk-chain-modal" aria-hidden="true">
   <section class="settings-card maneuver-config-card" role="dialog" aria-modal="true" aria-labelledby="ext_maneuver_title" aria-describedby="ext_maneuver_description">
     <header class="settings-header"><div><h2 id="ext_maneuver_title">Maneuver Sequence Editor</h2><p id="ext_maneuver_description">Edit and validate the Arduino motion sequences used by this mode.</p></div><button type="button" class="ghost" id="ext_maneuver_settings_close" aria-label="Close maneuver editor">×</button></header>
-    <div class="maneuver-config-body">
     <div class="maneuver-warning"><strong>Hardware safety:</strong> these edits are persisted immediately to the active mode JSON, but startup lane-change sequences reach Arduino only at the next robot initialization. Stop the robot or lift the wheels before testing changes.</div>
     <div class="settings-section">
       <h3>Obstacle Avoidance · Arduino Lane Sequences</h3>
@@ -159,7 +152,6 @@
       <p>Every motion command has four whitespace-separated tokens. Append another group to continue. Example: <code>f 220 80 95 f 220 80 120</code>.</p>
       <p>Saving validates token groups, directions and numeric ranges. It cannot determine whether a maneuver is physically safe, so test in a clear controlled area with wheels lifted when appropriate.</p>
     </div></div>
-    </div>
     <footer class="settings-footer"><span class="settings-footer-spacer"></span><button type="button" class="ghost" id="ext_maneuver_settings_cancel">Cancel</button><button type="button" class="btn" id="ext_maneuver_settings_apply">Validate &amp; Save</button></footer>
   </section>
 </div>

@@ -397,12 +397,8 @@ function updateFrameModeText(){
     frameModeDisplay.textContent = paused ? 'Dashboard requests: PAUSED' : (isFrozen ? 'Frozen frame · precise tuning' : '');
     frameModeDisplay.hidden = !paused && !isFrozen;
 }
-async function sendAdvanced(payload, options) {
-    const settings = options || {};
-    const settingsWriteAllowed = settings.allowWhileSettingsOpen === true
-        && typeof window.isStreamSettingsCenterOpen === 'function'
-        && window.isStreamSettingsCenterOpen();
-    if(!syncActive && !settingsWriteAllowed) {
+async function sendAdvanced(payload) {
+    if(!syncActive) {
         showToast('Requests are stopped!');
         return false;
     }

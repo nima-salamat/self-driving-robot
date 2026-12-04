@@ -268,7 +268,29 @@ function loadAdvanced(){
             advInputs.stop_lvl.value = advanced.STOP;
             advInputs.with_sign.checked = advanced.WITH_SIGN;
             advInputs.with_apriltag.checked = advanced.WITH_APRILTAG;
+
+            // Settings Center baselines must be captured after /get_advanced has
+            // populated the inputs; its DOMContentLoaded handler runs before this fetch resolves.
+            const motionFields = [
+                ['ext_motion_speed', 'SPEED'],
+                ['ext_motion_hardcode_speed', 'HARDCODE_SPEED'],
+                ['ext_motion_hardcode_speed_legacy', 'HARDCODE_SPEED'],
+                ['ext_servo_center', 'SERVO_CENTER']
+            ];
+            motionFields.forEach(function (pair) {
+                const input = document.getElementById(pair[0]);
+                if (input && advanced[pair[1]] != null) input.value = String(advanced[pair[1]]);
+            });
             updateShapeUIFromData();
+            if (typeof window.captureRobotSettingsSavedValues === 'function') {
+                window.captureRobotSettingsSavedValues(
+                    ['crosswalk', 'signs', 'motion-speed', 'motion-hardcode', 'motion-servo'],
+                    true
+                );
+            }
+            if (typeof window.refreshRobotSettingsDirtyState === 'function') {
+                window.refreshRobotSettingsDirtyState();
+            }
         }
     });
 }

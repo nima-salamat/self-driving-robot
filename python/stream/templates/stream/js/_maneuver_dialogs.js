@@ -15,11 +15,8 @@ let maneuverEncoderPulseCm=0.4;
 let maneuverServoCenter=95;
 let maneuverHardcodeSpeed=220;
 
-function crosswalkChainDefaultStep(isNew){
-  const step={direction:'f',distanceM:0.20,pwm:maneuverHardcodeSpeed,servo:maneuverServoCenter};
-  step.__robotSettingsSavedValues=isNew?null:{direction:step.direction,distanceM:step.distanceM,pwm:step.pwm,servo:step.servo};
-  step.__robotSettingsIsNew=!!isNew;
-  return step;
+function crosswalkChainDefaultStep(){
+  return {direction:'f',distanceM:0.20,pwm:maneuverHardcodeSpeed,servo:maneuverServoCenter};
 }
 function crosswalkChainPulseCount(distanceM){
   if(!Number.isFinite(maneuverEncoderPulseCm)||maneuverEncoderPulseCm<=0)throw new Error('ENCODER_PULSE_DISTANCE_CM must be a positive calibrated value.');
@@ -39,8 +36,7 @@ function parseCrosswalkChain(sequence){
     if(!['f','b'].includes(direction)||![pwm,pulses,servo].every(Number.isInteger)||pwm<0||pwm>255||pulses<1||pulses>10000||servo<0||servo>180){
       throw new Error('Invalid existing Arduino command group: '+tokens.slice(i,i+4).join(' '));
     }
-    const distanceM=(pulses*maneuverEncoderPulseCm)/100;
-    steps.push({direction:direction,distanceM:distanceM,pwm:pwm,servo:servo,__robotSettingsSavedValues:{direction:direction,distanceM:Number(distanceM.toFixed(2)),pwm:pwm,servo:servo},__robotSettingsIsNew:false});
+    steps.push({direction:direction,distanceM:(pulses*maneuverEncoderPulseCm)/100,pwm:pwm,servo:servo});
   }
   return steps;
 }
@@ -102,16 +98,7 @@ function renderCrosswalkChainEditor(){
     const row=document.createElement('div');row.className='crosswalk-step-row';
     const number=document.createElement('div');number.className='crosswalk-step-number';number.textContent='STEP '+(index+1);row.appendChild(number);
     function addField(title,control){
-      const label=document.createElement('label');label.classList.add('settings-field-trackable');label.appendChild(document.createTextNode(title));label.appendChild(control);
-      const bindStepSnapshot=function(fieldControl){
-        const field=fieldControl.dataset.chainField;if(!field)return;
-        fieldControl.__robotSettingsBaselineReady=!!step.__robotSettingsSavedValues;
-        fieldControl.__robotSettingsSavedValue=step.__robotSettingsSavedValues?step.__robotSettingsSavedValues[field]:undefined;
-        fieldControl.__robotSettingsForceModified=!!step.__robotSettingsIsNew;
-      };
-      if(control.matches&&control.matches('input,select,textarea'))bindStepSnapshot(control);
-      if(control.querySelectorAll)control.querySelectorAll('input,select,textarea').forEach(bindStepSnapshot);
-      row.appendChild(label);
+      const label=document.createElement('label');label.appendChild(document.createTextNode(title));label.appendChild(control);row.appendChild(label);
     }
     const direction=document.createElement('select');direction.dataset.chainField='direction';
     [['f','Forward'],['b','Reverse']].forEach(function(option){const node=document.createElement('option');node.value=option[0];node.textContent=option[1];direction.appendChild(node);});
@@ -144,7 +131,6 @@ function renderCrosswalkChainEditor(){
     const empty=document.createElement('p');empty.className='small-muted';empty.textContent='No steps yet. Add a command to build this route.';host.appendChild(empty);
   }
   updateCrosswalkChainPreview();
-  if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
 }
 function initializeCrosswalkChains(advanced){
   const builder=$('crosswalk_chain_builder');
@@ -190,8 +176,6 @@ async function openManeuverConfigDialog(){
       ['maneuver_crosswalk_horizontal_min','CROSSWALK_HORIZONTAL_MIN_LINES']
     ].forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
     initializeCrosswalkChains(a);
-    if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(['maneuver','motion-hardcode'],true);
-    if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
     setConfigDialogOpen('ext_maneuver_settings_dialog',true);
     const first=$('maneuver_obstacle_left');if(first&&!first.disabled)first.focus();
   }catch(error){showToast('Could not load maneuver configuration: '+error.message);}
@@ -225,17 +209,8 @@ async function saveManeuverConfigDialog(){
     if(!input.value.trim())throw new Error(pair[1]+' cannot be empty.');
     body.advanced[pair[1]]=input.value.trim();
   });
-  await applyFullConfig(body,isCity?'Updated City crosswalk hardcode chains and thresholds':'Updated Race obstacle sequences',true,{preserveUnsaved:true,savedGroups:['maneuver','motion-hardcode']});
-  Object.keys(maneuverCrosswalkChains).forEach(function(route){
-    (maneuverCrosswalkChains[route]||[]).forEach(function(step){
-      step.__robotSettingsSavedValues={direction:step.direction,distanceM:step.distanceM,pwm:step.pwm,servo:step.servo};
-      step.__robotSettingsIsNew=false;
-    });
-  });
-  if(typeof window.markRobotSettingsSaved==='function'){
-    window.markRobotSettingsSaved('maneuver');
-    window.markRobotSettingsSaved('motion-hardcode');
-  }
+  await applyFullConfig(body,isCity?'Updated City crosswalk hardcode chains and thresholds':'Updated Race obstacle sequences',true);
+  if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('maneuver');
   setConfigDialogOpen('ext_maneuver_settings_dialog',false);
   showToast(isCity?'Saved and applied to future City crosswalk detections. The robot never moves just because settings were saved.':'Saved to race.json. Arduino startup lane sequences are configured by the next robot initialization.');
 }
@@ -257,7 +232,7 @@ async function applyServoCenter(){
   const body=jsonClone(fresh);
   body.advanced=body.advanced||{};
   body.advanced.SERVO_CENTER=center;
-  await applyFullConfig(body,'Updated '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase()+' servo center',true,{preserveUnsaved:true,savedGroups:['motion-servo']});
+  await applyFullConfig(body,'Updated '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase()+' servo center',true);
   if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-servo');
   input.value=String(center);
   const mode=String(window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='race'?'race':'city';
@@ -277,16 +252,16 @@ async function applyMotionSpeedSettings(){
   const runLevel=String(advanced.RUN_LVL||'MOVE').toUpperCase();
   if(speed!==current&&runLevel!=='STOP')throw new Error('Set RUN_LVL=STOP before changing SPEED. Saving does not issue a motor command.');
   const body=jsonClone(fresh);body.advanced=body.advanced||{};body.advanced.SPEED=speed;
-  await applyFullConfig(body,'Updated lane-following motor speed',true,{preserveUnsaved:true,savedGroups:['motion-speed']});
+  await applyFullConfig(body,'Updated lane-following motor speed',true);
   if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-speed');
   const status=$('ext_motion_speed_status');
   if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM';
   showToast('SPEED saved. The active City/Race control loop will use it after motion is resumed.');
 }
 
-async function applyMotionHardcodeSpeedSettings(inputId,statusId){
+async function applyMotionHardcodeSpeedSettings(){
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
-  const input=$(inputId||'ext_motion_hardcode_speed');
+  const input=$('ext_motion_hardcode_speed');
   if(!input)throw new Error('HARDCODE_SPEED control is unavailable.');
   const speed=Number(input.value);
   if(!Number.isInteger(speed)||speed<0||speed>255)throw new Error('HARDCODE_SPEED must be an integer from 0 to 255.');
@@ -294,12 +269,12 @@ async function applyMotionHardcodeSpeedSettings(inputId,statusId){
   const current=Number((fresh.advanced||{}).HARDCODE_SPEED==null?220:fresh.advanced.HARDCODE_SPEED);
   if(speed!==current){
     const body=jsonClone(fresh);body.advanced=body.advanced||{};body.advanced.HARDCODE_SPEED=speed;
-    await applyFullConfig(body,'Updated hardcode maneuver default speed',true,{preserveUnsaved:true,savedGroups:['motion-hardcode']});
+    await applyFullConfig(body,'Updated hardcode maneuver default speed',true);
   }
   maneuverHardcodeSpeed=speed;
-  ['ext_motion_hardcode_speed','ext_motion_hardcode_speed_legacy','maneuver_hardcode_speed'].forEach(function(id){const mirror=$(id);if(mirror)mirror.value=String(speed);});
+  const maneuverInput=$('maneuver_hardcode_speed');if(maneuverInput)maneuverInput.value=String(speed);
   if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-hardcode');
-  const status=$(statusId||'ext_motion_hardcode_speed_status');
+  const status=$('ext_motion_hardcode_speed_status');
   if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM · new steps only';
   showToast('HARDCODE_SPEED saved. It is the default for newly added hardcode steps; existing steps keep their own PWM.');
 }

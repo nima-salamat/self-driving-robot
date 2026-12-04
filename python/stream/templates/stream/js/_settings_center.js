@@ -33,137 +33,45 @@ const TERMS={
 const $=function(id){return document.getElementById(id);};
 let isOpen=false,opener=null,searchIndex=[];
 const dirtyGroups=new Set();
-const TRACKED_CONTROL_SELECTOR='input:not([type="hidden"]),select,textarea';
-function trackedSettingsControls(){
- const selectors=['#stream_settings_center','#ext_pid_settings_dialog','#ext_maneuver_settings_dialog','#ext_motion_config_panel'];
- const found=new Set();
- selectors.forEach(function(selector){
-  const root=$(selector);
-  if(root)root.querySelectorAll(TRACKED_CONTROL_SELECTOR).forEach(function(control){found.add(control);});
- });
- return Array.from(found);
-}
-function settingsDirtyGroup(control){
- if(!control)return null;
- // HARDCODE_SPEED is one persisted setting displayed in three different panels.
- if(control.id==='maneuver_hardcode_speed'||control.id==='ext_motion_hardcode_speed'||control.id==='ext_motion_hardcode_speed_legacy')return 'motion-hardcode';
- const page=control.closest&&control.closest('[data-settings-page]');
- if(page){
-  if(page.dataset.settingsPage==='motion'){
-   if(control.id==='ext_motion_speed')return 'motion-speed';
-   if(control.id==='ext_servo_center')return 'motion-servo';
-   return null;
-  }
-  if(page.dataset.settingsPage==='lane'&&control.closest('[data-settings-group="crosswalk"]'))return 'crosswalk';
-  if(page.dataset.settingsPage==='tracking')return 'tracking';
-  if(page.dataset.settingsPage==='signs')return control.id&&control.id.indexOf('wb_sign_')===0?'sign-vision':'signs';
-  return 'perception';
- }
- if(control.closest&&control.closest('#ext_pid_settings_dialog'))return 'pid';
- if(control.closest&&control.closest('#ext_maneuver_settings_dialog'))return 'maneuver';
- if(control.closest&&control.closest('#ext_motion_config_panel'))return 'motion-hardcode';
- return null;
-}
-function controlSnapshot(control){
- if(control.type==='checkbox'||control.type==='radio')return !!control.checked;
- if(control.tagName==='SELECT'&&control.multiple)return Array.from(control.selectedOptions).map(function(option){return option.value;});
- if(control.type==='number'||control.type==='range'){
-  if(control.value==='')return '';
-  const number=Number(control.value);return Number.isFinite(number)?number:control.value;
- }
- return String(control.value==null?'':control.value);
-}
-function snapshotEqual(a,b){
- if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every(function(value,index){return value===b[index];});
- return Object.is(a,b);
-}
-function controlLabelElement(control){
- if(control.labels&&control.labels.length)return control.labels[0];
- return control.closest?control.closest('label'):null;
-}
-function paintControlChange(control){
- const label=controlLabelElement(control);
- if(label)label.classList.add('settings-field-trackable');
- const hasBaseline=!!control.__robotSettingsBaselineReady;
- const modified=!!control.__robotSettingsForceModified
-  ||(hasBaseline&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
- if(label)label.classList.toggle('settings-field-modified',modified);
- control.classList.toggle('settings-field-modified-control',modified);
- control.setAttribute('data-settings-modified',modified?'true':'false');
- return modified;
-}
 function updateSaveState(){
  const badge=$('stream_settings_save_state');if(!badge)return;
  const dirty=dirtyGroups.size>0;
  badge.textContent=dirty?'Unsaved':'Saved';
  badge.dataset.state=dirty?'unsaved':'saved';
  badge.classList.toggle('is-unsaved',dirty);
- badge.title=dirty?'One or more settings differ from their last saved values.':'All tracked settings match their last saved values.';
+ badge.title=dirty?'One or more settings groups have changes that have not been saved.':'All tracked settings changes are saved.';
 }
-function refreshSettingsDirtyState(){
- dirtyGroups.clear();
- trackedSettingsControls().forEach(function(control){
-  const group=settingsDirtyGroup(control);if(!group)return;
-  if(paintControlChange(control))dirtyGroups.add(group);
- });
- updateSaveState();
-}
-function captureRobotSettingsSavedValues(group,force){
- const groups=Array.isArray(group)?group:(group?[group]:null);
- trackedSettingsControls().forEach(function(control){
-  const currentGroup=settingsDirtyGroup(control);
-  if(groups&&groups.indexOf(currentGroup)<0)return;
-  if(force||(!control.__robotSettingsBaselineReady&&!control.__robotSettingsForceModified)){
-   control.__robotSettingsSavedValue=controlSnapshot(control);
-   control.__robotSettingsBaselineReady=true;
-   control.__robotSettingsForceModified=false;
+function markSettingsDirty(group){if(group){dirtyGroups.add(group);updateSaveState();}}
+function markSettingsSaved(group){if(group){dirtyGroups.delete(group);updateSaveState();}}
+function settingsDirtyGroup(control){
+ const page=control.closest&&control.closest('[data-settings-page]');
+ if(page){
+  if(page.dataset.settingsPage==='motion'){
+   if(control.id==='ext_motion_speed')return 'motion-speed';
+   if(control.id==='ext_motion_hardcode_speed')return 'motion-hardcode';
+   if(control.id==='ext_servo_center')return 'motion-servo';
+   return null;
   }
- });
- refreshSettingsDirtyState();
-}
-function markSettingsDirty(){refreshSettingsDirtyState();}
-function markSettingsSaved(group){
- if(!group)return;
- trackedSettingsControls().forEach(function(control){
-  if(settingsDirtyGroup(control)!==group)return;
-  control.__robotSettingsSavedValue=controlSnapshot(control);
-  control.__robotSettingsBaselineReady=true;
-  control.__robotSettingsForceModified=false;
- });
- refreshSettingsDirtyState();
-}
-function getRobotSettingsDrafts(skipGroups){
- const skipped=Array.isArray(skipGroups)?skipGroups:[];
- return trackedSettingsControls().reduce(function(drafts,control){
-  const group=settingsDirtyGroup(control);
-  if(!group||skipped.indexOf(group)>=0)return drafts;
-  const modified=!!control.__robotSettingsForceModified
-   ||(control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
-  if(modified)drafts.push({control:control,value:controlSnapshot(control)});
-  return drafts;
- },[]);
-}
-function restoreRobotSettingsDrafts(drafts){
- (drafts||[]).forEach(function(entry){
-  const control=entry&&entry.control;if(!control||!control.isConnected)return;
-  const value=entry.value;
-  if(control.type==='checkbox'||control.type==='radio')control.checked=!!value;
-  else if(control.tagName==='SELECT'&&control.multiple){
-   Array.from(control.options).forEach(function(option){option.selected=Array.isArray(value)&&value.indexOf(option.value)>=0;});
-  }else control.value=value==null?'':String(value);
- });
+  if(page.dataset.settingsPage==='lane'&&control.closest('[data-settings-group="crosswalk"]'))return 'crosswalk';
+  if(page.dataset.settingsPage==='signs')return 'signs';
+  if(page.dataset.settingsPage==='tracking')return 'tracking';
+  return 'perception';
+ }
+ if(control.closest&&control.closest('#ext_pid_settings_dialog'))return 'pid';
+ if(control.closest&&control.closest('#ext_maneuver_settings_dialog'))return 'maneuver';
+ return null;
 }
 function trackSettingsEdit(event){
  const control=event.target;
- if(!control||!control.matches||!control.matches(TRACKED_CONTROL_SELECTOR))return;
- if(!settingsDirtyGroup(control))return;
- refreshSettingsDirtyState();
+ if(!control||!control.matches||!control.matches('input:not([type="hidden"]),select,textarea'))return;
+ markSettingsDirty(settingsDirtyGroup(control));
 }
 function installSettingsDirtyTracking(root){
- // Capture phase + document delegation also sees newly-created inputs in the Maneuver editor.
- document.addEventListener('input',trackSettingsEdit,true);
- document.addEventListener('change',trackSettingsEdit,true);
- captureRobotSettingsSavedValues(null,false);
+ ['input','change'].forEach(function(type){root.addEventListener(type,trackSettingsEdit);});
+ ['ext_pid_settings_dialog','ext_maneuver_settings_dialog'].forEach(function(id){
+  const modal=$(id);
+  if(modal)['input','change'].forEach(function(type){modal.addEventListener(type,trackSettingsEdit);});
+ });
 }
 function normalize(value){const raw=String(value==null?'':value);return (typeof raw.normalize==='function'?raw.normalize('NFKC'):raw).toLocaleLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();}
 function categorySpec(id){return CATEGORIES.find(function(category){return category.id===id;})||CATEGORIES[0];}
@@ -247,7 +155,6 @@ function openSettingsCenter(){
  const mode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toUpperCase();
  const modeLabel=$('stream_settings_mode');if(modeLabel)modeLabel.textContent=mode+' MODE';
  overlay.hidden=false;overlay.classList.add('is-open');overlay.setAttribute('aria-hidden','false');isOpen=true;
- captureRobotSettingsSavedValues(null,false);
  if(typeof window.pauseStreamDashboardForSettings==='function')window.pauseStreamDashboardForSettings();
  if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(true);
  const search=$('stream_settings_search');if(search){search.value='';renderSearchResults();}
@@ -280,10 +187,6 @@ function initialize(){
  installSettingsDirtyTracking(root);updateSaveState();
  window.markRobotSettingsDirty=markSettingsDirty;
  window.markRobotSettingsSaved=markSettingsSaved;
- window.captureRobotSettingsSavedValues=captureRobotSettingsSavedValues;
- window.refreshRobotSettingsDirtyState=refreshSettingsDirtyState;
- window.getRobotSettingsDrafts=getRobotSettingsDrafts;
- window.restoreRobotSettingsDrafts=restoreRobotSettingsDrafts;
  openButton.addEventListener('click',openSettingsCenter);closeButton.addEventListener('click',closeSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  search.addEventListener('input',renderSearchResults);
