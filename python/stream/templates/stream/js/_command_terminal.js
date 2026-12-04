@@ -238,7 +238,7 @@ function streamTerminalCompletionValues(raw){
   }else if(command==='panel'){
     options=Array.from(document.querySelectorAll('.right-panel details.dock-panel > summary')).map(function(node){return node.textContent.trim();});
   }else if(command==='camera')options=['freeze','live'];
-  else if(command==='arduino.send')options=['status','stop','heartbeat'];
+  else if(command==='arduino.send')options=['status','stop','heartbeat','motor 0','lane manual','lane stop','set left','set right','save','encoder telemetry on','encoder telemetry off','clear leds','all leds on'];
   const prefix=partial.toLowerCase();
   return options.filter(function(value){return !prefix||value.toLowerCase().indexOf(prefix)===0;})
     .map(function(value){return {value:base+value,description:'Suggested argument'};});
