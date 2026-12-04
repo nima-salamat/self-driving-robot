@@ -51,7 +51,7 @@ function installExtension(){
   $('console_export_btn').onclick=function(){downloadText(JSON.stringify({exported_at:new Date().toISOString(),events:workspaceEvents.map(function(e){return {time:e.time instanceof Date?e.time.toISOString():e.time,level:e.level,message:e.message};}),requests:workspaceApiEvents.map(function(e){return {time:e.time instanceof Date?e.time.toISOString():e.time,level:e.level,message:e.message};}),python_logs:workspacePythonLogs.map(function(e){return {time:e.time instanceof Date?e.time.toISOString():e.time,level:e.level,message:e.message};})},null,2),'roboy-workspace-console.json','application/json');};
   $('ext_log_export').onclick=function(){downloadText(JSON.stringify(serverLogsVisible,null,2),'roboy-runtime-logs.json','application/json');};
   $('ext_export_annotations').onclick=function(){downloadText(JSON.stringify(extAnnotations,null,2),'roboy-'+String(window.STREAM_BOOTSTRAP.mode || 'mode').toLowerCase()+'-annotations.json','application/json');};
-  $('ext_open_palette').onclick=openCommandPalette;
+  const paletteOpener=$('ext_open_palette');if(paletteOpener)paletteOpener.onclick=openCommandPalette;
   $('ext_crosswalk_hardcode_open').onclick=function(){openManeuverConfigDialog();};
   $('ext_apply_hardcode_speed_legacy').onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
   const hardcodeSpeedInput=$('maneuver_hardcode_speed');
@@ -80,14 +80,9 @@ function installExtension(){
   $('ext_maneuver_settings_cancel').onclick=function(){setConfigDialogOpen('ext_maneuver_settings_dialog',false);};
   $('ext_maneuver_settings_apply').onclick=function(){saveManeuverConfigDialog().catch(function(error){showToast('Could not save maneuver settings: '+error.message);});};
   $('ext_maneuver_settings_dialog').addEventListener('click',function(event){if(event.target===this)setConfigDialogOpen('ext_maneuver_settings_dialog',false);});
-  $('ext_pid_settings_open').onclick=function(){openPidConfigDialog();};
-  $('ext_pid_settings_close').onclick=function(){setConfigDialogOpen('ext_pid_settings_dialog',false);};
-  $('ext_pid_settings_cancel').onclick=function(){setConfigDialogOpen('ext_pid_settings_dialog',false);};
-  $('ext_pid_settings_apply').onclick=function(){savePidConfigDialog().catch(function(error){showToast('Could not save PID settings: '+error.message);});};
-  $('ext_pid_settings_dialog').addEventListener('click',function(event){if(event.target===this)setConfigDialogOpen('ext_pid_settings_dialog',false);});
   document.addEventListener('keydown',function(event){
     if(event.key!=='Escape')return;
-    ['ext_maneuver_settings_dialog','ext_pid_settings_dialog'].forEach(function(id){const modal=$(id);if(modal&&modal.classList.contains('is-open')){event.preventDefault();setConfigDialogOpen(id,false);}});
+    ['ext_maneuver_settings_dialog'].forEach(function(id){const modal=$(id);if(modal&&modal.classList.contains('is-open')){event.preventDefault();setConfigDialogOpen(id,false);}});
   });
   $('ext_stream_exit_close').onclick=closeStreamExitDialog;
   $('ext_stream_exit_cancel').onclick=closeStreamExitDialog;
