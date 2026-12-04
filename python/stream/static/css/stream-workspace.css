@@ -406,3 +406,26 @@
   .workspace-statusbar #cad_selected_area{max-width:75px}
 }
 
+
+
+/* Main toolbar Terminal action sits beside Quick Find with matching dimensions. */
+.terminal-launch-button{
+  margin-left:3px!important;
+  border:1px solid rgba(76,190,177,.34)!important;
+  color:#a5e8d8!important;
+  background:rgba(22,107,99,.13)!important;
+}
+.terminal-launch-button:hover{
+  border-color:rgba(91,220,195,.72)!important;
+  color:#d5fff3!important;
+  background:rgba(22,128,112,.25)!important;
+}
+.terminal-launch-button .toolbar-icon{width:15px;height:15px;flex-basis:15px}
+.palette-command-result:focus-visible,
+.palette-setting-result:focus-visible{
+  outline:2px solid #55cddd;
+  outline-offset:1px;
+  border-color:#55cddd;
+  background:rgba(49,135,157,.20);
+  box-shadow:0 0 0 3px rgba(34,211,238,.10);
+}
