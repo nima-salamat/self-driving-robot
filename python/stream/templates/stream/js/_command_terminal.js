@@ -417,7 +417,7 @@ function streamTerminalPositionSuggestions(){
   }catch(_){}
   const panelWidth=Math.max(120,Math.min(520,output.clientWidth-24));
   host.style.width=panelWidth+'px';
-  host.style.maxHeight=Math.max(80,Math.min(190,Math.round(output.clientHeight*.5)))+'px';
+  host.style.maxHeight=Math.max(100,Math.min(280,Math.round(output.clientHeight*.42)))+'px';
 
   const scrollLeft=output.scrollLeft||0,scrollTop=output.scrollTop||0;
   const caretX=inputRect.left-outputRect.left+scrollLeft-output.clientLeft+
