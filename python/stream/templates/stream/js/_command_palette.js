@@ -33,6 +33,30 @@ function buildCommandPalette(){
     ['Force Stop (RUN_LVL → STOP)','stop',''],['Resume motion (confirmation)','resume','']
   ];
   const commandList=$('ext_command_list'),settingsList=$('ext_settings_results'),search=$('ext_command_search');
+  function paletteResultButtons(){
+    return Array.from(document.querySelectorAll('#ext_command_list .palette-command-result,#ext_settings_results .palette-setting-result'));
+  }
+  function movePaletteResultFocus(event,direction){
+    const items=paletteResultButtons();
+    if(!items.length)return false;
+    const current=items.indexOf(document.activeElement);
+    const next=current<0?(direction>0?0:items.length-1):(current+direction+items.length)%items.length;
+    event.preventDefault();items[next].focus();return true;
+  }
+  search.addEventListener('keydown',function(event){
+    if(event.key==='ArrowDown'){movePaletteResultFocus(event,1);return;}
+    if(event.key==='ArrowUp'){movePaletteResultFocus(event,-1);return;}
+    if(event.key==='Enter'){
+      const first=paletteResultButtons()[0];
+      if(first){event.preventDefault();first.click();}
+    }
+  });
+  const paletteModal=$('ext_command_palette');
+  if(paletteModal)paletteModal.addEventListener('keydown',function(event){
+    if(event.target===search)return;
+    if(event.key==='ArrowDown')movePaletteResultFocus(event,1);
+    else if(event.key==='ArrowUp')movePaletteResultFocus(event,-1);
+  });
   function renderResults(){
     const query=paletteNormalize(search.value.trim());
     commandList.replaceChildren();settingsList.replaceChildren();
