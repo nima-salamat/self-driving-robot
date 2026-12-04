@@ -93,7 +93,7 @@ function installExtension(){
   $('ext_encoder_reset').onclick=async function(){if(!confirm('Reset only the displayed odometry origin? Hardware counters will not be reset.'))return;const r=await nativeFetch('/api/encoder-map/reset-origin',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));showToast('Displayed odometry origin reset');};
   $('ext_frame_compare_close').onclick=function(){$('ext_frame_compare').style.display='none';};
   $('ext_frame_compare').addEventListener('click',function(e){if(e.target===this)this.style.display='none';});
-  $('ext_command_palette').addEventListener('click',function(e){if(e.target===this)closeCommandPalette();});buildCommandPalette();initializeResize();initializeConsoleResize();installWorkspaceKeyboardShortcuts();enableReadOnlyState();
+  $('ext_command_palette').addEventListener('click',function(e){if(e.target===this)closeCommandPalette();});buildCommandPalette();installCommandTerminal();initializeResize();initializeConsoleResize();installWorkspaceKeyboardShortcuts();enableReadOnlyState();
   document.addEventListener('keydown',function(e){
     // Toggle robot motion with Ctrl+Shift+Space: stop while moving; resume while stopped.
     // Resume still requires confirmation. This is separate from /api/sign-requests.
@@ -103,7 +103,7 @@ function installExtension(){
       toggleMotionSafetyFromKeyboard().catch(function(err){showToast('Motion toggle failed: '+err.message);});
       return;
     }
-    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();if(window.focusStreamSettingsSearch&&window.focusStreamSettingsSearch())return;openCommandPalette();return;}
+    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();if(window.isStreamCommandTerminalOpen&&window.isStreamCommandTerminalOpen()){closeCommandTerminal();return;}const quickFind=$('ext_command_palette');const quickFindOpen=!!(quickFind&&quickFind.style.display==='flex');const settingsSearch=$('stream_settings_search');const settingsSearchFocused=!!(settingsSearch&&document.activeElement===settingsSearch);if(quickFindOpen||settingsSearchFocused){if(quickFindOpen)closeCommandPalette();openCommandTerminal();return;}if(window.focusStreamSettingsSearch&&window.focusStreamSettingsSearch())return;openCommandPalette();return;}
     if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyE'){e.preventDefault();exportFullConfig().catch(function(err){showToast('Export failed: '+err.message);});return;}
     if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();saveWorkspace().then(function(){showToast('Workspace saved');}).catch(function(err){showToast('Save failed: '+err.message);});return;}
     if($('ext_command_palette').style.display==='flex'&&e.code==='Escape'){e.preventDefault();closeCommandPalette();return;}
