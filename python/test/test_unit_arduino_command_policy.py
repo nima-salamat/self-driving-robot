@@ -258,6 +258,17 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertTrue(payload["hardware_available"])
         self.assertTrue(payload["connected"])
 
+    def test_stopped_mode_maintenance_policy_is_documented_for_terminal_suggestions(self):
+        terminal_js = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_command_terminal.js"
+        ).read_text(encoding="utf-8")
+        for command in (
+            "status", "stop", "heartbeat", "motor 0", "lane manual",
+            "lane stop", "set left", "set right", "save",
+            "encoder telemetry on", "encoder telemetry off",
+        ):
+            self.assertIn("'" + command + "'", terminal_js)
+
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
         template = "\\n".join(
