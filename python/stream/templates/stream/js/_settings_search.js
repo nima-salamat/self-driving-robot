@@ -23,7 +23,7 @@ function settingSearchEntries(){
     if(seen.has(identity))return;seen.add(identity);
     const extra=[node.id,node.title,node.dataset&&node.dataset.settingsSearchTerms,node.getAttribute&&node.getAttribute('aria-label'),focusTarget&&focusTarget.id,focusTarget&&focusTarget.placeholder,focusTarget&&focusTarget.name,focusTarget&&focusTarget.dataset&&focusTarget.dataset.settingsSearchTerms].filter(Boolean).join(' ');
     entries.push({label:name,panelTitle:panelTitle,detail:detail,target:node,focusTarget:focusTarget||node,modalId:modalId||null,kind:kind||'SETTING',
-      searchable:paletteNormalize(name+' '+panelTitle+' '+extra+' '+(kind||'setting')+' '+(keywords||'')),focusSelector:focusSelector||null});
+      searchable:paletteNormalize(name+' '+extra+' '+(keywords||'')),focusSelector:focusSelector||null});
   }
   document.querySelectorAll('.right-panel details.dock-panel').forEach(function(detail){
     const summary=detail.querySelector(':scope > summary');
