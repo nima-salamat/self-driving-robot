@@ -251,9 +251,9 @@ class VisionProcessor:
             mask_rl = None
 
         # --- Process ROI: gray -> blur -> edges -> mask -> HoughLinesP ---
-        def process_roi(roi, mask=None):
         record_stage(profile_metrics, "lane_roi_setup", roi_setup_started)
 
+        def process_roi(roi, mask=None):
             return process_lane_roi(
                 roi,
                 mask=mask,
@@ -280,8 +280,8 @@ class VisionProcessor:
         lane_select_started = start_stage(profile_metrics)
         rl_x_mid = self._best_mid_x(rl_lines, rl_current_w, height * abs(conf.RL_BOTTOM_ROI - conf.RL_TOP_ROI), "right")
         ll_x_mid = self._best_mid_x(ll_lines, ll_current_w, height * abs(conf.LL_BOTTOM_ROI - conf.LL_TOP_ROI), "left")
-        geometry_mode = (
         record_stage(profile_metrics, "lane_select", lane_select_started)
+        geometry_mode = (
             "bev" if bool(getattr(conf, "USE_BEV", False))
             else "perspective"
         )

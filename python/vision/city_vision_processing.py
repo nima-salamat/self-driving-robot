@@ -275,9 +275,9 @@ class VisionProcessor:
                 cv2.fillPoly(mask_cw, [pts_cw], 255)
                 cw_frame = cv2.bitwise_and(cw_frame, cw_frame, mask=mask_cw)
 
-        def process_roi(roi, mask=None):
         record_stage(profile_metrics, "lane_roi_setup", roi_setup_started)
 
+        def process_roi(roi, mask=None):
             return process_lane_roi(
                 roi,
                 mask=mask,
@@ -415,10 +415,10 @@ class VisionProcessor:
                     "point_count": len(detected_points),
                 }
 
-        lane_select_started = start_stage(profile_metrics)
-        rl_x_mid = self._best_mid_x(
         record_stage(profile_metrics, "lane_crosswalk", crosswalk_started)
 
+        lane_select_started = start_stage(profile_metrics)
+        rl_x_mid = self._best_mid_x(
             rl_lines, rl_current_w, height * abs(conf.RL_BOTTOM_ROI - conf.RL_TOP_ROI),
             "left" if rl_mirrored else "right",
             angle_side="right",
@@ -441,8 +441,8 @@ class VisionProcessor:
                 ll_edge = cv2.flip(ll_edge, 1)
             ll_lines = self._restore_lane_roi_lines(ll_lines, ll_current_w, True)
 
-        geometry_mode = (
         record_stage(profile_metrics, "lane_select", lane_select_started)
+        geometry_mode = (
             "bev" if bool(getattr(conf, "USE_BEV", False))
             else "perspective"
         )
