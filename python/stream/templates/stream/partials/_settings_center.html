@@ -13,8 +13,8 @@
 <div class="settings-center-header-actions">
 <button type="button" class="ghost settings-center-header-utility" id="ext_crosswalk_hardcode_open" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="maneuver crosswalk obstacle route sequence arduino">Maneuvers</button>
 <button type="button" class="ghost settings-center-header-utility" id="ext_pid_settings_open" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="pid kp ki kd proportional integral derivative steering tune">KP Tuning</button>
-<span class="settings-center-save-state" id="stream_settings_save_state" data-state="saved" role="status" aria-live="polite">Saved</span>
-<button type="button" class="btn settings-center-save-button" id="wb_vision_apply" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="validate apply save perception lane detector hough settings" {% if not stream_control %}disabled{% endif %}>Validate &amp; Save</button>
+<span class="settings-center-save-state" id="stream_settings_save_state" data-state="loading" role="status" aria-live="polite">Loading</span>
+<button type="button" class="btn settings-center-save-button" id="stream_settings_apply_all" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="apply save validate all robot settings lane crosswalk hough tracking signs speed servo hardcode" {% if not stream_control %}disabled{% endif %}>Apply &amp; Save</button>
 <button type="button" class="ghost settings-center-done" id="stream_settings_done">Done</button>
 </div>
 <div class="settings-center-header-feedback"><span id="wb_vision_status" class="robot-settings-status" role="status" aria-live="polite">Loading lane detection settings…</span></div>
