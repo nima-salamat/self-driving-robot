@@ -25,6 +25,7 @@ const TERMS={
  crosswalk_sleep:'crosswalk wait delay sleep seconds',
  crosswalk_thresh_spend:'crosswalk cooldown rediscovery interval',
  ext_motion_speed:'speed motor pwm throttle driving',
+ ext_motion_hardcode_speed:'hardcode speed maneuver sequence default pwm step vehicle',
  ext_servo_center:'servo center steering calibration straight',
  ext_pid_settings_open:'pid controller proportional integral derivative kp ki kd output limits',
  ext_crosswalk_hardcode_open:'maneuver crosswalk obstacle route sequence arduino'
@@ -47,6 +48,7 @@ function settingsDirtyGroup(control){
  if(page){
   if(page.dataset.settingsPage==='motion'){
    if(control.id==='ext_motion_speed')return 'motion-speed';
+   if(control.id==='ext_motion_hardcode_speed')return 'motion-hardcode';
    if(control.id==='ext_servo_center')return 'motion-servo';
    return null;
   }
