@@ -192,28 +192,52 @@ def apply_physical_lane_policy(robot, config, result, configured_speed):
 
 
 def stop_for_actuator_failure(robot, config, actuator):
+    """Latch the host safety gate and independently attempt a firmware STOP."""
+    import logging
+
+    logger = logging.getLogger(__name__)
     control = getattr(robot, "control", None)
     if control is None:
+        logger.critical("%s failed, but no controller is available to stop motion.", actuator)
         return False
     if getattr(control, "without_arduino", False):
         return True
-    config.RUN_LVL = "STOP"
-    robot._set_mode_runtime_fault(
-        "actuator_command", True,
-        f"{actuator} command was not acknowledged; motion inhibited.",
-    )
-    control.set_motion_inhibited(True, reason="actuator_command")
+
+    try:
+        config.RUN_LVL = "STOP"
+    except Exception:
+        logger.exception("Could not set the mode software STOP state after %s failed", actuator)
+
+    try:
+        robot._set_mode_runtime_fault(
+            "actuator_command", True,
+            f"{actuator} command was not acknowledged; motion inhibited.",
+        )
+    except Exception:
+        logger.exception("Could not latch the mode runtime fault after %s failed", actuator)
+
+    gate_confirmed = False
+    try:
+        gate_confirmed = bool(
+            control.set_motion_inhibited(True, reason="actuator_command")
+        )
+    except Exception:
+        logger.exception("Could not latch the Python motion gate after %s failed", actuator)
+
+    # Attempt STOP even when updating host-side fault state raised an exception.
     try:
         stop_confirmed = bool(control.stop(reason="actuator_command"))
     except Exception:
         stop_confirmed = False
-    if not stop_confirmed:
-        import logging
-        logging.getLogger(__name__).critical(
-            "%s failed and the subsequent firmware STOP was not acknowledged; "
-            "the controller remains inhibited.", actuator
+        logger.exception("Firmware STOP raised after %s failed", actuator)
+
+    if not gate_confirmed or not stop_confirmed:
+        logger.critical(
+            "%s failed: Python gate confirmed=%s, firmware STOP acknowledged=%s. "
+            "Motion must remain inhibited and requires operator recovery.",
+            actuator, gate_confirmed, stop_confirmed,
         )
-    return stop_confirmed
+    return gate_confirmed and stop_confirmed
 
 
 
