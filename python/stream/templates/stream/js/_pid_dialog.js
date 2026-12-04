@@ -7,6 +7,8 @@ async function openPidConfigDialog(){
     const limits=Array.isArray(a.OUTPUT_LIMITS)?a.OUTPUT_LIMITS:[-80,80];
     $('pid_output_min').value=String(limits[0]);$('pid_output_max').value=String(limits[1]);
     $('pid_use_enabled').checked=!!a.USE_PID;$('pid_auto_update_kp').checked=!!a.AUTO_UPDATE_KP;
+    if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues('pid',true);
+    if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
     setConfigDialogOpen('ext_pid_settings_dialog',true);
     if($('pid_kp')&&!$('pid_kp').disabled)$('pid_kp').focus();
   }catch(error){showToast('Could not load PID settings: '+error.message);}
@@ -36,4 +38,3 @@ async function savePidConfigDialog(){
   setConfigDialogOpen('ext_pid_settings_dialog',false);
   showToast('PID settings saved to the active mode JSON and applied to the live controller.');
 }
-
