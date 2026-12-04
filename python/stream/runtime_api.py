@@ -479,8 +479,13 @@ class StreamRuntimeMixin:
         firmware_recovery_pending = bool(
             getattr(robot, "_firmware_safety_recovery_pending", False)
         ) if robot is not None else False
-        firmware_ack_required = bool(firmware_faults) or firmware_recovery_pending
-        manual_safety_ack_required = planner_safe_stop or firmware_ack_required
+        firmware_ack_required = (
+            action == "resume"
+            and (bool(firmware_faults) or firmware_recovery_pending)
+        )
+        manual_safety_ack_required = action == "resume" and (
+            planner_safe_stop or firmware_ack_required
+        )
         reset_planner = False
         reset_firmware = False
         planner_reason_before_reset = (
@@ -615,6 +620,13 @@ class StreamRuntimeMixin:
                     reset_planner = True
                 except Exception as exc:
                     logger.exception("Could not reset adaptive obstacle planner after operator confirmation")
+                    try:
+                        planner._safe(
+                            planner_reason_before_reset
+                            or "operator acknowledgement did not complete"
+                        )
+                    except Exception:
+                        logger.exception("Failed to restore adaptive obstacle SAFE_STOP after reset error")
                     return jsonify(success=False, message=str(exc)), 409
 
         setattr(self.config, "RUN_LVL", requested_level)
