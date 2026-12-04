@@ -84,9 +84,15 @@ function installExtension(){
   $('ext_maneuver_settings_cancel').onclick=function(){setConfigDialogOpen('ext_maneuver_settings_dialog',false);};
   $('ext_maneuver_settings_apply').onclick=function(){saveManeuverConfigDialog().catch(function(error){showToast('Could not save maneuver settings: '+error.message);});};
   $('ext_maneuver_settings_dialog').addEventListener('click',function(event){if(event.target===this)setConfigDialogOpen('ext_maneuver_settings_dialog',false);});
+  // A Maneuvers Escape closes only its own dialog; do not let the same key
+  // reach the Settings center handler underneath it.
   document.addEventListener('keydown',function(event){
     if(event.key!=='Escape')return;
-    ['ext_maneuver_settings_dialog'].forEach(function(id){const modal=$(id);if(modal&&modal.classList.contains('is-open')){event.preventDefault();setConfigDialogOpen(id,false);}});
+    const modal=$('ext_maneuver_settings_dialog');
+    if(!modal||!modal.classList.contains('is-open'))return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setConfigDialogOpen('ext_maneuver_settings_dialog',false);
   });
   $('ext_stream_exit_close').onclick=closeStreamExitDialog;
   $('ext_stream_exit_cancel').onclick=closeStreamExitDialog;
@@ -110,10 +116,12 @@ function installExtension(){
     if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){
       e.preventDefault();if(e.repeat)return;
       const terminalOpen=!!(window.isStreamCommandTerminalOpen&&window.isStreamCommandTerminalOpen());
-      if(terminalOpen){const terminalInput=$('ext_terminal_input');if(terminalInput)terminalInput.focus({preventScroll:true});return;}
+      if(terminalOpen){closeCommandTerminal();return;}
       const quickFind=$('ext_command_palette'),quickFindOpen=!!(quickFind&&quickFind.style.display==='flex');
-      if(quickFindOpen){const paletteSearch=$('ext_command_search');if(paletteSearch){paletteSearch.focus({preventScroll:true});paletteSearch.select();}return;}
+      if(quickFindOpen){closeCommandPalette();openCommandTerminal();return;}
       if(window.isStreamSettingsCenterOpen&&window.isStreamSettingsCenterOpen()){
+        const settingsSearch=$('stream_settings_search');
+        if(settingsSearch&&document.activeElement===settingsSearch){openCommandTerminal();return;}
         if(window.focusStreamSettingsSearch)window.focusStreamSettingsSearch();
         return;
       }
