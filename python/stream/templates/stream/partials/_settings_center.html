@@ -7,7 +7,7 @@
 <span class="settings-center-mode" id="stream_settings_mode">CITY MODE</span>
 </div>
 <div class="settings-center-header-search">
-<label class="settings-center-search-shell" for="stream_settings_search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input type="search" id="stream_settings_search" placeholder="Search robot settings… (e.g. Hough threshold, Hall, lane detector)" autocomplete="off" spellcheck="false" aria-label="Search robot settings" aria-controls="stream_settings_search_results" aria-expanded="false"><kbd>Ctrl K</kbd></label>
+<label class="settings-center-search-shell" for="stream_settings_search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input type="search" id="stream_settings_search" placeholder="Search robot settings… (e.g. Hough, Crosswalk, Hall, sign filter)" autocomplete="off" spellcheck="false" aria-label="Search robot settings" aria-controls="stream_settings_search_results" aria-expanded="false"><kbd>Ctrl K</kbd></label>
 <div id="stream_settings_search_results" class="settings-center-search-results" role="listbox" aria-label="Matching robot settings" hidden></div>
 </div>
 <div class="settings-center-header-actions">
@@ -21,16 +21,16 @@
 </header>
 <div class="settings-center-layout">
 <aside class="settings-center-sidebar"><div class="settings-center-sidebar-heading">ROBOT SYSTEMS</div><nav id="stream_settings_navigation" class="settings-center-navigation" aria-label="Robot settings categories">
-<button type="button" class="settings-center-nav-item" data-settings-category="lane" aria-current="page"><span class="settings-center-nav-icon">01</span><span class="settings-center-nav-label">Lane Detection</span><span class="settings-center-nav-count" data-settings-count="lane">0</span></button>
+<button type="button" class="settings-center-nav-item" data-settings-category="lane" aria-current="page"><span class="settings-center-nav-icon">01</span><span class="settings-center-nav-label">Lane &amp; Crosswalk</span><span class="settings-center-nav-count" data-settings-count="lane">0</span></button>
 <button type="button" class="settings-center-nav-item" data-settings-category="tracking" aria-current="false"><span class="settings-center-nav-icon">02</span><span class="settings-center-nav-label">Line Tracking</span><span class="settings-center-nav-count" data-settings-count="tracking">0</span></button>
-<button type="button" class="settings-center-nav-item" data-settings-category="signs" aria-current="false"><span class="settings-center-nav-icon">03</span><span class="settings-center-nav-label">Signs &amp; Crosswalk</span><span class="settings-center-nav-count" data-settings-count="signs">0</span></button>
+<button type="button" class="settings-center-nav-item" data-settings-category="signs" aria-current="false"><span class="settings-center-nav-icon">03</span><span class="settings-center-nav-label">Signs &amp; Tags</span><span class="settings-center-nav-count" data-settings-count="signs">0</span></button>
 <button type="button" class="settings-center-nav-item" data-settings-category="motion" aria-current="false"><span class="settings-center-nav-icon">04</span><span class="settings-center-nav-label">Motion &amp; Steering</span><span class="settings-center-nav-count" data-settings-count="motion">0</span></button></nav>
 <div class="settings-center-sidebar-note">City and Race keep separate robot configuration. Some pipeline changes require a restart.</div></aside>
-<main class="settings-center-main"><div class="settings-center-page-heading"><div class="settings-center-page-eyebrow">ROBOT SYSTEM</div><h2 id="stream_settings_category_title">Lane Detection</h2><p id="stream_settings_category_description">Choose the perception pipeline and tune its edge and line detection parameters.</p></div>
+<main class="settings-center-main"><div class="settings-center-page-heading"><div class="settings-center-page-eyebrow">ROBOT SYSTEM</div><h2 id="stream_settings_category_title">Lane &amp; Crosswalk Detection</h2><p id="stream_settings_category_description">Choose and tune the lane and crosswalk detection systems.</p></div>
 <div id="stream_settings_pages" class="settings-center-pages">
 <section class="robot-settings-page is-active" data-settings-page="lane" aria-label="Lane Detection">{% include "stream/partials/panels/_settings_lane.html" %}</section>
 <section class="robot-settings-page" data-settings-page="tracking" aria-label="Line Tracking">{% include "stream/partials/panels/_settings_tracking.html" %}</section>
-<section class="robot-settings-page" data-settings-page="signs" aria-label="Signs and Crosswalk">{% include "stream/partials/panels/_settings_signs.html" %}</section>
+<section class="robot-settings-page" data-settings-page="signs" aria-label="Signs and Tags">{% include "stream/partials/panels/_settings_signs.html" %}</section>
 <section class="robot-settings-page" data-settings-page="motion" aria-label="Motion and Steering">{% include "stream/partials/panels/_settings_motion.html" %}</section>
 </div></main></div>
 </section></div>
