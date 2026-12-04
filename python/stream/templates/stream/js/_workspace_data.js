@@ -150,6 +150,7 @@ function applyConfigToUI(snapshot){
   Object.keys(advancedInputs).forEach(function(id){if($(id)&&advanced[advancedInputs[id]]!=null)$(id).value=String(advanced[advancedInputs[id]]);});
   if($("ext_motion_speed")&&advanced.SPEED!=null)$("ext_motion_speed").value=String(advanced.SPEED);
   if($("ext_motion_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
+  if($("ext_motion_hardcode_speed_legacy")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed_legacy").value=String(advanced.HARDCODE_SPEED);
   if($("maneuver_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("maneuver_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($('with_sign'))$('with_sign').checked=!!advanced.WITH_SIGN;if($('with_apriltag'))$('with_apriltag').checked=!!advanced.WITH_APRILTAG;
   if(typeof updateInputsFromValues==='function')updateInputsFromValues();
@@ -157,6 +158,7 @@ function applyConfigToUI(snapshot){
   const runtime=cfg.runtime||{};if(runtime.target_processing_fps!=null&&$('ext_target_fps'))$('ext_target_fps').value=String(runtime.target_processing_fps);
   syncLegacyLayerControls();syncLayerControls();
   if(typeof window.syncPropertiesSelection==='function'&&$('prop_target'))window.syncPropertiesSelection($('prop_target').value);
+  if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(null,false);
   renderWorkspaceCanvas();drawPrecisionOverlay();
 }
 async function applyFullConfig(snapshot,label,trackForUndo){
