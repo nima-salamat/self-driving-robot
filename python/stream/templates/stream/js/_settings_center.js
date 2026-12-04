@@ -32,6 +32,9 @@ function panelHasMarker(panel,id){
 
 function categoryForPanel(panel){
   if(panel.classList.contains('properties-panel'))return 'workspace';
+  // Stream Controls is the parent of several independent setting panels.
+  // Classify that wrapper by its own actions before inspecting descendants.
+  if(panelHasMarker(panel,'take_picture_btn'))return 'stream';
   for(const category of SETTINGS_CATEGORIES){
     if(category.id==='console')continue;
     if(category.markers.some(function(id){return panelHasMarker(panel,id);}))return category.id;
