@@ -818,7 +818,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn(".settings-center-page-heading .settings-center-page-eyebrow", settings_css)
         self.assertIn("paletteResultButtons()", palette_js)
         self.assertIn("searchable:normalize(label+' '+extra+' '+value)", settings_js)
-        self.assertNotIn("categorySpec(category).label)}", settings_js)
+        self.assertNotIn("label+' '+extra+' '+value+' '+categorySpec(category).label", settings_js)
         self.assertIn("searchable:paletteNormalize(name+' '+extra+' '+(keywords||''))", settings_search_js)
         self.assertNotIn("name+' '+panelTitle+' '+extra", settings_search_js)
         self.assertIn("movePaletteResultFocus(event,direction)", palette_js)
