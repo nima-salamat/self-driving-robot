@@ -2,31 +2,29 @@
 <section class="settings-center-window" role="dialog" aria-modal="true" aria-labelledby="stream_settings_title">
 <header class="settings-center-header">
 <div class="settings-center-header-leading">
-<button type="button" class="settings-center-back" id="stream_settings_close" aria-label="Back to dashboard" title="Back to dashboard"><span aria-hidden="true">←</span></button>
-<div class="settings-center-title-block"><div class="settings-center-eyebrow">ROBOT CONFIGURATION</div><h1 id="stream_settings_title">Settings</h1><p>Operational settings for the active City or Race mode</p></div>
+<div class="settings-center-title-block"><h1 id="stream_settings_title">Settings</h1></div>
 <span class="settings-center-mode" id="stream_settings_mode">CITY MODE</span>
 </div>
 <div class="settings-center-header-search">
-<label class="settings-center-search-shell" for="stream_settings_search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input type="search" id="stream_settings_search" placeholder="Search robot settings… (e.g. Hough, Crosswalk, Hall, sign filter)" autocomplete="off" spellcheck="false" aria-label="Search robot settings" aria-controls="stream_settings_search_results" aria-expanded="false"><kbd>Ctrl K</kbd></label>
+<label class="settings-center-search-shell" for="stream_settings_search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input type="search" id="stream_settings_search" placeholder="Search settings…" autocomplete="off" spellcheck="false" aria-label="Search robot settings" aria-controls="stream_settings_search_results" aria-expanded="false"><kbd>Ctrl K</kbd></label>
 <div id="stream_settings_search_results" class="settings-center-search-results" role="listbox" aria-label="Matching robot settings" hidden></div>
 </div>
 <div class="settings-center-header-actions">
-<button type="button" class="ghost settings-center-header-utility" id="ext_crosswalk_hardcode_open" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="maneuver crosswalk obstacle route sequence arduino">Maneuvers</button>
-<button type="button" class="ghost settings-center-header-utility" id="ext_pid_settings_open" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="pid kp ki kd proportional integral derivative steering tune">KP Tuning</button>
+<button type="button" class="ghost settings-center-header-action" id="ext_crosswalk_hardcode_open" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="maneuver crosswalk obstacle route sequence arduino"><svg viewBox="0 0 24 24" class="settings-action-icon" aria-hidden="true"><path d="M5 19V5h8a5 5 0 0 1 5 5v9"/><path d="m14 15 4 4 4-4"/></svg><span>Maneuvers</span></button>
+<button type="button" class="ghost settings-center-header-action" id="ext_pid_settings_open" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="pid kp ki kd proportional integral derivative steering tune"><svg viewBox="0 0 24 24" class="settings-action-icon" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>KP Tuning</span></button>
 <span class="settings-center-save-state" id="stream_settings_save_state" data-state="loading" role="status" aria-live="polite">Loading</span>
-<button type="button" class="btn settings-center-save-button" id="stream_settings_apply_all" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="apply save validate all robot settings lane crosswalk hough tracking signs speed servo hardcode" {% if not stream_control %}disabled{% endif %}>Apply &amp; Save</button>
-<button type="button" class="ghost settings-center-done" id="stream_settings_done">Done</button>
+<button type="button" class="btn settings-center-header-action settings-center-header-action--primary settings-center-save-button" id="stream_settings_apply_all" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="apply save validate all robot settings lane crosswalk hough tracking signs speed servo hardcode" {% if not stream_control %}disabled{% endif %}><svg viewBox="0 0 24 24" class="settings-action-icon" aria-hidden="true"><path d="M5 4h12l3 3v13H4V4z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/></svg><span>Apply &amp; Save</span></button>
+<button type="button" class="ghost settings-center-header-action" id="stream_settings_done"><svg viewBox="0 0 24 24" class="settings-action-icon" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><span>Done</span></button>
 </div>
-<div class="settings-center-header-feedback"><span id="wb_vision_status" class="robot-settings-status" role="status" aria-live="polite">Loading lane detection settings…</span></div>
+<div class="settings-center-header-feedback"><span id="wb_vision_status" class="robot-settings-status" role="status" aria-live="polite">Loading…</span></div>
 </header>
 <div class="settings-center-layout">
-<aside class="settings-center-sidebar"><div class="settings-center-sidebar-heading">ROBOT SYSTEMS</div><nav id="stream_settings_navigation" class="settings-center-navigation" aria-label="Robot settings categories">
+<aside class="settings-center-sidebar"><nav id="stream_settings_navigation" class="settings-center-navigation" aria-label="Robot settings categories">
 <button type="button" class="settings-center-nav-item" data-settings-category="lane" aria-current="page"><span class="settings-center-nav-icon">01</span><span class="settings-center-nav-label">Lane &amp; Crosswalk</span><span class="settings-center-nav-count" data-settings-count="lane">0</span></button>
 <button type="button" class="settings-center-nav-item" data-settings-category="tracking" aria-current="false"><span class="settings-center-nav-icon">02</span><span class="settings-center-nav-label">Line Tracking</span><span class="settings-center-nav-count" data-settings-count="tracking">0</span></button>
 <button type="button" class="settings-center-nav-item" data-settings-category="signs" aria-current="false"><span class="settings-center-nav-icon">03</span><span class="settings-center-nav-label">Signs &amp; Tags</span><span class="settings-center-nav-count" data-settings-count="signs">0</span></button>
-<button type="button" class="settings-center-nav-item" data-settings-category="motion" aria-current="false"><span class="settings-center-nav-icon">04</span><span class="settings-center-nav-label">Motion &amp; Steering</span><span class="settings-center-nav-count" data-settings-count="motion">0</span></button></nav>
-<div class="settings-center-sidebar-note">City and Race keep separate robot configuration. Some pipeline changes require a restart.</div></aside>
-<main class="settings-center-main"><div class="settings-center-page-heading"><div class="settings-center-page-eyebrow">ROBOT SYSTEM</div><h2 id="stream_settings_category_title">Lane &amp; Crosswalk Detection</h2><p id="stream_settings_category_description">Choose and tune the lane and crosswalk detection systems.</p></div>
+<button type="button" class="settings-center-nav-item" data-settings-category="motion" aria-current="false"><span class="settings-center-nav-icon">04</span><span class="settings-center-nav-label">Motion &amp; Steering</span><span class="settings-center-nav-count" data-settings-count="motion">0</span></button></nav></aside>
+<main class="settings-center-main"><div class="settings-center-page-heading"><h2 id="stream_settings_category_title">Lane &amp; Crosswalk Detection</h2></div>
 <div id="stream_settings_pages" class="settings-center-pages">
 <section class="robot-settings-page is-active" data-settings-page="lane" aria-label="Lane Detection">{% include "stream/partials/panels/_settings_lane.html" %}</section>
 <section class="robot-settings-page" data-settings-page="tracking" aria-label="Line Tracking">{% include "stream/partials/panels/_settings_tracking.html" %}</section>
