@@ -291,8 +291,8 @@ function handleSettingsEscape(){
  closeSettingsCenter();return true;
 }
 function initialize(){
- const root=$('stream_settings_center'),openButton=$('open-settings-center'),closeButton=$('stream_settings_close'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
- if(!root||!openButton||!closeButton||!doneButton||!search)return;
+ const root=$('stream_settings_center'),openButton=$('open-settings-center'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
+ if(!root||!openButton||!doneButton||!search)return;
  installSettingsDirtyTracking(root);updateSaveState();
  window.markRobotSettingsDirty=markSettingsDirty;
  window.markRobotSettingsSaved=markSettingsSaved;
@@ -301,10 +301,25 @@ function initialize(){
  window.getRobotSettingsDirtyGroups=getRobotSettingsDirtyGroups;
  window.getRobotSettingsDrafts=getRobotSettingsDrafts;
  window.restoreRobotSettingsDrafts=restoreRobotSettingsDrafts;
- openButton.addEventListener('click',openSettingsCenter);closeButton.addEventListener('click',closeSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
+ openButton.addEventListener('click',openSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  search.addEventListener('input',renderSearchResults);
- search.addEventListener('keydown',function(event){if(event.key==='ArrowDown'){const first=$('stream_settings_search_results')&&$('stream_settings_search_results').querySelector('.settings-search-result');if(first){event.preventDefault();first.focus();}}});
+ search.addEventListener('keydown',function(event){
+  if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
+  const results=$('stream_settings_search_results'),items=results?Array.from(results.querySelectorAll('.settings-search-result')):[];
+  if(!items.length)return;
+  event.preventDefault();items[event.key==='ArrowDown'?0:items.length-1].focus();
+ });
+ const searchResults=$('stream_settings_search_results');
+ if(searchResults)searchResults.addEventListener('keydown',function(event){
+  if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
+  const items=Array.from(searchResults.querySelectorAll('.settings-search-result'));
+  if(!items.length)return;
+  const current=items.indexOf(document.activeElement);
+  const direction=event.key==='ArrowDown'?1:-1;
+  const next=current<0?(direction>0?0:items.length-1):(current+direction+items.length)%items.length;
+  event.preventDefault();items[next].focus();
+ });
  const pipeline=$('wb_detector');if(pipeline)pipeline.addEventListener('change',function(){window.setTimeout(function(){updateCategoryCounts();searchIndex=buildSearchIndex();renderSearchResults();},0);});
  window.isStreamSettingsCenterOpen=function(){return isOpen;};window.focusStreamSettingsSearch=focusSettingsSearch;window.handleStreamSettingsEscape=handleSettingsEscape;window.openRobotSettingsCenter=openSettingsCenter;
 }
