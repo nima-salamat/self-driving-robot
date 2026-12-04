@@ -55,7 +55,7 @@ camera.freeze
 camera.live
 ```
 
-The interpreter dispatches only registered dashboard commands and existing validated Stream APIs; it does not execute operating-system shell commands or evaluate input as code. `arduino.auto` controls `SEND_AUTOMATIC_ARDUINO_COMMANDS`, not the serial connection. Turning it off suppresses ordinary Python-generated commands without an extra confirmation dialog; the terminal prints a warning that this does not stop the robot. The explicit manual serial command path remains separate. Resume still requires the existing safety confirmation, and manual serial commands remain subject to the backend motion-inhibit checks.
+The interpreter dispatches only registered dashboard commands and existing validated Stream APIs; it does not execute operating-system shell commands or evaluate input as code. `arduino.auto` controls `SEND_AUTOMATIC_ARDUINO_COMMANDS`, not the serial connection. Turning it off suppresses ordinary Python-generated commands without an extra confirmation dialog; the terminal prints a warning that this does not stop the robot. The explicit manual serial command path remains separate and can still send allowlisted non-motion maintenance commands while the robot is in software STOP (for example `status`, `set left`, `set right`, `save`, or `encoder telemetry on`). Motor, servo, pulse, firmware-resume and fault-reset commands remain blocked until the dashboard's explicit safety Resume flow releases the active gate.
 
 No third-party JavaScript dependency is required for this feature, so it works without an internet connection once the dashboard's local assets are installed.
 
