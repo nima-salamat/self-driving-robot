@@ -9,26 +9,53 @@ let previewImages={},liveTimer=null,liveRequest=false,liveStageImage=null,liveSt
 async function api(url,options){const r=await nativeFetch(url,Object.assign({cache:'no-store'},options||{})),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.message||j.reason||('HTTP '+r.status));return j;}
 function msg(id,value,error){const node=$(id);if(node){node.textContent=value;node.dataset.tone=error?'error':'normal';}}
 function fill(fields,data){fields.forEach(([key,id])=>{if($(id)&&data[key]!=null)$(id).value=String(data[key]);});}
-async function refreshVision(){
- try{
-  const d=await api('/api/vision/tuning'),s=d.settings||{};fill(hough,s);if(mode==='city')fill(blsf,s);
-  const legacyThreshold=$('lane_threshold');
-  if(legacyThreshold&&s.LANE_THRESHOLD!=null)legacyThreshold.value=String(s.LANE_THRESHOLD);
-  $('wb_lane_method').value=s.OLD_METHOD?'legacy':'sobel';
-  $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;$('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
-  $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
-  $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED||4);
-  $('wb_hall_tracking_reacquire_frames').value=String(s.HALL_LINE_TRACKING_REACQUIRE_FRAMES||1);
-  $('wb_sign_min_area').value=String(s.SIGN_AREA_MIN_PX2);$('wb_sign_targets').value=(s.SIGN_AREA_FILTER_TARGETS||['STOP']).join(', ');
-  $('wb_detector').value=mode==='city'?(s.CITY_LANE_DETECTOR||'default'):(s.USE_ML_LANE_DETECTOR?'ml':'default');
-  const blsfOption=$('wb_detector').querySelector('option[value="blsf-beta"]');if(blsfOption)blsfOption.disabled=mode!=='city';
-  const mlOption=$('wb_detector').querySelector('option[value="ml"]');if(mlOption)mlOption.disabled=mode==='city';
-  updateDetectorControls();
-  const laneMethod=s.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
-  msg('wb_vision_status','Mode '+d.mode+' · '+laneMethod+' · LANE_THRESHOLD='+s.LANE_THRESHOLD+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only')+' · Apply requires RUN_LVL=STOP.');
-  if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(['perception','tracking','sign-vision'],true);
- }catch(e){msg('wb_vision_status','Vision settings failed: '+e.message,true);}
+function hydrateVisionSettings(d,captureBaseline){
+ const s=d.settings||{};
+ fill(hough,s);if(mode==='city')fill(blsf,s);
+ const legacyThreshold=$('lane_threshold');if(legacyThreshold&&s.LANE_THRESHOLD!=null)legacyThreshold.value=String(s.LANE_THRESHOLD);
+ $('wb_lane_method').value=s.OLD_METHOD?'legacy':'sobel';
+ $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;
+ $('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
+ $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
+ $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED==null?4:s.HALL_LINE_TRACKING_MAX_MISSED);
+ $('wb_hall_tracking_reacquire_frames').value=String(s.HALL_LINE_TRACKING_REACQUIRE_FRAMES==null?1:s.HALL_LINE_TRACKING_REACQUIRE_FRAMES);
+ $('wb_sign_min_area').value=String(s.SIGN_AREA_MIN_PX2==null?0:s.SIGN_AREA_MIN_PX2);
+ $('wb_sign_targets').value=(s.SIGN_AREA_FILTER_TARGETS||['STOP']).join(', ');
+ $('wb_detector').value=mode==='city'?(s.CITY_LANE_DETECTOR||'default'):(s.USE_ML_LANE_DETECTOR?'ml':'default');
+ const blsfOption=$('wb_detector').querySelector('option[value="blsf-beta"]');if(blsfOption)blsfOption.disabled=mode!=='city';
+ const mlOption=$('wb_detector').querySelector('option[value="ml"]');if(mlOption)mlOption.disabled=mode==='city';
+ updateDetectorControls();
+ const laneMethod=s.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
+ msg('wb_vision_status','Mode '+d.mode+' · '+laneMethod+' · LANE_THRESHOLD='+s.LANE_THRESHOLD+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only')+'.');
+ if(captureBaseline&&typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(['perception','tracking','sign-vision'],true);
 }
+async function refreshVision(){
+ try{const d=await api('/api/vision/tuning');hydrateVisionSettings(d,true);}
+ catch(error){msg('wb_vision_status','Vision settings failed: '+error.message,true);}
+}
+function hydrateAdvancedSettings(response){
+ const a=response&&response.advanced;
+ if(!a||typeof a!=='object')throw new Error('The active mode did not return its advanced settings.');
+ const fields=[
+  ['cross_thresh','CROSSWALK_THRESHOLD'],['crosswalk_sleep','CROSSWALK_SLEEP'],['crosswalk_thresh_spend','CROSSWALK_THRESH_SPEND'],
+  ['read_sign_threshold','READ_SIGN_THRESHOLD'],['turn_right','TURN_RIGHT'],['turn_left','TURN_LEFT'],['straight','STRAIGHT'],['stop_lvl','STOP'],
+  ['ext_motion_speed','SPEED'],['ext_motion_hardcode_speed','HARDCODE_SPEED'],['ext_motion_hardcode_speed_legacy','HARDCODE_SPEED'],
+  ['ext_servo_center','SERVO_CENTER'],['maneuver_hardcode_speed','HARDCODE_SPEED']
+ ];
+ fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
+ if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
+ if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
+}
+async function loadSettingsCenterValues(){
+ const responses=await Promise.all([api('/api/vision/tuning'),api('/get_advanced')]);
+ hydrateVisionSettings(responses[0],false);
+ hydrateAdvancedSettings(responses[1]);
+ if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(null,true);
+ if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
+ msg('wb_vision_status','Loaded current City/Race settings. Change any field, then use Apply & Save.');
+ return true;
+}
+window.loadSettingsCenterValues=loadSettingsCenterValues;
 function updateDetectorControls(){
  const detector=$('wb_detector').value;
  const classical=detector==='default';
@@ -82,6 +109,98 @@ async function applyVision(){
  }
  msg('wb_vision_status',message);if(typeof window.showToast==='function')window.showToast(message);
 }
+async function applyAllRobotSettings(){
+ if(!writable)throw new Error('Stream is read-only.');
+ const button=$('stream_settings_apply_all'),statusId='wb_vision_status';
+ const initialGroups=typeof window.getRobotSettingsDirtyGroups==='function'?window.getRobotSettingsDirtyGroups():[];
+ if(!initialGroups.length){
+  msg(statusId,'All Settings center values already match the saved configuration.');
+  if(typeof window.showToast==='function')window.showToast('No unsaved settings to apply.');
+  return;
+ }
+ if(button){button.disabled=true;button.dataset.originalLabel=button.textContent;button.textContent='Saving…';}
+ const saved=[],failed=[];
+ function markSaved(groups){
+  groups.forEach(function(group){
+   if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved(group);
+   if(saved.indexOf(group)<0)saved.push(group);
+  });
+ }
+ function numberValue(id,label,integer){
+  const input=$(id);if(!input)throw new Error(label+' control is unavailable.');
+  const raw=String(input.value==null?'':input.value).trim();
+  if(!raw)throw new Error(label+' is required.');
+  const value=Number(raw);
+  if(!Number.isFinite(value)||(integer&&!Number.isInteger(value)))throw new Error(label+' must be a valid '+(integer?'integer':'number')+'.');
+  return value;
+ }
+ const visionGroups=initialGroups.filter(function(group){return ['perception','tracking','sign-vision'].indexOf(group)>=0;});
+ if(visionGroups.length){
+  try{
+   const settings=readVision();
+   Object.keys(settings).forEach(function(key){if(typeof settings[key]==='number'&&!Number.isFinite(settings[key]))throw new Error(key+' must be finite.');});
+   const result=await api('/api/vision/tuning',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});
+   if(result.success!==true)throw new Error(result.message||'Vision settings were not accepted.');
+   if(Number.isFinite(Number(settings.LANE_THRESHOLD))&&$('lane_threshold'))$('lane_threshold').value=String(settings.LANE_THRESHOLD);
+   markSaved(visionGroups);
+   const restart=result.restart_required||[];
+   msg(statusId,restart.length?'Vision settings saved. Restart required for: '+restart.join(', ')+'.':'Lane detection, line tracking and sign-filter settings saved.');
+  }catch(error){failed.push('Vision / tracking: '+error.message);}
+ }
+ const safeGroups=initialGroups.filter(function(group){return ['crosswalk','signs','motion-hardcode'].indexOf(group)>=0;});
+ if(safeGroups.length){
+  try{
+   const payload={};
+   if(safeGroups.indexOf('crosswalk')>=0){
+    payload.CROSSWALK_THRESHOLD=numberValue('cross_thresh','Crosswalk threshold',true);
+    payload.CROSSWALK_SLEEP=numberValue('crosswalk_sleep','Crosswalk wait',false);
+    payload.CROSSWALK_THRESH_SPEND=numberValue('crosswalk_thresh_spend','Crosswalk cooldown',false);
+   }
+   if(safeGroups.indexOf('signs')>=0){
+    payload.READ_SIGN_THRESHOLD=numberValue('read_sign_threshold','Read sign threshold',true);
+    payload.TURN_RIGHT=numberValue('turn_right','Turn right level',true);
+    payload.TURN_LEFT=numberValue('turn_left','Turn left level',true);
+    payload.STRAIGHT=numberValue('straight','Straight level',true);
+    payload.STOP=numberValue('stop_lvl','Stop level',true);
+    payload.WITH_SIGN=$('with_sign').checked;
+    payload.WITH_APRILTAG=$('with_apriltag').checked;
+   }
+   if(safeGroups.indexOf('motion-hardcode')>=0)payload.HARDCODE_SPEED=numberValue('ext_motion_hardcode_speed','HARDCODE_SPEED',true);
+   if(typeof window.sendAdvancedSettings!=='function')throw new Error('Advanced settings save service is unavailable.');
+   const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
+   if(!result)throw new Error('The server rejected the advanced settings. Check the validation message and retry.');
+   if(payload.HARDCODE_SPEED!=null){
+    ['ext_motion_hardcode_speed_legacy','maneuver_hardcode_speed'].forEach(function(id){if($(id))$(id).value=String(payload.HARDCODE_SPEED);});
+   }
+   markSaved(safeGroups);
+  }catch(error){failed.push('Crosswalk / signs / hardcode default: '+error.message);}
+ }
+ const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-servo'].indexOf(group)>=0;});
+ if(motionGroups.length){
+  try{
+   const payload={};
+   if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
+   if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
+   const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
+   if(!result)throw new Error('The server rejected motion settings. SPEED and SERVO_CENTER require RUN_LVL=STOP when changed.');
+   markSaved(motionGroups);
+   if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. Normal driving speed changes require RUN_LVL=STOP.';
+   if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
+  }catch(error){failed.push('Motion safety settings: '+error.message);}
+ }
+ if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
+ const remaining=typeof window.getRobotSettingsDirtyGroups==='function'?window.getRobotSettingsDirtyGroups():[];
+ if(button){button.disabled=false;button.textContent=button.dataset.originalLabel||'Apply & Save';delete button.dataset.originalLabel;}
+ if(failed.length){
+  msg(statusId,(saved.length?'Saved '+saved.join(', ')+'. ':'')+'Still unsaved: '+failed.join(' · '),true);
+  if(typeof window.showToast==='function')window.showToast(saved.length?'Some settings were saved; others remain unsaved.':'Settings were not saved: '+failed.join(' · '));
+  return;
+ }
+ msg(statusId,remaining.length?'Some changes are still unsaved: '+remaining.join(', '):'All changed Settings center values have been saved.');
+ if(typeof window.showToast==='function')window.showToast(remaining.length?'Some settings still need saving.':'All changed settings saved successfully.');
+}
+window.applyAllRobotSettings=applyAllRobotSettings;
+
 function frameUrl(){
  if(typeof lastFrameImage==='undefined'||!lastFrameImage||!lastFrameImage.complete||!lastFrameImage.naturalWidth)throw new Error('No decoded camera frame is available.');
  const scale=Math.min(1,1280/lastFrameImage.naturalWidth),c=document.createElement('canvas');c.width=Math.max(1,Math.round(lastFrameImage.naturalWidth*scale));c.height=Math.max(1,Math.round(lastFrameImage.naturalHeight*scale));
@@ -232,7 +351,7 @@ function cursor(e){
 function bind(id,fn,target){if($(id))$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(e=>msg(target||'wb_diagnostics_status',e.message,true)));}
 document.addEventListener('DOMContentLoaded',function(){
  if($('wb_detector'))$('wb_detector').addEventListener('change',updateDetectorControls);
- bind('wb_vision_apply',applyVision,'wb_vision_status');bind('wb_preview_btn',preview,'wb_preview_status');
+ bind('stream_settings_apply_all',applyAllRobotSettings,'wb_vision_status');bind('wb_preview_btn',preview,'wb_preview_status');
  bind('wb_live_refresh',refreshLiveDebug,'wb_live_status');
  if($('wb_live_stage'))$('wb_live_stage').addEventListener('change',refreshLiveDebug);
  if($('wb_live_auto'))$('wb_live_auto').addEventListener('change',function(){updateLiveTimer();if(this.checked)refreshLiveDebug();});
@@ -242,7 +361,7 @@ document.addEventListener('DOMContentLoaded',function(){
  bind('wb_profile_import',()=>$('wb_profile_file').click(),'wb_profile_status');
  if($('wb_profile_file'))$('wb_profile_file').addEventListener('change',function(){const f=this.files&&this.files[0];if(f)importProfile(f).catch(e=>msg('wb_profile_status',e.message,true));this.value='';});
  bind('wb_diagnostics_btn',diagnostics,'wb_diagnostics_status');
- if(!writable)['wb_vision_apply','wb_profile_save','wb_profile_load','wb_profile_delete','wb_profile_import'].forEach(id=>{if($(id))$(id).disabled=true;});
+ if(!writable)['stream_settings_apply_all','wb_profile_save','wb_profile_load','wb_profile_delete','wb_profile_import'].forEach(id=>{if($(id))$(id).disabled=true;});
  const c=$('video_canvas');if(c){c.addEventListener('pointermove',cursor);c.addEventListener('pointerleave',()=>{[['cad_cursor_x','X: —'],['cad_cursor_y','Y: —'],['cad_cursor_u','U: —'],['cad_cursor_v','V: —'],['cad_cursor_z','Z: —']].forEach(([id,value])=>{if($(id))$(id).textContent=value;});});}
  refreshVision();refreshProfiles();refreshLiveDebug();
 });
