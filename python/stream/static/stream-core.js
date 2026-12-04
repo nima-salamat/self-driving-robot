@@ -425,17 +425,19 @@ async function sendAdvanced(payload, options) {
             if(visionThresholdInput) visionThresholdInput.value = laneThreshold;
         }
         updateShapeUIFromData();
-        showToast('Advanced settings saved');
+        if(settings.silent!==true)showToast('Advanced settings saved');
         return true;
     } catch(err) {
         // Don't leave a rejected threshold edit visible as if it were active.
         await loadAdvanced();
         recordApiEvent('error', 'Failed to save advanced settings: ' + err.message);
         console.error('Failed to save advanced settings:', err);
-        showToast('Advanced settings failed: ' + err.message);
+        if(settings.silent!==true)showToast('Advanced settings failed: ' + err.message);
         return false;
     }
 }
+
+window.sendAdvancedSettings = sendAdvanced;
 
 // Convert image norm coords (0-1) to physical canvas coords, honoring workspace zoom
 function getSourceFrameSize(){return{width:Math.max(1,Number(frameSourceWidth)||Number(lastFrameImage&&lastFrameImage.naturalWidth)||canvas.width),height:Math.max(1,Number(frameSourceHeight)||Number(lastFrameImage&&lastFrameImage.naturalHeight)||canvas.height)};}
