@@ -18,6 +18,7 @@ function settingSearchEntries(){
     const name=String(label||'').replace(/\s+/g,' ').trim();
     if(name.length<2)return;
     const node=target||detail||focusTarget;if(!node)return;
+    if(node.closest&&node.closest('#stream_settings_center'))return;
     const identity=(panelTitle+'|'+name+'|'+(modalId||'')+'|'+(node.id||node.tagName||'item')).toLocaleLowerCase();
     if(seen.has(identity))return;seen.add(identity);
     const extra=[node.id,node.title,node.getAttribute&&node.getAttribute('aria-label'),focusTarget&&focusTarget.id,focusTarget&&focusTarget.placeholder,focusTarget&&focusTarget.name].filter(Boolean).join(' ');
@@ -54,11 +55,7 @@ function settingSearchEntries(){
       });
     });
   });
-  const dialogs=[
-    {id:'roi_settings_dialog',title:'Editor Settings'},
-    {id:'ext_maneuver_settings_dialog',title:'Maneuver Sequence Editor'},
-    {id:'ext_pid_settings_dialog',title:'PID Tuning'}
-  ];
+  const dialogs=[{id:'roi_settings_dialog',title:'Editor Settings'}];
   dialogs.forEach(function(spec){
     const dialog=$(spec.id);if(!dialog)return;
     const heading=dialog.querySelector('[role="dialog"] h2');

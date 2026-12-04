@@ -1,0 +1,8 @@
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">04 · TEMPORAL ASSOCIATION</span><h3>Hall line tracking</h3><p>Maintain line identity between processed frames using bipartite maximum matching. This is separate from selecting the lane detector.</p></header>
+<label class="robot-settings-check"><input id="wb_hall_tracking_enabled" type="checkbox" data-settings-search-terms="hall matching tracker line identity temporal tracking"> Enable line identity tracking across frames</label>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Missed frames before LOST<input id="wb_hall_tracking_max_missed" type="number" min="1" max="12" step="1" value="4"><small>How many consecutive frames a tracked line may be missing before it is discarded.</small></label>
+<label class="robot-settings-field">Valid frames required to reacquire<input id="wb_hall_tracking_reacquire_frames" type="number" min="1" max="10" step="1" value="1"><small>Consecutive valid matches needed before a lost line is accepted again.</small></label>
+</div>
+<div class="robot-settings-info">Available for Classical/Hough in City and Race, and BLSF in City. It is not applied to the Race ML lane-mask detector.</div></section>

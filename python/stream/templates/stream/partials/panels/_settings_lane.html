@@ -1,0 +1,41 @@
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">01 · PERCEPTION</span><h3>Lane detection system</h3><p>Choose the lane detector used by the active City or Race runtime. Some pipeline changes require a restart.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Lane detection pipeline<select id="wb_detector" data-settings-search-terms="algorithm model lane detector classical hough blsf beta machine learning ml"><option value="default">Classical lane detector · Hough</option><option value="blsf-beta">BLSF beta · City only</option><option value="ml">ML lane detector · Race only</option></select><small id="wb_detector_help">Pipeline selection may require a runtime restart. The edge method is configured separately.</small></label>
+<label class="robot-settings-field" id="wb_lane_method_row">Lane edge method<select id="wb_lane_method" data-settings-search-terms="sobel legacy canny edge method hough gradient"><option value="sobel">Sobel gradient + Hough</option><option value="legacy">Legacy grayscale threshold + Canny + Hough</option></select><small id="wb_lane_method_help">Method and threshold changes require RUN_LVL=STOP before applying.</small></label>
+</div></section>
+
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">02 · CLASSICAL PIPELINE</span><h3>Hough and edge preprocessing</h3><p>Controls line voting, segment filtering and preprocessing for the Classical/Hough pipeline.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Lane threshold<input id="wb_lane_threshold" type="number" min="0" max="255" step="1" data-settings-search-terms="sobel gradient legacy pixel threshold lane threshold"><small>Pixel or gradient threshold, depending on the selected edge method.</small></label>
+<label class="robot-settings-field">Hough vote threshold<input id="wb_hough_threshold" type="number" min="1" max="255" step="1" data-settings-search-terms="hough threshold votes line accumulator"><small>Minimum votes required for a line candidate.</small></label>
+<label class="robot-settings-field">Minimum line length · px<input id="wb_hough_min_len" type="number" min="1" max="500" step="1" data-settings-search-terms="hough minimum min segment length"></label>
+<label class="robot-settings-field">Maximum line gap · px<input id="wb_hough_gap" type="number" min="0" max="100" step="1" data-settings-search-terms="hough maximum max segment gap"></label>
+<label class="robot-settings-field">Blur kernel · odd<input id="wb_hough_blur" type="number" min="1" max="15" step="2" data-settings-search-terms="gaussian blur preprocessing smoothing"></label>
+</div>
+<label class="robot-settings-check"><input id="wb_hough_morph" type="checkbox" data-settings-search-terms="morphological close mask morphology"> Morphological close</label>
+</section>
+
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">03 · CITY EXPERIMENTAL PIPELINE</span><h3>BLSF beta parameters</h3><p>Advanced parameters are shown only when BLSF beta is selected. They do not affect Classical/Hough or Race ML.</p></header>
+<div id="wb_blsf_fields" class="robot-settings-fields">
+<label class="robot-settings-field">Random seed<input id="wb_blsf_seed" type="number" min="0" max="1000000" step="1"></label>
+<label class="robot-settings-field">Minimum segment length<input id="wb_blsf_min_segment" type="number" min="1" max="500" step="1"></label>
+<label class="robot-settings-field">Angle limit · degrees<input id="wb_blsf_angle" type="number" min="1" max="89" step="1"></label>
+<label class="robot-settings-field">Straight band · degrees<input id="wb_blsf_straight" type="number" min="0" max="30" step="1"></label>
+<label class="robot-settings-field">Minimum angle vote<input id="wb_blsf_vote" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">Median kernel · odd<input id="wb_blsf_median" type="number" min="3" max="31" step="2"></label>
+<label class="robot-settings-field">Local threshold<input id="wb_blsf_local" type="number" min="0" max="255" step="1"></label>
+<label class="robot-settings-field">Sliding windows<input id="wb_blsf_windows" type="number" min="3" max="40" step="1"></label>
+<label class="robot-settings-field">Window width factor<input id="wb_blsf_width" type="number" min="0.05" max="1" step="0.01"></label>
+<label class="robot-settings-field">RANSAC iterations<input id="wb_blsf_iterations" type="number" min="1" max="1000" step="1"></label>
+<label class="robot-settings-field">RANSAC inlier threshold<input id="wb_blsf_ransac" type="number" min="0.1" step="0.1"></label>
+<label class="robot-settings-field">Minimum fit points<input id="wb_blsf_fit_points" type="number" min="3" step="1"></label>
+<label class="robot-settings-field">Default lane width factor<input id="wb_blsf_lane_width" type="number" min="0.05" max="1" step="0.01"></label>
+<label class="robot-settings-field">Fallback half width<input id="wb_blsf_half_width" type="number" min="0.05" max="0.5" step="0.01"></label>
+<label class="robot-settings-field">Steering KP<input id="wb_blsf_kp" type="number" min="0" max="5" step="0.01"></label>
+<label class="robot-settings-field">Steering smoothing<input id="wb_blsf_smoothing" type="number" min="0" max="1" step="0.01"></label>
+<label class="robot-settings-field">No-lane steering angle<input id="wb_blsf_no_lane" type="number" min="0" max="180" step="1"></label>
+</div></section>
+<section class="robot-settings-apply-row"><div><strong>Apply lane detection settings</strong><p>Validation and runtime safety checks are performed before the settings are saved.</p><div class="robot-settings-status" id="wb_vision_status" role="status" aria-live="polite">Loading lane detection settings…</div></div><button type="button" class="btn" id="wb_vision_apply" data-settings-searchable data-settings-search-terms="save apply validate lane detector hough blsf settings" {% if not stream_control %}disabled{% endif %}>Validate &amp; Apply</button></section>

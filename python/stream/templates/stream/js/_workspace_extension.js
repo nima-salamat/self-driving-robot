@@ -108,10 +108,11 @@ function installExtension(){
       toggleMotionSafetyFromKeyboard().catch(function(err){showToast('Motion toggle failed: '+err.message);});
       return;
     }
-    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();openCommandPalette();return;}
+    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();if(window.focusStreamSettingsSearch&&window.focusStreamSettingsSearch())return;openCommandPalette();return;}
     if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyE'){e.preventDefault();exportFullConfig().catch(function(err){showToast('Export failed: '+err.message);});return;}
     if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();saveWorkspace().then(function(){showToast('Workspace saved');}).catch(function(err){showToast('Save failed: '+err.message);});return;}
     if($('ext_command_palette').style.display==='flex'&&e.code==='Escape'){e.preventDefault();closeCommandPalette();return;}
+    if(e.code==='Escape'&&window.isStreamSettingsCenterOpen&&window.isStreamSettingsCenterOpen()){e.preventDefault();if(window.handleStreamSettingsEscape)window.handleStreamSettingsEscape();return;}
     if(e.code==='Escape'&&!$('roi_settings_dialog').classList.contains('is-open')&&!$('ext_stream_exit_dialog').classList.contains('is-open')&&(editorTool!=='select'||extCrosshair||crosshairPinned||extCrosshairPoint)){e.preventDefault();e.stopPropagation();exitActiveTools();return;}
     if(e.target&&(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||e.target.isContentEditable))return;
     if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault();if(e.shiftKey)doRedo();else doUndo();return;}
