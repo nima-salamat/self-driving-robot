@@ -2,7 +2,7 @@ function buildCommandPalette(){
   const commands=[
     ['Toggle settings panels','toggle-panels','Ctrl+Alt+P','show hide sidebar panel'],
     ['Focus settings panel navigation','focus-panels','Ctrl+Alt+Shift+P','navigate panel menus with arrows space enter'],
-    ['Toggle Event Console','toggle-console','Ctrl+Alt+C / Ctrl+Backtick','open close events log console'],
+    ['Toggle Event Console','toggle-console','Ctrl+Alt+C','open close events log console'],
     ['Increase Event Console height','console-grow','Ctrl+Alt+W','grow taller resize up'],
     ['Decrease Event Console height / close at minimum','console-shrink','Ctrl+Alt+S','shrink shorter resize down'],
     ['Widen settings panel','panel-widen','Ctrl+Alt+A','move divider left wider'],
