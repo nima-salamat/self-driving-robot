@@ -67,7 +67,7 @@ function streamTerminalAppendHighlightedCommand(target,line){
     if(/^\s+$/.test(token)){target.appendChild(document.createTextNode(token));continue;}
     const span=document.createElement('span');
     if(firstWord){
-      span.className=knownCommands.indexOf(token.toLowerCase())>=0?'terminal-token-command':'terminal-token-command-unknown';
+      span.className=knownCommands.some(function(name){return name.indexOf(token.toLowerCase())===0;})?'terminal-token-command':'terminal-token-command-unknown';
       firstWord=false;
     }else if(/^["']/.test(token))span.className='terminal-token-string';
     else if(/^--?[a-z0-9_-]+$/i.test(token))span.className='terminal-token-flag';
