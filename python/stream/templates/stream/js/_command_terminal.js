@@ -59,7 +59,7 @@ function streamTerminalClearOutput(){
   }
 }
 function streamTerminalAppendHighlightedCommand(target,line){
-  const tokenPattern=/( "(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\s+|[^\s]+)/g;
+  const tokenPattern=/("(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\s+|[^\s]+)/g;
   const knownCommands=STREAM_TERMINAL_COMMANDS.map(function(item){return item.name.toLowerCase();});
   let firstWord=true,match;
   while((match=tokenPattern.exec(String(line||'')))!==null){
@@ -368,14 +368,14 @@ async function streamTerminalRenderSuggestions(){
   if(input.value!==query||!streamTerminalSuggestionsOpen)return;
   host.replaceChildren();streamTerminalSuggestionIndex=values.length?0:-1;
   if(!values.length){const empty=document.createElement('div');empty.className='terminal-suggestion-empty';empty.textContent='No suggestions for this input.';host.appendChild(empty);}
-  else values.slice(0,40).forEach(function(item,index){
+  else values.slice(0,12).forEach(function(item,index){
     const button=document.createElement('button');button.type='button';
     button.className='terminal-suggestion'+(index===streamTerminalSuggestionIndex?' is-selected':'');
     button.setAttribute('role','option');button.setAttribute('aria-selected',String(index===streamTerminalSuggestionIndex));
     const value=document.createElement('code');value.textContent=item.value;
     const description=document.createElement('span');description.textContent=item.description||'';
     button.append(value,description);
-    button.addEventListener('click',function(){input.value=item.value;streamTerminalHideSuggestions();streamTerminalSyncInput();input.focus();});
+    button.addEventListener('click',function(){streamTerminalResetCompletionCycle();input.value=item.value;streamTerminalHideSuggestions();streamTerminalSyncInput();input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);});
     host.appendChild(button);
   });
   host.hidden=false;
