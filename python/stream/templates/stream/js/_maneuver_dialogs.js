@@ -258,3 +258,23 @@ async function applyMotionSpeedSettings(){
   if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM';
   showToast('SPEED saved. The active City/Race control loop will use it after motion is resumed.');
 }
+
+async function applyMotionHardcodeSpeedSettings(){
+  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
+  const input=$('ext_motion_hardcode_speed');
+  if(!input)throw new Error('HARDCODE_SPEED control is unavailable.');
+  const speed=Number(input.value);
+  if(!Number.isInteger(speed)||speed<0||speed>255)throw new Error('HARDCODE_SPEED must be an integer from 0 to 255.');
+  const fresh=await readConfig();
+  const current=Number((fresh.advanced||{}).HARDCODE_SPEED==null?220:fresh.advanced.HARDCODE_SPEED);
+  if(speed!==current){
+    const body=jsonClone(fresh);body.advanced=body.advanced||{};body.advanced.HARDCODE_SPEED=speed;
+    await applyFullConfig(body,'Updated hardcode maneuver default speed',true);
+  }
+  maneuverHardcodeSpeed=speed;
+  const maneuverInput=$('maneuver_hardcode_speed');if(maneuverInput)maneuverInput.value=String(speed);
+  if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-hardcode');
+  const status=$('ext_motion_hardcode_speed_status');
+  if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM · new steps only';
+  showToast('HARDCODE_SPEED saved. It is the default for newly added hardcode steps; existing steps keep their own PWM.');
+}
