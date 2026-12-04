@@ -14,7 +14,7 @@ function palettePanelTrail(detail){
 }
 function settingSearchEntries(){
   const entries=[],seen=new Set();
-  function add(label,panelTitle,detail,target,focusTarget,modalId,kind){
+  function add(label,panelTitle,detail,target,focusTarget,modalId,kind,keywords,focusSelector){
     const name=String(label||'').replace(/\s+/g,' ').trim();
     if(name.length<2)return;
     const node=target||detail||focusTarget;if(!node)return;
@@ -23,7 +23,7 @@ function settingSearchEntries(){
     if(seen.has(identity))return;seen.add(identity);
     const extra=[node.id,node.title,node.getAttribute&&node.getAttribute('aria-label'),focusTarget&&focusTarget.id,focusTarget&&focusTarget.placeholder,focusTarget&&focusTarget.name].filter(Boolean).join(' ');
     entries.push({label:name,panelTitle:panelTitle,detail:detail,target:node,focusTarget:focusTarget||node,modalId:modalId||null,kind:kind||'SETTING',
-      searchable:paletteNormalize(name+' '+panelTitle+' '+extra+' '+(kind||'setting'))});
+      searchable:paletteNormalize(name+' '+panelTitle+' '+extra+' '+(kind||'setting')+' '+(keywords||'')),focusSelector:focusSelector||null});
   }
   document.querySelectorAll('.right-panel details.dock-panel').forEach(function(detail){
     const summary=detail.querySelector(':scope > summary');
@@ -55,11 +55,24 @@ function settingSearchEntries(){
       });
     });
   });
-  const dialogs=[{id:'roi_settings_dialog',title:'Editor Settings'}];
+  const dialogs=[{id:'roi_settings_dialog',title:'Editor Settings'},{id:'ext_maneuver_settings_dialog',title:'Maneuvers'}];
   dialogs.forEach(function(spec){
     const dialog=$(spec.id);if(!dialog)return;
     const heading=dialog.querySelector('[role="dialog"] h2');
     const title=heading?heading.textContent.replace(/\s+/g,' ').trim():spec.title;
+    if(spec.id==='ext_maneuver_settings_dialog'&&heading){
+      add('Open Maneuver Sequence Editor','Maneuvers',null,heading,heading,spec.id,'DIALOG','maneuver maneuvers manuver manuever manoeuvre manoeuvres hardcode obstacle avoidance route crosswalk arduino sequence');
+      const builder=dialog.querySelector('#crosswalk_chain_builder');
+      [
+        {label:'Route direction · Forward / Reverse',field:'direction',terms:'direction forward reverse left right route turn'},
+        {label:'Route step distance · Metres',field:'distance',terms:'distance metres meter encoder pulses travel length'},
+        {label:'Route step speed · PWM',field:'speed',terms:'speed pwm motor throttle power hardcode'},
+        {label:'Route step steering · Servo angle',field:'servo',terms:'servo angle steering turn degrees'},
+      ].forEach(function(item){
+        if(!builder)return;
+        add(item.label,'Maneuvers · Route builder',null,builder,builder,spec.id,'SETTING',item.terms,'[data-chain-field="'+item.field+'"]');
+      });
+    }
     dialog.querySelectorAll('.settings-section h3,.settings-section label,.settings-section button,.settings-section .settings-note,.settings-section .small-muted,.settings-footer button').forEach(function(node){
       let focus=node.control||null;
       if(node.tagName==='LABEL'){
@@ -113,10 +126,12 @@ async function navigateToPaletteSetting(entry){
       ancestors.reverse().forEach(function(panel){panel.open=true;});
     }
     await new Promise(function(resolve){window.requestAnimationFrame(function(){window.requestAnimationFrame(resolve);});});
-    const target=entry.target;
+    const openedDialog=entry.modalId?$(entry.modalId):null;
+    const resolvedTarget=entry.focusSelector&&openedDialog?openedDialog.querySelector(entry.focusSelector):null;
+    const target=resolvedTarget||entry.target;
     if(!target||!target.isConnected)return;
     target.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'});
-    const focus=entry.focusTarget;
+    const focus=resolvedTarget||entry.focusTarget;
     if(focus&&typeof focus.focus==='function'&&!focus.disabled){
       try{focus.focus({preventScroll:true});}catch(_){focus.focus();}
     }
