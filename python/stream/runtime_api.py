@@ -1056,6 +1056,62 @@ class StreamRuntimeMixin:
             return "The Race start gate has not released motion."
         return None
 
+    def _manual_arduino_command_is_safe_while_stopped(self, command):
+        """Allow maintenance/diagnostic serial commands without releasing motion safety gates.
+
+        This list deliberately mirrors non-motion commands implemented by the
+        selected Arduino firmware. Unknown commands fail closed. Route updates
+        are validated here because they are persisted and may be executed after
+        a later operator Resume.
+        """
+        normalized = " ".join(str(command).strip().lower().split())
+        safe_commands = {
+            "stop",
+            "status",
+            "heartbeat",
+            "motor 0",
+            "lane manual",
+            "lane stop",
+            "save",
+            "encoder telemetry on",
+            "encoder telemetry off",
+            "left",
+            "right",
+            "clear",
+            "clear leds",
+            "clearleds",
+            "allleds",
+            "all leds on",
+        }
+        if normalized in safe_commands:
+            return True
+
+        # The firmware's EEPROM route buffers are 64 bytes including NUL.
+        # Validate each 4-token pulse group so malformed motion is not saved
+        # and unexpectedly executed after a future safety Resume.
+        for prefix in ("set left ", "set right "):
+            if normalized.startswith(prefix):
+                sequence = normalized[len(prefix):].strip()
+                if not sequence or len(sequence) >= 64:
+                    return False
+                tokens = sequence.split()
+                if len(tokens) % 4 != 0 or len(tokens) // 4 > 16:
+                    return False
+                for index in range(0, len(tokens), 4):
+                    direction, pwm_text, pulses_text, servo_text = tokens[index:index + 4]
+                    if direction not in {"f", "b"}:
+                        return False
+                    try:
+                        pwm = int(pwm_text)
+                        pulses = int(pulses_text)
+                        servo = int(servo_text)
+                    except (TypeError, ValueError):
+                        return False
+                    if not (0 <= pwm <= 255 and 1 <= pulses <= 10000 and 50 <= servo <= 130):
+                        return False
+                return True
+        return False
+
     def arduino_command_api(self):
         """Send an operator-entered command unless a software safety gate is active."""
         if not self._control_allowed():
@@ -1096,16 +1152,23 @@ class StreamRuntimeMixin:
         if not bool(getattr(connection, "connected", False)):
             return jsonify(success=False, message="Arduino is not connected; command was not sent"), 409
 
-        # The terminal is intentionally a lower-level interface than automatic
-        # control. While any software stop/inhibit is active, only idempotent
-        # stop/diagnostic commands may pass; a raw "motor", pulse, "resume", or
-        # "motion enable" command must not bypass the mode-owned safety gate.
+        # A software STOP is a motion lock, not a maintenance-console lock.
+        # Permit only firmware commands that cannot start/release motion (plus
+        # validated EEPROM route configuration). Unknown and motion commands
+        # remain blocked until the mode-owned safety Resume action succeeds.
         stop_reason = self._manual_arduino_motion_block_reason()
-        if stop_reason and command.lower() not in {"stop", "status", "heartbeat"}:
+        safe_while_stopped = self._manual_arduino_command_is_safe_while_stopped(command)
+        if stop_reason and not safe_while_stopped:
             return jsonify(
                 success=False,
-                message=stop_reason + " Only stop, status, and heartbeat are allowed until the explicit safety Resume action succeeds.",
+                message=(
+                    stop_reason
+                    + " This command can move the robot or release a safety latch, so it was not sent. "
+                    + "While stopped, diagnostics and non-motion maintenance commands are allowed "
+                    + "(status, heartbeat, stop, lane manual/stop, set left/right, save, encoder telemetry, LEDs)."
+                ),
                 delivery_status="not_sent",
+                safety_blocked=True,
             ), 409
 
         sender = getattr(connection, "send_custom_command", None)
@@ -1121,7 +1184,16 @@ class StreamRuntimeMixin:
             delivery_status="transmitted_unconfirmed",
             device_acknowledged=False,
             execution_confirmed=False,
-            message="Serial write succeeded; firmware receipt and physical execution are not confirmed.",
+            message=(
+                "Serial write succeeded; firmware receipt and physical execution are not confirmed."
+                + (
+                    " Allowed by the non-motion maintenance policy while a software safety stop is active."
+                    if stop_reason and safe_while_stopped
+                    else ""
+                )
+            ),
+            safety_blocked=False,
+            safe_while_stopped=bool(stop_reason and safe_while_stopped),
             automatic_commands_enabled=bool(
                 getattr(self.config, "SEND_AUTOMATIC_ARDUINO_COMMANDS", True)
             ),
