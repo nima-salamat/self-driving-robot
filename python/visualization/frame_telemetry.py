@@ -73,6 +73,8 @@ def build_frame_telemetry(
     processing_fps=None,
     camera_fps=None,
     status=None,
+    instant_fps=None,
+    real_fps=None,
     applied_angle=None,
     vision_angle=None,
     crosswalk=None,
@@ -94,6 +96,13 @@ def build_frame_telemetry(
             key: value for key, value in selected.items()
             if key in enabled and isinstance(value, bool)
         })
+
+    # Backward-compatible aliases for older callers. Physical City/Race now
+    # pass the one-second processing rate and the camera's measured frame rate.
+    if processing_fps is None:
+        processing_fps = instant_fps
+    if camera_fps is None:
+        camera_fps = real_fps
 
     tokens = []
     if enabled["fps"]:
