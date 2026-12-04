@@ -22,7 +22,7 @@
       <div class="section-title" style="margin-top:10px">Upload a Calibration File</div>
       <div class="form-row"><input type="file" id="ext_calibration_upload_file" accept=".npz,application/octet-stream" aria-label="Choose a camera calibration NPZ file" {% if not stream_control %}disabled{% endif %}></div>
       <div class="form-row"><button type="button" class="ghost" id="ext_calibration_upload" {% if not stream_control %}disabled{% endif %}>Upload &amp; Validate</button></div>
-      <p class="small-muted">Selecting or enabling/disabling calibration requires <code>RUN_LVL=STOP</code>. The selected profile is switched on the live capture worker when available and saved to the active mode JSON. If the camera is not exposed to Stream, restart the mode to apply it.</p>
+      <p class="small-muted">Selecting or enabling/disabling calibration updates the active mode JSON and switches the profile on the live capture worker when available. If the camera is not exposed to Stream, restart the mode to apply it.</p>
 
       <div class="section-title" style="margin-top:14px">Frame Text Overlay</div>
       <p class="small-muted">Choose which diagnostics are written over the camera frame. These choices are saved per mode in the Stream UI settings; they do not affect robot control or the lane detector's geometry overlays.</p>
