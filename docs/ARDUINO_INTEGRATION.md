@@ -37,6 +37,33 @@ b <PWM> <encoder-pulses> <servo-angle>
 
 Multiple groups can be sent in one sequence line. The firmware validates route commands and executes them through its encoder pulse queue. It stores left/right lane routes in EEPROM.
 
+### Manual commands while software-stopped
+
+`RUN_LVL=STOP` disables movement; it does not disable the connected serial maintenance console. The Stream Arduino Commands panel and `arduino.send` terminal command may still send firmware commands that do not start motion or release a safety latch.
+
+Allowed examples while stopped:
+
+```text
+status
+heartbeat
+stop
+motor 0
+lane manual
+lane stop
+set left f 120 50 95
+set right b 120 50 95
+save
+encoder telemetry on
+encoder telemetry off
+clear leds
+```
+
+Left/right route updates are checked against the firmware's four-token group format, PWM/encoder/servo ranges and EEPROM buffer size before they are sent. Route updates change stored configuration only; `save` persists it to EEPROM. They do not start the configured route.
+
+Motion or safety-release commands remain blocked while a Python software stop, controller inhibit, STOP-sign hold or Race start gate is active. This includes non-zero `motor`, `servo`, pulse groups, `lane auto`, `resume`, `motion enable` and fault-reset commands. Use the dashboard's explicit safety Resume flow to release the mode-owned gate; do not use a raw serial command to bypass it.
+
+Manual serial transmission reports the host-side write only. It does not confirm that firmware accepted the command or that EEPROM persistence/motion completed; verify the Arduino telemetry before relying on a configuration change.
+
 ## Telemetry and odometry
 
 The default status output is the legacy seven-field line consumed by the Python controller. The explicit `encoder telemetry on` command enables the optional `ODOM1` extension. This contains a cumulative signed pulse estimate, raw segment counter, last servo command, counter epoch and ultrasonic validity/sample-age metadata.
