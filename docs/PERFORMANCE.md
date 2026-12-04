@@ -38,6 +38,8 @@ For physical City and Race vision, pass `--performance` to enable opt-in sub-sta
 
 These stages are nested within the existing `lane` timing and must not be added together as though they were disjoint. Compare their p50/p95 values across repeated runs with the same camera, image size, mode, detector and debug settings. A `lane_tracking` spike can include recovery detection, not just the tracker's state update.
 
+The lane sub-stage timings describe the classical Hough path. They are not emitted when Race returns early through its ML lane detector or when City selects the separate `blsf-beta` detector; use the aggregate `lane` timer for those detector paths. An absent sub-stage is not a zero-millisecond result.
+
 Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtime details. In camera-multiprocessing mode, undistortion and resize execute in the capture worker and remain included in the aggregate `camera` timing; the two fine-grained camera timers are currently emitted by the non-multiprocess path only.
 
 ## Optional multiprocessing pipeline
