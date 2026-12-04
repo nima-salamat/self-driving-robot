@@ -151,6 +151,82 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(connection.commands, [])
 
+    def test_software_stop_allows_non_motion_arduino_maintenance_but_blocks_motion(self):
+        connection = _FakeArduinoConnection()
+        streamer, config = self.make_streamer(connection)
+        config.RUN_LVL = "STOP"
+        client = streamer.app.test_client()
+
+        allowed = (
+            "status",
+            "heartbeat",
+            "stop",
+            "motor 0",
+            "lane manual",
+            "lane stop",
+            "set left f 120 50 95",
+            "set right b 120 50 95",
+            "save",
+            "encoder telemetry on",
+            "encoder telemetry off",
+            "clear leds",
+        )
+        for command in allowed:
+            with self.subTest(command=command):
+                response = client.post("/api/arduino-command", json={"command": command})
+                self.assertEqual(response.status_code, 200, response.get_json())
+                payload = response.get_json()
+                self.assertTrue(payload["success"])
+                self.assertTrue(payload["safe_while_stopped"])
+                self.assertFalse(payload["safety_blocked"])
+                self.assertEqual(payload["command"], command)
+
+        blocked = (
+            "motor 120",
+            "servo 95",
+            "f 120 50 95",
+            "resume",
+            "motion enable",
+            "lane auto",
+            "lane adaptive 20",
+            "lane adaptive release",
+            "watchdog reset",
+            "pulse fault reset",
+            "front sensor reset",
+            "unknown command",
+        )
+        sent_before_blocked = len(connection.commands)
+        for command in blocked:
+            with self.subTest(command=command):
+                response = client.post("/api/arduino-command", json={"command": command})
+                self.assertEqual(response.status_code, 409, response.get_json())
+                payload = response.get_json()
+                self.assertFalse(payload["success"])
+                self.assertTrue(payload["safety_blocked"])
+                self.assertEqual(payload["delivery_status"], "not_sent")
+        self.assertEqual(len(connection.commands), sent_before_blocked)
+
+    def test_stopped_mode_rejects_malformed_eeprom_route_updates(self):
+        connection = _FakeArduinoConnection()
+        streamer, config = self.make_streamer(connection)
+        config.RUN_LVL = "STOP"
+        client = streamer.app.test_client()
+
+        invalid_routes = (
+            "set left f 120 50",              # incomplete four-token group
+            "set right f 300 50 95",          # PWM outside firmware range
+            "set left f 120 0 95",            # zero encoder pulses
+            "set right f 120 50 180",         # servo outside firmware range
+            "set left x 120 50 95",           # invalid direction
+            "set left " + ("f 120 50 95 " * 7),  # EEPROM buffer overflow
+        )
+        for command in invalid_routes:
+            with self.subTest(command=command):
+                response = client.post("/api/arduino-command", json={"command": command})
+                self.assertEqual(response.status_code, 409, response.get_json())
+                self.assertTrue(response.get_json()["safety_blocked"])
+        self.assertEqual(connection.commands, [])
+
     def test_arduino_status_exposes_current_automatic_command_policy(self):
         connection = _FakeArduinoConnection()
         streamer, _ = self.make_streamer(connection)
