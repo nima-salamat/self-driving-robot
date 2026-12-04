@@ -295,39 +295,6 @@ function loadAdvanced(){
     });
 }
 
-document.getElementById('confirm_crosswalk').addEventListener('click', ()=>{
-    const threshold=Number(advInputs.cross_thresh.value);
-    const sleep=Number(advInputs.cross_sleep.value);
-    const cooldown=Number(advInputs.cross_thresh_spend.value);
-    if(!Number.isInteger(threshold)||threshold<0||threshold>255){
-        showToast('Crosswalk threshold must be an integer from 0 to 255.');return;
-    }
-    if(!Number.isFinite(sleep)||sleep<0||!Number.isFinite(cooldown)||cooldown<0){
-        showToast('Crosswalk wait and cooldown values must be valid non-negative numbers.');return;
-    }
-    sendAdvanced({
-        CROSSWALK_THRESHOLD:threshold,
-        CROSSWALK_SLEEP:sleep,
-        CROSSWALK_THRESH_SPEND:cooldown
-    }, {allowWhileSettingsOpen:true}).then(function(saved){
-        if(saved&&typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('crosswalk');
-    });
-});
-
-document.getElementById('confirm_advanced').addEventListener('click', ()=>{
-    sendAdvanced({
-        READ_SIGN_THRESHOLD: parseInt(advInputs.read_sign_thresh.value)||0,
-        TURN_RIGHT: parseInt(advInputs.turn_right.value)||0,
-        TURN_LEFT: parseInt(advInputs.turn_left.value)||0,
-        STRAIGHT: parseInt(advInputs.straight.value)||0,
-        STOP: parseInt(advInputs.stop_lvl.value)||0,
-        WITH_SIGN: advInputs.with_sign.checked,
-        WITH_APRILTAG: advInputs.with_apriltag.checked
-    }, {allowWhileSettingsOpen:true}).then(function(saved){
-        if(saved&&typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('signs');
-    });
-});
-
 /* ---------- Color & Vis Listeners ---------- */
 ['vis_rl','vis_ll','vis_cw','vis_st','vis_obj','vis_ml','vis_mr','vis_bev'].forEach(id => {
     document.getElementById(id).addEventListener('change', (e) => {
