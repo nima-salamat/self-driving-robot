@@ -52,6 +52,10 @@ function installExtension(){
   $('ext_log_export').onclick=function(){downloadText(JSON.stringify(serverLogsVisible,null,2),'roboy-runtime-logs.json','application/json');};
   $('ext_export_annotations').onclick=function(){downloadText(JSON.stringify(extAnnotations,null,2),'roboy-'+String(window.STREAM_BOOTSTRAP.mode || 'mode').toLowerCase()+'-annotations.json','application/json');};
   const paletteOpener=$('ext_open_palette');if(paletteOpener)paletteOpener.onclick=openCommandPalette;
+  const terminalOpener=$('ext_open_terminal');if(terminalOpener)terminalOpener.onclick=function(){
+    if(typeof window.openStreamCommandTerminal==='function')window.openStreamCommandTerminal();
+    else showToast('Command terminal is unavailable.');
+  };
   $('ext_crosswalk_hardcode_open').onclick=function(){openManeuverConfigDialog();};
   $('ext_apply_hardcode_speed_legacy').onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
   const hardcodeSpeedInput=$('maneuver_hardcode_speed');
@@ -103,7 +107,18 @@ function installExtension(){
       toggleMotionSafetyFromKeyboard().catch(function(err){showToast('Motion toggle failed: '+err.message);});
       return;
     }
-    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();if(window.isStreamCommandTerminalOpen&&window.isStreamCommandTerminalOpen()){closeCommandTerminal();return;}const quickFind=$('ext_command_palette');const quickFindOpen=!!(quickFind&&quickFind.style.display==='flex');const settingsSearch=$('stream_settings_search');const settingsSearchFocused=!!(settingsSearch&&document.activeElement===settingsSearch);if(quickFindOpen||settingsSearchFocused){if(quickFindOpen)closeCommandPalette();openCommandTerminal();return;}if(window.focusStreamSettingsSearch&&window.focusStreamSettingsSearch())return;openCommandPalette();return;}
+    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){
+      e.preventDefault();if(e.repeat)return;
+      const terminalOpen=!!(window.isStreamCommandTerminalOpen&&window.isStreamCommandTerminalOpen());
+      if(terminalOpen){const terminalInput=$('ext_terminal_input');if(terminalInput)terminalInput.focus({preventScroll:true});return;}
+      const quickFind=$('ext_command_palette'),quickFindOpen=!!(quickFind&&quickFind.style.display==='flex');
+      if(quickFindOpen){const paletteSearch=$('ext_command_search');if(paletteSearch){paletteSearch.focus({preventScroll:true});paletteSearch.select();}return;}
+      if(window.isStreamSettingsCenterOpen&&window.isStreamSettingsCenterOpen()){
+        if(window.focusStreamSettingsSearch)window.focusStreamSettingsSearch();
+        return;
+      }
+      openCommandPalette();return;
+    }
     if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyE'){e.preventDefault();exportFullConfig().catch(function(err){showToast('Export failed: '+err.message);});return;}
     if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();saveWorkspace().then(function(){showToast('Workspace saved');}).catch(function(err){showToast('Save failed: '+err.message);});return;}
     if($('ext_command_palette').style.display==='flex'&&e.code==='Escape'){e.preventDefault();closeCommandPalette();return;}
