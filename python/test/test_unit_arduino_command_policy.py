@@ -344,6 +344,8 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertIn("host.style.top=top+'px'", javascript)
         self.assertIn("host.dataset.anchor='caret'", javascript)
         self.assertIn("input.addEventListener('select'", javascript)
+        self.assertIn("input.addEventListener('keyup'", javascript)
+        self.assertIn("['ArrowLeft','ArrowRight','Home','End']", javascript)
         self.assertIn("window.addEventListener('resize'", javascript)
         self.assertIn(".terminal-output{\n  position:relative;", stylesheet)
         self.assertIn("bottom:auto!important;", stylesheet)
