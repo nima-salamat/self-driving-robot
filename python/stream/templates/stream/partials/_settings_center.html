@@ -1,0 +1,37 @@
+<div id="stream_settings_center" class="settings-center" hidden aria-hidden="true">
+  <section class="settings-center-window" role="dialog" aria-modal="true" aria-labelledby="stream_settings_title">
+    <header class="settings-center-header">
+      <div class="settings-center-brand">
+        <span class="settings-center-brand-mark" aria-hidden="true">⚙</span>
+        <div>
+          <div class="settings-center-eyebrow">ROBOT WORKSPACE</div>
+          <h1 id="stream_settings_title">Settings</h1>
+          <p>Manage the active mode's workspace, camera, vision and robot configuration.</p>
+        </div>
+      </div>
+      <div class="settings-center-header-actions">
+        <span class="settings-center-mode" id="stream_settings_mode">CITY MODE</span>
+        <button type="button" class="settings-center-close" id="stream_settings_close" aria-label="Close Settings" title="Close Settings">×</button>
+      </div>
+    </header>
+    <div class="settings-center-layout">
+      <aside class="settings-center-sidebar">
+        <div class="settings-center-sidebar-heading">CATEGORIES</div>
+        <nav id="stream_settings_navigation" class="settings-center-navigation" aria-label="Settings categories"></nav>
+        <div class="settings-center-sidebar-note">Settings are scoped to the current City or Race mode unless the control states otherwise.</div>
+      </aside>
+      <main class="settings-center-main">
+        <div class="settings-center-page-heading">
+          <div class="settings-center-page-eyebrow">CONFIGURATION</div>
+          <h2 id="stream_settings_category_title">Workspace</h2>
+          <p id="stream_settings_category_description">Workspace properties, layers and saved editing tools.</p>
+        </div>
+        <div id="stream_settings_pages" class="settings-center-pages"></div>
+      </main>
+    </div>
+    <footer class="settings-center-footer">
+      <span>Use each section's existing controls to apply or save changes.</span>
+      <button type="button" class="btn" id="stream_settings_done">Done</button>
+    </footer>
+  </section>
+</div>
