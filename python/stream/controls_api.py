@@ -303,19 +303,6 @@ class StreamControlsMixin:
                 message="motion is software-stopped; use the explicit /api/safety resume action",
             ), 409
 
-        lane_runtime_fields = ("LANE_THRESHOLD", "OLD_METHOD")
-        changed_lane_fields = [
-            key for key in lane_runtime_fields
-            if key in data and data[key] != getattr(self.config, key, ADVANCED_VARS.get(key))
-        ]
-        if changed_lane_fields and str(getattr(self.config, "RUN_LVL", "MOVE")).upper() != "STOP":
-            return jsonify(
-                success=False,
-                message=(
-                    "Set RUN_LVL=STOP before changing the lane edge method or lane threshold. "
-                    "The saved values take effect on subsequent perception frames after resuming."
-                ),
-            ), 409
         if "SERVO_CENTER" in data:
             raw_center = data["SERVO_CENTER"]
             if isinstance(raw_center, bool):
@@ -333,15 +320,6 @@ class StreamControlsMixin:
                     success=False,
                     message=f"SERVO_CENTER must be strictly between {minimum:g} and {maximum:g}",
                 ), 400
-            if (
-                center != int(getattr(self.config, "SERVO_CENTER", 95))
-                and str(getattr(self.config, "RUN_LVL", "MOVE")).upper() != "STOP"
-            ):
-                return jsonify(
-                    success=False,
-                    message="Set RUN_LVL=STOP before changing SERVO_CENTER.",
-                ), 409
-
         # Validate through the same schema used by full-config imports before
         # mutating runtime state or writing a file. This also rejects unknown
         # keys, non-finite numbers, invalid pulse sequences and cross-field
