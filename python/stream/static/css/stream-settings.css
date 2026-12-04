@@ -24,3 +24,20 @@
 @media(max-width:980px){.settings-center-layout{grid-template-columns:210px minmax(0,1fr)}.settings-center-main{padding:19px 18px 24px}}
 @media(max-width:680px){.settings-center-header{min-height:66px;padding:10px 12px}.settings-center-header h1{font-size:18px}.settings-center-header p{display:none}.settings-center-header-actions{gap:8px}.settings-center-mode{padding:5px 7px;font-size:8px}.settings-center-close{width:31px;height:31px}.settings-center-search-area{padding:9px 10px}.settings-center-search-shell{min-height:39px;gap:8px;padding:0 10px}.settings-center-search-shell input{min-height:36px;font-size:11px}.settings-center-search-shell kbd{display:none}.settings-center-search-results{left:10px;right:10px;width:calc(100% - 20px);max-height:44vh}.settings-center-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.settings-center-sidebar{min-height:0;padding:8px 8px 7px;border-right:0;border-bottom:1px solid #263b4f}.settings-center-sidebar-heading{padding:0 4px 6px;font-size:8px}.settings-center-navigation{flex-direction:row;gap:5px;overflow-x:auto;overflow-y:hidden;padding-bottom:2px}.settings-center-nav-item{flex:0 0 auto;width:auto;min-height:34px;gap:6px;padding:4px 7px}.settings-center-nav-icon{flex-basis:22px;width:22px;height:22px;font-size:7px}.settings-center-nav-label{font-size:9px;white-space:nowrap}.settings-center-nav-count{min-width:15px;padding:2px 4px;font-size:8px}.settings-center-sidebar-note{display:none}.settings-center-main{padding:13px 10px 18px}.settings-center-page-heading{margin-bottom:12px;padding-bottom:10px}.settings-center-page-heading h2{font-size:17px}.robot-settings-card{padding:13px 12px}.robot-settings-fields{grid-template-columns:minmax(0,1fr);gap:11px}.robot-settings-apply-row,.robot-settings-action-line{align-items:stretch;flex-direction:column}.robot-settings-action-line button,.robot-settings-apply-row button{width:100%}.settings-center-footer{min-height:48px;padding:7px 11px}.settings-center-footer>span{max-width:68%;font-size:8px}}
 @media(prefers-reduced-motion:reduce){.settings-center-nav-item,.settings-center-search-shell{transition:none}}
+
+
+/* Shared perception apply action stays visible across all robot setting pages. */
+.settings-center-footer{min-height:62px}
+.settings-center-footer-copy{display:flex;flex:1 1 auto;flex-direction:column;gap:4px;min-width:0}
+.settings-center-footer-copy strong{color:#dce9f2;font-size:10px;font-weight:700}
+.settings-center-footer-copy span{color:#7f96aa;font-size:9px;line-height:1.4;overflow-wrap:anywhere}
+.settings-center-footer-actions{display:flex;flex:0 0 auto;align-items:center;gap:8px}
+.settings-center-footer-actions button{min-width:82px;min-height:35px}
+@media(max-width:680px){
+ .settings-center-footer{min-height:60px;align-items:center;gap:7px}
+ .settings-center-footer-copy{max-width:45%}
+ .settings-center-footer-copy strong{font-size:9px}
+ .settings-center-footer-copy span{font-size:8px}
+ .settings-center-footer-actions{gap:5px}
+ .settings-center-footer-actions button{min-width:0;padding:6px 8px;font-size:9px}
+}
