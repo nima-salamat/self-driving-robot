@@ -89,3 +89,13 @@
  .settings-center-search-shell input{min-height:33px;font-size:10px}
  .settings-center-search-shell kbd{display:none}
 }
+
+
+/* Per-field save-state marker: shown only while the value differs from its saved baseline. */
+label.settings-field-trackable{position:relative}
+label.settings-field-trackable.settings-field-modified::after{
+ content:"";position:absolute;inset-inline-end:1px;top:3px;width:7px;height:7px;
+ border-radius:50%;background:#f2b85b;box-shadow:0 0 0 3px rgba(242,184,91,.13);
+ pointer-events:none
+}
+label.settings-field-trackable.settings-field-modified{color:#e5c28a}
