@@ -38,3 +38,74 @@
 .command-terminal-footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:11px 17px 13px;color:#7e96a7;font-size:9px}
 .command-terminal-footer span{display:inline-flex;align-items:center;gap:4px}
 @media(max-width:600px){.command-terminal-modal{padding:8px}.command-terminal-card{width:100%;max-height:90vh;max-height:90dvh;border-radius:9px}.command-terminal-header{padding:10px 11px}.command-terminal-header-actions>kbd{display:none}.terminal-output{padding:12px;min-height:140px;font-size:11px}.terminal-entry{margin:0 10px;padding:9px;gap:7px}.terminal-entry-prompt{font-size:9px}.terminal-input-wrap input,.terminal-ghost{font-size:11px}.command-terminal-footer{gap:7px;padding:9px 11px;font-size:8px}.terminal-suggestions{margin:0 10px 8px}}
+
+
+/* Real terminal input + Maneuver editor proportions */
+.command-terminal-modal{
+  align-items:center;
+  padding:16px;
+}
+.command-terminal-card{
+  position:relative;
+  width:min(1120px,96vw);
+  max-width:1120px;
+  height:min(88dvh,900px);
+  min-height:min(560px,88dvh);
+  max-height:min(88dvh,900px);
+  overflow:hidden;
+}
+.terminal-output{
+  flex:1 1 auto;
+  min-height:0;
+}
+.terminal-input-wrap input{
+  color:#e4f3ff!important;
+  -webkit-text-fill-color:#e4f3ff!important;
+  opacity:1!important;
+  caret-color:#7ee7dc!important;
+  font:12px/22px ui-monospace,SFMono-Regular,Consolas,monospace!important;
+}
+.terminal-ghost{
+  z-index:1;
+  white-space:pre;
+  overflow:hidden;
+}
+.terminal-ghost-typed{
+  display:inline-block;
+  visibility:hidden;
+  white-space:pre;
+}
+.terminal-ghost-suffix{color:rgba(143,169,188,.46)}
+.terminal-suggestions{
+  position:absolute;
+  z-index:30;
+  left:16px;
+  right:16px;
+  bottom:76px;
+  max-height:min(42%,320px);
+  margin:0;
+  overflow-y:auto;
+  border-color:rgba(91,177,190,.58);
+  background:rgba(5,13,22,.985);
+  box-shadow:0 18px 42px rgba(0,0,0,.62),0 0 24px rgba(56,167,184,.12);
+  backdrop-filter:blur(12px);
+}
+.terminal-suggestion{
+  min-height:38px;
+  padding:9px 12px;
+}
+.terminal-suggestion code{font-size:12px}
+.command-terminal-footer{
+  flex:0 0 auto;
+}
+@media(max-width:600px){
+  .command-terminal-modal{padding:8px}
+  .command-terminal-card{
+    width:100%;
+    max-width:none;
+    height:94dvh;
+    min-height:0;
+    max-height:94dvh;
+  }
+  .terminal-suggestions{left:10px;right:10px;bottom:72px;max-height:46%}
+}
