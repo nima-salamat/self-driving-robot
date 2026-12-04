@@ -100,7 +100,7 @@ async function applyVision(){
  const message=restart.length
   ?'Saved. Restart required for: '+restart.join(', ')+'.'
   :(d.live_hough_settings
-    ?'Saved. '+laneMethod+' and Lane threshold '+settings.LANE_THRESHOLD+' are live in the Classical/Hough pipeline. No restart required; apply only with RUN_LVL=STOP, then resume motion.'
+    ?'Saved. '+laneMethod+' and Lane threshold '+settings.LANE_THRESHOLD+' are live in the Classical/Hough pipeline. No restart required.'
     :(d.live_line_tracking_settings
       ?'Saved; Hall association settings are read live by the detector.'
       :'Saved. The selected pipeline does not use the Legacy/Sobel and Hough settings.'));
