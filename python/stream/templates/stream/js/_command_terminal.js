@@ -507,7 +507,7 @@ function installCommandTerminal(){
     }
     if(event.key==='Enter'&&streamTerminalSuggestionsOpen){if(streamTerminalChooseSuggestion()){event.preventDefault();return;}}
     if(event.key==='ArrowUp'||event.key==='ArrowDown'){
-      if(streamTerminalSuggestionsOpen)return;event.preventDefault();
+      if(streamTerminalSuggestionsOpen)return;event.preventDefault();streamTerminalResetCompletionCycle();
       if(event.key==='ArrowUp'){
         if(streamTerminalHistoryIndex===streamTerminalHistory.length)streamTerminalDraft=input.value;
         streamTerminalHistoryIndex=Math.max(0,streamTerminalHistoryIndex-1);input.value=streamTerminalHistory[streamTerminalHistoryIndex]||'';
