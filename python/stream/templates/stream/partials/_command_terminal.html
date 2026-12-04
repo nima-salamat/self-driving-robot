@@ -7,6 +7,7 @@
       <div class="command-terminal-header-actions"><kbd>Ctrl</kbd><kbd>K</kbd><button type="button" class="ghost" id="ext_terminal_close" aria-label="Close command terminal">×</button></div>
     </header>
     <div id="ext_terminal_output" class="terminal-output" role="log" aria-live="polite" aria-relevant="additions text">
+      <div id="ext_terminal_suggestions" class="terminal-suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
       <form id="ext_terminal_form" class="terminal-entry terminal-active-command-line" autocomplete="off">
         <span id="ext_terminal_prompt" class="terminal-command-prompt" aria-hidden="true">robot@city:~$</span>
         <div class="terminal-input-wrap">
@@ -15,7 +16,6 @@
         </div>
       </form>
     </div>
-    <div id="ext_terminal_suggestions" class="terminal-suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
     <footer id="ext_terminal_help" class="command-terminal-footer">
       <span><kbd>Enter</kbd> run</span><span><kbd>↑</kbd><kbd>↓</kbd> history</span><span><kbd>Tab</kbd> complete</span><span><kbd>Ctrl</kbd>+<kbd>Space</kbd> suggestions</span><span><kbd>Esc</kbd> close</span>
     </footer>
