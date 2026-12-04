@@ -253,10 +253,32 @@
 }
 
 
+/* Keep the quick-tool strip in one lower stacking context. Its positioned
+   buttons/tooltips must never escape above an open Event Console. */
+.left-toolbar {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+}
+
+/* The open Console is an opaque, self-contained layer above the quick tools.
+   On mobile it retains the absolute overlay placement from stream-responsive;
+   on desktop it stays in normal grid flow but wins any overlapping paint. */
+.bottom-console.console-open {
+  z-index: 80;
+  isolation: isolate;
+  background-color: #0a1018;
+  max-height: min(62dvh, 520px);
+}
+@media (min-width: 721px) {
+  .bottom-console.console-open {
+    position: relative;
+  }
+}
+
 /* Event Console resize grip and viewport-bounded height. */
 .bottom-console.console-open {
   height: var(--console-resize-height, 178px);
-  max-height: min(62dvh, 520px);
 }
 .bottom-console.console-resizing { transition: none !important; user-select: none; }
 .console-resize-handle {
