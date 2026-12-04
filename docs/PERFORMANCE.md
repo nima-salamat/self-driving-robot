@@ -29,16 +29,16 @@ For physical City and Race vision, pass `--performance` to enable opt-in sub-sta
 - `camera_undistort`: camera calibration remap (non-multiprocess capture path).
 - `camera_resize`: camera output resizing (non-multiprocess capture path).
 - `lane_bev`: cached perspective-warp application (matrix-cache lookup/build is included).
-- `lane_debug_copy`: creation of the lane detector's debug image.
+- `lane_debug_copy`: creation of the lane detector's debug image; recorded only on frames where that copy is requested.
 - `lane_roi_setup`: ROI coordinate preparation, image views and trapezoid masks.
 - `lane_preprocess`: both lane-side grayscale/edge/Hough pipelines.
-- `lane_crosswalk`: City crosswalk detection and its optional color classification; absent in Race.
+- `lane_crosswalk`: City crosswalk detection and its optional color classification; recorded only when the crosswalk ROI contains a valid frame; absent in Race.
 - `lane_select`: classical candidate scoring and midpoint selection.
 - `lane_tracking`: recovery-ROI handling and the stateful lane-boundary tracker update.
 
 These stages are nested within the existing `lane` timing and must not be added together as though they were disjoint. Compare their p50/p95 values across repeated runs with the same camera, image size, mode, detector and debug settings. A `lane_tracking` spike can include recovery detection, not just the tracker's state update.
 
-The lane sub-stage timings describe the classical Hough path. They are not emitted when Race returns early through its ML lane detector or when City selects the separate `blsf-beta` detector; use the aggregate `lane` timer for those detector paths. An absent sub-stage is not a zero-millisecond result.
+The lane sub-stage timings describe the classical Hough path. They are not emitted when Race returns early through its ML lane detector or when City selects the separate `blsf-beta` detector; use the aggregate `lane` timer for those detector paths. A missing sub-stage or a metric with `count: 0` means that no samples were collected for that path (for example, no debug copy was requested or no valid crosswalk ROI was available), not that the stage took zero milliseconds.
 
 Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtime details. In camera-multiprocessing mode, undistortion and resize execute in the capture worker and remain included in the aggregate `camera` timing; the two fine-grained camera timers are currently emitted by the non-multiprocess path only.
 
