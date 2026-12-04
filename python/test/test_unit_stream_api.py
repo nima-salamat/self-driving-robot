@@ -800,6 +800,7 @@ class StreamApiTests(unittest.TestCase):
         workspace_css = (stream_dir / "static" / "css" / "stream-workspace.css").read_text(encoding="utf-8")
         settings_js = (stream_dir / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
         palette_js = (stream_dir / "templates" / "stream" / "js" / "_command_palette.js").read_text(encoding="utf-8")
+        settings_search_js = (stream_dir / "templates" / "stream" / "js" / "_settings_search.js").read_text(encoding="utf-8")
         extension = (stream_dir / "templates" / "stream" / "js" / "_workspace_extension.js").read_text(encoding="utf-8")
 
         self.assertIn('<h1 id="stream_settings_title">Settings</h1>', settings_html)
@@ -816,6 +817,10 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn(".settings-center-header-actions button.settings-center-header-action", settings_css)
         self.assertIn(".settings-center-page-heading .settings-center-page-eyebrow", settings_css)
         self.assertIn("paletteResultButtons()", palette_js)
+        self.assertIn("searchable:normalize(label+' '+extra+' '+value)", settings_js)
+        self.assertNotIn("categorySpec(category).label)}", settings_js)
+        self.assertIn("searchable:paletteNormalize(name+' '+extra+' '+(keywords||''))", settings_search_js)
+        self.assertNotIn("name+' '+panelTitle+' '+extra", settings_search_js)
         self.assertIn("movePaletteResultFocus(event,direction)", palette_js)
         self.assertIn("items[next].focus()", palette_js)
         self.assertIn("items[next].focus()", settings_js)
