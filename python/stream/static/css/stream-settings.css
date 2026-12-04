@@ -99,3 +99,125 @@ label.settings-field-trackable.settings-field-modified::after{
  pointer-events:none
 }
 label.settings-field-trackable.settings-field-modified{color:#e5c28a}
+
+
+/* Final Settings header polish: one title, one search field, consistent actions. */
+.settings-center-header{
+  grid-template-columns:minmax(150px,.78fr) minmax(250px,1fr) minmax(max-content,1.55fr);
+  grid-template-areas:"leading search actions" "feedback feedback feedback";
+  align-items:center;
+  gap:8px 18px;
+  min-height:0;
+  padding:12px clamp(16px,2.4vw,34px) 8px;
+}
+.settings-center-title-block{display:flex;align-items:center;min-width:0}
+.settings-center-header h1{font-size:24px;font-weight:760;letter-spacing:-.04em}
+.settings-center-title-block p,
+.settings-center-eyebrow,
+.settings-center-back{display:none!important}
+.settings-center-header-actions{gap:7px;min-width:0;justify-content:flex-end}
+.settings-center-header-actions button.settings-center-header-action{
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-width:0;
+  min-height:36px;
+  padding:7px 11px;
+  border:1px solid #344b60;
+  border-radius:8px;
+  color:#c8d8e5;
+  background:linear-gradient(180deg,#172838,#122130);
+  font-size:10px;
+  font-weight:680;
+  line-height:1.2;
+  white-space:nowrap;
+  box-shadow:inset 0 1px rgba(255,255,255,.025);
+  transition:background .14s ease,border-color .14s ease,color .14s ease,transform .14s ease;
+}
+.settings-center-header-actions button.settings-center-header-action:hover{
+  color:#f1fbff;
+  border-color:#52758d;
+  background:linear-gradient(180deg,#20394b,#172b3b);
+}
+.settings-center-header-actions button.settings-center-header-action:active{transform:translateY(1px)}
+.settings-center-header-actions button.settings-center-header-action .settings-action-icon{
+  display:block;
+  flex:0 0 15px;
+  width:15px;
+  height:15px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.7;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.settings-center-header-actions button.settings-center-header-action--primary{
+  color:#061820;
+  border-color:#56d5df;
+  background:linear-gradient(180deg,#83e7e8,#55cbd5);
+  box-shadow:0 4px 14px rgba(34,211,238,.12),inset 0 1px rgba(255,255,255,.35);
+}
+.settings-center-header-actions button.settings-center-header-action--primary:hover{
+  color:#04151b;
+  border-color:#a2f5f4;
+  background:linear-gradient(180deg,#a1f2ef,#69d8df);
+}
+.settings-center-header-actions button.settings-center-header-action--primary:disabled{
+  opacity:.45;
+  cursor:not-allowed;
+  transform:none;
+}
+.settings-center-save-state{
+  min-height:26px;
+  padding:5px 9px;
+  border-radius:7px;
+  font-size:9px;
+  font-weight:700;
+  letter-spacing:.02em;
+}
+.settings-center-header-feedback{min-width:0;min-height:12px}
+.settings-center-header-feedback .robot-settings-status{
+  font-size:9px;
+  line-height:1.35;
+}
+.settings-center-sidebar{padding-top:15px}
+.settings-center-sidebar-heading,
+.settings-center-sidebar-note{display:none!important}
+.settings-center-page-heading{
+  margin-bottom:13px;
+  padding:0 2px 12px;
+}
+.settings-center-page-heading .settings-center-page-eyebrow,
+.settings-center-page-heading p{display:none!important}
+.settings-center-page-heading h2{font-size:18px;font-weight:720;letter-spacing:-.025em}
+.settings-center-search-shell{width:100%;max-width:none}
+.settings-center-search-shell input::placeholder{color:#879db0}
+@media(max-width:1100px){
+  .settings-center-header{
+    grid-template-columns:minmax(140px,.7fr) minmax(230px,1fr);
+    grid-template-areas:"leading actions" "search search" "feedback feedback";
+    gap:8px 12px;
+  }
+  .settings-center-header-actions{justify-content:flex-end;flex-wrap:wrap}
+}
+@media(max-width:680px){
+  .settings-center-header{
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"leading" "search" "actions" "feedback";
+    gap:8px;
+    padding:9px 10px 7px;
+  }
+  .settings-center-header h1{font-size:19px}
+  .settings-center-header-actions{justify-content:flex-start;flex-wrap:wrap;gap:6px}
+  .settings-center-header-actions button.settings-center-header-action{
+    min-height:32px;
+    padding:6px 8px;
+    gap:6px;
+    font-size:9px;
+  }
+  .settings-center-header-actions button.settings-center-header-action .settings-action-icon{width:13px;height:13px;flex-basis:13px}
+  .settings-center-header-actions .settings-center-header-action--primary{margin-left:auto}
+  .settings-center-save-state{min-height:23px;font-size:8px}
+}
