@@ -98,7 +98,8 @@ async function streamTerminalSetAutomaticCommands(enabled){
   const saved=!!(result.advanced&&result.advanced.SEND_AUTOMATIC_ARDUINO_COMMANDS);
   const state=await streamTerminalRequest('/api/arduino-output');
   return (saved?'Automatic Python control/configuration commands are ENABLED.':'Automatic Python control/configuration commands are SUPPRESSED. Manual serial commands remain available when connected.')+
-    (state.without_arduino?'\nPreference saved for the next hardware-enabled run; this run uses --without-arduino.':state.hardware_available?'\nPolicy applied to the live ArduinoConnection.':'\nPreference saved, but this mode has no active hardware Arduino connection.');
+    (state.without_arduino?'\nPreference saved for the next hardware-enabled run; this run uses --without-arduino.':state.hardware_available?'\nPolicy applied to the live ArduinoConnection.':'\nPreference saved, but this mode has no active hardware Arduino connection.')+
+    (!enabled?'\nNotice: suppressing automatic sends does not stop the robot. Use robot.stop first when you need to stop motion.':'');
 }
 async function streamTerminalRobotStatus(){
   const data=await Promise.all([streamTerminalRequest('/api/mode'),streamTerminalRequest('/api/health'),
@@ -164,7 +165,7 @@ async function streamTerminalExecute(line){
       const arduinoState=await streamTerminalRequest('/api/arduino-output');
       if(!arduinoState.automatic_commands_enabled)throw new Error('Automatic Python-to-Arduino commands are suppressed. This dashboard safety action cannot be relied on to transmit the normal controller stop/resume command. Use the physical emergency stop for an immediate hazard, or run arduino.auto on before using robot.stop/robot.resume.');
       if(typeof safetyAction!=='function')throw new Error('The dashboard safety action is unavailable.');
-      await safetyAction(name==='robot.stop'?'stop':'resume',{source:'command-terminal'});
+      await safetyAction(name==='robot.stop'?'stop':'resume',{skipConfirm:name==='robot.stop',source:'command-terminal'});
       output='Safety action flow completed or was cancelled. Run robot.status to verify the current state.';
     }else if(name==='arduino.status'){
       output=streamTerminalFormatArduino(await streamTerminalRequest('/api/arduino-output'));
@@ -173,15 +174,13 @@ async function streamTerminalExecute(line){
       if(action==='status')output=streamTerminalFormatArduino(await streamTerminalRequest('/api/arduino-output'));
       else if(action==='on'||action==='enable')output=await streamTerminalSetAutomaticCommands(true);
       else if(action==='off'||action==='disable'){
-        const accepted=window.confirm('Suppress automatic Python-to-Arduino commands? Normal Python motor/servo updates will stop. This does not issue a stop command. Secure the robot before continuing.');
-        output=accepted?await streamTerminalSetAutomaticCommands(false):'Cancelled. Automatic Python commands remain unchanged.';
+        output=await streamTerminalSetAutomaticCommands(false);
       }
       else throw new Error('Usage: arduino.auto <on|off|status>');
     }else if(name==='arduino.enable'){
       output=await streamTerminalSetAutomaticCommands(true);
     }else if(name==='arduino.disable'){
-      const accepted=window.confirm('Suppress automatic Python-to-Arduino commands? Normal Python motor/servo updates will stop. This does not issue a stop command. Secure the robot before continuing.');
-      output=accepted?await streamTerminalSetAutomaticCommands(false):'Cancelled. Automatic Python commands remain unchanged.';
+      output=await streamTerminalSetAutomaticCommands(false);
     }else if(name==='arduino.send'){
       const command=tokens.join(' ').trim();if(!command)throw new Error('Usage: arduino.send <serial command>');
       if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
@@ -256,18 +255,20 @@ function streamTerminalCommonPrefix(values){
 function streamTerminalSyncInput(){
   const input=streamTerminalElement('ext_terminal_input'),typed=streamTerminalElement('ext_terminal_ghost_typed');
   const suffix=streamTerminalElement('ext_terminal_ghost_suffix');if(!input||!typed||!suffix)return;
-  const hasValue=!!input.value;
-  typed.textContent=hasValue?input.value:(input.placeholder||'robot.status');
-  typed.style.opacity=hasValue?'1':'0.34';
-  const ghost=streamTerminalElement('ext_terminal_ghost');if(ghost)ghost.hidden=false;
+  const query=input.value;
+  const ghost=streamTerminalElement('ext_terminal_ghost');
+  typed.textContent=query;
+  if(ghost)ghost.hidden=!query;
+  if(!query){suffix.textContent='';return;}
   const update=function(values){
-    const matching=values.filter(function(item){return item.value.toLowerCase().indexOf(input.value.toLowerCase())===0;});
+    if(input.value!==query)return;
+    const matching=values.filter(function(item){return item.value.toLowerCase().indexOf(query.toLowerCase())===0;});
     let completion=matching.length===1?matching[0].value:streamTerminalCommonPrefix(matching.map(function(item){return item.value;}));
-    if(completion.length<=input.value.length)completion='';
-    suffix.textContent=completion?completion.slice(input.value.length):'';
-    if(ghost)ghost.hidden=false;
+    if(completion.length<=query.length)completion='';
+    suffix.textContent=completion?completion.slice(query.length):'';
   };
-  const maybe=streamTerminalCompletionValues(input.value);if(maybe&&typeof maybe.then==='function')maybe.then(update);else update(maybe);
+  const maybe=streamTerminalCompletionValues(query);
+  if(maybe&&typeof maybe.then==='function')maybe.then(update);else update(maybe);
 }
 async function streamTerminalRenderSuggestions(){
   const input=streamTerminalElement('ext_terminal_input'),host=streamTerminalElement('ext_terminal_suggestions');if(!input||!host)return;
