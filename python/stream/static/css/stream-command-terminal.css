@@ -375,3 +375,30 @@
   }
   .terminal-suggestion span{display:none}
 }
+
+
+/* Help panel loading and timeout states stay readable without shifting focus. */
+.terminal-suggestion-empty.is-loading{
+  color:#79c0ff;
+}
+.terminal-suggestion-empty.is-loading::before{
+  content:"";
+  display:inline-block;
+  width:7px;
+  height:7px;
+  margin-right:8px;
+  border:1px solid rgba(121,192,255,.35);
+  border-top-color:#79c0ff;
+  border-radius:50%;
+  vertical-align:middle;
+  animation:terminal-help-spin .8s linear infinite;
+}
+.terminal-suggestion-empty.is-error{
+  color:#ff9b94;
+}
+.terminal-suggestion-empty.is-empty{
+  color:#8b949e;
+}
+@keyframes terminal-help-spin{
+  to{transform:rotate(360deg)}
+}
