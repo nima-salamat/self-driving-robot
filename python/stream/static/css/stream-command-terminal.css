@@ -450,3 +450,76 @@
   text-overflow:ellipsis;
   white-space:nowrap;
 }
+
+
+/* Keep scrollback text selectable: clicking or dragging over output must not
+   steal focus from the terminal prompt or collapse the browser selection. */
+.terminal-output,
+.terminal-output .terminal-output-line,
+.terminal-output .terminal-command-line,
+.terminal-output .terminal-command-line *,
+.terminal-output .terminal-output-rich,
+.terminal-output .terminal-output-rich *{
+  -webkit-user-select:text;
+  user-select:text;
+}
+.terminal-active-command-line .terminal-input-wrap input{
+  -webkit-user-select:text;
+  user-select:text;
+}
+.terminal-active-command-line .terminal-input-wrap input::selection{
+  color:#ffffff!important;
+  -webkit-text-fill-color:#ffffff!important;
+  background:rgba(56,139,253,.48)!important;
+}
+
+/* Multi-color shell identity and prompt path. */
+.terminal-command-prompt .terminal-prompt-user{color:#7ee787;font-weight:750}
+.terminal-command-prompt .terminal-prompt-at{color:#8b949e}
+.terminal-command-prompt .terminal-prompt-host{color:#79c0ff;font-weight:700}
+.terminal-command-prompt .terminal-prompt-path{color:#d2a8ff}
+.terminal-command-prompt .terminal-prompt-symbol{color:#ffa657;font-weight:800}
+
+/* The help command is rendered as distinct, scannable command rows. */
+.terminal-output-help{
+  display:grid;
+  gap:8px;
+  padding:2px 0 8px;
+  color:#c9d1d9;
+}
+.terminal-help-row{
+  display:grid;
+  gap:2px;
+  padding:7px 10px;
+  border:1px solid rgba(88,166,255,.16);
+  border-left:3px solid rgba(126,231,135,.62);
+  border-radius:6px;
+  background:rgba(22,34,48,.42);
+}
+.terminal-help-usage{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:0 7px;
+  color:#e6edf3;
+  font:600 12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+.terminal-help-command{color:#7ee787;font-weight:750}
+.terminal-help-signature{color:#d2a8ff;font-weight:500}
+.terminal-help-description{
+  color:#9fb3c1;
+  font:11px/1.55 ui-sans-serif,system-ui,sans-serif;
+}
+.terminal-help-empty{
+  padding:9px 11px;
+  border-left:3px solid #d29922;
+  border-radius:4px;
+  background:rgba(210,153,34,.08);
+  color:#eacb82;
+  font-size:11px;
+}
+.terminal-output .terminal-suggestions,
+.terminal-output .terminal-suggestions *{
+  -webkit-user-select:none;
+  user-select:none;
+}
