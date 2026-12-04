@@ -179,3 +179,199 @@
   .terminal-active-command-line .terminal-command-prompt{font-size:11px}
   .terminal-active-command-line .terminal-input-wrap input{font-size:11px!important}
 }
+
+
+
+/* Precise shell prompt alignment and editor-like ANSI syntax colors. */
+.terminal-output{
+  position:relative;
+  font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  font-variant-ligatures:none;
+}
+.terminal-entry.terminal-active-command-line{
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
+  align-items:center;
+  justify-content:stretch;
+  gap:0 10px;
+  width:100%;
+  min-width:0;
+  box-sizing:border-box;
+  margin:8px 0 2px;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+  line-height:22px;
+}
+.terminal-active-command-line .terminal-command-prompt{
+  display:block;
+  align-self:center;
+  margin:0;
+  padding:0;
+  font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  font-size:12px;
+  line-height:22px;
+  letter-spacing:0;
+  white-space:pre;
+}
+.terminal-active-command-line .terminal-input-wrap{
+  display:block;
+  position:relative;
+  align-self:center;
+  width:100%;
+  min-width:0;
+  height:22px;
+  margin:0;
+  padding:0;
+  overflow:hidden;
+}
+.terminal-active-command-line .terminal-input-wrap input{
+  position:absolute;
+  inset:0;
+  z-index:2;
+  display:block;
+  width:100%;
+  height:22px;
+  min-width:0;
+  box-sizing:border-box;
+  margin:0!important;
+  padding:0!important;
+  border:0!important;
+  border-radius:0!important;
+  outline:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:transparent!important;
+  -webkit-text-fill-color:transparent!important;
+  caret-color:#f0f6fc!important;
+  font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace!important;
+  font-size:12px!important;
+  font-weight:400!important;
+  line-height:22px!important;
+  letter-spacing:0!important;
+  text-align:left!important;
+  text-indent:0!important;
+  direction:ltr!important;
+}
+.terminal-active-command-line .terminal-input-wrap input::selection{
+  color:transparent;
+  background:rgba(88,166,255,.3);
+}
+.terminal-active-command-line .terminal-ghost{
+  position:absolute;
+  inset:0;
+  z-index:1;
+  display:block;
+  height:22px;
+  overflow:hidden;
+  white-space:pre;
+  font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  font-size:12px;
+  font-weight:400;
+  line-height:22px;
+  letter-spacing:0;
+  text-align:left;
+  pointer-events:none;
+}
+.terminal-active-command-line .terminal-ghost-typed{
+  display:inline;
+  visibility:visible;
+  white-space:pre;
+}
+.terminal-active-command-line .terminal-ghost-suffix{
+  color:rgba(143,169,188,.48);
+}
+.terminal-token-command{color:#7ee787;font-weight:650}
+.terminal-token-command-unknown{color:#ff7b72;font-weight:650}
+.terminal-token-path{color:#79c0ff}
+.terminal-token-argument{color:#e6edf3}
+.terminal-token-flag{color:#d2a8ff}
+.terminal-token-setting{color:#ffa657}
+.terminal-token-keyword{color:#ff7b72}
+.terminal-token-number{color:#d2a8ff}
+.terminal-token-string{color:#a5d6ff}
+.terminal-token-output-label{color:#79c0ff;font-weight:600}
+.terminal-token-json-key{color:#7ee787}
+.terminal-token-boolean{color:#ff7b72;font-weight:600}
+.terminal-token-error,.terminal-token-interrupt{color:#ff7b72;font-weight:700}
+.terminal-command-line.is-interrupted .terminal-command-text{color:#c9d1d9}
+.terminal-output-rich{color:#c9d1d9}
+.terminal-output-rich.is-success{color:#c9d1d9}
+.terminal-output-rich.is-error{color:#ffb4ab}
+.terminal-output-rich.is-muted{color:#8b949e}
+
+/* Compact suggestions float immediately above the active prompt, in the
+   scrollback itself, rather than covering the center of the terminal. */
+.terminal-suggestions{
+  position:absolute!important;
+  z-index:40;
+  left:18px;
+  right:auto!important;
+  bottom:40px;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-content:start;
+  gap:3px;
+  width:min(520px,calc(100% - 36px));
+  max-width:calc(100% - 36px);
+  max-height:min(190px,32%);
+  overflow:auto;
+  margin:0;
+  padding:6px;
+  border:1px solid rgba(88,166,255,.42);
+  border-radius:7px;
+  background:rgba(13,17,23,.97);
+  box-shadow:0 10px 24px rgba(0,0,0,.42);
+  backdrop-filter:blur(8px);
+}
+.terminal-suggestions[hidden]{display:none!important}
+.terminal-suggestion{
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  min-width:0;
+  min-height:29px;
+  gap:7px;
+  padding:5px 7px;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  text-align:left;
+}
+.terminal-suggestion code{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:#79c0ff;
+  font:11px ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+.terminal-suggestion span{
+  flex:0 0 auto;
+  max-width:42%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:#8b949e;
+  font-size:9px;
+}
+.terminal-suggestion:hover,.terminal-suggestion.is-selected{
+  background:rgba(56,139,253,.16);
+}
+@media(max-width:600px){
+  .terminal-entry.terminal-active-command-line{gap:0 7px}
+  .terminal-active-command-line .terminal-command-prompt,
+  .terminal-active-command-line .terminal-input-wrap input,
+  .terminal-active-command-line .terminal-ghost{font-size:11px!important}
+  .terminal-suggestions{
+    left:12px;
+    bottom:38px;
+    width:min(440px,calc(100% - 24px));
+    max-width:calc(100% - 24px);
+    grid-template-columns:1fr;
+    max-height:150px;
+  }
+  .terminal-suggestion span{display:none}
+}
