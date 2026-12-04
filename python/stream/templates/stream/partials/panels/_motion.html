@@ -1,1 +1,11 @@
-<details class="dock-panel" id="ext_motion_config_panel"><summary class="dock-summary"><span>Robot Tuning</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content"><div class="notice">Motor speed, steering calibration, PID and maneuver sequences are now grouped in <strong>File → Settings → Motion &amp; Steering</strong>.</div></div></details>
+<details class="dock-panel" id="ext_motion_config_panel">
+<summary class="dock-summary"><span>Robot Tuning</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary>
+<div class="dock-content">
+<div class="section-title">Hardcode maneuver speed</div>
+<p class="small-muted">Default PWM for newly added hardcode maneuver steps. Existing route steps retain their own saved speed.</p>
+<label class="label" for="ext_motion_hardcode_speed_legacy" data-settings-search-terms="HARDCODE_SPEED hardcode maneuver default new step pwm motor speed">Hardcode default speed · HARDCODE_SPEED (PWM)</label>
+<input type="number" id="ext_motion_hardcode_speed_legacy" min="0" max="255" step="1" class="counter" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="HARDCODE_SPEED hardcode maneuver default new step pwm motor speed">
+<div class="form-row"><button type="button" class="btn" id="ext_apply_hardcode_speed_legacy" {% if not stream_control %}disabled{% endif %}>Apply hardcode speed</button><span class="small-muted" id="ext_motion_hardcode_speed_legacy_status" role="status" aria-live="polite">Used for new hardcode steps only.</span></div>
+<div class="notice">Normal driving speed, steering calibration, PID and the full Maneuvers editor remain in <strong>File → Settings → Motion &amp; Steering</strong>.</div>
+</div>
+</details>

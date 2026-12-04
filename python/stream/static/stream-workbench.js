@@ -26,6 +26,7 @@ async function refreshVision(){
   updateDetectorControls();
   const laneMethod=s.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
   msg('wb_vision_status','Mode '+d.mode+' · '+laneMethod+' · LANE_THRESHOLD='+s.LANE_THRESHOLD+' · RUN_LVL='+d.run_level+(d.controls_enabled?' · controls enabled':' · read-only')+' · Apply requires RUN_LVL=STOP.');
+  if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(['perception','tracking','sign-vision'],true);
  }catch(e){msg('wb_vision_status','Vision settings failed: '+e.message,true);}
 }
 function updateDetectorControls(){
@@ -76,6 +77,9 @@ async function applyVision(){
     :(d.live_line_tracking_settings
       ?'Saved; Hall association settings are read live by the detector.'
       :'Saved. The selected pipeline does not use the Legacy/Sobel and Hough settings.'));
+ if(typeof window.markRobotSettingsSaved==='function'){
+  ['perception','tracking','sign-vision'].forEach(function(group){window.markRobotSettingsSaved(group);});
+ }
  msg('wb_vision_status',message);if(typeof window.showToast==='function')window.showToast(message);
 }
 function frameUrl(){

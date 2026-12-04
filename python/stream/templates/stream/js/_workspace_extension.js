@@ -55,6 +55,7 @@ function installExtension(){
   $('ext_crosswalk_hardcode_open').onclick=function(){openManeuverConfigDialog();};
   $('ext_apply_motion_speed').onclick=function(){applyMotionSpeedSettings().catch(function(error){showToast('Could not apply SPEED: '+error.message);const status=$('ext_motion_speed_status');if(status)status.textContent=error.message;});};
   $('ext_apply_hardcode_speed').onclick=function(){applyMotionHardcodeSpeedSettings().catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_status');if(status)status.textContent=error.message;});};
+  $('ext_apply_hardcode_speed_legacy').onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
   const hardcodeSpeedInput=$('maneuver_hardcode_speed');
   if(hardcodeSpeedInput)hardcodeSpeedInput.addEventListener('input',function(){
     const value=Number(this.value);
@@ -72,7 +73,7 @@ function installExtension(){
       if(event.target.closest('#crosswalk_chain_add')){
         const chain=maneuverCrosswalkChains[maneuverActiveChainRoute]||[];
         if(chain.length>=CROSSWALK_CHAIN_LIMIT){showToast('Arduino queue capacity is '+CROSSWALK_CHAIN_LIMIT+' steps per route.');return;}
-        chain.push(crosswalkChainDefaultStep());
+        chain.push(crosswalkChainDefaultStep(true));
         renderCrosswalkChainEditor();
       }
     });
