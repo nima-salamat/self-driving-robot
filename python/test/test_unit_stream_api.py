@@ -767,6 +767,13 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("installCommandTerminal();", extension)
         self.assertIn(".terminal-ghost-suffix", css)
         self.assertNotIn("eval(", terminal_js)
+        self.assertIn("skipConfirm:name==='robot.stop'", terminal_js)
+        self.assertNotIn("window.confirm('Suppress automatic Python-to-Arduino commands?", terminal_js)
+        self.assertIn("Suppressing automatic sends does not stop the robot", terminal_js)
+        self.assertIn("height:min(88dvh,900px)", css)
+        self.assertIn("position:absolute", css)
+        self.assertIn("color:#e4f3ff!important", css)
+        self.assertIn("visibility:hidden", css)
         import shutil
         import subprocess
         node = shutil.which("node")
