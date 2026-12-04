@@ -23,7 +23,8 @@ const STREAM_TERMINAL_COMMANDS = [
 let streamTerminalHistory=[],streamTerminalHistoryIndex=0,streamTerminalDraft='';
 let streamTerminalSuggestionsOpen=false,streamTerminalSuggestionIndex=0;
 let streamTerminalCompletionCycle=null;
-let streamTerminalOpener=null,streamTerminalHasWelcomed=false,streamTerminalConfigCache=null;
+let streamTerminalOpener=null,streamTerminalHasWelcomed=false,streamTerminalConfigCache=null,streamTerminalConfigLoadPromise=null;
+let streamTerminalSuggestionRenderToken=0;
 let streamTerminalMode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toLowerCase();
 
 function streamTerminalElement(id){return document.getElementById(id);}
@@ -159,11 +160,30 @@ function streamTerminalParse(line){
   return tokens;
 }
 function streamTerminalJson(value){try{return JSON.stringify(value,null,2);}catch(_){return String(value);}}
-async function streamTerminalLoadConfig(force){
-  if(streamTerminalConfigCache&&!force)return streamTerminalConfigCache;
-  const responses=await Promise.all([streamTerminalRequest('/get_advanced'),streamTerminalRequest('/get_values')]);
-  streamTerminalConfigCache={advanced:responses[0].advanced||{},values:responses[1].values||{}};
-  return streamTerminalConfigCache;
+function streamTerminalLoadConfig(force){
+  if(streamTerminalConfigCache&&!force)return Promise.resolve(streamTerminalConfigCache);
+  if(streamTerminalConfigLoadPromise&&!force)return streamTerminalConfigLoadPromise;
+  const request=Promise.all([streamTerminalRequest('/get_advanced'),streamTerminalRequest('/get_values')]).then(function(responses){
+    streamTerminalConfigCache={advanced:responses[0].advanced||{},values:responses[1].values||{}};
+    return streamTerminalConfigCache;
+  });
+  const bounded=new Promise(function(resolve,reject){
+    let settled=false;
+    const timeout=window.setTimeout(function(){
+      if(settled)return;settled=true;
+      reject(new Error('Loading configuration suggestions timed out. Check the Stream connection and press Ctrl+Space to retry.'));
+    },1800);
+    request.then(function(value){
+      if(settled)return;settled=true;window.clearTimeout(timeout);resolve(value);
+    },function(error){
+      if(settled)return;settled=true;window.clearTimeout(timeout);reject(error);
+    });
+  });
+  const tracked=bounded.finally(function(){
+    if(streamTerminalConfigLoadPromise===tracked)streamTerminalConfigLoadPromise=null;
+  });
+  streamTerminalConfigLoadPromise=tracked;
+  return tracked;
 }
 function streamTerminalAllConfigKeys(cache){return Object.keys(cache.advanced).concat(Object.keys(cache.values)).sort(function(a,b){return a.localeCompare(b);});}
 function streamTerminalParseValue(raw,current){
@@ -314,7 +334,7 @@ async function streamTerminalExecute(line){
   }catch(error){streamTerminalPrint('[error] '+(error&&error.message?error.message:String(error)),'error');}
   streamTerminalSyncInput();
 }
-function streamTerminalCompletionValues(raw){
+function streamTerminalCompletionValues(raw,allowRemote){
   const source=String(raw||''),trimmed=source.trimStart(),hasTrailingSpace=/\s$/.test(source),tokens=streamTerminalParse(source);
   if(!trimmed||tokens.length===0||(tokens.length===1&&!hasTrailingSpace)){
     const prefix=trimmed.toLowerCase();
@@ -328,11 +348,14 @@ function streamTerminalCompletionValues(raw){
   if(command==='arduino.auto')options=['on','off','status'];
   else if(command==='config.get'||command==='config.set'||command==='config.list'){
     if(command==='config.list'&&tokens.length>1)return [];
-    return streamTerminalLoadConfig(false).then(function(cache){
+    const makeMatches=function(cache){
       const prefix=partial.toUpperCase();
       return streamTerminalAllConfigKeys(cache).filter(function(key){return key.indexOf(prefix)===0;}).slice(0,40)
         .map(function(key){return {value:base+key,description:'Configuration key'};});
-    }).catch(function(){return [];});
+    };
+    if(streamTerminalConfigCache)return makeMatches(streamTerminalConfigCache);
+    if(!allowRemote)return [];
+    return streamTerminalLoadConfig(false).then(makeMatches);
   }else if(command==='panel'){
     options=Array.from(document.querySelectorAll('.right-panel details.dock-panel > summary')).map(function(node){return node.textContent.trim();});
   }else if(command==='camera')options=['freeze','live'];
@@ -364,30 +387,72 @@ function streamTerminalSyncInput(){
     if(completion.length<=query.length)completion='';
     suffix.textContent=completion?completion.slice(query.length):'';
   };
-  const maybe=streamTerminalCompletionValues(query);
+  const maybe=streamTerminalCompletionValues(query,false);
   if(maybe&&typeof maybe.then==='function')maybe.then(update);else update(maybe);
 }
-async function streamTerminalRenderSuggestions(){
-  const input=streamTerminalElement('ext_terminal_input'),host=streamTerminalElement('ext_terminal_suggestions');if(!input||!host)return;
-  const query=input.value;
-  const values=await streamTerminalCompletionValues(query);
-  if(input.value!==query||!streamTerminalSuggestionsOpen)return;
-  host.replaceChildren();streamTerminalSuggestionIndex=values.length?0:-1;
-  if(!values.length){const empty=document.createElement('div');empty.className='terminal-suggestion-empty';empty.textContent='No suggestions for this input.';host.appendChild(empty);}
-  else values.slice(0,12).forEach(function(item,index){
+function streamTerminalRenderSuggestionMessage(host,message,state){
+  host.replaceChildren();
+  const row=document.createElement('div');row.className='terminal-suggestion-empty'+(state?' is-'+state:'');
+  row.textContent=message;host.appendChild(row);host.dataset.state=state||'empty';host.hidden=false;
+}
+function streamTerminalRenderSuggestionValues(host,input,query,token,values){
+  if(token!==streamTerminalSuggestionRenderToken||input.value!==query||!streamTerminalSuggestionsOpen)return;
+  host.replaceChildren();host.dataset.state='ready';
+  if(!Array.isArray(values)||!values.length){
+    streamTerminalRenderSuggestionMessage(host,query.trim()?'No matches for this input. Press Esc to close.':'No suggestions available. Type a command or use help.','empty');
+    return;
+  }
+  streamTerminalSuggestionIndex=0;
+  values.slice(0,12).forEach(function(item,index){
     const button=document.createElement('button');button.type='button';
-    button.className='terminal-suggestion'+(index===streamTerminalSuggestionIndex?' is-selected':'');
-    button.setAttribute('role','option');button.setAttribute('aria-selected',String(index===streamTerminalSuggestionIndex));
+    button.className='terminal-suggestion'+(index===0?' is-selected':'');
+    button.setAttribute('role','option');button.setAttribute('aria-selected',String(index===0));
     const value=document.createElement('code');value.textContent=item.value;
     const description=document.createElement('span');description.textContent=item.description||'';
     button.append(value,description);
-    button.addEventListener('click',function(){streamTerminalResetCompletionCycle();input.value=item.value;streamTerminalHideSuggestions();streamTerminalSyncInput();input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);});
+    button.addEventListener('click',function(){
+      streamTerminalResetCompletionCycle();input.value=item.value;streamTerminalHideSuggestions();
+      streamTerminalSyncInput();input.focus({preventScroll:true});
+      input.setSelectionRange(input.value.length,input.value.length);
+    });
     host.appendChild(button);
   });
   host.hidden=false;
 }
+function streamTerminalRenderSuggestions(){
+  const input=streamTerminalElement('ext_terminal_input'),host=streamTerminalElement('ext_terminal_suggestions');
+  if(!input||!host)return;
+  const query=input.value,token=++streamTerminalSuggestionRenderToken;
+  streamTerminalRenderSuggestionMessage(host,'Loading suggestions…','loading');
+  let values;
+  try{values=streamTerminalCompletionValues(query,true);}
+  catch(error){
+    streamTerminalRenderSuggestionMessage(host,'Could not load suggestions: '+(error&&error.message?error.message:String(error)),'error');
+    return;
+  }
+  if(values&&typeof values.then==='function'){
+    let settled=false;
+    const timeout=window.setTimeout(function(){
+      if(settled||token!==streamTerminalSuggestionRenderToken)return;
+      settled=true;
+      streamTerminalRenderSuggestionMessage(host,'Suggestions are taking too long. Check the Stream connection and press Ctrl+Space to retry.','error');
+    },2000);
+    values.then(function(result){
+      if(settled)return;settled=true;window.clearTimeout(timeout);
+      streamTerminalRenderSuggestionValues(host,input,query,token,result);
+    }).catch(function(error){
+      if(settled)return;settled=true;window.clearTimeout(timeout);
+      if(token!==streamTerminalSuggestionRenderToken||!streamTerminalSuggestionsOpen)return;
+      streamTerminalRenderSuggestionMessage(host,'Could not load suggestions: '+(error&&error.message?error.message:'request failed')+'. Press Ctrl+Space to retry.','error');
+    });
+    return;
+  }
+  streamTerminalRenderSuggestionValues(host,input,query,token,values);
+}
 function streamTerminalHideSuggestions(){
-  const host=streamTerminalElement('ext_terminal_suggestions');if(host){host.hidden=true;host.replaceChildren();}
+  streamTerminalSuggestionRenderToken++;
+  const host=streamTerminalElement('ext_terminal_suggestions');
+  if(host){host.hidden=true;host.replaceChildren();delete host.dataset.state;}
   streamTerminalSuggestionsOpen=false;streamTerminalSuggestionIndex=0;
 }
 function streamTerminalResetCompletionCycle(){streamTerminalCompletionCycle=null;}
@@ -422,7 +487,7 @@ function streamTerminalCycleCompletion(reverse){
   if(cycle&&cycle.applied===source){
     return streamTerminalApplyCompletion(input,source,cycle.candidates,reverse,cycle);
   }
-  const values=streamTerminalCompletionValues(source);
+  const values=streamTerminalCompletionValues(source,true);
   if(values&&typeof values.then==='function'){
     return values.then(function(items){
       if(input.value!==source)return false;
@@ -451,6 +516,13 @@ function toggleCommandTerminal(){if(streamTerminalIsOpen())closeCommandTerminal(
 function installCommandTerminal(){
   const modal=streamTerminalElement('ext_command_terminal'),close=streamTerminalElement('ext_terminal_close');
   const form=streamTerminalElement('ext_terminal_form'),input=streamTerminalElement('ext_terminal_input');if(!modal||!close||!form||!input)return;
+  const card=modal.querySelector('.command-terminal-card');
+  if(card)card.addEventListener('click',function(event){
+    const target=event.target;
+    if(target&&target.closest&&target.closest('button,input,textarea,select,a,[contenteditable="true"]'))return;
+    input.focus({preventScroll:true});
+    input.setSelectionRange(input.value.length,input.value.length);
+  });
   close.addEventListener('click',closeCommandTerminal);
   modal.addEventListener('click',function(event){if(event.target===modal)closeCommandTerminal();});
   form.addEventListener('submit',function(event){
@@ -478,9 +550,9 @@ function installCommandTerminal(){
     if(event.ctrlKey&&event.code==='KeyC'){
       event.preventDefault();streamTerminalInterruptInput();return;
     }
-    if(event.ctrlKey&&event.code==='Space'){
-      event.preventDefault();streamTerminalSuggestionsOpen=!streamTerminalSuggestionsOpen;
-      if(streamTerminalSuggestionsOpen)streamTerminalRenderSuggestions();else streamTerminalHideSuggestions();return;
+    if((event.ctrlKey||event.metaKey)&&(event.code==='Space'||event.key===' ')){
+      event.preventDefault();streamTerminalSuggestionsOpen=true;
+      input.focus({preventScroll:true});streamTerminalRenderSuggestions();return;
     }
     if(event.key==='Tab'){
       event.preventDefault();
@@ -495,7 +567,10 @@ function installCommandTerminal(){
       return;
     }
     if(event.key==='Escape'){
-      event.preventDefault();if(streamTerminalSuggestionsOpen)streamTerminalHideSuggestions();else closeCommandTerminal();return;
+      event.preventDefault();
+      if(streamTerminalSuggestionsOpen)streamTerminalHideSuggestions();
+      input.focus({preventScroll:true});
+      return;
     }
     if(streamTerminalSuggestionsOpen&&(event.key==='ArrowDown'||event.key==='ArrowUp')){
       const options=streamTerminalElement('ext_terminal_suggestions').querySelectorAll('.terminal-suggestion');
