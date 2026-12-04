@@ -24,6 +24,18 @@ The performance collector in `python/utils/runtime_metrics.py` records bounded-w
 
 Compare p50/p95 stage latency, measured camera FPS, loop FPS, dropped/skipped frames and input age. The slowest average is not always the most important stage: a large p95 or an old input frame can indicate occasional stalls or a stale-result problem.
 
+For physical City and Race vision, pass `--performance` to enable opt-in sub-stage timings inside the lane detector. The following bounded-window metrics are collected only while performance mode is enabled; normal runs do not call the stage clocks:
+
+- `lane_bev`: cached perspective-warp application (matrix-cache lookup/build is included).
+- `lane_debug_copy`: creation of the lane detector's debug image.
+- `lane_roi_setup`: ROI coordinate preparation, image views and trapezoid masks.
+- `lane_preprocess`: both lane-side grayscale/edge/Hough pipelines.
+- `lane_crosswalk`: City crosswalk detection and its optional color classification; absent in Race.
+- `lane_select`: classical candidate scoring and midpoint selection.
+- `lane_tracking`: recovery-ROI handling and the stateful lane-boundary tracker update.
+
+These stages are nested within the existing `lane` timing and must not be added together as though they were disjoint. Compare their p50/p95 values across repeated runs with the same camera, image size, mode, detector and debug settings. A `lane_tracking` spike can include recovery detection, not just the tracker's state update.
+
 ## Optional multiprocessing pipeline
 
 The feature is off by default. Enable camera and sign-worker process isolation with either CLI spelling:

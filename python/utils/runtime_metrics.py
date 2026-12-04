@@ -12,7 +12,9 @@ class RuntimeMetrics:
 
     _TIMERS = (
         "loop", "camera", "perception", "control", "serial",
-        "lane", "confidence", "sign_submit", "sign_consume",
+        "lane", "lane_bev", "lane_debug_copy", "lane_roi_setup",
+        "lane_preprocess", "lane_crosswalk", "lane_select", "lane_tracking",
+        "confidence", "sign_submit", "sign_consume",
         "sign_latency", "sign_input_age",
         "object", "apriltag", "traffic_light", "debug_stream", "camera_wait",
         "frame_age", "rate_wait",

@@ -18,6 +18,7 @@ from vision.lane_geometry import (
     line_index_for_midpoint,
 )
 from vision.lane_recovery_detection import detect_recovery_lines
+from vision.stage_timing import record_stage, start_stage
 
 class VisionProcessor:
     @staticmethod
@@ -105,6 +106,11 @@ class VisionProcessor:
             }
 
         height, width = frame.shape[:2]
+        profile_metrics = (
+            getattr(conf, "runtime_metrics", None)
+            if bool(getattr(conf, "PERFORMANCE", False))
+            else None
+        )
         servo_center = float(getattr(conf, "SERVO_CENTER", SERVO_CENTER))
         simulator_backend = str(getattr(conf, "SIMULATOR_BACKEND", "")).lower()
         hall_requested = bool(getattr(conf, "HALL_LINE_TRACKING_ENABLED", False)) or (
@@ -113,6 +119,7 @@ class VisionProcessor:
         )
 
         if hasattr(conf, 'USE_BEV') and conf.USE_BEV:
+            bev_started = start_stage(profile_metrics)
             cache_key = (
                 width, height,
                 conf.BEV_SRC_TL_X, conf.BEV_SRC_TL_Y,
@@ -136,10 +143,14 @@ class VisionProcessor:
                 self._bev_matrix = cv2.getPerspectiveTransform(src_pts, dst_pts)
                 self._bev_cache_key = cache_key
             frame = cv2.warpPerspective(frame, self._bev_matrix, (width, height), flags=cv2.INTER_LINEAR)
+            record_stage(profile_metrics, "lane_bev", bev_started)
             
+        debug_copy_started = start_stage(profile_metrics)
         debug_frame = frame.copy() if (conf.DEBUG or getattr(conf, "STREAM", False) or hall_requested or simulator_backend == "avis") else None
+        record_stage(profile_metrics, "lane_debug_copy", debug_copy_started)
 
         rl_top, rl_bottom = int(conf.RL_TOP_ROI * height), int(conf.RL_BOTTOM_ROI * height)
+        roi_setup_started = start_stage(profile_metrics)
         rl_left, rl_right = int(conf.RL_LEFT_ROI * width), int(conf.RL_RIGHT_ROI * width)
         ll_top, ll_bottom = int(conf.LL_TOP_ROI * height), int(conf.LL_BOTTOM_ROI * height)
         ll_left, ll_right = int(conf.LL_LEFT_ROI * width), int(conf.LL_RIGHT_ROI * width)
@@ -265,6 +276,8 @@ class VisionProcessor:
                 cw_frame = cv2.bitwise_and(cw_frame, cw_frame, mask=mask_cw)
 
         def process_roi(roi, mask=None):
+        record_stage(profile_metrics, "lane_roi_setup", roi_setup_started)
+
             return process_lane_roi(
                 roi,
                 mask=mask,
@@ -276,6 +289,7 @@ class VisionProcessor:
             )
 
         rl_current_w = rl_right_ - rl_left
+        lane_preprocess_started = start_stage(profile_metrics)
         ll_current_w = ll_right - ll_left_
         rl_mirrored = bool(getattr(conf, "RL_MIRRORED", False))
         ll_mirrored = bool(getattr(conf, "LL_MIRRORED", False))
@@ -284,7 +298,9 @@ class VisionProcessor:
 
         rl_edge, rl_lines = process_roi(rl_input, mask=rl_input_mask)
         ll_edge, ll_lines = process_roi(ll_input, mask=ll_input_mask)
+        record_stage(profile_metrics, "lane_preprocess", lane_preprocess_started)
 
+        crosswalk_started = start_stage(profile_metrics)
         crosswalk = False
         cw_lines = []
 
@@ -399,7 +415,10 @@ class VisionProcessor:
                     "point_count": len(detected_points),
                 }
 
+        lane_select_started = start_stage(profile_metrics)
         rl_x_mid = self._best_mid_x(
+        record_stage(profile_metrics, "lane_crosswalk", crosswalk_started)
+
             rl_lines, rl_current_w, height * abs(conf.RL_BOTTOM_ROI - conf.RL_TOP_ROI),
             "left" if rl_mirrored else "right",
             angle_side="right",
@@ -423,6 +442,7 @@ class VisionProcessor:
             ll_lines = self._restore_lane_roi_lines(ll_lines, ll_current_w, True)
 
         geometry_mode = (
+        record_stage(profile_metrics, "lane_select", lane_select_started)
             "bev" if bool(getattr(conf, "USE_BEV", False))
             else "perspective"
         )
@@ -435,6 +455,7 @@ class VisionProcessor:
         configured_roi_bounds = None
         hall_handoff_active = False
         hall_handoff_details = None
+        lane_tracking_started = start_stage(profile_metrics)
         if hall_requested and sobel_hough_active:
             max_missed = max(1, int(getattr(conf, "HALL_LINE_TRACKING_MAX_MISSED", 4)))
             self._lane_boundary_tracker.max_missed_frames = max_missed
@@ -803,6 +824,7 @@ class VisionProcessor:
                 self.lroi_unseen_counter += 2
 
         self.rroi_unseen_counter = max(0, min(self.max_unseen_counter, self.rroi_unseen_counter))
+        record_stage(profile_metrics, "lane_tracking", lane_tracking_started)
         self.lroi_unseen_counter = max(0, min(self.max_unseen_counter, self.lroi_unseen_counter))
 
         frame_center = (conf.RL_LEFT_ROI + conf.LL_RIGHT_ROI) * width / 2.0
