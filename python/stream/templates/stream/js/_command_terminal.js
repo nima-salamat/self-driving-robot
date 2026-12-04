@@ -114,7 +114,13 @@ function streamTerminalPrint(message,tone){
   const output=streamTerminalElement('ext_terminal_output');if(!output)return;
   const block=document.createElement('pre');block.className='terminal-output-line terminal-output-rich'+(tone?' is-'+tone:'');
   streamTerminalAppendHighlightedOutput(block,message);streamTerminalInsertOutputNode(output,block);
-  while(output.children.length>141)output.removeChild(output.firstElementChild);
+  const suggestions=streamTerminalElement('ext_terminal_suggestions'),activePrompt=streamTerminalElement('ext_terminal_form');
+  while(output.children.length>141){
+    const first=output.firstElementChild;
+    const oldest=first===suggestions?first.nextElementSibling:first;
+    if(!oldest||oldest===activePrompt)break;
+    output.removeChild(oldest);
+  }
   output.scrollTop=output.scrollHeight;
 }
 function streamTerminalInterruptInput(){
