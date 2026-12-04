@@ -269,6 +269,36 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         ):
             self.assertIn("'" + command + "'", terminal_js)
 
+    def test_command_terminal_has_one_inline_editable_shell_prompt(self):
+        template = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "_command_terminal.html"
+        ).read_text(encoding="utf-8")
+        javascript = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_command_terminal.js"
+        ).read_text(encoding="utf-8")
+        stylesheet = (
+            PYTHON_ROOT / "stream" / "static" / "css" / "stream-command-terminal.css"
+        ).read_text(encoding="utf-8")
+
+        output_start = template.index('id="ext_terminal_output"')
+        form_start = template.index('id="ext_terminal_form"')
+        output_end = template.index('</div>', form_start)
+        self.assertLess(output_start, form_start)
+        self.assertLess(form_start, output_end)
+        self.assertIn('class="terminal-entry terminal-active-command-line"', template)
+        self.assertIn('id="ext_terminal_prompt" class="terminal-command-prompt"', template)
+        self.assertIn('id="ext_terminal_input"', template)
+        self.assertNotIn('terminal-run-button', template)
+        self.assertNotIn('placeholder="robot.status"', template)
+        self.assertIn('streamTerminalInsertOutputNode(output,node)', javascript)
+        self.assertIn('output.insertBefore(node,activePrompt)', javascript)
+        self.assertIn('function streamTerminalClearOutput()', javascript)
+        self.assertIn('output.appendChild(activePrompt)', javascript)
+        self.assertIn('streamTerminalClearOutput();return;', javascript)
+        self.assertIn('.terminal-entry.terminal-active-command-line{', stylesheet)
+        self.assertIn('.terminal-active-command-line .terminal-input-wrap input{', stylesheet)
+        self.assertIn('background:transparent', stylesheet)
+
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
         template = "\\n".join(
