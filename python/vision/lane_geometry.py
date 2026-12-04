@@ -39,7 +39,7 @@ def best_midpoint_x(
     angle_score_fn=angle_target_score,
 ):
     """Choose the strongest lane-line segment using the legacy weighted score."""
-    if lines is None:
+    if lines is None or len(lines) == 0:
         return None
 
     roi_w_center = roi_w / 2
