@@ -80,7 +80,7 @@ function installExtension(){
   $('ext_maneuver_settings_cancel').onclick=function(){setConfigDialogOpen('ext_maneuver_settings_dialog',false);};
   $('ext_maneuver_settings_apply').onclick=function(){saveManeuverConfigDialog().catch(function(error){showToast('Could not save maneuver settings: '+error.message);});};
   $('ext_maneuver_settings_dialog').addEventListener('click',function(event){if(event.target===this)setConfigDialogOpen('ext_maneuver_settings_dialog',false);});
-  $('ext_pid_settings_open').onclick=function(){openPidConfigDialog();};$('ext_apply_servo_center').onclick=function(){applyServoCenter().catch(function(error){showToast('Could not apply servo center: '+error.message);const status=$('ext_servo_center_status');if(status)status.textContent=error.message;});};
+  $('ext_pid_settings_open').onclick=function(){openPidConfigDialog();};
   $('ext_pid_settings_close').onclick=function(){setConfigDialogOpen('ext_pid_settings_dialog',false);};
   $('ext_pid_settings_cancel').onclick=function(){setConfigDialogOpen('ext_pid_settings_dialog',false);};
   $('ext_pid_settings_apply').onclick=function(){savePidConfigDialog().catch(function(error){showToast('Could not save PID settings: '+error.message);});};
