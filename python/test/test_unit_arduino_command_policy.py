@@ -350,6 +350,12 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertIn(".terminal-output{\n  position:relative;", stylesheet)
         self.assertIn("bottom:auto!important;", stylesheet)
 
+        self.assertIn("host.style.maxHeight=Math.max(100,Math.min(280,Math.round(output.clientHeight*.42)))+'px';", javascript)
+        self.assertIn(".terminal-suggestions{\n  display:grid!important;", stylesheet)
+        self.assertIn("grid-template-columns:minmax(0,1fr)!important;", stylesheet)
+        self.assertIn("overflow-y:auto;", stylesheet)
+        self.assertIn("max-height:280px;", stylesheet)
+
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
