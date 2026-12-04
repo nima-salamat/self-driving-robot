@@ -317,7 +317,10 @@ Select a specific USB camera index:
 python main.py --mode race --camera-mode webcam --camera-index 1
 ~~~
 
-The CLI camera options override the corresponding JSON values.
+The CLI camera options override the corresponding JSON values. On Windows,
+the physical runtime defaults to CAMERA_MODE="webcam" even when the saved
+mode JSON contains picam; an explicit --camera-mode option overrides that
+platform default. Raspberry Pi/Linux defaults remain unchanged.
 
 When \`CAMERA_MODE=picam\`, \`--camera-index\` has no effect.
 
