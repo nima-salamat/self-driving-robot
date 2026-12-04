@@ -46,6 +46,21 @@ def best_midpoint_x(
     roi_h_bottom = roi_h
     max_length = math.sqrt(math.pow(roi_w, 2) + math.pow(roi_h, 2))
 
+    # The target angle depends on the mode calibration, not on the line.
+    # Resolve it once per ROI instead of recalculating camera geometry for
+    # every Hough candidate.
+    angle_reference = angle_side or side
+    if angle_reference in {"left", "right"}:
+        target_angle = (
+            90
+            if expected_lane_angle is None
+            else expected_lane_angle(angle_reference)
+        )
+        angle_sigma = 20
+    else:
+        target_angle = 90
+        angle_sigma = 25
+
     best_x_mid = None
     best_score = -1
 
@@ -72,15 +87,9 @@ def best_midpoint_x(
                 min(1.0, 1.0 - abs(x_mid - roi_w_center) / roi_w_center),
             )
 
-        angle_reference = angle_side or side
-        if angle_reference in {"left", "right"}:
-            if expected_lane_angle is None:
-                target_angle = 90
-            else:
-                target_angle = expected_lane_angle(angle_reference)
-            angle_score = angle_score_fn(angle, target_angle, sigma=20)
-        else:
-            angle_score = angle_score_fn(angle, 90, sigma=25)
+        angle_score = angle_score_fn(
+            angle, target_angle, sigma=angle_sigma
+        )
 
         score = (
             0.25 * norm_length
