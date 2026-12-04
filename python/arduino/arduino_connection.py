@@ -129,6 +129,11 @@ class ArduinoConnection:
         with self._state_lock:
             return bool(self._last_stop_acknowledged and self._state == self.CONNECTED)
 
+    def invalidate_stop_acknowledgement(self):
+        """Invalidate a prior STOP reply before attempting another STOP."""
+        with self._state_lock:
+            self._last_stop_acknowledged = False
+
     def set_print_telemetry(self, enabled):
         self._print_telemetry = bool(enabled)
 

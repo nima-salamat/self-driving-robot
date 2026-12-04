@@ -560,6 +560,12 @@ class RobotController:
         self.current_angle = None
         self._last_motor_command_at = None
         self.pid.reset()
+        if not self.without_arduino:
+            invalidate_stop_ack = getattr(
+                self.connection, "invalidate_stop_acknowledgement", None
+            )
+            if callable(invalidate_stop_ack):
+                invalidate_stop_ack()
         confirmed = self._send_command("stop", expected_ack="STOPPED")
         if reason is not None:
             self.record_event(
