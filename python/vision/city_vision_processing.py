@@ -149,8 +149,8 @@ class VisionProcessor:
         debug_frame = frame.copy() if (conf.DEBUG or getattr(conf, "STREAM", False) or hall_requested or simulator_backend == "avis") else None
         record_stage(profile_metrics, "lane_debug_copy", debug_copy_started)
 
-        rl_top, rl_bottom = int(conf.RL_TOP_ROI * height), int(conf.RL_BOTTOM_ROI * height)
         roi_setup_started = start_stage(profile_metrics)
+        rl_top, rl_bottom = int(conf.RL_TOP_ROI * height), int(conf.RL_BOTTOM_ROI * height)
         rl_left, rl_right = int(conf.RL_LEFT_ROI * width), int(conf.RL_RIGHT_ROI * width)
         ll_top, ll_bottom = int(conf.LL_TOP_ROI * height), int(conf.LL_BOTTOM_ROI * height)
         ll_left, ll_right = int(conf.LL_LEFT_ROI * width), int(conf.LL_RIGHT_ROI * width)
@@ -288,8 +288,8 @@ class VisionProcessor:
                 old_method_default=OLD_METHOD,
             )
 
-        rl_current_w = rl_right_ - rl_left
         lane_preprocess_started = start_stage(profile_metrics)
+        rl_current_w = rl_right_ - rl_left
         ll_current_w = ll_right - ll_left_
         rl_mirrored = bool(getattr(conf, "RL_MIRRORED", False))
         ll_mirrored = bool(getattr(conf, "LL_MIRRORED", False))
@@ -824,8 +824,8 @@ class VisionProcessor:
                 self.lroi_unseen_counter += 2
 
         self.rroi_unseen_counter = max(0, min(self.max_unseen_counter, self.rroi_unseen_counter))
-        record_stage(profile_metrics, "lane_tracking", lane_tracking_started)
         self.lroi_unseen_counter = max(0, min(self.max_unseen_counter, self.lroi_unseen_counter))
+        record_stage(profile_metrics, "lane_tracking", lane_tracking_started)
 
         frame_center = (conf.RL_LEFT_ROI + conf.LL_RIGHT_ROI) * width / 2.0
 
