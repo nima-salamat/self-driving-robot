@@ -185,7 +185,7 @@ function buildSearchIndex(){
   const cardTitle=card&&card.querySelector('h3')?card.querySelector('h3').textContent:'';
   const extra=[TERMS[control.id],control.dataset.settingsSearchTerms,control.id,control.name,control.placeholder,control.title,cardTitle].filter(Boolean).join(' ');
   const value=control.matches('input[type="checkbox"]')?(control.checked?'Enabled':'Disabled'):control.matches('select')?(control.selectedOptions[0]?control.selectedOptions[0].textContent:''):control.matches('button')?'':control.value;
-  entries.push({label,category,categoryLabel:categorySpec(category).label,cardTitle,control,optionValue:null,value,searchable:normalize(label+' '+extra+' '+value+' '+categorySpec(category).label)});
+  entries.push({label,category,categoryLabel:categorySpec(category).label,cardTitle,control,optionValue:null,value,searchable:normalize(label+' '+extra+' '+value)});
   if(control.matches('select'))Array.from(control.options).forEach(function(option){
    if(option.disabled||!option.value)return;
    entries.push({label:label+' · '+option.textContent.trim(),category,categoryLabel:categorySpec(category).label,cardTitle,control,optionValue:option.value,value:'',searchable:normalize(label+' '+option.textContent+' '+extra+' '+categorySpec(category).label)});
