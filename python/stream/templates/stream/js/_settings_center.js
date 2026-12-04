@@ -293,6 +293,20 @@ function handleSettingsEscape(){
 function initialize(){
  const root=$('stream_settings_center'),openButton=$('open-settings-center'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
  if(!root||!openButton||!doneButton||!search)return;
+ // Ctrl+Backquote toggles the Settings center. Keep normal text editing
+ // intact, but allow the shortcut to close Settings from its own search field.
+ document.addEventListener('keydown',function(event){
+  if(!(event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey&&event.code==='Backquote'))return;
+  const target=event.target;
+  const isSettingsSearch=target&&target.id==='stream_settings_search';
+  if(!isSettingsSearch&&target&&(
+   target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(target.tagName)||
+   (target.closest&&target.closest('[contenteditable="true"]'))
+  ))return;
+  if(document.querySelector('.shortcut-modal.is-open'))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  if(isOpen)closeSettingsCenter();else openSettingsCenter();
+ },true);
  installSettingsDirtyTracking(root);updateSaveState();
  window.markRobotSettingsDirty=markSettingsDirty;
  window.markRobotSettingsSaved=markSettingsSaved;
