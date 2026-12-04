@@ -99,7 +99,7 @@ async function streamTerminalSetAutomaticCommands(enabled){
   const state=await streamTerminalRequest('/api/arduino-output');
   return (saved?'Automatic Python control/configuration commands are ENABLED.':'Automatic Python control/configuration commands are SUPPRESSED. Manual serial commands remain available when connected.')+
     (state.without_arduino?'\nPreference saved for the next hardware-enabled run; this run uses --without-arduino.':state.hardware_available?'\nPolicy applied to the live ArduinoConnection.':'\nPreference saved, but this mode has no active hardware Arduino connection.')+
-    (!enabled?'\nNotice: suppressing automatic sends does not stop the robot. Use robot.stop first when you need to stop motion.':'');
+    (!enabled?'\nNotice: Suppressing automatic sends does not stop the robot. Use robot.stop first when you need to stop motion.':'');
 }
 async function streamTerminalRobotStatus(){
   const data=await Promise.all([streamTerminalRequest('/api/mode'),streamTerminalRequest('/api/health'),
