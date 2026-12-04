@@ -53,6 +53,7 @@ class ArduinoConnection:
         self._state = self.DISCONNECTED
         self._state_lock = threading.RLock()
         self._serial_lock = threading.RLock()
+        self._last_stop_acknowledged = False
         self._priority_lock = threading.Lock()
         self._priority_writers = 0
         self._ack_lock = threading.Lock()
@@ -122,6 +123,12 @@ class ArduinoConnection:
         with self._state_lock:
             return self._connection_generation
 
+    @property
+    def last_stop_acknowledged(self):
+        """Whether the current serial generation has a correlated STOPPED ACK."""
+        with self._state_lock:
+            return bool(self._last_stop_acknowledged and self._state == self.CONNECTED)
+
     def set_print_telemetry(self, enabled):
         self._print_telemetry = bool(enabled)
 
@@ -175,6 +182,8 @@ class ArduinoConnection:
             self._last_error = str(error) if error else None
             if state == self.CONNECTED:
                 self._connection_generation += 1
+            else:
+                self._last_stop_acknowledged = False
         if state == self.CONNECTED:
             self._connected_at = time.monotonic()
             self._connected_event.set()
@@ -434,6 +443,9 @@ class ArduinoConnection:
                     pending = self._pending_acks.get(int(parts[1]))
                     if pending is not None:
                         pending["status"] = parts[2]
+                        if parts[2] == "STOPPED":
+                            with self._state_lock:
+                                self._last_stop_acknowledged = True
                         pending["event"].set()
 
             with self._telemetry_lock:
@@ -573,6 +585,11 @@ class ArduinoConnection:
         verb = command.strip().lower()
         if verb.startswith(b"@"):
             verb = verb.partition(b" ")[2].strip()
+        if verb == b"stop":
+            # Any new STOP attempt invalidates the previous acknowledgement
+            # until this exact command receives its own correlated STOPPED ACK.
+            with self._state_lock:
+                self._last_stop_acknowledged = False
         priority = verb in {b"stop", b"heartbeat"}
         if priority:
             with self._priority_lock:

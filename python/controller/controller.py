@@ -287,8 +287,11 @@ class RobotController:
             return True
 
         # A release is required after every STOP or serial reconnect, even when
-        # the Python inhibit flag was already cleared. Only a firmware ACK clears it.
+        # the Python inhibit flag was already cleared. The same serial generation
+        # must first have acknowledged STOP before it can acknowledge release.
         if not self.without_arduino:
+            if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
+                return False
             if not self._send_command(
                 "motion enable",
                 event="motion_inhibit_released",
@@ -296,6 +299,8 @@ class RobotController:
                 allow_while_inhibited=True,
                 expected_ack="MOTION_RELEASED",
             ):
+                return False
+            if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
                 return False
 
         self.motion_inhibited = False
@@ -315,7 +320,11 @@ class RobotController:
         if self.without_arduino:
             self._motion_release_required = False
             return True
+        if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
+            return False
         if not self._send_command("motion enable", expected_ack="MOTION_RELEASED"):
+            return False
+        if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
             return False
         self._motion_release_required = False
         return True
