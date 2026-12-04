@@ -351,7 +351,6 @@ document.getElementById('center_reset').addEventListener('click',()=>fitWorkspac
 document.addEventListener('keydown',e=>{
   const tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';
   if(e.code==='F1'){e.preventDefault();openStreamShortcuts();return;}
-  if((e.ctrlKey||e.metaKey)&&e.code==='Backquote'){e.preventDefault();setConsoleOpen(!consoleDock.classList.contains('console-open'));return;}
   if(['input','textarea','select'].includes(tag)||e.target?.isContentEditable)return;
   if(e.code==='Slash'&&e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();openStreamShortcuts();return;}
   if(e.code==='Escape'){
