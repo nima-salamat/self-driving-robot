@@ -107,8 +107,6 @@ class StreamRuntimeMixin:
         active_enabled = bool(
             getattr(self.config, "APPLY_CAMERA_CALIBRATION", True)
         )
-        run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).strip().upper()
-
         def list_assets():
             items = []
             CALIBRATION_ASSET_DIR.mkdir(parents=True, exist_ok=True)
@@ -240,15 +238,6 @@ class StreamRuntimeMixin:
             calibration_info = validate_calibration_file(path)
         except (TypeError, ValueError, OSError) as exc:
             return jsonify(success=False, message=str(exc)), 400
-
-        if (str(reference) != active_reference or enabled != active_enabled) and run_level != "STOP":
-            return jsonify(
-                success=False,
-                message="Set RUN_LVL=STOP before changing or enabling/disabling camera calibration.",
-                run_level=run_level,
-                active_reference=active_reference,
-                enabled=active_enabled,
-            ), 409
 
         before = self._full_config_snapshot()
         previous_reference = active_reference
