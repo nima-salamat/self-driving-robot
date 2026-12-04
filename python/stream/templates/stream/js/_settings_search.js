@@ -21,7 +21,7 @@ function settingSearchEntries(){
     if(node.closest&&node.closest('#stream_settings_center'))return;
     const identity=(panelTitle+'|'+name+'|'+(modalId||'')+'|'+(node.id||node.tagName||'item')).toLocaleLowerCase();
     if(seen.has(identity))return;seen.add(identity);
-    const extra=[node.id,node.title,node.getAttribute&&node.getAttribute('aria-label'),focusTarget&&focusTarget.id,focusTarget&&focusTarget.placeholder,focusTarget&&focusTarget.name].filter(Boolean).join(' ');
+    const extra=[node.id,node.title,node.dataset&&node.dataset.settingsSearchTerms,node.getAttribute&&node.getAttribute('aria-label'),focusTarget&&focusTarget.id,focusTarget&&focusTarget.placeholder,focusTarget&&focusTarget.name,focusTarget&&focusTarget.dataset&&focusTarget.dataset.settingsSearchTerms].filter(Boolean).join(' ');
     entries.push({label:name,panelTitle:panelTitle,detail:detail,target:node,focusTarget:focusTarget||node,modalId:modalId||null,kind:kind||'SETTING',
       searchable:paletteNormalize(name+' '+panelTitle+' '+extra+' '+(kind||'setting')+' '+(keywords||'')),focusSelector:focusSelector||null});
   }
