@@ -641,9 +641,10 @@ function mapGroupToDefaultVar(g){
         const result=await response.json().catch(()=>({}));
         if(!response.ok||!result.success)throw new Error(result.message||('HTTP '+response.status));
         if(result.delivery_status==='transmitted_unconfirmed'){
-          if(feedback)feedback.textContent='Transmitted: '+result.command+' — serial write succeeded; firmware receipt and physical execution are not confirmed.';
-          noteWorkspaceEvent('info','Custom Arduino command transmitted; firmware receipt and physical execution are unconfirmed: '+result.command,'arduino-commands');
-        }else if(feedback)feedback.textContent='Sent: '+result.command;
+          const safetyNote=result.safe_while_stopped?' Allowed as a non-motion maintenance command while software STOP is active.':'';
+          if(feedback)feedback.textContent='Transmitted: '+result.command+' — serial write succeeded; firmware receipt and physical execution are not confirmed.'+safetyNote;
+          noteWorkspaceEvent('info','Custom Arduino command transmitted; firmware receipt and physical execution are unconfirmed: '+result.command+safetyNote,'arduino-commands');
+        }else if(feedback)feedback.textContent='Sent: '+result.command+(result.safe_while_stopped?' · maintenance command allowed during software STOP':'');
         commandHistory.remember(result.command||command);
         commandHistory.resetAfterSend();
         renderArduinoCommandHistory();
