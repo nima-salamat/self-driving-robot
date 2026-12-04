@@ -32,6 +32,33 @@ The current workspace includes a CAD-style operational canvas and property edito
 
 The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle, spawn and camera controls; AVIS exposes native distance-sensor configuration and controls supported by its adapter. Use read-only mode when inspecting a run without allowing dashboard configuration mutations.
 
+
+## Command terminal
+
+The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal. Use `Ctrl+Space` for context-sensitive suggestions, `Tab` to accept a completion, and the Up/Down arrows to recall commands.
+
+Examples:
+
+```text
+help
+robot.status
+robot.stop
+robot.resume
+arduino.status
+arduino.auto on
+arduino.auto off
+config.list PID
+config.get USE_PID
+config.set USE_PID false
+panel Motion
+camera.freeze
+camera.live
+```
+
+The interpreter dispatches only registered dashboard commands and existing validated Stream APIs; it does not execute operating-system shell commands or evaluate input as code. `arduino.auto` controls `SEND_AUTOMATIC_ARDUINO_COMMANDS`, not the serial connection. Turning it off suppresses ordinary Python-generated commands while the explicit manual serial command path remains separate. Resume still requires the existing safety confirmation, and manual serial commands remain subject to the backend motion-inhibit checks.
+
+No third-party JavaScript dependency is required for this feature, so it works without an internet connection once the dashboard's local assets are installed.
+
 ## Runtime controls versus browser controls
 
 These operations are distinct:
