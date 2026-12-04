@@ -33,35 +33,31 @@ const TERMS={
 const $=function(id){return document.getElementById(id);};
 let isOpen=false,opener=null,searchIndex=[];
 const dirtyGroups=new Set();
+let settingsBaselineReady=false;
 const TRACKED_CONTROL_SELECTOR='input:not([type="hidden"]),select,textarea';
+const SETTINGS_GROUP_BY_ID={
+ wb_detector:'perception',wb_lane_method:'perception',wb_lane_threshold:'perception',
+ wb_hough_threshold:'perception',wb_hough_min_len:'perception',wb_hough_gap:'perception',
+ wb_hough_blur:'perception',wb_hough_morph:'perception',
+ wb_hall_tracking_enabled:'tracking',wb_hall_tracking_max_missed:'tracking',wb_hall_tracking_reacquire_frames:'tracking',
+ wb_sign_area_enabled:'sign-vision',wb_sign_targets:'sign-vision',wb_sign_min_area:'sign-vision',
+ cross_thresh:'crosswalk',crosswalk_sleep:'crosswalk',crosswalk_thresh_spend:'crosswalk',
+ read_sign_threshold:'signs',turn_right:'signs',turn_left:'signs',straight:'signs',stop_lvl:'signs',
+ with_sign:'signs',with_apriltag:'signs',
+ ext_motion_speed:'motion-speed',ext_motion_hardcode_speed:'motion-hardcode',ext_servo_center:'motion-servo'
+};
 function trackedSettingsControls(){
- const selectors=['#stream_settings_center','#ext_pid_settings_dialog','#ext_maneuver_settings_dialog','#ext_motion_config_panel'];
- const found=new Set();
- selectors.forEach(function(selector){
-  const root=$(selector);
-  if(root)root.querySelectorAll(TRACKED_CONTROL_SELECTOR).forEach(function(control){found.add(control);});
- });
- return Array.from(found);
+ const root=$('stream_settings_center');
+ return root?Array.from(root.querySelectorAll(TRACKED_CONTROL_SELECTOR)):[];
 }
 function settingsDirtyGroup(control){
  if(!control)return null;
- // HARDCODE_SPEED is one persisted setting displayed in three different panels.
- if(control.id==='maneuver_hardcode_speed'||control.id==='ext_motion_hardcode_speed'||control.id==='ext_motion_hardcode_speed_legacy')return 'motion-hardcode';
+ if(SETTINGS_GROUP_BY_ID[control.id])return SETTINGS_GROUP_BY_ID[control.id];
  const page=control.closest&&control.closest('[data-settings-page]');
- if(page){
-  if(page.dataset.settingsPage==='motion'){
-   if(control.id==='ext_motion_speed')return 'motion-speed';
-   if(control.id==='ext_servo_center')return 'motion-servo';
-   return null;
-  }
-  if(page.dataset.settingsPage==='lane'&&control.closest('[data-settings-group="crosswalk"]'))return 'crosswalk';
-  if(page.dataset.settingsPage==='tracking')return 'tracking';
-  if(page.dataset.settingsPage==='signs')return control.id&&control.id.indexOf('wb_sign_')===0?'sign-vision':'signs';
-  return 'perception';
- }
- if(control.closest&&control.closest('#ext_pid_settings_dialog'))return 'pid';
- if(control.closest&&control.closest('#ext_maneuver_settings_dialog'))return 'maneuver';
- if(control.closest&&control.closest('#ext_motion_config_panel'))return 'motion-hardcode';
+ if(!page)return null;
+ if(page.dataset.settingsPage==='lane')return 'perception';
+ if(page.dataset.settingsPage==='tracking')return 'tracking';
+ if(page.dataset.settingsPage==='signs')return 'signs';
  return null;
 }
 function controlSnapshot(control){
@@ -84,9 +80,7 @@ function controlLabelElement(control){
 function paintControlChange(control){
  const label=controlLabelElement(control);
  if(label)label.classList.add('settings-field-trackable');
- const hasBaseline=!!control.__robotSettingsBaselineReady;
- const modified=!!control.__robotSettingsForceModified
-  ||(hasBaseline&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
+ const modified=!!control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue);
  if(label)label.classList.toggle('settings-field-modified',modified);
  control.classList.toggle('settings-field-modified-control',modified);
  control.setAttribute('data-settings-modified',modified?'true':'false');
@@ -95,30 +89,32 @@ function paintControlChange(control){
 function updateSaveState(){
  const badge=$('stream_settings_save_state');if(!badge)return;
  const dirty=dirtyGroups.size>0;
- badge.textContent=dirty?'Unsaved':'Saved';
- badge.dataset.state=dirty?'unsaved':'saved';
- badge.classList.toggle('is-unsaved',dirty);
- badge.title=dirty?'One or more settings differ from their last saved values.':'All tracked settings match their last saved values.';
+ badge.textContent=!settingsBaselineReady?'Loading':dirty?'Unsaved':'Saved';
+ badge.dataset.state=!settingsBaselineReady?'loading':dirty?'unsaved':'saved';
+ badge.classList.toggle('is-unsaved',settingsBaselineReady&&dirty);
+ badge.title=!settingsBaselineReady?'Saved values have not been loaded yet.':dirty?'One or more settings differ from their last saved values.':'All Settings center fields match their last saved values.';
 }
 function refreshSettingsDirtyState(){
  dirtyGroups.clear();
  trackedSettingsControls().forEach(function(control){
-  const group=settingsDirtyGroup(control);if(!group)return;
+  const group=settingsDirtyGroup(control);
+  if(!group||control.disabled)return;
   if(paintControlChange(control))dirtyGroups.add(group);
  });
  updateSaveState();
 }
+function getRobotSettingsDirtyGroups(){refreshSettingsDirtyState();return Array.from(dirtyGroups);}
 function captureRobotSettingsSavedValues(group,force){
  const groups=Array.isArray(group)?group:(group?[group]:null);
  trackedSettingsControls().forEach(function(control){
   const currentGroup=settingsDirtyGroup(control);
-  if(groups&&groups.indexOf(currentGroup)<0)return;
-  if(force||(!control.__robotSettingsBaselineReady&&!control.__robotSettingsForceModified)){
+  if(!currentGroup||(groups&&groups.indexOf(currentGroup)<0))return;
+  if(!control.disabled&&(force||!control.__robotSettingsBaselineReady)){
    control.__robotSettingsSavedValue=controlSnapshot(control);
    control.__robotSettingsBaselineReady=true;
-   control.__robotSettingsForceModified=false;
   }
  });
+ if(!groups&&force)settingsBaselineReady=true;
  refreshSettingsDirtyState();
 }
 function markSettingsDirty(){refreshSettingsDirtyState();}
@@ -128,8 +124,8 @@ function markSettingsSaved(group){
   if(settingsDirtyGroup(control)!==group)return;
   control.__robotSettingsSavedValue=controlSnapshot(control);
   control.__robotSettingsBaselineReady=true;
-  control.__robotSettingsForceModified=false;
  });
+ settingsBaselineReady=trackedSettingsControls().filter(function(control){return !!settingsDirtyGroup(control)&&!control.disabled;}).every(function(control){return control.__robotSettingsBaselineReady;});
  refreshSettingsDirtyState();
 }
 function getRobotSettingsDrafts(skipGroups){
@@ -137,8 +133,7 @@ function getRobotSettingsDrafts(skipGroups){
  return trackedSettingsControls().reduce(function(drafts,control){
   const group=settingsDirtyGroup(control);
   if(!group||skipped.indexOf(group)>=0)return drafts;
-  const modified=!!control.__robotSettingsForceModified
-   ||(control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
+  const modified=control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue);
   if(modified)drafts.push({control:control,value:controlSnapshot(control)});
   return drafts;
  },[]);
@@ -152,18 +147,21 @@ function restoreRobotSettingsDrafts(drafts){
    Array.from(control.options).forEach(function(option){option.selected=Array.isArray(value)&&value.indexOf(option.value)>=0;});
   }else control.value=value==null?'':String(value);
  });
+ refreshSettingsDirtyState();
 }
 function trackSettingsEdit(event){
  const control=event.target;
  if(!control||!control.matches||!control.matches(TRACKED_CONTROL_SELECTOR))return;
- if(!settingsDirtyGroup(control))return;
+ const root=$('stream_settings_center');
+ if(!root||!root.contains(control)||!settingsDirtyGroup(control))return;
  refreshSettingsDirtyState();
 }
 function installSettingsDirtyTracking(root){
- // Capture phase + document delegation also sees newly-created inputs in the Maneuver editor.
- document.addEventListener('input',trackSettingsEdit,true);
- document.addEventListener('change',trackSettingsEdit,true);
- captureRobotSettingsSavedValues(null,false);
+ ['input','change','keyup'].forEach(function(type){
+  root.addEventListener(type,trackSettingsEdit,true);
+  document.addEventListener(type,trackSettingsEdit,true);
+ });
+ refreshSettingsDirtyState();
 }
 function normalize(value){const raw=String(value==null?'':value);return (typeof raw.normalize==='function'?raw.normalize('NFKC'):raw).toLocaleLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();}
 function categorySpec(id){return CATEGORIES.find(function(category){return category.id===id;})||CATEGORIES[0];}
@@ -241,17 +239,35 @@ function renderSearchResults(){
  });
  host.hidden=false;input.setAttribute('aria-expanded','true');
 }
-function openSettingsCenter(){
+async function openSettingsCenter(){
  const overlay=$('stream_settings_center');if(!overlay||isOpen)return;
  opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
  const mode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toUpperCase();
  const modeLabel=$('stream_settings_mode');if(modeLabel)modeLabel.textContent=mode+' MODE';
  overlay.hidden=false;overlay.classList.add('is-open');overlay.setAttribute('aria-hidden','false');isOpen=true;
- captureRobotSettingsSavedValues(null,false);
  if(typeof window.pauseStreamDashboardForSettings==='function')window.pauseStreamDashboardForSettings();
  if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(true);
  const search=$('stream_settings_search');if(search){search.value='';renderSearchResults();}
  activateCategory('lane');updateCategoryCounts();
+ const hasDrafts=getRobotSettingsDirtyGroups().length>0;
+ if(!hasDrafts&&typeof window.loadSettingsCenterValues==='function'){
+  overlay.classList.add('is-loading');
+  const pages=$('stream_settings_pages');if(pages){pages.style.pointerEvents='none';pages.style.opacity='.58';}
+  const saveButton=$('stream_settings_apply_all');if(saveButton)saveButton.disabled=true;
+  const status=$('wb_vision_status');if(status)status.textContent='Loading current settings from the active mode configuration…';
+  try{await window.loadSettingsCenterValues();}
+  catch(error){
+   settingsBaselineReady=false;updateSaveState();
+   if(status)status.textContent='Could not load settings: '+error.message;
+   if(saveButton)saveButton.disabled=true;
+  }finally{
+   if(pages){pages.style.pointerEvents='';pages.style.opacity='';}
+   if(saveButton&&window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.streamControl&&settingsBaselineReady)saveButton.disabled=false;
+  }
+ }else{
+  captureRobotSettingsSavedValues(null,false);
+  refreshSettingsDirtyState();
+ }
 }
 function closeSettingsCenter(){
  const overlay=$('stream_settings_center');if(!overlay||!isOpen)return;
@@ -282,6 +298,7 @@ function initialize(){
  window.markRobotSettingsSaved=markSettingsSaved;
  window.captureRobotSettingsSavedValues=captureRobotSettingsSavedValues;
  window.refreshRobotSettingsDirtyState=refreshSettingsDirtyState;
+ window.getRobotSettingsDirtyGroups=getRobotSettingsDirtyGroups;
  window.getRobotSettingsDrafts=getRobotSettingsDrafts;
  window.restoreRobotSettingsDrafts=restoreRobotSettingsDrafts;
  openButton.addEventListener('click',openSettingsCenter);closeButton.addEventListener('click',closeSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
