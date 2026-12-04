@@ -414,3 +414,39 @@
   left:0;
   right:auto!important;
 }
+
+
+/* Help suggestions: cap the panel height and show one command per row. */
+.terminal-suggestions{
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  grid-auto-flow:row;
+  align-content:start;
+  gap:4px;
+  max-height:280px;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+.terminal-suggestion{
+  display:flex;
+  width:100%;
+  min-width:0;
+  min-height:34px;
+  box-sizing:border-box;
+  justify-content:space-between;
+}
+.terminal-suggestion code{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.terminal-suggestion span{
+  flex:0 1 44%;
+  min-width:0;
+  max-width:44%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
