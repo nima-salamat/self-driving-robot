@@ -100,13 +100,13 @@ function renderCrosswalkChainEditor(){
     function addField(title,control){
       const label=document.createElement('label');label.appendChild(document.createTextNode(title));label.appendChild(control);row.appendChild(label);
     }
-    const direction=document.createElement('select');
+    const direction=document.createElement('select');direction.dataset.chainField='direction';
     [['f','Forward'],['b','Reverse']].forEach(function(option){const node=document.createElement('option');node.value=option[0];node.textContent=option[1];direction.appendChild(node);});
     direction.value=step.direction;direction.disabled=!STREAM_CONTROL_ALLOWED;
     direction.addEventListener('change',function(){step.direction=direction.value;updateCrosswalkChainPreview();});
     addField('Direction',direction);
 
-    const distance=document.createElement('input');distance.type='number';distance.min='0.05';distance.max='40';distance.step='0.05';distance.value=Number(step.distanceM).toFixed(2);distance.disabled=!STREAM_CONTROL_ALLOWED;
+    const distance=document.createElement('input');distance.dataset.chainField='distance';distance.type='number';distance.min='0.05';distance.max='40';distance.step='0.05';distance.value=Number(step.distanceM).toFixed(2);distance.disabled=!STREAM_CONTROL_ALLOWED;
     const pulseHint=document.createElement('span');pulseHint.className='crosswalk-step-pulses';
     function refreshPulseHint(){try{pulseHint.textContent='≈ '+crosswalkChainPulseCount(Number(distance.value))+' pulses';}catch(error){pulseHint.textContent='Pulse estimate unavailable';}}
     distance.addEventListener('input',function(){step.distanceM=Number(distance.value);refreshPulseHint();updateCrosswalkChainPreview();});
@@ -114,11 +114,11 @@ function renderCrosswalkChainEditor(){
     const distanceWrap=document.createElement('div');distanceWrap.appendChild(distance);distanceWrap.appendChild(pulseHint);
     addField('Distance (metres)',distanceWrap);
 
-    const speed=document.createElement('input');speed.type='number';speed.min='0';speed.max='255';speed.step='1';speed.value=String(step.pwm);speed.disabled=!STREAM_CONTROL_ALLOWED;
+    const speed=document.createElement('input');speed.dataset.chainField='speed';speed.type='number';speed.min='0';speed.max='255';speed.step='1';speed.value=String(step.pwm);speed.disabled=!STREAM_CONTROL_ALLOWED;
     speed.addEventListener('input',function(){step.pwm=Number(speed.value);updateCrosswalkChainPreview();});
     addField('Speed · PWM',speed);
 
-    const angle=document.createElement('input');angle.type='number';angle.min=String(servoMin);angle.max=String(servoMax);angle.step='1';angle.value=String(step.servo);angle.disabled=!STREAM_CONTROL_ALLOWED;
+    const angle=document.createElement('input');angle.dataset.chainField='servo';angle.type='number';angle.min=String(servoMin);angle.max=String(servoMax);angle.step='1';angle.value=String(step.servo);angle.disabled=!STREAM_CONTROL_ALLOWED;
     angle.addEventListener('input',function(){step.servo=Number(angle.value);updateCrosswalkChainPreview();});
     addField('Servo angle · °',angle);
 
