@@ -273,12 +273,27 @@ function loadAdvanced(){
     });
 }
 
+document.getElementById('confirm_crosswalk').addEventListener('click', ()=>{
+    const threshold=Number(advInputs.cross_thresh.value);
+    const sleep=Number(advInputs.cross_sleep.value);
+    const cooldown=Number(advInputs.cross_thresh_spend.value);
+    if(!Number.isInteger(threshold)||threshold<0||threshold>255){
+        showToast('Crosswalk threshold must be an integer from 0 to 255.');return;
+    }
+    if(!Number.isFinite(sleep)||sleep<0||!Number.isFinite(cooldown)||cooldown<0){
+        showToast('Crosswalk wait and cooldown values must be valid non-negative numbers.');return;
+    }
+    sendAdvanced({
+        CROSSWALK_THRESHOLD:threshold,
+        CROSSWALK_SLEEP:sleep,
+        CROSSWALK_THRESH_SPEND:cooldown
+    }).then(function(saved){
+        if(saved&&typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('crosswalk');
+    });
+});
+
 document.getElementById('confirm_advanced').addEventListener('click', ()=>{
     sendAdvanced({
-        LANE_THRESHOLD: parseInt(advInputs.lane_threshold.value)||0,
-        CROSSWALK_THRESHOLD: parseInt(advInputs.cross_thresh.value)||0,
-        CROSSWALK_SLEEP: parseFloat(advInputs.cross_sleep.value)||0,
-        CROSSWALK_THRESH_SPEND: parseFloat(advInputs.cross_thresh_spend.value)||0,
         READ_SIGN_THRESHOLD: parseInt(advInputs.read_sign_thresh.value)||0,
         TURN_RIGHT: parseInt(advInputs.turn_right.value)||0,
         TURN_LEFT: parseInt(advInputs.turn_left.value)||0,
@@ -286,6 +301,8 @@ document.getElementById('confirm_advanced').addEventListener('click', ()=>{
         STOP: parseInt(advInputs.stop_lvl.value)||0,
         WITH_SIGN: advInputs.with_sign.checked,
         WITH_APRILTAG: advInputs.with_apriltag.checked
+    }).then(function(saved){
+        if(saved&&typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('signs');
     });
 });
 
