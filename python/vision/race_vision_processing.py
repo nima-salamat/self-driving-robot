@@ -10,9 +10,39 @@ import cv2
 import numpy as np
 
 from vision.lane_boundary_tracking import LaneBoundaryTracker
+from vision.lane_geometry import (
+    angle_target_score,
+    best_midpoint_x,
+    extract_line,
+    line_index_for_midpoint,
+)
 from vision.lane_recovery_detection import detect_recovery_lines
 
 class VisionProcessor:
+    @staticmethod
+    def _extract_line(line):
+        return extract_line(line)
+
+    @staticmethod
+    def _angle_target_score(angle, target_angle, sigma):
+        return angle_target_score(angle, target_angle, sigma)
+
+    def _best_mid_x(self, lines, roi_w, roi_h, side=""):
+        return best_midpoint_x(
+            lines,
+            roi_w,
+            roi_h,
+            side,
+            expected_lane_angle=self._expected_lane_angle,
+            extract_line_fn=self._extract_line,
+            angle_score_fn=self._angle_target_score,
+        )
+
+    @staticmethod
+    def _line_index_for_midpoint(lines, midpoint):
+        return line_index_for_midpoint(
+            lines, midpoint, extract_line_fn=VisionProcessor._extract_line
+        )
     def __init__(self):
         self.last_steering = float(getattr(conf, "SERVO_CENTER", SERVO_CENTER))
         self.last_error = 0
@@ -29,25 +59,8 @@ class VisionProcessor:
         self._active_obstacle_handoff = None
 
     @staticmethod
-    def _extract_line(line):
-        """Normalize OpenCV line-segment outputs to four coordinates.
-
-        OpenCV detectors can return each segment as either (4,) or (1, 4).
-        Flattening the segment supports both formats while rejecting malformed
-        input with a useful error instead of failing later during unpacking.
-        """
-        coordinates = np.asarray(line).reshape(-1)
-        if coordinates.size != 4:
-            raise ValueError(
-                "Expected a line segment with 4 coordinates, "
-                f"got shape {np.asarray(line).shape}"
-            )
-        return coordinates
 
     @staticmethod
-    def _angle_target_score(angle, target_angle, sigma):
-        diff = abs(angle - target_angle)
-        return math.exp(-(diff ** 2) / (2 * sigma ** 2))
 
     def _expected_lane_angle(self, side):
         if getattr(conf, "USE_BEV", False):
@@ -57,71 +70,8 @@ class VisionProcessor:
         alpha = math.degrees(math.atan((LANE_WIDTH / 2) / y_projection))
         return 90 + alpha if side == "right" else 90 - alpha
 
-    def _best_mid_x(self, lines, roi_w, roi_h, side=""):
-        if lines is None:
-            return None
-        
-        roi_w_center = roi_w / 2
-        roi_h_bottom = roi_h
-        max_length = math.sqrt(math.pow(roi_w,2)+math.pow(roi_h,2))
-        
-        best_x_mid = None
-        best_score = -1
-        
-        for line in lines:
-            x1, y1, x2, y2 = self._extract_line(line)
-
-            slope = (y2 - y1) / (x2 - x1 + 1e-9)
-            angle = abs(math.degrees(math.atan(slope)))
-            
-            length = math.hypot(x2 - x1, y2 - y1)
-
-            x_mid = (x1 + x2) / 2
-            y_mid = (y1 + y2) / 2
-            
-            norm_length = min(length / max_length , 1)
-            norm_y = min(y_mid / roi_h_bottom, 1)
-            
-            if side == "right":
-                norm_x_side = max(0.0, min(1.0, 1.0 - (x_mid / roi_w)))
-            elif side == "left":
-                norm_x_side = max(0.0, min(1.0, x_mid / roi_w))
-            else:
-                norm_x_side = max(0.0, min(1.0, 1.0 - abs(x_mid - roi_w_center) / roi_w_center))
-            
-            if side == "left":
-                target_angle = self._expected_lane_angle("left")
-                angle_score = self._angle_target_score(angle, target_angle, sigma=20)
-            elif side == "right":
-                target_angle = self._expected_lane_angle("right")
-                angle_score = self._angle_target_score(angle, target_angle, sigma=20)
-            else:
-                angle_score = self._angle_target_score(angle, 90, sigma=25)
-
-            score = (
-                0.25 * norm_length +
-                0.45 * norm_x_side +
-                0.10 * norm_y +
-                0.20 * angle_score
-            )
-            
-            if score > best_score:
-                best_x_mid = x_mid
-                best_score = score
-
-        return best_x_mid
 
     @staticmethod
-    def _line_index_for_midpoint(lines, midpoint):
-        if lines is None or midpoint is None:
-            return None
-        best_index, best_distance = None, float("inf")
-        for index, line in enumerate(lines):
-            x1, _y1, x2, _y2 = VisionProcessor._extract_line(line)
-            distance = abs(float((x1 + x2) * 0.5) - float(midpoint))
-            if distance < best_distance:
-                best_index, best_distance = index, distance
-        return best_index
 
     def detect(self, frame, debug_frame=None):
         active_maneuver_roi = str(getattr(conf, "SIMULATOR_ACTIVE_OBSTACLE_ROI", "")).lower()
