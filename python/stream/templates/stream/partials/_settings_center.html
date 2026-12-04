@@ -17,7 +17,7 @@
 <section class="robot-settings-page" data-settings-page="motion" aria-label="Motion and Steering">{% include "stream/partials/panels/_settings_motion.html" %}</section>
 </div></main></div>
 <footer class="settings-center-footer">
-<div class="settings-center-footer-copy"><strong>Perception configuration</strong><span id="wb_vision_status" role="status" aria-live="polite">Loading lane detection settings…</span></div>
+<div class="settings-center-footer-copy"><strong>Perception configuration</strong><span id="wb_vision_status" class="robot-settings-status" role="status" aria-live="polite">Loading lane detection settings…</span></div>
 <div class="settings-center-footer-actions"><button type="button" class="btn" id="wb_vision_apply" {% if not stream_control %}disabled{% endif %}>Validate &amp; Apply</button><button type="button" class="ghost" id="stream_settings_done">Done</button></div>
 </footer>
 </section></div>
