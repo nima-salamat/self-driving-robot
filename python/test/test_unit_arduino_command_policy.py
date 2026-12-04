@@ -337,6 +337,16 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertIn(".terminal-suggestion-empty.is-error", stylesheet)
         self.assertIn('<kbd>Esc</kbd> hide help', template)
         self.assertNotIn('<kbd>Esc</kbd> close', template)
+        self.assertIn("function streamTerminalPositionSuggestions()", javascript)
+        self.assertIn("streamTerminalMeasureContext.measureText(prefix).width", javascript)
+        self.assertIn("input.selectionStart", javascript)
+        self.assertIn("host.style.left=left+'px'", javascript)
+        self.assertIn("host.style.top=top+'px'", javascript)
+        self.assertIn("host.dataset.anchor='caret'", javascript)
+        self.assertIn("input.addEventListener('select'", javascript)
+        self.assertIn("window.addEventListener('resize'", javascript)
+        self.assertIn(".terminal-output{\n  position:relative;", stylesheet)
+        self.assertIn("bottom:auto!important;", stylesheet)
 
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
