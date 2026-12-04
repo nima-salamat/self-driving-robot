@@ -293,3 +293,44 @@ async function applyMotionHardcodeSpeedSettings(inputId,statusId){
   if(status)status.textContent='Saved to '+String(window.STREAM_BOOTSTRAP.mode||'mode')+'.json · '+speed+' PWM · new steps only';
   showToast('HARDCODE_SPEED saved. It is the default for newly added hardcode steps; existing steps keep their own PWM.');
 }
+
+async function applyMotionServoDirectionSettings(inputId,statusId){
+  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
+  const input=$(inputId||'ext_servo_direction_legacy');
+  if(!input)throw new Error('SERVO_DIRECTION control is unavailable.');
+  const direction=String(input.value||'').trim().toLowerCase();
+  if(!['ltr','rtl'].includes(direction))throw new Error('SERVO_DIRECTION must be ltr or rtl.');
+  const fresh=await readConfig();
+  const current=String((fresh.advanced||{}).SERVO_DIRECTION||'ltr').trim().toLowerCase();
+  const mode=String(window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='race'?'race':'city';
+  const label=direction==='ltr'?'Left-to-right (LTR)':'Right-to-left (RTL)';
+  if(direction!==current){
+    const body=jsonClone(fresh);
+    body.advanced=body.advanced||{};
+    body.advanced.SERVO_DIRECTION=direction;
+    await applyFullConfig(body,'Updated '+mode.toUpperCase()+' servo steering direction',true,{preserveUnsaved:true});
+  }
+  const status=$(statusId||'ext_servo_direction_legacy_status');
+  if(status)status.textContent=(direction===current?'Already active':'Saved to '+mode+'.json')+' · '+label+' · active steering logic synchronized';
+  showToast(direction===current?'SERVO_DIRECTION is already active: '+label:'SERVO_DIRECTION saved for '+mode+'.json: '+label);
+}
+
+(function installLegacyServoDirectionControl(){
+  function bind(){
+    const button=$('ext_apply_servo_direction_legacy');
+    if(!button||button.dataset.servoDirectionBound==='true')return;
+    button.dataset.servoDirectionBound='true';
+    button.addEventListener('click',function(){
+      button.disabled=true;
+      applyMotionServoDirectionSettings('ext_servo_direction_legacy','ext_servo_direction_legacy_status')
+        .catch(function(error){
+          showToast('Could not apply SERVO_DIRECTION: '+error.message);
+          const status=$('ext_servo_direction_legacy_status');
+          if(status)status.textContent=error.message;
+        })
+        .finally(function(){button.disabled=!STREAM_CONTROL_ALLOWED;});
+    });
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});
+  else bind();
+})();

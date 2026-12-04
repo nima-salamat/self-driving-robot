@@ -710,9 +710,10 @@ class VisionProcessor:
         else:
             kp = 0
 
-        if SERVO_DIRECTION == "ltr":
+        servo_direction = str(getattr(conf, "SERVO_DIRECTION", SERVO_DIRECTION)).strip().lower()
+        if servo_direction == "ltr":
             steering_angle = servo_center - kp * error
-        elif SERVO_DIRECTION == "rtl":
+        elif servo_direction == "rtl":
             steering_angle = servo_center + kp * error
         else:
             steering_angle = servo_center - kp * error

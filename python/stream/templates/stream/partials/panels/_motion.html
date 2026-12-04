@@ -6,6 +6,15 @@
 <label class="label" for="ext_motion_hardcode_speed_legacy" data-settings-search-terms="HARDCODE_SPEED hardcode maneuver default new step pwm motor speed">Hardcode default speed · HARDCODE_SPEED (PWM)</label>
 <input type="number" id="ext_motion_hardcode_speed_legacy" min="0" max="255" step="1" class="counter" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="HARDCODE_SPEED hardcode maneuver default new step pwm motor speed">
 <div class="form-row"><button type="button" class="btn" id="ext_apply_hardcode_speed_legacy" {% if not stream_control %}disabled{% endif %}>Apply hardcode speed</button><span class="small-muted" id="ext_motion_hardcode_speed_legacy_status" role="status" aria-live="polite">Used for new hardcode steps only.</span></div>
-<div class="notice">Normal driving speed, steering calibration, PID and the full Maneuvers editor remain in <strong>File → Settings → Motion &amp; Steering</strong>.</div>
+<div class="section-title" style="margin-top:14px">Servo steering direction</div>
+<p class="small-muted">Choose how the physical servo responds to the lane-following steering correction. Use RTL if the steering response is reversed; this changes configuration only and does not send a servo movement command.</p>
+<label class="label" for="ext_servo_direction_legacy" data-settings-search-terms="SERVO_DIRECTION servo direction steering left to right right to left invert reverse polarity">Servo direction · SERVO_DIRECTION</label>
+<select id="ext_servo_direction_legacy" class="counter" style="width:100%" aria-describedby="ext_servo_direction_legacy_help" data-settings-search-terms="SERVO_DIRECTION servo direction steering left to right right to left invert reverse polarity">
+<option value="ltr" {% if advanced.get("SERVO_DIRECTION", "ltr") == "ltr" %}selected{% endif %}>Left-to-right (LTR)</option>
+<option value="rtl" {% if advanced.get("SERVO_DIRECTION", "ltr") == "rtl" %}selected{% endif %}>Right-to-left (RTL)</option>
+</select>
+<p class="small-muted" id="ext_servo_direction_legacy_help">LTR and RTL reverse the sign of the lane-following steering correction.</p>
+<div class="form-row"><button type="button" class="btn" id="ext_apply_servo_direction_legacy" {% if not stream_control %}disabled{% endif %}>Apply servo direction</button><span class="small-muted" id="ext_servo_direction_legacy_status" role="status" aria-live="polite">Applies to the active City/Race steering loop.</span></div>
+<div class="notice">Normal driving speed, servo center, PID and the full Maneuvers editor remain in <strong>File → Settings → Motion &amp; Steering</strong>.</div>
 </div>
 </details>

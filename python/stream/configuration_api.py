@@ -292,6 +292,10 @@ class StreamConfigurationMixin:
                 raise ValueError("LANE_ROI_MODE must be rectangle or trapezoid")
             if key == "RUN_LVL" and normalized not in {"MOVE", "STOP"}:
                 raise ValueError("RUN_LVL must be MOVE or STOP")
+            if key == "SERVO_DIRECTION":
+                normalized = str(normalized).strip().lower()
+                if normalized not in {"ltr", "rtl"}:
+                    raise ValueError("SERVO_DIRECTION must be ltr or rtl")
             if key.endswith("_WIDTH_FACTOR") and not 0.0 <= normalized <= 1.0:
                 raise ValueError(f"{key} must be between 0 and 1")
             if key.startswith("BEV_SRC_") and not -5.0 <= normalized <= 5.0:
@@ -465,6 +469,19 @@ class StreamConfigurationMixin:
         if odometry is not None and hasattr(odometry, "servo_center"):
             odometry.servo_center = float(center)
 
+    def _sync_live_servo_direction(self):
+        """Propagate the active mode steering sign to the live controller."""
+        direction = str(getattr(self.config, "SERVO_DIRECTION", "ltr")).strip().lower()
+        if direction not in {"ltr", "rtl"}:
+            raise ValueError("SERVO_DIRECTION must be ltr or rtl")
+        controller = getattr(self.config, "robot_controller", None)
+        if controller is not None:
+            controller.servo_direction = direction
+            pid = getattr(controller, "pid", None)
+            reset = getattr(pid, "reset", None)
+            if callable(reset):
+                reset()
+
     def _sync_live_pid_settings(self):
         """Replace the PID object from validated active-mode settings."""
         controller = getattr(self.config, "robot_controller", None)
@@ -494,6 +511,10 @@ class StreamConfigurationMixin:
             "SERVO_CENTER" in normalized["advanced"]
             and normalized["advanced"]["SERVO_CENTER"] != before.get("advanced", {}).get("SERVO_CENTER")
         )
+        servo_direction_changed = (
+            "SERVO_DIRECTION" in normalized["advanced"]
+            and normalized["advanced"]["SERVO_DIRECTION"] != before.get("advanced", {}).get("SERVO_DIRECTION")
+        )
         calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
         calibration_changed = any(
             key in normalized["advanced"]
@@ -520,6 +541,8 @@ class StreamConfigurationMixin:
                 self._sync_live_pid_settings()
             if servo_center_changed:
                 self._sync_live_servo_center()
+            if servo_direction_changed:
+                self._sync_live_servo_direction()
             if calibration_changed and camera is not None:
                 switch = getattr(camera, "set_camera_calibration_file", None)
                 if not callable(switch):
@@ -579,6 +602,11 @@ class StreamConfigurationMixin:
                     self._sync_live_servo_center()
                 except Exception:
                     logger.exception("Could not roll back live servo-center state after failed import")
+            if servo_direction_changed:
+                try:
+                    self._sync_live_servo_direction()
+                except Exception:
+                    logger.exception("Could not roll back live servo-direction state after failed import")
             if calibration_changed and camera is not None:
                 try:
                     camera.set_camera_calibration_file(

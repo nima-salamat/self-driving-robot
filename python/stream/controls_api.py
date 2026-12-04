@@ -47,6 +47,11 @@ class StreamControlsMixin:
                 self._sync_live_servo_center()
             except Exception:
                 logger.exception("Could not restore live servo-center state")
+        if "SERVO_DIRECTION" in snapshot:
+            try:
+                self._sync_live_servo_direction()
+            except Exception:
+                logger.exception("Could not restore live servo-direction state")
         try:
             set_marker_mode(
                 self.config,

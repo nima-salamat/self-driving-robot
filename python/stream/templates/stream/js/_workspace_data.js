@@ -156,6 +156,7 @@ function applyConfigToUI(snapshot,settingsOptions){
   if($("ext_motion_speed")&&advanced.SPEED!=null)$("ext_motion_speed").value=String(advanced.SPEED);
   if($("ext_motion_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($("ext_motion_hardcode_speed_legacy")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed_legacy").value=String(advanced.HARDCODE_SPEED);
+  if($("ext_servo_direction_legacy")&&advanced.SERVO_DIRECTION!=null)$("ext_servo_direction_legacy").value=String(advanced.SERVO_DIRECTION);
   if($("maneuver_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("maneuver_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($('with_sign'))$('with_sign').checked=!!advanced.WITH_SIGN;if($('with_apriltag'))$('with_apriltag').checked=!!advanced.WITH_APRILTAG;
   if(typeof updateInputsFromValues==='function')updateInputsFromValues();

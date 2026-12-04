@@ -132,6 +132,7 @@ ADVANCED_VARS = {
 
     "USE_BEV": True,
     "SERVO_CENTER": 95,
+    "SERVO_DIRECTION": "ltr",
     "ENCODER_PULSE_DISTANCE_CM": 0.4,
     "APPLY_CAMERA_CALIBRATION": True,
     "CAMERA_CALIBRATION_FILE": "assets/camera_calibrations/camera_calibration.npz",

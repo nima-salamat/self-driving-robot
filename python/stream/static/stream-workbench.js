@@ -40,7 +40,7 @@ function hydrateAdvancedSettings(response){
   ['cross_thresh','CROSSWALK_THRESHOLD'],['crosswalk_sleep','CROSSWALK_SLEEP'],['crosswalk_thresh_spend','CROSSWALK_THRESH_SPEND'],
   ['read_sign_threshold','READ_SIGN_THRESHOLD'],['turn_right','TURN_RIGHT'],['turn_left','TURN_LEFT'],['straight','STRAIGHT'],['stop_lvl','STOP'],
   ['ext_motion_speed','SPEED'],['ext_motion_hardcode_speed','HARDCODE_SPEED'],['ext_motion_hardcode_speed_legacy','HARDCODE_SPEED'],
-  ['ext_servo_center','SERVO_CENTER'],['maneuver_hardcode_speed','HARDCODE_SPEED']
+  ['ext_servo_center','SERVO_CENTER'],['ext_servo_direction_legacy','SERVO_DIRECTION'],['maneuver_hardcode_speed','HARDCODE_SPEED']
  ];
  fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
