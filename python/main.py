@@ -24,16 +24,19 @@ def _install_shutdown_handlers(shutdown_event):
     signal.signal(signal.SIGTERM, request_shutdown)
 
 
-def _apply_platform_defaults(config, platform_name=None):
+def _apply_platform_defaults(
+    config, platform_name=None, *, physical_camera=True
+):
     """Apply operating-system defaults before per-run CLI overrides."""
     platform_name = os.name if platform_name is None else platform_name
     if platform_name == "nt":
         # The Arduino serial transport is intentionally disabled on Windows.
         config.WITHOUT_ARDUINO = True
-        # Windows physical runs default to a USB webcam, even when the saved
-        # Raspberry Pi profile contains CAMERA_MODE="picam". An explicit
-        # --camera-mode CLI option is applied afterward and still takes priority.
-        config.CAMERA_MODE = "webcam"
+        if physical_camera:
+            # Windows physical runs default to a USB webcam, even when the saved
+            # Raspberry Pi profile contains CAMERA_MODE="picam". An explicit
+            # --camera-mode CLI option is applied afterward and still takes priority.
+            config.CAMERA_MODE = "webcam"
 
 
 def _validate_ml_lane_runtime(config):
@@ -319,7 +322,9 @@ if __name__ == "__main__":
         config.SIMULATION_VISION_PROFILE = spec.vision_profile
         config.WITHOUT_ARDUINO = True
         config.READ_ARDUINO_OUTPUT = False
-    _apply_platform_defaults(config)
+    _apply_platform_defaults(
+        config, physical_camera=spec.runtime_kind != "simulation"
+    )
 
     _apply_cli_overrides(config, args)
     if spec.runtime_kind == "simulation":
