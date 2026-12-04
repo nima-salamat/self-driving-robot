@@ -34,7 +34,7 @@ The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle,
 
 ## Keyboard shortcuts
 
-Press `Ctrl+\`` to open or close the Settings center. The Event Console uses `Ctrl+Alt+C`.
+Press **Ctrl + Backtick** to open or close the Settings center. The Event Console uses `Ctrl+Alt+C`.
 
 ## Command terminal
 
