@@ -59,38 +59,38 @@ function streamTerminalClearOutput(){
   }
 }
 function streamTerminalAppendHighlightedCommand(target,line){
-  const tokenPattern=/("(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\\s+|[^\\s]+)/g;
+  const tokenPattern=/(\"(?:\\.|[^\"])*\"|'(?:\\.|[^'])*'|\s+|[^\s]+)/g;
   const knownCommands=STREAM_TERMINAL_COMMANDS.map(function(item){return item.name.toLowerCase();});
   let firstWord=true,match;
   while((match=tokenPattern.exec(String(line||'')))!==null){
     const token=match[0];
-    if(/^\\s+$/.test(token)){target.appendChild(document.createTextNode(token));continue;}
+    if(/^\s+$/.test(token)){target.appendChild(document.createTextNode(token));continue;}
     const span=document.createElement('span');
     if(firstWord){
       span.className=knownCommands.indexOf(token.toLowerCase())>=0?'terminal-token-command':'terminal-token-command-unknown';
       firstWord=false;
-    }else if(/^["']/.test(token))span.className='terminal-token-string';
+// Stream Command Terminal: dispatches registered dashboard actions only.
     else if(/^--?[a-z0-9_-]+$/i.test(token))span.className='terminal-token-flag';
     else if(/^[A-Z][A-Z0-9_]{2,}$/.test(token))span.className='terminal-token-setting';
     else if(/^(true|false|on|off|status|enable|disable|freeze|live)$/i.test(token))span.className='terminal-token-keyword';
-    else if(/^[+-]?\\d+(?:\\.\\d+)?$/.test(token))span.className='terminal-token-number';
+    else if(/^[+-]?\d+(?:\.\d+)?$/.test(token))span.className='terminal-token-number';
     else if(token.indexOf('.')>=0)span.className='terminal-token-path';
     else span.className='terminal-token-argument';
     span.textContent=token;target.appendChild(span);
   }
 }
 function streamTerminalAppendHighlightedOutput(target,message){
-  const lines=String(message==null?'':message).split('\\n');
-  const tokenPattern=/"(?:\\\\.|[^"])*"(?=\\s*:)|"(?:\\\\.|[^"])*"|'(?:\\\\.|[^'])*'|\\b(?:true|false|null|undefined|on|off|connected|disconnected|enabled|disabled|stop|race|city|unknown)\\b|-?\\b\\d+(?:\\.\\d+)?%?/gi;
+  const lines=String(message==null?'':message).split('\n');
+  const tokenPattern=/"(?:\\.|[^"])*"(?=\s*:)|"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\b(?:true|false|null|undefined|on|off|connected|disconnected|enabled|disabled|stop|race|city|unknown)\b|-?\b\d+(?:\.\d+)?%?/gi;
   lines.forEach(function(line,index){
-    if(index)target.appendChild(document.createTextNode('\\n'));
-    const alertPrefix=line.match(/^(\\s*)(\\[error\\]|error\\b)/i);
+    if(index)target.appendChild(document.createTextNode('\n'));
+    const alertPrefix=line.match(/^(\s*)(\[error\]|error\b)/i);
     if(alertPrefix){
       target.appendChild(document.createTextNode(alertPrefix[1]));
       const alert=document.createElement('span');alert.className='terminal-token-error';alert.textContent=alertPrefix[2];target.appendChild(alert);
       line=line.slice(alertPrefix[0].length);
     }
-    const label=line.match(/^(\\s*)([A-Za-z][A-Za-z0-9 _./-]{0,40}?\\s*:)(\\s*)(.*)$/);
+    const label=line.match(/^(\s*)([A-Za-z][A-Za-z0-9 _./-]{0,40}?\s*:)(\s*)(.*)$/);
     if(label){
       target.appendChild(document.createTextNode(label[1]));
       const key=document.createElement('span');key.className='terminal-token-output-label';key.textContent=label[2];target.appendChild(key);
@@ -101,7 +101,7 @@ function streamTerminalAppendHighlightedOutput(target,message){
     while((match=tokenPattern.exec(line))!==null){
       if(match.index>cursor)target.appendChild(document.createTextNode(line.slice(cursor,match.index)));
       const token=match[0],span=document.createElement('span');
-      if(/^["']/.test(token))span.className=/^["].*["]$/.test(token)&&/\\s*:/.test(line.slice(match.index+token.length,match.index+token.length+4))?'terminal-token-json-key':'terminal-token-string';
+      if(/^["']/.test(token))span.className=/^["].*["]$/.test(token)&&/\s*:/.test(line.slice(match.index+token.length,match.index+token.length+4))?'terminal-token-json-key':'terminal-token-string';
       else if(/^(true|false|null|undefined)$/i.test(token))span.className='terminal-token-boolean';
       else if(/^(on|off|connected|disconnected|enabled|disabled|stop|race|city|unknown)$/i.test(token))span.className='terminal-token-keyword';
       else span.className='terminal-token-number';
