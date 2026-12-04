@@ -71,7 +71,6 @@ class StreamProfilesMixin:
                 profile=profiles.get(name)
                 if profile is None:return jsonify(success=False,message="profile not found"),404
                 if str(profile.get("mode","")).lower()!=self._mode_slug():return jsonify(success=False,message="profile mode does not match the active robot mode"),409
-                if str(getattr(self.config,"RUN_LVL","MOVE")).upper()!="STOP":return jsonify(success=False,message="Set RUN_LVL=STOP before loading a complete profile."),409
                 config=profile.get("config");vision=self._normalize_vision_settings(profile.get("vision",{}));workspace=self._sanitize_workspace(profile.get("workspace",{}))
                 self._normalize_full_config(config)
                 before_config=self._full_config_snapshot();before_vision=self._vision_tuning_snapshot()
