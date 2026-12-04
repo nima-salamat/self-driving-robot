@@ -26,6 +26,8 @@ Compare p50/p95 stage latency, measured camera FPS, loop FPS, dropped/skipped fr
 
 For physical City and Race vision, pass `--performance` to enable opt-in sub-stage timings inside the lane detector. The following bounded-window metrics are collected only while performance mode is enabled; normal runs do not call the stage clocks:
 
+- `camera_undistort`: camera calibration remap (non-multiprocess capture path).
+- `camera_resize`: camera output resizing (non-multiprocess capture path).
 - `lane_bev`: cached perspective-warp application (matrix-cache lookup/build is included).
 - `lane_debug_copy`: creation of the lane detector's debug image.
 - `lane_roi_setup`: ROI coordinate preparation, image views and trapezoid masks.
@@ -35,6 +37,8 @@ For physical City and Race vision, pass `--performance` to enable opt-in sub-sta
 - `lane_tracking`: recovery-ROI handling and the stateful lane-boundary tracker update.
 
 These stages are nested within the existing `lane` timing and must not be added together as though they were disjoint. Compare their p50/p95 values across repeated runs with the same camera, image size, mode, detector and debug settings. A `lane_tracking` spike can include recovery detection, not just the tracker's state update.
+
+Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtime details. In camera-multiprocessing mode, undistortion and resize execute in the capture worker and remain included in the aggregate `camera` timing; the two fine-grained camera timers are currently emitted by the non-multiprocess path only.
 
 ## Optional multiprocessing pipeline
 

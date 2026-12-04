@@ -5,6 +5,7 @@ import logging
 from collections import deque
 from calibration.asset_store import DEFAULT_CALIBRATION_REFERENCE, calibration_path_from_reference
 from calibration.calibrator import CameraCalibration
+from vision.stage_timing import record_stage, start_stage
 
 try:
     from picamera2 import Picamera2
@@ -399,6 +400,11 @@ class Camera:
         frame = None
         frame_resized = None
         self.last_capture_valid = False
+        profile_metrics = (
+            getattr(self.config, "runtime_metrics", None)
+            if bool(getattr(self.config, "PERFORMANCE", False))
+            else None
+        )
 
         def finish(result_frame, result_resized, valid):
             self.last_capture_at = time.monotonic()
@@ -432,9 +438,12 @@ class Camera:
                     self.consecutive_failures += 1
                     return finish(frame, frame_resized, False)
 
+            undistort_started = start_stage(profile_metrics)
             frame = self.camera_calibration.undistort(frame)
+            record_stage(profile_metrics, "camera_undistort", undistort_started)
 
             if with_resize:
+                resize_started = start_stage(profile_metrics)
                 if frame.shape[:2] != (self.resize_height, self.resize_width):
                     frame_resized = cv2.resize(
                         frame,
@@ -443,6 +452,7 @@ class Camera:
                     )
                 else:
                     frame_resized = frame
+                record_stage(profile_metrics, "camera_resize", resize_started)
 
             self.last_capture_valid = True
             self.consecutive_failures = 0
