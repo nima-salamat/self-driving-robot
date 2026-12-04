@@ -6,16 +6,16 @@
       </div>
       <div class="command-terminal-header-actions"><kbd>Ctrl</kbd><kbd>K</kbd><button type="button" class="ghost" id="ext_terminal_close" aria-label="Close command terminal">×</button></div>
     </header>
-    <div id="ext_terminal_output" class="terminal-output" role="log" aria-live="polite" aria-relevant="additions text"></div>
+    <div id="ext_terminal_output" class="terminal-output" role="log" aria-live="polite" aria-relevant="additions text">
+      <form id="ext_terminal_form" class="terminal-entry terminal-active-command-line" autocomplete="off">
+        <span id="ext_terminal_prompt" class="terminal-command-prompt" aria-hidden="true">robot@city:~$</span>
+        <div class="terminal-input-wrap">
+          <span id="ext_terminal_ghost" class="terminal-ghost" aria-hidden="true" hidden><span id="ext_terminal_ghost_typed" class="terminal-ghost-typed"></span><span id="ext_terminal_ghost_suffix" class="terminal-ghost-suffix"></span></span>
+          <input id="ext_terminal_input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Command prompt. Type a command after the prompt and press Enter." placeholder="" />
+        </div>
+      </form>
+    </div>
     <div id="ext_terminal_suggestions" class="terminal-suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
-    <form id="ext_terminal_form" class="terminal-entry" autocomplete="off">
-      <span id="ext_terminal_prompt" class="terminal-entry-prompt" aria-hidden="true">robot@city:~$</span>
-      <div class="terminal-input-wrap">
-        <span id="ext_terminal_ghost" class="terminal-ghost" aria-hidden="true" hidden><span id="ext_terminal_ghost_typed" class="terminal-ghost-typed"></span><span id="ext_terminal_ghost_suffix" class="terminal-ghost-suffix"></span></span>
-        <input id="ext_terminal_input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Enter a Stream command" placeholder="robot.status" />
-      </div>
-      <button type="submit" class="terminal-run-button" aria-label="Run command">Run</button>
-    </form>
     <footer id="ext_terminal_help" class="command-terminal-footer">
       <span><kbd>Enter</kbd> run</span><span><kbd>↑</kbd><kbd>↓</kbd> history</span><span><kbd>Tab</kbd> complete</span><span><kbd>Ctrl</kbd>+<kbd>Space</kbd> suggestions</span><span><kbd>Esc</kbd> close</span>
     </footer>
