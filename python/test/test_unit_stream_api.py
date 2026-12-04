@@ -759,7 +759,7 @@ class StreamApiTests(unittest.TestCase):
             self.assertIn("name:'" + command + "'", terminal_js)
         self.assertIn("SEND_AUTOMATIC_ARDUINO_COMMANDS:!!enabled", terminal_js)
         self.assertIn("'/set_advanced'", terminal_js)
-        self.assertIn("Ctrl+Space", terminal_html)
+        self.assertIn("<kbd>Ctrl</kbd>+<kbd>Space</kbd>", terminal_html)
         self.assertIn("ext_terminal_ghost_suffix", terminal_html)
         self.assertIn("event.code==='Space'", terminal_js)
         self.assertIn("openCommandTerminal();return;", extension)
