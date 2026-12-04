@@ -209,9 +209,11 @@ class VisionProcessor:
         cw_top, cw_bottom = int(conf.CW_TOP_ROI * height), int(conf.CW_BOTTOM_ROI * height)
         cw_left, cw_right = int(conf.CW_LEFT_ROI * width), int(conf.CW_RIGHT_ROI * width)
 
-        rl_frame = frame[rl_top:rl_bottom, rl_left:rl_right_].copy()
-        ll_frame = frame[ll_top:ll_bottom, ll_left_:ll_right].copy()
-        cw_frame = frame[cw_top:cw_bottom, cw_left:cw_right].copy()
+        # These crops are read-only views. The downstream OpenCV stages create
+        # their own outputs, so copying every ROI here only adds memory traffic.
+        rl_frame = frame[rl_top:rl_bottom, rl_left:rl_right_]
+        ll_frame = frame[ll_top:ll_bottom, ll_left_:ll_right]
+        cw_frame = frame[cw_top:cw_bottom, cw_left:cw_right]
 
         rl_frame = rl_frame if (rl_frame is not None and rl_frame.size != 0) else None
         ll_frame = ll_frame if (ll_frame is not None and ll_frame.size != 0) else None
