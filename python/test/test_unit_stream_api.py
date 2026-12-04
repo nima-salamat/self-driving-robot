@@ -724,6 +724,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("if(isOpen)closeSettingsCenter();else openSettingsCenter();", settings_shortcuts)
         self.assertNotIn("e.code==='Backquote'", core)
         self.assertIn("Open / close Settings center", shortcut_dialog)
+        self.assertIn("Ctrl + Backtick can still close Settings", shortcut_dialog)
         self.assertIn("Open Terminal from Quick Find / Settings search (press again)", shortcut_dialog)
         self.assertIn('<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd>', shortcut_dialog)
         self.assertNotIn("Ctrl+Backtick", shortcut_dialog)
