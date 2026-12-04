@@ -14,6 +14,7 @@ _LOG_LEVEL_NAMES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _FLUSH_LOGGER = "_self_driving_robot_internal_flush"
 _FLUSH_WAITERS: dict[str, threading.Event] = {}
 _FLUSH_WAITERS_LOCK = threading.Lock()
+_SHUTDOWN_LOCK = threading.RLock()
 _ATEXIT_REGISTERED = False
 
 
@@ -113,6 +114,15 @@ def configure_logging(level: str = "INFO", log_dir: str | os.PathLike[str] = "ou
     setattr(root, _LOGGER_CONFIGURED, True)
     listener.start()
 
+    # Start multiprocessing.Queue's feeder thread while normal thread creation
+    # is still available. The dispatcher intentionally ignores this private
+    # readiness record because no flush waiter is registered for its token.
+    readiness_record = logging.LogRecord(
+        _FLUSH_LOGGER, logging.INFO, __file__, 0,
+        "_central_listener_ready", None, None,
+    )
+    log_queue.put(readiness_record)
+
     if not _ATEXIT_REGISTERED:
         atexit.register(shutdown_logging)
         _ATEXIT_REGISTERED = True
@@ -181,29 +191,45 @@ def flush_logging(timeout: float = 3.0) -> bool:
 
 
 def shutdown_logging() -> None:
-    """Drain the worker queue and close the central handlers cleanly."""
-    root = logging.getLogger()
-    state = getattr(root, _LOGGING_STATE, None)
-    if state is None:
-        return
-    try:
-        state["listener"].stop()
-    except Exception:
-        logging.getLogger(__name__).exception("Could not stop central log listener cleanly")
-    for handler in state["managed_handlers"]:
-        root.removeHandler(handler)
+    """Drain the worker queue and close the central handlers cleanly.
+
+    This function is safe to call both from the runtime's normal finally
+    block and from the atexit fallback.
+    """
+    with _SHUTDOWN_LOCK:
+        root = logging.getLogger()
+        state = getattr(root, _LOGGING_STATE, None)
+        if state is None or state.get("shutdown", False):
+            return
+
+        # Mark the state before stopping the listener so a second shutdown
+        # request cannot race the queue sentinel or close the same handlers.
+        state["shutdown"] = True
         try:
-            handler.flush()
-        finally:
-            handler.close()
-    try:
-        state["queue"].close()
-        state["queue"].join_thread()
-    except (AttributeError, OSError, ValueError):
-        pass
-    for name in (_LOGGING_STATE, _LOGGER_CONFIGURED):
-        if hasattr(root, name):
-            delattr(root, name)
+            state["listener"].stop()
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not stop central log listener cleanly"
+            )
+
+        for handler in state["managed_handlers"]:
+            root.removeHandler(handler)
+            try:
+                handler.flush()
+            except Exception:
+                pass
+            finally:
+                handler.close()
+
+        try:
+            state["queue"].close()
+            state["queue"].join_thread()
+        except (AttributeError, OSError, RuntimeError, ValueError):
+            pass
+
+        for name in (_LOGGING_STATE, _LOGGER_CONFIGURED):
+            if hasattr(root, name):
+                delattr(root, name)
 
 
 __all__ = [
