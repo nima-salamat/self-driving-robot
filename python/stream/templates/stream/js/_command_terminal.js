@@ -577,6 +577,9 @@ function installCommandTerminal(){
   });
   input.addEventListener('click',function(){if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();});
   input.addEventListener('select',function(){if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();});
+  input.addEventListener('keyup',function(event){
+    if(streamTerminalSuggestionsOpen&&['ArrowLeft','ArrowRight','Home','End'].indexOf(event.key)!==-1)streamTerminalPositionSuggestions();
+  });
   window.addEventListener('resize',function(){if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();});
   close.addEventListener('click',closeCommandTerminal);
   modal.addEventListener('click',function(event){if(event.target===modal)closeCommandTerminal();});
