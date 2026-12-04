@@ -46,7 +46,7 @@ function buildCommandPalette(){
   search.addEventListener('keydown',function(event){
     if(event.key==='ArrowDown'){movePaletteResultFocus(event,1);return;}
     if(event.key==='ArrowUp'){movePaletteResultFocus(event,-1);return;}
-    if(event.key==='Enter'){
+    if(event.key==='Enter'&&search.value.trim()){
       const first=paletteResultButtons()[0];
       if(first){event.preventDefault();first.click();}
     }
