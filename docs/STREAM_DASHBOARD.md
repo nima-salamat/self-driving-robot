@@ -35,7 +35,81 @@ The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle,
 
 ## Command terminal
 
-The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal. The terminal uses the same wide editor dimensions as the Maneuver editor. Its input is directly editable; `Ctrl+Space` opens a floating contextual suggestion popup, `Tab` accepts a completion, and the Up/Down arrows recall commands.
+The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal. The terminal uses the same wide editor dimensions as the Maneuver editor. The active editable prompt is the last line inside the terminal scrollback (`robot@city:~# Stream Dashboard
+
+## Start and access
+
+Start the optional web workspace alongside a physical mode or simulator mode:
+
+```bash
+python python/main.py --mode city --stream
+# Open the URL printed by the runtime, normally http://<robot-ip>:5000
+```
+
+The Stream server is opt-in. Its default bind address is `127.0.0.1`, so the dashboard is local-only by default. For LAN access, configure both `STREAM_USERNAME` and `STREAM_PASSWORD` in `python/.env` or the process environment, then explicitly pass `--stream-host 0.0.0.0`. A non-loopback bind without credentials is rejected. Use the printed address from another device, not `0.0.0.0` as a browser destination.
+
+The Stream server does not own the camera or replace the mode's control loop. It displays the latest published frame and exposes selected runtime state and controls through its API.
+
+## Main implementation areas
+
+| Path | Responsibility |
+|---|---|
+| `python/stream/__init__.py` | Flask application, server lifecycle, frame/telemetry access and main route registration. |
+| `python/stream/template.py` | Main workspace HTML template. |
+| `python/stream/templates/` | Dedicated editor and feature templates, including simulator editor views. |
+| `python/stream/capabilities.py` | Mode-aware UI/API capabilities. |
+| `python/stream/auth_api.py` | Optional login/logout routes, authentication checks and response headers. |
+| `python/stream/` API modules | Feature-specific configuration, simulator, camera and runtime endpoints. |
+
+Check the active route-registration code before adding a new endpoint or assuming that a UI control is available in every mode.
+
+## Workspace capabilities
+
+The current workspace includes a CAD-style operational canvas and property editors, mode-specific configuration JSON import/export, presets and configuration history, undo/redo, runtime health/performance details, Arduino telemetry, sign-worker status, confidence and obstacle diagnostics, optional encoder mapping, frame snapshots/comparison, console filtering/export, log search, workspace profiles and a command palette.
+
+The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle, spawn and camera controls; AVIS exposes native distance-sensor configuration and controls supported by its adapter. Use read-only mode when inspecting a run without allowing dashboard configuration mutations.
+
+
+## Command terminal
+
+The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal.  / `robot@race:~# Stream Dashboard
+
+## Start and access
+
+Start the optional web workspace alongside a physical mode or simulator mode:
+
+```bash
+python python/main.py --mode city --stream
+# Open the URL printed by the runtime, normally http://<robot-ip>:5000
+```
+
+The Stream server is opt-in. Its default bind address is `127.0.0.1`, so the dashboard is local-only by default. For LAN access, configure both `STREAM_USERNAME` and `STREAM_PASSWORD` in `python/.env` or the process environment, then explicitly pass `--stream-host 0.0.0.0`. A non-loopback bind without credentials is rejected. Use the printed address from another device, not `0.0.0.0` as a browser destination.
+
+The Stream server does not own the camera or replace the mode's control loop. It displays the latest published frame and exposes selected runtime state and controls through its API.
+
+## Main implementation areas
+
+| Path | Responsibility |
+|---|---|
+| `python/stream/__init__.py` | Flask application, server lifecycle, frame/telemetry access and main route registration. |
+| `python/stream/template.py` | Main workspace HTML template. |
+| `python/stream/templates/` | Dedicated editor and feature templates, including simulator editor views. |
+| `python/stream/capabilities.py` | Mode-aware UI/API capabilities. |
+| `python/stream/auth_api.py` | Optional login/logout routes, authentication checks and response headers. |
+| `python/stream/` API modules | Feature-specific configuration, simulator, camera and runtime endpoints. |
+
+Check the active route-registration code before adding a new endpoint or assuming that a UI control is available in every mode.
+
+## Workspace capabilities
+
+The current workspace includes a CAD-style operational canvas and property editors, mode-specific configuration JSON import/export, presets and configuration history, undo/redo, runtime health/performance details, Arduino telemetry, sign-worker status, confidence and obstacle diagnostics, optional encoder mapping, frame snapshots/comparison, console filtering/export, log search, workspace profiles and a command palette.
+
+The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle, spawn and camera controls; AVIS exposes native distance-sensor configuration and controls supported by its adapter. Use read-only mode when inspecting a run without allowing dashboard configuration mutations.
+
+
+## Command terminal
+
+The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal. ); type directly after the prompt and press `Enter` to execute. The prompt stays in the scrollback with command output rather than appearing in a separate entry panel. `Ctrl+Space` opens a floating contextual suggestion popup, `Tab` accepts a completion, and the Up/Down arrows recall commands.
 
 Examples:
 
