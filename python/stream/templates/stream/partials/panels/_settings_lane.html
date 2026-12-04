@@ -17,8 +17,18 @@
 <label class="robot-settings-check"><input id="wb_hough_morph" type="checkbox" data-settings-search-terms="morphological close mask morphology"> Morphological close</label>
 </section>
 
+<section class="robot-settings-card" data-settings-group="crosswalk">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">03 · CROSSWALK DETECTION</span><h3>Crosswalk detection system</h3><p>Configure the active mode's crosswalk pixel threshold and timing. Maneuver routes and Arduino command sequences remain in the separate Maneuvers editor.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Crosswalk threshold · CW_THRESHOLD<input id="cross_thresh" type="number" min="0" max="255" step="1" data-settings-search-terms="crosswalk pixel threshold sensitivity detection"><small>Pixel threshold used by the active mode's crosswalk detector.</small></label>
+<label class="robot-settings-field">Crosswalk wait · CW_SLEEP (s)<input id="crosswalk_sleep" type="number" min="0" step="0.1" data-settings-search-terms="crosswalk wait delay sleep seconds"></label>
+<label class="robot-settings-field">Crosswalk re-detection cooldown · CW_THRESHOLD_SPEND (s)<input id="crosswalk_thresh_spend" type="number" min="0" step="0.1" data-settings-search-terms="crosswalk cooldown rediscovery interval"></label>
+</div>
+<div class="robot-settings-apply-row compact"><div><strong>Apply crosswalk detection</strong><p>Validates and saves detection values only; no motion or maneuver commands are issued.</p></div><button id="confirm_crosswalk" class="btn" type="button" data-settings-searchable data-settings-search-terms="apply save validate crosswalk detection threshold wait cooldown">Apply crosswalk settings</button></div>
+</section>
+
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">03 · CITY EXPERIMENTAL PIPELINE</span><h3>BLSF beta parameters</h3><p>Advanced parameters are shown only when BLSF beta is selected. They do not affect Classical/Hough or Race ML.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">04 · CITY EXPERIMENTAL PIPELINE</span><h3>BLSF beta parameters</h3><p>Advanced parameters are shown only when BLSF beta is selected. They do not affect Classical/Hough or Race ML.</p></header>
 <div id="wb_blsf_fields" class="robot-settings-fields" hidden>
 <label class="robot-settings-field">Random seed<input id="wb_blsf_seed" type="number" min="0" max="1000000" step="1"></label>
 <label class="robot-settings-field">Minimum segment length<input id="wb_blsf_min_segment" type="number" min="1" max="500" step="1"></label>
