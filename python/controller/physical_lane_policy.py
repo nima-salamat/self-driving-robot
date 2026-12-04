@@ -193,8 +193,10 @@ def apply_physical_lane_policy(robot, config, result, configured_speed):
 
 def stop_for_actuator_failure(robot, config, actuator):
     control = getattr(robot, "control", None)
-    if control is None or getattr(control, "without_arduino", False):
-        return
+    if control is None:
+        return False
+    if getattr(control, "without_arduino", False):
+        return True
     config.RUN_LVL = "STOP"
     robot._set_mode_runtime_fault(
         "actuator_command", True,
@@ -211,3 +213,87 @@ def stop_for_actuator_failure(robot, config, actuator):
             "%s failed and the subsequent firmware STOP was not acknowledged; "
             "the controller remains inhibited.", actuator
         )
+    return stop_confirmed
+
+
+
+def maintain_camera_obscured_state(robot, config, frame):
+    """Hold the physical vehicle stopped while camera frames remain obscured.
+
+    Retries an unacknowledged STOP at a bounded interval instead of flooding
+    the serial queue on every camera frame. A failed first STOP is escalated
+    to the common actuator-failure latch exactly once per obscuration episode.
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+    control = getattr(robot, "control", None)
+    if control is None:
+        return None, None
+
+    now = time.monotonic()
+    first_frame = not bool(getattr(robot, "_camera_obscured", False))
+    robot._camera_obscured = True
+
+    if first_frame:
+        logger.warning(
+            "Camera view is nearly black; holding motion until the image recovers"
+        )
+        robot._camera_obscured_stop_attempt_at = now
+        try:
+            robot._camera_obscured_stop_confirmed = bool(
+                control.stop(reason="camera_obscured")
+            )
+        except Exception:
+            robot._camera_obscured_stop_confirmed = False
+            logger.exception("Could not stop motion after camera occlusion")
+    elif not bool(getattr(robot, "_camera_obscured_stop_confirmed", False)):
+        last_attempt = getattr(robot, "_camera_obscured_stop_attempt_at", None)
+        if last_attempt is None or now - last_attempt >= 0.25:
+            robot._camera_obscured_stop_attempt_at = now
+            try:
+                robot._camera_obscured_stop_confirmed = bool(
+                    control.stop(reason="camera_obscured_retry")
+                )
+            except Exception:
+                logger.exception("Retrying the camera-occlusion STOP failed")
+
+    if (
+        not bool(getattr(robot, "_camera_obscured_stop_confirmed", False))
+        and not bool(getattr(robot, "_camera_obscured_failure_latched", False))
+    ):
+        robot._camera_obscured_failure_latched = True
+        robot._camera_obscured_stop_confirmed = bool(
+            stop_for_actuator_failure(
+                robot, config, "Camera-occlusion safety STOP"
+            )
+        )
+
+    if not (getattr(config, "STREAM", False) or getattr(config, "DEBUG", False)):
+        return None, None
+
+    center = int(getattr(config, "SERVO_CENTER", 95))
+    angle = getattr(control, "last_angle", None)
+    if angle is None:
+        angle = center
+    result = {
+        "steering_angle": int(angle),
+        "error": 0,
+        "lane_type": "camera_obscured",
+        "perception_valid": False,
+        "crosswalk": False,
+        "debug": {"combined": frame},
+    }
+    return result, angle
+
+
+def clear_camera_obscured_state(robot, logger=None):
+    """Reset only the camera-obscuration episode; never clear a latched STOP."""
+    if not bool(getattr(robot, "_camera_obscured", False)):
+        return
+    robot._camera_obscured = False
+    robot._camera_obscured_stop_confirmed = False
+    robot._camera_obscured_stop_attempt_at = None
+    robot._camera_obscured_failure_latched = False
+    if logger is not None:
+        logger.info("Camera image recovered from near-black state")

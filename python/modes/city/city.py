@@ -22,7 +22,12 @@ from traffic_sign_detector.area_filter import (
 from traffic_sign_detector.stop_hold import StopSignHold
 from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
-from controller.physical_lane_policy import apply_physical_lane_policy, stop_for_actuator_failure
+from controller.physical_lane_policy import (
+    apply_physical_lane_policy,
+    clear_camera_obscured_state,
+    maintain_camera_obscured_state,
+    stop_for_actuator_failure,
+)
 from modes.city.config_city import (
     SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
@@ -578,49 +583,19 @@ class Robot:
         return True
 
     def _handle_camera_obscured_frame(self, frame):
-        """Hold motion and keep publishing frames while the camera view is nearly black."""
-        first_frame = not bool(getattr(self, "_camera_obscured", False))
-        self._camera_obscured = True
-        if first_frame:
-            logger.warning("Camera view is nearly black; holding motion until the image recovers")
-            try:
-                self._camera_obscured_stop_confirmed = bool(
-                    self.control.stop(reason="camera_obscured")
-                )
-            except Exception:
-                self._camera_obscured_stop_confirmed = False
-                logger.exception("Could not stop motion after camera occlusion")
-        elif not bool(getattr(self, "_camera_obscured_stop_confirmed", False)):
-            try:
-                self._camera_obscured_stop_confirmed = bool(self.control.stop())
-            except Exception:
-                logger.exception("Retrying the camera-occlusion stop command failed")
-
-        if not bool(getattr(self, "_camera_obscured_stop_confirmed", False)):
-            stop_for_actuator_failure(
-                self, config_city, "Camera-occlusion safety STOP"
+        """Hold motion and publish diagnostics while the camera view is obscured."""
+        result, angle = maintain_camera_obscured_state(
+            self, config_city, frame
+        )
+        if result is not None:
+            self.handle_debug_stream(
+                result, frame, angle, False,
+                "camera obscured; holding motion", ""
             )
 
-        if config_city.STREAM or config_city.DEBUG:
-            center = int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER))
-            angle = getattr(self.control, "last_angle", None)
-            if angle is None:
-                angle = center
-            result = {
-                "steering_angle": int(angle),
-                "error": 0,
-                "lane_type": "camera_obscured",
-                "perception_valid": False,
-                "crosswalk": False,
-                "debug": {"combined": frame},
-            }
-            self.handle_debug_stream(result, frame, angle, False, "camera obscured; holding motion", "")
-
     def _clear_camera_obscured_state(self):
-        if bool(getattr(self, "_camera_obscured", False)):
-            self._camera_obscured = False
-            self._camera_obscured_stop_confirmed = False
-            logger.info("Camera image recovered from near-black state")
+        clear_camera_obscured_state(self, logger)
+
 
     def _run_stop_hold_cycle(self):
         """Check STOP on every camera frame while keeping Debug/Stream alive."""
