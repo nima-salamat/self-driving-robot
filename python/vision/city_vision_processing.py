@@ -58,10 +58,6 @@ class VisionProcessor:
         self._last_obstacle_handoff_token = None
         self._active_obstacle_handoff = None
 
-    @staticmethod
-
-    @staticmethod
-
     def _expected_lane_angle(self, side):
         if getattr(conf, "USE_BEV", False):
             return 90
@@ -94,8 +90,6 @@ class VisionProcessor:
         points = restored.reshape(-1, 4)
         points[:, [0, 2]] = (max(0, int(roi_width)) - 1) - points[:, [0, 2]]
         return restored
-
-    @staticmethod
 
     def detect(self, frame, debug_frame=None):
         if frame is None:

@@ -58,10 +58,6 @@ class VisionProcessor:
         self._last_obstacle_handoff_token = None
         self._active_obstacle_handoff = None
 
-    @staticmethod
-
-    @staticmethod
-
     def _expected_lane_angle(self, side):
         if getattr(conf, "USE_BEV", False):
             return 90
@@ -70,8 +66,6 @@ class VisionProcessor:
         alpha = math.degrees(math.atan((LANE_WIDTH / 2) / y_projection))
         return 90 + alpha if side == "right" else 90 - alpha
 
-
-    @staticmethod
 
     def detect(self, frame, debug_frame=None):
         active_maneuver_roi = str(getattr(conf, "SIMULATOR_ACTIVE_OBSTACLE_ROI", "")).lower()
