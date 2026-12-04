@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from vision.lane_boundary_tracking import LaneBoundaryTracker
+from vision.lane_roi_processing import process_lane_roi
 from vision.lane_geometry import (
     angle_target_score,
     best_midpoint_x,
@@ -238,71 +239,15 @@ class VisionProcessor:
 
         # --- Process ROI: gray -> blur -> edges -> mask -> HoughLinesP ---
         def process_roi(roi, mask=None):
-            if bool(getattr(conf, "OLD_METHOD", OLD_METHOD)):
-                if roi is None:
-                    return None, None
-                
-                gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-                _, gray = cv2.threshold(gray, conf.LANE_THRESHOLD, 255, cv2.THRESH_BINARY)
-                edges = cv2.Canny(gray, 100, 150)
-                
-                if mask is not None:
-                    edges = cv2.bitwise_and(edges, edges, mask=mask)
-                    
-                legacy_method = bool(getattr(conf, "OLD_METHOD", OLD_METHOD))
-                lines = cv2.HoughLinesP(
-                    edges,
-                    1,
-                    np.pi / 180,
-                    threshold=int(getattr(conf, "HOUGH_THRESHOLD", 20 if legacy_method else 15)),
-                    minLineLength=max(1, int(getattr(conf, "HOUGH_MIN_LINE_LENGTH", 5))),
-                    maxLineGap=max(0, int(getattr(conf, "HOUGH_MAX_LINE_GAP", 5 if legacy_method else 20))),
-                )
-                return edges, lines
-            else:
-                if roi is None:
-                    return None, None
-
-                gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-                blur_kernel = max(1, int(getattr(conf, "HOUGH_BLUR_KERNEL", 3)))
-                if blur_kernel % 2 == 0:
-                    blur_kernel += 1
-                if blur_kernel > 1:
-                    gray = cv2.GaussianBlur(gray, (blur_kernel, blur_kernel), 0)
-                sobel_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-                sobel_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-
-                magnitude = cv2.magnitude(sobel_x, sobel_y)
-                magnitude = cv2.convertScaleAbs(magnitude)
-
-                _, edges = cv2.threshold(
-                    magnitude,
-                    conf.LANE_THRESHOLD,
-                    255,
-                    cv2.THRESH_BINARY
-                )
-                if bool(getattr(conf, "HOUGH_MORPH_CLOSE", True)):
-                    kernel = self._morph_kernel
-                    edges = cv2.morphologyEx(
-                        edges,
-                        cv2.MORPH_CLOSE,
-                        kernel,
-                        iterations=1
-                    )
-
-                if mask is not None:
-                    edges = cv2.bitwise_and(edges, edges, mask=mask)
-
-                legacy_method = bool(getattr(conf, "OLD_METHOD", OLD_METHOD))
-                lines = cv2.HoughLinesP(
-                    edges,
-                    1,
-                    np.pi / 180,
-                    threshold=int(getattr(conf, "HOUGH_THRESHOLD", 20 if legacy_method else 15)),
-                    minLineLength=max(1, int(getattr(conf, "HOUGH_MIN_LINE_LENGTH", 5))),
-                    maxLineGap=max(0, int(getattr(conf, "HOUGH_MAX_LINE_GAP", 5 if legacy_method else 20))),
-                )
-                return edges, lines
+            return process_lane_roi(
+                roi,
+                mask=mask,
+                config=conf,
+                morph_kernel=self._morph_kernel,
+                cv2_module=cv2,
+                np_module=np,
+                old_method_default=OLD_METHOD,
+            )
 
         rl_edge, rl_lines = process_roi(rl_frame, mask=mask_rl)
         ll_edge, ll_lines = process_roi(ll_frame, mask=mask_ll)
