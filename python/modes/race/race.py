@@ -4,6 +4,7 @@ from utils.config_mode import set_race_mode
 # set_race_mode()
 
 from manager.output_manager import OutputManager
+from modes.physical_runtime import PhysicalModeRuntimeMixin
 from vision.camera import Camera
 from vision.race_vision_processing import VisionProcessor
 from visualization.lane_debug_overlay import render_lane_debug_overlay, normalize_display_frame, resolve_visual_steering_angle, roi_color_bgr
@@ -137,7 +138,11 @@ if not hasattr(config_race, "debug_frames_list") or not isinstance(config_race.d
 config_race.DEBUG = False
 
 
-class Robot:
+class Robot(PhysicalModeRuntimeMixin):
+    @property
+    def runtime_config(self):
+        return config_race
+
     def __init__(self):
         self.metrics = getattr(config_race, "runtime_metrics", None)
         self.health = getattr(config_race, "health_monitor", None)
@@ -311,54 +316,9 @@ class Robot:
             if hasattr(config_race, "USE_SIGN"):
                 config_race.USE_SIGN = config_race.WITH_SIGN
 
-    def _sleep_interruptible(self, seconds):
-        event = getattr(config_race, "SHUTDOWN_EVENT", None)
-        seconds = max(0.0, float(seconds))
-        if event is None:
-            time.sleep(seconds)
-            return False
-        return bool(event.wait(seconds))
 
-    def _pace_control_loop(self):
-        period = max(0.001, float(getattr(config_race, "CONTROL_PERIOD", 0.01)))
-        self._next_control_time += period
-        delay = self._next_control_time - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
-        else:
-            self._next_control_time = time.monotonic()
 
-    @_measure_stage("rate_wait")
-    def _wait_for_processing_slot(self):
-        if not getattr(self, "processing_rate", None):
-            self.processing_rate = ProcessingRateController(
-                getattr(config_race, "TARGET_PROCESSING_FPS", DEFAULT_TARGET_FPS)
-            )
-            config_race.processing_rate_controller = self.processing_rate
-        return self.processing_rate.wait_for_slot(
-            getattr(config_race, "SHUTDOWN_EVENT", None)
-        )
 
-    def _set_mode_runtime_fault(self, name, active, message):
-        """Log safety-fault transitions once and mirror them to the runtime health panel."""
-        active = bool(active)
-        state_attr = "_mode_runtime_fault_" + str(name)
-        was_active = bool(getattr(self, state_attr, False))
-        if active == was_active:
-            return
-        setattr(self, state_attr, active)
-        health = getattr(self, "health", None)
-        if active:
-            logger.error("%s", message)
-            if health is not None:
-                from utils.health import FaultSeverity
-                health.set_fault(
-                    name, True, severity=FaultSeverity.CRITICAL, message=message
-                )
-        else:
-            if health is not None:
-                health.set_fault(name, False)
-            logger.info("%s", message)
 
     def _latch_adaptive_obstacle_safe_stop(self, reason):
         """Latch planner uncertainty until the operator explicitly resumes."""
@@ -465,152 +425,9 @@ class Robot:
     def update_debug_frames(self, frame):
         publish_debug_frame(config_race, frame)
 
-    def _observe_stop_result(self, stop_seen, detector_kind=None):
-        """Update the mode-owned STOP state from a fresh detector observation."""
-        if not hasattr(self, "stop_hold"):
-            self.stop_hold = StopSignHold()
 
-        if stop_seen:
-            self.stop_last_seen = time.time()
-            if detector_kind is not None:
-                self.stop_hold_detector_kind = detector_kind
 
-        was_active = self.stop_hold.active
-        self.stop_hold.observe(
-            stop_present=bool(stop_seen),
-            fresh=bool(getattr(self, "last_sign_observation_fresh", False)),
-            observation_time=getattr(self, "last_sign_observation_at", None),
-            now=time.monotonic(),
-        )
 
-        if self.stop_hold.active and not was_active:
-            self._last_stop_command_at = None
-            self._last_stop_release_attempt_at = None
-            self._set_mcu_stop_latched(
-                True,
-                force=True,
-                send_command=True,
-            )
-        return self.stop_hold.active
-
-    def _set_mcu_stop_latched(self, latched, force=False, send_command=True):
-        """Gate Python motion and periodically transmit the ordinary STOP command."""
-        latched = bool(latched)
-        control = getattr(self, "control", None)
-        if control is None:
-            self._mcu_stop_latched = latched
-            return True
-
-        without_arduino = getattr(control, "without_arduino", False) is True
-        connection = getattr(control, "connection", None)
-        connected = without_arduino or bool(
-            getattr(connection, "connected", False)
-        )
-        previous_connected = getattr(self, "_stop_connection_state", None)
-        self._stop_connection_state = connected
-        reconnected = connected and previous_connected is False
-        now = time.monotonic()
-        refresh_interval = max(
-            0.05,
-            float(
-                getattr(
-                    config_race, "STOP_COMMAND_REFRESH_INTERVAL", 0.25
-                )
-            ),
-        )
-
-        inhibit = getattr(control, "set_motion_inhibited", None)
-        if latched:
-            if callable(inhibit):
-                try:
-                    if not inhibit(True, reason="traffic_stop"):
-                        return False
-                except Exception:
-                    logger.exception("Failed to enable the Python traffic STOP gate")
-                    return False
-            elif not without_arduino:
-                logger.error("Controller does not support motion inhibition")
-                return False
-
-            was_latched = bool(getattr(self, "_mcu_stop_latched", False))
-            self._mcu_stop_latched = True
-            if without_arduino:
-                return True
-            if not send_command:
-                return True
-
-            due = (
-                force
-                or not was_latched
-                or reconnected
-                or self._last_stop_command_at is None
-                or now - self._last_stop_command_at >= refresh_interval
-            )
-            if not due:
-                return True
-
-            # Throttle retries while disconnected, then force an immediate stop
-            # after the connection returns.
-            self._last_stop_command_at = now
-            if not connected or not callable(getattr(control, "stop", None)):
-                return False
-            try:
-                return bool(control.stop(reason="traffic_stop"))
-            except Exception:
-                logger.exception("Failed to transmit traffic STOP")
-                return False
-
-        if not getattr(self, "_mcu_stop_latched", False):
-            return True
-        if not without_arduino:
-            if not connected:
-                return False
-            last_attempt = getattr(self, "_last_stop_release_attempt_at", None)
-            if (
-                not reconnected
-                and last_attempt is not None
-                and now - last_attempt < refresh_interval
-            ):
-                return False
-            self._last_stop_release_attempt_at = now
-
-        if callable(inhibit):
-            try:
-                success = bool(
-                    inhibit(False, reason="traffic_sign_cleared")
-                )
-            except Exception:
-                logger.exception("Failed to release the Python traffic STOP gate")
-                success = False
-        else:
-            success = bool(without_arduino)
-
-        if success:
-            self._mcu_stop_latched = False
-            self._last_stop_command_at = None
-            self._last_stop_release_attempt_at = None
-        return success
-
-    def _keep_stop_hold(self):
-        """Keep Python motion inhibited and refresh the ordinary MCU stop."""
-        success = self._set_mcu_stop_latched(
-            True,
-            send_command=getattr(
-                config_race, "SEND_TRAFFIC_STOP_COMMAND", False
-            ),
-        )
-        return bool(success)
-
-    def _release_stop_hold_if_ready(self):
-        """Release after STOP has remained absent for the configured interval."""
-        if not self.stop_hold.can_release(time.monotonic()):
-            return False
-        if not self._set_mcu_stop_latched(False):
-            return False
-        if not self.stop_hold.release(time.monotonic()):
-            return False
-        self.stop_hold_detector_kind = None
-        return True
 
     def _handle_camera_obscured_frame(self, frame):
         """Hold motion and publish diagnostics while the camera view is obscured."""
@@ -676,9 +493,6 @@ class Robot:
 
 
    
-    def _shutdown_requested(self):
-        event = getattr(config_race, "SHUTDOWN_EVENT", None)
-        return bool(event is not None and event.is_set())
 
     def _set_race_inhibited(self, inhibited, reason):
         inhibit = getattr(self.control, "set_motion_inhibited", None)
