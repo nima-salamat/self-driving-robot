@@ -6,11 +6,8 @@
 <label class="robot-settings-field">Minimum detector box area · px²<input id="wb_sign_min_area" type="number" min="0" max="10000000" step="25" data-settings-search-terms="sign area minimum detector box pixel filtering"><small>This is detector-box area in pixels, not estimated real-world size.</small></label>
 </div></section>
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN &amp; CROSSWALK DECISIONS</span><h3>Recognition thresholds</h3><p>These legacy decision thresholds are stored in the active mode configuration and are independent of Hough lane detection parameters.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN RECOGNITION</span><h3>Recognition thresholds</h3><p>These sign-recognition values are stored in the active mode configuration. Crosswalk detection has its own card beside Lane Detection.</p></header>
 <div class="robot-settings-fields">
-<label class="robot-settings-field">Crosswalk threshold · CW_THRESHOLD<input id="cross_thresh" type="number" min="0" max="255" step="1"></label>
-<label class="robot-settings-field">Crosswalk wait · CW_SLEEP (s)<input id="crosswalk_sleep" type="number" min="0" step="0.1"></label>
-<label class="robot-settings-field">Crosswalk threshold spend<input id="crosswalk_thresh_spend" type="number" min="0" step="0.1"></label>
 <label class="robot-settings-field">Read sign threshold<input id="read_sign_threshold" type="number" min="0" step="1"></label>
 <label class="robot-settings-field">Turn right level<input id="turn_right" type="number" min="0" step="1"></label>
 <label class="robot-settings-field">Turn left level<input id="turn_left" type="number" min="0" step="1"></label>
