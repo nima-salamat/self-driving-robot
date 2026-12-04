@@ -402,3 +402,15 @@
 @keyframes terminal-help-spin{
   to{transform:rotate(360deg)}
 }
+
+
+/* The help list is positioned by JS from the live input caret inside scrollback. */
+.terminal-output{
+  position:relative;
+}
+.terminal-suggestions{
+  top:0;
+  bottom:auto!important;
+  left:0;
+  right:auto!important;
+}
