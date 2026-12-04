@@ -248,12 +248,6 @@ async function applyServoCenter(){
     throw new Error('SERVO_CENTER must be an integer strictly between '+minimum+' and '+maximum+'.');
   }
   const fresh=await readConfig();
-  const advanced=fresh.advanced||{};
-  const current=Number(advanced.SERVO_CENTER==null?95:advanced.SERVO_CENTER);
-  const runLevel=String(advanced.RUN_LVL||'MOVE').trim().toUpperCase();
-  if(center!==current&&runLevel!=='STOP'){
-    throw new Error('Set RUN_LVL=STOP first. Servo center cannot be changed while the robot is in MOVE.');
-  }
   const body=jsonClone(fresh);
   body.advanced=body.advanced||{};
   body.advanced.SERVO_CENTER=center;
@@ -272,10 +266,6 @@ async function applyMotionSpeedSettings(){
   const speed=Number(input.value);
   if(!Number.isInteger(speed)||speed< -255||speed>255)throw new Error('SPEED must be an integer from -255 to 255.');
   const fresh=await readConfig();
-  const advanced=fresh.advanced||{};
-  const current=Number(advanced.SPEED==null?175:advanced.SPEED);
-  const runLevel=String(advanced.RUN_LVL||'MOVE').toUpperCase();
-  if(speed!==current&&runLevel!=='STOP')throw new Error('Set RUN_LVL=STOP before changing SPEED. Saving does not issue a motor command.');
   const body=jsonClone(fresh);body.advanced=body.advanced||{};body.advanced.SPEED=speed;
   await applyFullConfig(body,'Updated lane-following motor speed',true,{preserveUnsaved:true,savedGroups:['motion-speed']});
   if(typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('motion-speed');
