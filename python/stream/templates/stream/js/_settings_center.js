@@ -37,15 +37,20 @@ const TRACKED_CONTROL_SELECTOR='input:not([type="hidden"]),select,textarea';
 function trackedSettingsControls(){
  const selectors=['#stream_settings_center','#ext_pid_settings_dialog','#ext_maneuver_settings_dialog','#ext_motion_config_panel'];
  const found=new Set();
- selectors.forEach(function(selector){const root=$(selector);if(root)root.querySelectorAll(TRACKED_CONTROL_SELECTOR).forEach(function(control){found.add(control);});});
+ selectors.forEach(function(selector){
+  const root=$(selector);
+  if(root)root.querySelectorAll(TRACKED_CONTROL_SELECTOR).forEach(function(control){found.add(control);});
+ });
  return Array.from(found);
 }
 function settingsDirtyGroup(control){
+ if(!control)return null;
+ // HARDCODE_SPEED is one persisted setting displayed in three different panels.
+ if(control.id==='maneuver_hardcode_speed'||control.id==='ext_motion_hardcode_speed'||control.id==='ext_motion_hardcode_speed_legacy')return 'motion-hardcode';
  const page=control.closest&&control.closest('[data-settings-page]');
  if(page){
   if(page.dataset.settingsPage==='motion'){
    if(control.id==='ext_motion_speed')return 'motion-speed';
-   if(control.id==='ext_motion_hardcode_speed')return 'motion-hardcode';
    if(control.id==='ext_servo_center')return 'motion-servo';
    return null;
   }
@@ -79,11 +84,9 @@ function controlLabelElement(control){
 function paintControlChange(control){
  const label=controlLabelElement(control);
  if(label)label.classList.add('settings-field-trackable');
- const current=controlSnapshot(control);
- if(!control.__robotSettingsBaselineReady&&!control.__robotSettingsForceModified){
-  control.__robotSettingsSavedValue=current;control.__robotSettingsBaselineReady=true;
- }
- const modified=!!control.__robotSettingsForceModified||!snapshotEqual(current,control.__robotSettingsSavedValue);
+ const hasBaseline=!!control.__robotSettingsBaselineReady;
+ const modified=!!control.__robotSettingsForceModified
+  ||(hasBaseline&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
  if(label)label.classList.toggle('settings-field-modified',modified);
  control.classList.toggle('settings-field-modified-control',modified);
  control.setAttribute('data-settings-modified',modified?'true':'false');
@@ -110,7 +113,7 @@ function captureRobotSettingsSavedValues(group,force){
  trackedSettingsControls().forEach(function(control){
   const currentGroup=settingsDirtyGroup(control);
   if(groups&&groups.indexOf(currentGroup)<0)return;
-  if(force||!control.__robotSettingsBaselineReady){
+  if(force||(!control.__robotSettingsBaselineReady&&!control.__robotSettingsForceModified)){
    control.__robotSettingsSavedValue=controlSnapshot(control);
    control.__robotSettingsBaselineReady=true;
    control.__robotSettingsForceModified=false;
@@ -129,16 +132,37 @@ function markSettingsSaved(group){
  });
  refreshSettingsDirtyState();
 }
+function getRobotSettingsDrafts(skipGroups){
+ const skipped=Array.isArray(skipGroups)?skipGroups:[];
+ return trackedSettingsControls().reduce(function(drafts,control){
+  const group=settingsDirtyGroup(control);
+  if(!group||skipped.indexOf(group)>=0)return drafts;
+  const modified=!!control.__robotSettingsForceModified
+   ||(control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
+  if(modified)drafts.push({control:control,value:controlSnapshot(control)});
+  return drafts;
+ },[]);
+}
+function restoreRobotSettingsDrafts(drafts){
+ (drafts||[]).forEach(function(entry){
+  const control=entry&&entry.control;if(!control||!control.isConnected)return;
+  const value=entry.value;
+  if(control.type==='checkbox'||control.type==='radio')control.checked=!!value;
+  else if(control.tagName==='SELECT'&&control.multiple){
+   Array.from(control.options).forEach(function(option){option.selected=Array.isArray(value)&&value.indexOf(option.value)>=0;});
+  }else control.value=value==null?'':String(value);
+ });
+}
 function trackSettingsEdit(event){
  const control=event.target;
  if(!control||!control.matches||!control.matches(TRACKED_CONTROL_SELECTOR))return;
+ if(!settingsDirtyGroup(control))return;
  refreshSettingsDirtyState();
 }
 function installSettingsDirtyTracking(root){
- ['input','change'].forEach(function(type){root.addEventListener(type,trackSettingsEdit);});
- ['ext_pid_settings_dialog','ext_maneuver_settings_dialog','ext_motion_config_panel'].forEach(function(id){
-  const modal=$(id);if(modal)['input','change'].forEach(function(type){modal.addEventListener(type,trackSettingsEdit);});
- });
+ // Capture phase + document delegation also sees newly-created inputs in the Maneuver editor.
+ document.addEventListener('input',trackSettingsEdit,true);
+ document.addEventListener('change',trackSettingsEdit,true);
  captureRobotSettingsSavedValues(null,false);
 }
 function normalize(value){const raw=String(value==null?'':value);return (typeof raw.normalize==='function'?raw.normalize('NFKC'):raw).toLocaleLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();}
@@ -258,6 +282,8 @@ function initialize(){
  window.markRobotSettingsSaved=markSettingsSaved;
  window.captureRobotSettingsSavedValues=captureRobotSettingsSavedValues;
  window.refreshRobotSettingsDirtyState=refreshSettingsDirtyState;
+ window.getRobotSettingsDrafts=getRobotSettingsDrafts;
+ window.restoreRobotSettingsDrafts=restoreRobotSettingsDrafts;
  openButton.addEventListener('click',openSettingsCenter);closeButton.addEventListener('click',closeSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  search.addEventListener('input',renderSearchResults);

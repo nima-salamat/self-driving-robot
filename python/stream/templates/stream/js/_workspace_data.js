@@ -140,8 +140,13 @@ async function saveUILayers(){
   const data=await response.json().catch(function(){return {};});if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
   const after=await readConfig().catch(function(){return currentConfig;});rememberUndo(before,after);currentConfig=after;drawPrecisionOverlay();scheduleWorkspaceSave();return data;
 }
-function applyConfigToUI(snapshot){
+function applyConfigToUI(snapshot,settingsOptions){
   const cfg=normalizedConfig(snapshot);if(!cfg)return;
+  const options=settingsOptions||{};
+  const preserveUnsaved=options.preserveUnsaved===true;
+  const savedGroups=Array.isArray(options.savedGroups)?options.savedGroups:[];
+  const drafts=preserveUnsaved&&typeof window.getRobotSettingsDrafts==='function'
+    ?window.getRobotSettingsDrafts(savedGroups):[];
   currentConfig=cfg;values=jsonClone(cfg.values||values);advanced=jsonClone(cfg.advanced||advanced);ui=jsonClone(cfg.ui||ui);
   ui.colors=ui.colors||{};ui.visible=ui.visible||{};ui.opacity=ui.opacity||{};
   [['ML','#38bdf8'],['MR','#f59e0b']].forEach(function(item){if(ui.visible[item[0]]==null)ui.visible[item[0]]=true;if(!ui.colors[item[0]])ui.colors[item[0]]=item[1];if(ui.opacity[item[0]]==null)ui.opacity[item[0]]=1;});
@@ -158,10 +163,18 @@ function applyConfigToUI(snapshot){
   const runtime=cfg.runtime||{};if(runtime.target_processing_fps!=null&&$('ext_target_fps'))$('ext_target_fps').value=String(runtime.target_processing_fps);
   syncLegacyLayerControls();syncLayerControls();
   if(typeof window.syncPropertiesSelection==='function'&&$('prop_target'))window.syncPropertiesSelection($('prop_target').value);
-  if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(null,false);
+  if(preserveUnsaved&&typeof window.restoreRobotSettingsDrafts==='function')window.restoreRobotSettingsDrafts(drafts);
+  if(typeof window.captureRobotSettingsSavedValues==='function'){
+    if(preserveUnsaved){
+      if(savedGroups.length)window.captureRobotSettingsSavedValues(savedGroups,true);
+    }else{
+      window.captureRobotSettingsSavedValues(null,true);
+    }
+  }
+  if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
   renderWorkspaceCanvas();drawPrecisionOverlay();
 }
-async function applyFullConfig(snapshot,label,trackForUndo){
+async function applyFullConfig(snapshot,label,trackForUndo,settingsOptions){
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
   const body=normalizedConfig(snapshot);if(!body)throw new Error('Configuration snapshot is invalid.');
   const before=currentConfig?jsonClone(currentConfig):await readConfig();
@@ -169,7 +182,7 @@ async function applyFullConfig(snapshot,label,trackForUndo){
   try{
     const response=await nativeFetch('/api/config/full',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data=await response.json().catch(function(){return {};});if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
-    applyConfigToUI(data.config);
+    applyConfigToUI(data.config,settingsOptions);
     const after=normalizedConfig(data.config);
     if(trackForUndo)rememberUndo(before,after);
     noteWorkspaceEvent('info',label||'Configuration restored');return data.config;
@@ -178,13 +191,13 @@ async function applyFullConfig(snapshot,label,trackForUndo){
 async function doUndo(){
   if(!undoStack.length)return;const target=undoStack.pop(),previous=currentConfig?jsonClone(currentConfig):null;
   if(previous)redoStack.push(previous);
-  try{const result=await applyFullConfig(target,'Undo configuration change');currentConfig=normalizedConfig(result);restoreTrackingStack();}
+  try{const result=await applyFullConfig(target,'Undo configuration change',true,{preserveUnsaved:false});currentConfig=normalizedConfig(result);restoreTrackingStack();}
   catch(err){undoStack.push(target);if(previous&&redoStack.length)redoStack.pop();restoreTrackingStack();showToast('Undo failed: '+err.message);}
 }
 async function doRedo(){
   if(!redoStack.length)return;const target=redoStack.pop(),previous=currentConfig?jsonClone(currentConfig):null;
   if(previous)undoStack.push(previous);
-  try{const result=await applyFullConfig(target,'Redo configuration change');currentConfig=normalizedConfig(result);restoreTrackingStack();}
+  try{const result=await applyFullConfig(target,'Redo configuration change',true,{preserveUnsaved:false});currentConfig=normalizedConfig(result);restoreTrackingStack();}
   catch(err){redoStack.push(target);if(previous&&undoStack.length)undoStack.pop();restoreTrackingStack();showToast('Redo failed: '+err.message);}
 }
 async function refreshWorkspaceProfiles(){
@@ -260,7 +273,7 @@ function importFullConfigFile(file){
     if(!normalized||!normalized.values||!normalized.advanced||!normalized.ui)throw new Error('JSON is missing required full configuration sections.');
     if(normalized.mode!==String(window.STREAM_BOOTSTRAP.mode || 'mode').toLowerCase())throw new Error('File mode does not match this dashboard.');
     if(!confirm('Import this full configuration into the live robot runtime?'))return;
-    const result=await applyFullConfig(normalized,'Imported full configuration',true);showToast('Full configuration imported');currentConfig=normalizedConfig(result);await refreshHistory();
+    const result=await applyFullConfig(normalized,'Imported full configuration',true,{preserveUnsaved:false});showToast('Full configuration imported');currentConfig=normalizedConfig(result);await refreshHistory();
   }catch(err){showToast('Import failed: '+err.message);}};reader.onerror=function(){showToast('Could not read the selected file');};reader.readAsText(file);
 }
 async function exportFullConfig(){

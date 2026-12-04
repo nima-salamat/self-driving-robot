@@ -287,7 +287,7 @@ document.getElementById('confirm_crosswalk').addEventListener('click', ()=>{
         CROSSWALK_THRESHOLD:threshold,
         CROSSWALK_SLEEP:sleep,
         CROSSWALK_THRESH_SPEND:cooldown
-    }).then(function(saved){
+    }, {allowWhileSettingsOpen:true}).then(function(saved){
         if(saved&&typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('crosswalk');
     });
 });
@@ -301,7 +301,7 @@ document.getElementById('confirm_advanced').addEventListener('click', ()=>{
         STOP: parseInt(advInputs.stop_lvl.value)||0,
         WITH_SIGN: advInputs.with_sign.checked,
         WITH_APRILTAG: advInputs.with_apriltag.checked
-    }).then(function(saved){
+    }, {allowWhileSettingsOpen:true}).then(function(saved){
         if(saved&&typeof window.markRobotSettingsSaved==='function')window.markRobotSettingsSaved('signs');
     });
 });
