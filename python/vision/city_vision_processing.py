@@ -145,9 +145,16 @@ class VisionProcessor:
             frame = cv2.warpPerspective(frame, self._bev_matrix, (width, height), flags=cv2.INTER_LINEAR)
             record_stage(profile_metrics, "lane_bev", bev_started)
             
-        debug_copy_started = start_stage(profile_metrics)
-        debug_frame = frame.copy() if (conf.DEBUG or getattr(conf, "STREAM", False) or hall_requested or simulator_backend == "avis") else None
-        record_stage(profile_metrics, "lane_debug_copy", debug_copy_started)
+        debug_frame_needed = bool(
+            conf.DEBUG or getattr(conf, "STREAM", False)
+            or hall_requested or simulator_backend == "avis"
+        )
+        if debug_frame_needed:
+            debug_copy_started = start_stage(profile_metrics)
+            debug_frame = frame.copy()
+            record_stage(profile_metrics, "lane_debug_copy", debug_copy_started)
+        else:
+            debug_frame = None
 
         roi_setup_started = start_stage(profile_metrics)
         rl_top, rl_bottom = int(conf.RL_TOP_ROI * height), int(conf.RL_BOTTOM_ROI * height)
@@ -300,7 +307,9 @@ class VisionProcessor:
         ll_edge, ll_lines = process_roi(ll_input, mask=ll_input_mask)
         record_stage(profile_metrics, "lane_preprocess", lane_preprocess_started)
 
-        crosswalk_started = start_stage(profile_metrics)
+        crosswalk_started = (
+            start_stage(profile_metrics) if cw_frame is not None else None
+        )
         crosswalk = False
         cw_lines = []
 
