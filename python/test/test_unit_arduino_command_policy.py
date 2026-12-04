@@ -319,6 +319,20 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertIn(".terminal-token-command-unknown{", stylesheet)
         self.assertIn("visibility:visible", stylesheet)
         self.assertIn("position:absolute!important", stylesheet)
+        self.assertIn("card.addEventListener('click'", javascript)
+        self.assertIn("target.closest('button,input,textarea,select,a,[contenteditable=\\"true\\"]')", javascript)
+        self.assertIn("streamTerminalSuggestionsOpen=true;", javascript)
+        self.assertIn("Loading suggestions…", javascript)
+        self.assertIn("No suggestions available.", javascript)
+        self.assertIn("Suggestions are taking too long.", javascript)
+        self.assertIn("},1800);", javascript)
+        self.assertIn("},2000);", javascript)
+        self.assertIn("streamTerminalSuggestionRenderToken++;", javascript)
+        self.assertIn("event.key==='Escape'", javascript)
+        self.assertIn("if(streamTerminalSuggestionsOpen)streamTerminalHideSuggestions();", javascript)
+        self.assertNotIn("else closeCommandTerminal();return;", javascript)
+        self.assertIn("streamTerminalCompletionValues(query,false)", javascript)
+
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
