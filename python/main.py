@@ -7,7 +7,7 @@ import math
 from utils import json_config
 from utils.config_mode import set_city_mode, set_race_mode
 from utils.health import HealthMonitor
-from utils.logging_setup import configure_logging
+from utils.logging_setup import configure_logging, shutdown_logging
 from utils.parser import parse_args
 from utils.preflight import run_preflight
 from utils.runtime_metrics import RuntimeMetrics
@@ -30,6 +30,10 @@ def _apply_platform_defaults(config, platform_name=None):
     if platform_name == "nt":
         # The Arduino serial transport is intentionally disabled on Windows.
         config.WITHOUT_ARDUINO = True
+        # Windows physical runs default to a USB webcam, even when the saved
+        # Raspberry Pi profile contains CAMERA_MODE="picam". An explicit
+        # --camera-mode CLI option is applied afterward and still takes priority.
+        config.CAMERA_MODE = "webcam"
 
 
 def _validate_ml_lane_runtime(config):
@@ -431,4 +435,10 @@ if __name__ == "__main__":
     base_config.SHUTDOWN_EVENT = shutdown_event
     _install_shutdown_handlers(shutdown_event)
 
-    start()
+    try:
+        start()
+    finally:
+        # Stop the QueueListener while Python can still create/join its queue
+        # threads. The atexit registration remains as an idempotent fallback
+        # for early exits such as --preflight and startup validation failures.
+        shutdown_logging()
