@@ -68,12 +68,13 @@
         <div class="shortcut-note">Paste a copied pair such as <code>0.325, 0.640</code> into Left/Top for the first ROI corner or Right/Bottom for the second corner. Press Apply to save.</div>
       </section>
       <section class="shortcut-group"><h3>Workspace & configuration</h3>
-        <div class="shortcut-row"><span>Command palette</span><kbd>Ctrl</kbd><kbd>K</kbd></div>
+        <div class="shortcut-row"><span>Open / close Settings center</span><kbd>Ctrl</kbd><kbd>`</kbd></div>
+        <div class="shortcut-row"><span>Quick Find / command palette</span><kbd>Ctrl</kbd><kbd>K</kbd></div>
+        <div class="shortcut-row"><span>Open Terminal from Quick Find / Settings search (press again)</span><kbd>Ctrl</kbd><kbd>K</kbd><span class="shortcut-or">again</span></div>
         <div class="shortcut-row"><span>Open this shortcut guide</span><kbd>F1</kbd><kbd>?</kbd></div>
-        <div class="shortcut-row"><span>Event Console open / close</span><kbd>Ctrl</kbd><kbd>`</kbd></div>
+        <div class="shortcut-row"><span>Event Console open / close</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd></div>
         <div class="shortcut-row"><span>Toggle settings panels</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd></div>
         <div class="shortcut-row"><span>Focus panel navigation; use ↑/↓, Space or Enter</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>P</kbd></div>
-        <div class="shortcut-row"><span>Toggle Event Console</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd></div>
         <div class="shortcut-row"><span>Increase / decrease console height by one step</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd><span class="shortcut-or">/</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd></div>
         <div class="shortcut-row"><span>Widen / narrow settings panel</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>A</kbd><span class="shortcut-or">/</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>D</kbd></div>
         <div class="shortcut-row"><span>Refresh configuration values &amp; advanced settings</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd></div>
@@ -85,8 +86,8 @@
         <div class="shortcut-row"><span>Close dialog / dropdown</span><kbd>Esc</kbd></div>
       </section>
       <section class="shortcut-group shortcut-safety"><h3>Runtime & safety</h3>
-        <div class="shortcut-row"><span>Request software STOP (no confirmation)</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd></div>
-        <p class="shortcut-note">This shortcut requests a software stop through the dashboard API. It is <strong>not</strong> a hardware emergency stop; use the physical cutoff when required. Resume motion remains confirmation-gated.</p>
+        <div class="shortcut-row"><span>Toggle robot motion (STOP / confirmed resume)</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd></div>
+        <p class="shortcut-note">When moving, this requests a software STOP. When already stopped, it requests a confirmation-gated resume. It is <strong>not</strong> a hardware emergency stop; use the physical cutoff when required.</p>
       </section>
     </div>
     <footer class="shortcut-footer"><span>Letter shortcuts use physical key positions and work across keyboard language layouts. Ctrl+Alt menu letters are underlined while the modifier keys are held. In an open menu use ↑/↓ to move, Enter/Space to activate, and Esc to return to the menu label. Other shortcuts are disabled while typing in a field.</span><button type="button" class="btn" id="shortcut_done">Done</button></footer>
