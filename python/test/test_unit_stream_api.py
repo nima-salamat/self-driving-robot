@@ -767,6 +767,12 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("installCommandTerminal();", extension)
         self.assertIn(".terminal-ghost-suffix", css)
         self.assertNotIn("eval(", terminal_js)
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if node:
+            checked = subprocess.run([node, "--check", str(stream_dir / "templates" / "stream" / "js" / "_command_terminal.js")], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr or checked.stdout)
 
     def _valid_camera_calibration_bytes(self):
         payload = io.BytesIO()
