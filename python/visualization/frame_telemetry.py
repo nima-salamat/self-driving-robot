@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import math
 
+import cv2
+import numpy as np
+
 
 DEFAULT_FRAME_OVERLAY = {
     "fps": True,
     "realfps": False,
     "status": True,
     "applied_angle": True,
-    "vision_angle": True,
+    "vision_angle": False,
     "servo_center": True,
     "crosswalk": False,
     "sign": False,
@@ -23,11 +26,11 @@ DEFAULT_FRAME_OVERLAY = {
     "candidate_labels": True,
 }
 FRAME_OVERLAY_LABELS = {
-    "fps": "Processing FPS",
+    "fps": "Processing FPS (1-second rate)",
     "realfps": "Camera FPS",
     "status": "Mode status",
-    "applied_angle": "Applied servo angle",
-    "vision_angle": "Vision steering target",
+    "applied_angle": "Applied steering output angle",
+    "vision_angle": "Vision steering target (diagnostic)",
     "servo_center": "Servo center",
     "crosswalk": "Crosswalk state",
     "sign": "Detected sign",
@@ -67,8 +70,8 @@ def _format_number(value, decimals=1):
 def build_frame_telemetry(
     config,
     *,
-    instant_fps=None,
-    real_fps=None,
+    processing_fps=None,
+    camera_fps=None,
     status=None,
     applied_angle=None,
     vision_angle=None,
@@ -94,15 +97,15 @@ def build_frame_telemetry(
 
     tokens = []
     if enabled["fps"]:
-        tokens.append("FPS:" + _format_number(instant_fps))
+        tokens.append("FPS:" + _format_number(processing_fps))
     if enabled["realfps"]:
-        tokens.append("RealFPS:" + _format_number(real_fps))
+        tokens.append("CameraFPS:" + _format_number(camera_fps))
     if enabled["status"]:
         tokens.append("Status:" + _safe_text(status, 22))
     if enabled["applied_angle"]:
-        tokens.append("Applied:" + _format_number(applied_angle))
-    if enabled["vision_angle"]:
-        tokens.append("Target:" + _format_number(vision_angle))
+        tokens.append("Steering:" + _format_number(applied_angle))
+    if enabled["vision_angle"] and vision_angle is not None:
+        tokens.append("VisionTarget:" + _format_number(vision_angle))
     if enabled["servo_center"]:
         tokens.append("Center:" + _format_number(getattr(config, "SERVO_CENTER", 95), 0))
     if enabled["crosswalk"] and crosswalk is not None:
@@ -139,3 +142,44 @@ def build_frame_telemetry(
     if current:
         lines.append(current)
     return lines
+
+
+
+def draw_frame_telemetry(frame, lines, *, origin=(10, 20)):
+    """Return a frame copy with the configured telemetry lines rendered."""
+    if frame is None:
+        return None
+
+    display_frame = frame.copy()
+    height, width = display_frame.shape[:2]
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.3
+    thickness = 1
+    line_height = 15
+    org_x, org_y_start = map(int, origin)
+
+    for index, line in enumerate(lines or ()):
+        y_pos = org_y_start + (index * line_height)
+        (text_width, text_height), baseline = cv2.getTextSize(
+            str(line), font, scale, thickness
+        )
+        pad = 4
+        x1 = max(0, org_x - pad)
+        y1 = max(0, y_pos - text_height - pad)
+        x2 = min(width, org_x + text_width + pad)
+        y2 = min(height, y_pos + baseline + pad)
+
+        roi = display_frame[y1:y2, x1:x2]
+        if roi.size > 0:
+            blurred = cv2.GaussianBlur(roi, (15, 15), 0)
+            lightened = cv2.addWeighted(
+                blurred, 0.3, np.full_like(blurred, 255), 0.7, 0
+            )
+            display_frame[y1:y2, x1:x2] = lightened
+
+        cv2.putText(
+            display_frame, str(line), (org_x, y_pos),
+            font, scale, (0, 0, 0), thickness,
+        )
+
+    return display_frame
