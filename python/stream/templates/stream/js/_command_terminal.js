@@ -271,7 +271,10 @@ function streamTerminalSyncInput(){
 }
 async function streamTerminalRenderSuggestions(){
   const input=streamTerminalElement('ext_terminal_input'),host=streamTerminalElement('ext_terminal_suggestions');if(!input||!host)return;
-  const values=await streamTerminalCompletionValues(input.value);host.replaceChildren();streamTerminalSuggestionIndex=values.length?0:-1;
+  const query=input.value;
+  const values=await streamTerminalCompletionValues(query);
+  if(input.value!==query||!streamTerminalSuggestionsOpen)return;
+  host.replaceChildren();streamTerminalSuggestionIndex=values.length?0:-1;
   if(!values.length){const empty=document.createElement('div');empty.className='terminal-suggestion-empty';empty.textContent='No suggestions for this input.';host.appendChild(empty);}
   else values.slice(0,40).forEach(function(item,index){
     const button=document.createElement('button');button.type='button';
