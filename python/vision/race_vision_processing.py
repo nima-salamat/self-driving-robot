@@ -148,9 +148,15 @@ class VisionProcessor:
             frame = cv2.warpPerspective(frame, self._bev_matrix, (width, height), flags=cv2.INTER_LINEAR)
             record_stage(profile_metrics, "lane_bev", bev_started)
             
-        debug_copy_started = start_stage(profile_metrics)
-        debug_frame = frame.copy() if (conf.DEBUG or getattr(conf, "STREAM", False) or hall_requested) else None
-        record_stage(profile_metrics, "lane_debug_copy", debug_copy_started)
+        debug_frame_needed = bool(
+            conf.DEBUG or getattr(conf, "STREAM", False) or hall_requested
+        )
+        if debug_frame_needed:
+            debug_copy_started = start_stage(profile_metrics)
+            debug_frame = frame.copy()
+            record_stage(profile_metrics, "lane_debug_copy", debug_copy_started)
+        else:
+            debug_frame = None
 
         # --- ROI pixel bounds ---
         roi_setup_started = start_stage(profile_metrics)
