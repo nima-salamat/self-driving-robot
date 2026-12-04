@@ -1213,26 +1213,31 @@ void loop() {
       hostHeartbeatSeen = true;
     }
     else if (work == "watchdog reset") {
-      if (hostWatchdogLatched && hostHeartbeatSeen &&
+      if ((hostWatchdogLatched || adaptiveWatchdogLatched) && hostHeartbeatSeen &&
           millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
           !adaptiveEmergencyLatched && !emergencyStopActive &&
           currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
         hostWatchdogLatched = false;
         adaptiveWatchdogLatched = false;
         Serial.println("HOST_WATCHDOG_RESET");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" WATCHDOG_RESET"); }
       } else {
         Serial.println("HOST_WATCHDOG_RESET_REJECTED");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       }
     }
     else if (work == "pulse fault reset") {
       if (pulseFaultLatched && hostHeartbeatSeen &&
           millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
-          !hostWatchdogLatched && !adaptiveEmergencyLatched && !emergencyStopActive &&
+          !hostWatchdogLatched && !adaptiveWatchdogLatched &&
+          !adaptiveEmergencyLatched && !emergencyStopActive &&
           currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
         pulseFaultLatched = false;
         Serial.println("PULSE_FAULT_RESET");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" PULSE_FAULT_RESET"); }
       } else {
         Serial.println("PULSE_FAULT_RESET_REJECTED");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       }
     }
     else if (work == "front sensor reset") {
@@ -1243,19 +1248,21 @@ void loop() {
           !emergencyStopActive && currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
         frontSensorFaultLatched = false;
         Serial.println("FRONT_SENSOR_RESET");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" FRONT_SENSOR_RESET"); }
       } else {
         Serial.println("FRONT_SENSOR_RESET_REJECTED");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       }
     }
-    else if (hostWatchdogLatched && work != "stop" && work != "status") {
+    else if (hostWatchdogLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
       Serial.println("HOST_WATCHDOG_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
-    else if (pulseFaultLatched && work != "stop" && work != "status") {
+    else if (pulseFaultLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
       Serial.println("PULSE_FAULT_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
-    else if (frontSensorFaultLatched && work != "stop" && work != "status") {
+    else if (frontSensorFaultLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
       Serial.println("FRONT_SENSOR_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
@@ -1302,11 +1309,17 @@ void loop() {
       }
     }
     else if (work == "lane adaptive release") {
-      if (!hostAdaptiveMode || !adaptiveEmergencyLatched || !ultraRight.sampleValid || ultraRight.getCm() <= adaptiveEmergencyDistanceCm) {
+      if (!hostAdaptiveMode || !adaptiveEmergencyLatched || !ultraRight.sampleValid ||
+          millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
+          ultraRight.getCm() <= adaptiveEmergencyDistanceCm ||
+          !hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS ||
+          emergencyStopActive || currentMotorSpeed != 0 || movingByPulses || queue.count() > 0) {
         Serial.println("LANE ADAPTIVE RELEASE REJECTED");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
         adaptiveEmergencyLatched = false;
         Serial.println("LANE ADAPTIVE RELEASE ACK");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" ADAPTIVE_EMERGENCY_RELEASED"); }
       }
     }
     else if (work == "stop") {
@@ -1506,6 +1519,7 @@ void loop() {
       (!ultraRight.sampleValid || (millis() - ultraRight.lastReadMs) > (2 * ULTRA_INTERVAL_MS))) {
     adaptiveEmergencyLatched = true;
     adaptiveWatchdogLatched = true;
+    frontSensorFaultLatched = true;
     hostStopRequested = true;
     stopMotor();
     startServoMoveImmediate(SERVO_CENTER);

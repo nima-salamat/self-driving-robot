@@ -450,25 +450,25 @@ class ArduinoConnection:
 
     def _update_firmware_faults(self, line):
         fault_events = {
-            "HOST_WATCHDOG_STOP": "host_watchdog",
-            "PULSE_STARTUP_FAULT": "pulse",
-            "PULSE_PROGRESS_FAULT": "pulse",
-            "FRONT_SENSOR_INVALID_STOP": "front_sensor",
-            "ADAPTIVE FRONT SENSOR INVALID STOP": "front_sensor",
-            "ADAPTIVE EMERGENCY STOP": "adaptive_emergency",
+            "HOST_WATCHDOG_STOP": ("host_watchdog",),
+            "PULSE_STARTUP_FAULT": ("pulse",),
+            "PULSE_PROGRESS_FAULT": ("pulse",),
+            "FRONT_SENSOR_INVALID_STOP": ("front_sensor",),
+            "ADAPTIVE FRONT SENSOR INVALID STOP": (
+                "front_sensor", "adaptive_emergency", "host_watchdog"
+            ),
+            "ADAPTIVE EMERGENCY STOP": ("adaptive_emergency",),
         }
         reset_events = {
-            "HOST_WATCHDOG_RESET": "host_watchdog",
-            "PULSE_FAULT_RESET": "pulse",
-            "FRONT_SENSOR_RESET": "front_sensor",
-            "LANE ADAPTIVE RELEASE ACK": "adaptive_emergency",
+            "HOST_WATCHDOG_RESET": ("host_watchdog",),
+            "PULSE_FAULT_RESET": ("pulse",),
+            "FRONT_SENSOR_RESET": ("front_sensor",),
+            "LANE ADAPTIVE RELEASE ACK": ("adaptive_emergency",),
         }
         with self._firmware_fault_lock:
-            fault = fault_events.get(line)
-            if fault:
+            for fault in fault_events.get(line, ()):
                 self._firmware_faults.add(fault)
-            reset = reset_events.get(line)
-            if reset:
+            for reset in reset_events.get(line, ()):
                 self._firmware_faults.discard(reset)
 
     def firmware_faults_snapshot(self):
@@ -476,23 +476,16 @@ class ArduinoConnection:
             return sorted(self._firmware_faults)
 
     def send_safety_recovery_command(self, command, timeout=1.0):
-        """Send an allow-listed firmware reset and wait for its explicit reply.
-
-        The current sketch does not attach command IDs to reset replies. A
-        pre-send monotonic boundary plus a single-flight lock prevents an old
-        telemetry line or a concurrent reset from being mistaken for success.
-        """
+        """Send an allow-listed, command-ID-correlated firmware latch reset."""
         protocol = {
-            "watchdog reset": ("HOST_WATCHDOG_RESET", "HOST_WATCHDOG_RESET_REJECTED"),
-            "pulse fault reset": ("PULSE_FAULT_RESET", "PULSE_FAULT_RESET_REJECTED"),
-            "front sensor reset": ("FRONT_SENSOR_RESET", "FRONT_SENSOR_RESET_REJECTED"),
-            "lane adaptive release": (
-                "LANE ADAPTIVE RELEASE ACK",
-                "LANE ADAPTIVE RELEASE REJECTED",
-            ),
+            "watchdog reset": "WATCHDOG_RESET",
+            "pulse fault reset": "PULSE_FAULT_RESET",
+            "front sensor reset": "FRONT_SENSOR_RESET",
+            "lane adaptive release": "ADAPTIVE_EMERGENCY_RELEASED",
         }
-        expected = protocol.get(str(command).strip().lower())
-        if expected is None or not self.automatic_commands_enabled:
+        command = str(command).strip().lower()
+        expected_status = protocol.get(command)
+        if expected_status is None or not self.automatic_commands_enabled:
             return False
         try:
             timeout = float(timeout)
@@ -504,27 +497,11 @@ class ArduinoConnection:
         if not self._safety_recovery_lock.acquire(timeout=min(timeout, 0.25)):
             return False
         try:
-            started = time.monotonic()
-            if not self.send_command(str(command).strip() + "\n"):
-                return False
-            deadline = started + timeout
-            while not self._stop_event.is_set() and time.monotonic() < deadline:
-                for record in self.telemetry_records(limit=128):
-                    received_at = record.get("received_at")
-                    if (
-                        isinstance(received_at, bool)
-                        or not isinstance(received_at, (int, float))
-                        or not math.isfinite(float(received_at))
-                        or float(received_at) <= started
-                    ):
-                        continue
-                    line = str(record.get("line", "")).strip()
-                    if line == expected[0]:
-                        return True
-                    if line == expected[1]:
-                        return False
-                time.sleep(0.005)
-            return False
+            # The MCU ACK must contain this command's ID. Delayed or buffered
+            # textual telemetry from an earlier reset cannot satisfy this call.
+            return self.send_confirmed_command(
+                command, expected_status, timeout=timeout
+            )
         finally:
             self._safety_recovery_lock.release()
 

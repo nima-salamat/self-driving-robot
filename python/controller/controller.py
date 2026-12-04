@@ -132,13 +132,13 @@ class RobotController:
         if not callable(sender):
             return {"success": False, "reset": [], "remaining": self.firmware_safety_faults()}
 
-        # Firmware reset guards are dependent: watchdog first, then front
-        # sensor (it blocks adaptive release), then adaptive emergency (it
-        # blocks pulse reset), and finally the pulse-progress latch.
+        # Firmware reset guards are dependent: restore front range first,
+        # release an adaptive obstacle latch next, clear watchdog only after
+        # that release, and clear pulse-progress last.
         order = (
-            ("host_watchdog", "watchdog reset"),
             ("front_sensor", "front sensor reset"),
             ("adaptive_emergency", "lane adaptive release"),
+            ("host_watchdog", "watchdog reset"),
             ("pulse", "pulse fault reset"),
         )
         reset = []
