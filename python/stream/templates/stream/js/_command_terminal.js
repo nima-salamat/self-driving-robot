@@ -59,7 +59,7 @@ function streamTerminalClearOutput(){
   }
 }
 function streamTerminalAppendHighlightedCommand(target,line){
-  const tokenPattern=/(\"(?:\\.|[^\"])*\"|'(?:\\.|[^'])*'|\s+|[^\s]+)/g;
+  const tokenPattern=/( "(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\s+|[^\s]+)/g;
   const knownCommands=STREAM_TERMINAL_COMMANDS.map(function(item){return item.name.toLowerCase();});
   let firstWord=true,match;
   while((match=tokenPattern.exec(String(line||'')))!==null){
@@ -69,7 +69,7 @@ function streamTerminalAppendHighlightedCommand(target,line){
     if(firstWord){
       span.className=knownCommands.indexOf(token.toLowerCase())>=0?'terminal-token-command':'terminal-token-command-unknown';
       firstWord=false;
-// Stream Command Terminal: dispatches registered dashboard actions only.
+    }else if(/^["']/.test(token))span.className='terminal-token-string';
     else if(/^--?[a-z0-9_-]+$/i.test(token))span.className='terminal-token-flag';
     else if(/^[A-Z][A-Z0-9_]{2,}$/.test(token))span.className='terminal-token-setting';
     else if(/^(true|false|on|off|status|enable|disable|freeze|live)$/i.test(token))span.className='terminal-token-keyword';
@@ -116,6 +116,21 @@ function streamTerminalPrint(message,tone){
   streamTerminalAppendHighlightedOutput(block,message);streamTerminalInsertOutputNode(output,block);
   while(output.children.length>141)output.removeChild(output.firstElementChild);
   output.scrollTop=output.scrollHeight;
+}
+function streamTerminalInterruptInput(){
+  const output=streamTerminalElement('ext_terminal_output'),input=streamTerminalElement('ext_terminal_input');
+  if(!output||!input)return;
+  const row=document.createElement('div');row.className='terminal-command-line is-interrupted';
+  const prompt=document.createElement('span');prompt.className='terminal-command-prompt';prompt.textContent='robot@'+streamTerminalMode+':~$';
+  const command=document.createElement('code');command.className='terminal-command-text';
+  streamTerminalAppendHighlightedCommand(command,input.value);
+  const marker=document.createElement('span');marker.className='terminal-token-interrupt';marker.textContent='^C';
+  row.append(prompt,command,document.createTextNode(' '),marker);
+  streamTerminalInsertOutputNode(output,row);
+  output.scrollTop=output.scrollHeight;
+  streamTerminalResetCompletionCycle();streamTerminalHideSuggestions();
+  input.value='';streamTerminalHistoryIndex=streamTerminalHistory.length;streamTerminalDraft='';
+  streamTerminalSyncInput();input.focus({preventScroll:true});input.setSelectionRange(0,0);
 }
 function streamTerminalPrompt(line){
   const output=streamTerminalElement('ext_terminal_output');if(!output)return;
@@ -395,13 +410,7 @@ async function streamTerminalCycleCompletion(reverse){
   input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
   return true;
 }
-function streamTerminalAcceptInlineCompletion(input){
-  if(!input)return false;
-  const suffix=streamTerminalElement('ext_terminal_ghost_suffix');
-  if(!suffix||!suffix.textContent||input.selectionStart!==input.value.length||input.selectionEnd!==input.value.length)return false;
-  input.value+=suffix.textContent;streamTerminalResetCompletionCycle();streamTerminalSyncInput();
-  input.setSelectionRange(input.value.length,input.value.length);return true;
-}
+
 function openCommandTerminal(){
   const modal=streamTerminalElement('ext_command_terminal'),input=streamTerminalElement('ext_terminal_input');if(!modal||!input)return;
   if(typeof closeCommandPalette==='function')closeCommandPalette();
@@ -424,8 +433,20 @@ function installCommandTerminal(){
   close.addEventListener('click',closeCommandTerminal);
   modal.addEventListener('click',function(event){if(event.target===modal)closeCommandTerminal();});
   form.addEventListener('submit',function(event){
-    event.preventDefault();const line=input.value.trim();if(!line)return;
-    streamTerminalHideSuggestions();input.value='';streamTerminalSyncInput();streamTerminalExecute(line);
+    event.preventDefault();
+    const line=input.value.trim();
+    streamTerminalHideSuggestions();
+    if(!line){
+      streamTerminalPrompt('');
+      streamTerminalResetCompletionCycle();
+      input.value='';streamTerminalSyncInput();input.focus({preventScroll:true});
+      input.setSelectionRange(0,0);
+      return;
+    }
+    input.value='';streamTerminalSyncInput();
+    streamTerminalResetCompletionCycle();
+    streamTerminalExecute(line);
+    input.focus({preventScroll:true});
   });
   input.addEventListener('input',function(){
     streamTerminalResetCompletionCycle();streamTerminalHideSuggestions();
@@ -433,6 +454,9 @@ function installCommandTerminal(){
   });
   input.addEventListener('scroll',function(){streamTerminalSyncInput();});
   input.addEventListener('keydown',function(event){
+    if(event.ctrlKey&&event.code==='KeyC'){
+      event.preventDefault();streamTerminalInterruptInput();return;
+    }
     if(event.ctrlKey&&event.code==='Space'){
       event.preventDefault();streamTerminalSuggestionsOpen=!streamTerminalSuggestionsOpen;
       if(streamTerminalSuggestionsOpen)streamTerminalRenderSuggestions();else streamTerminalHideSuggestions();return;
@@ -443,9 +467,11 @@ function installCommandTerminal(){
       streamTerminalCycleCompletion(event.shiftKey).catch(function(){});
       return;
     }
-    if(event.key==='ArrowRight'){
-      if(streamTerminalSuggestionsOpen&&streamTerminalChooseSuggestion()){event.preventDefault();return;}
-      if(streamTerminalAcceptInlineCompletion(input)){event.preventDefault();return;}
+    if(event.key==='ArrowRight'&&input.selectionStart===input.value.length&&input.selectionEnd===input.value.length){
+      event.preventDefault();
+      if(streamTerminalSuggestionsOpen&&streamTerminalChooseSuggestion())return;
+      streamTerminalCycleCompletion(false).catch(function(){});
+      return;
     }
     if(event.key==='Escape'){
       event.preventDefault();if(streamTerminalSuggestionsOpen)streamTerminalHideSuggestions();else closeCommandTerminal();return;
