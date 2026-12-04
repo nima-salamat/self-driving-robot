@@ -32,6 +32,10 @@ The current workspace includes a CAD-style operational canvas and property edito
 
 The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle, spawn and camera controls; AVIS exposes native distance-sensor configuration and controls supported by its adapter. Use read-only mode when inspecting a run without allowing dashboard configuration mutations.
 
+## Keyboard shortcuts
+
+Press `Ctrl+\`` to open or close the Settings center. The Event Console uses `Ctrl+Alt+C`.
+
 ## Command terminal
 
 The workspace includes a built-in command terminal with its own **Terminal** button beside **Commands** in the main toolbar. Press `Ctrl+K` once to open Quick Find; press `Ctrl+K` a second time while Quick Find is open to close Quick Find and open the terminal. When the Settings page is open, `Ctrl+K` focuses Settings search; pressing it again while that search has focus opens the terminal. Pressing `Ctrl+K` while the terminal is open closes it. The active terminal input is the final shell prompt inside the scrollback, aligned directly after `robot@city:~$` or `robot@race:~$`.
