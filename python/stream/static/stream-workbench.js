@@ -66,7 +66,7 @@ function updateDetectorControls(){
   ?'BLSF beta is a separate startup-selected pipeline and requires restart. Classical/Hough uses the Legacy/Sobel selector below.'
   :'Race ML selection requires restart. The Legacy/Sobel selector applies only to the classical Hough pipeline.';
  $('wb_lane_method_help').textContent=classical
-  ?'Sobel gradient + Hough is active when Legacy is off. Method and lane threshold changes require RUN_LVL=STOP before applying, then affect subsequent frames after motion resumes; no restart is required.'
+  ?'Sobel gradient + Hough is active when Legacy is off. Method and lane threshold changes are saved immediately and consumed by subsequent perception frames; no restart is required.'
   :'This setting is saved but is not used by the currently selected pipeline.';
 }
 function readVision(){
@@ -182,9 +182,9 @@ async function applyAllRobotSettings(){
    if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
    if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
-   if(!result)throw new Error('The server rejected motion settings. SPEED and SERVO_CENTER require RUN_LVL=STOP when changed.');
+   if(!result)throw new Error('The server rejected the motion settings. Check the value ranges and active-mode validation.');
    markSaved(motionGroups);
-   if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. Normal driving speed changes require RUN_LVL=STOP.';
+   if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
    if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
  }
@@ -279,12 +279,12 @@ async function saveProfile(){
 }
 async function loadProfile(){
  if(!writable)throw new Error('Stream is read-only.');const name=$('wb_profile_select').value||$('wb_profile_name').value.trim();if(!name)throw new Error('Choose a profile.');
- if(!window.confirm('Load "'+name+'"? RUN_LVL must be STOP. Motion will not resume automatically.'))return;
+ if(!window.confirm('Load "'+name+'"? Settings will be applied to the active mode. Loading a profile does not issue a movement command or resume motion from STOP.'))return;
  const d=await api('/api/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'load',name})});
  if(typeof window.applyStreamWorkspace==='function')window.applyStreamWorkspace(d.workspace||{});
  await refreshVision();await refreshProfiles();
  const restart=Array.isArray(d.restart_required)?d.restart_required:[];
- const notice=restart.length?'Loaded "'+name+'". Restart required for: '+restart.join(', ')+'. Robot motion remains stopped.':'Loaded "'+name+'". Robot motion remains stopped.';
+ const notice=restart.length?'Loaded "'+name+'". Restart required for: '+restart.join(', ')+'. A profile load does not resume motion from STOP.':'Loaded "'+name+'". Settings have been applied; a profile load does not resume motion from STOP.';
  msg('wb_profile_status',notice);
  if(typeof window.showToast==='function')window.showToast(notice);
 }
