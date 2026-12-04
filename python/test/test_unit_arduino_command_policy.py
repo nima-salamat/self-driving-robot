@@ -332,6 +332,10 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertIn("if(streamTerminalSuggestionsOpen)streamTerminalHideSuggestions();", javascript)
         self.assertNotIn("else closeCommandTerminal();return;", javascript)
         self.assertIn("streamTerminalCompletionValues(query,false)", javascript)
+        self.assertIn(".terminal-suggestion-empty.is-loading", stylesheet)
+        self.assertIn(".terminal-suggestion-empty.is-error", stylesheet)
+        self.assertIn('<kbd>Esc</kbd> hide help', template)
+        self.assertNotIn('<kbd>Esc</kbd> close', template)
 
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
