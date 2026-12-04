@@ -393,22 +393,37 @@ function streamTerminalChooseSuggestion(){
   streamTerminalHideSuggestions();streamTerminalSyncInput();input.focus({preventScroll:true});
   input.setSelectionRange(input.value.length,input.value.length);return true;
 }
-async function streamTerminalCycleCompletion(reverse){
+function streamTerminalApplyCompletion(input,source,candidates,reverse,cycle){
+  if(!candidates.length)return false;
+  if(!cycle||cycle.applied!==source){
+    cycle={source:source,candidates:candidates,index:reverse?candidates.length-1:0,applied:source};
+  }else{
+    cycle.index=(cycle.index+(reverse?-1:1)+cycle.candidates.length)%cycle.candidates.length;
+  }
+  cycle.applied=cycle.candidates[cycle.index];
+  streamTerminalCompletionCycle=cycle;
+  input.value=cycle.applied;
+  streamTerminalHideSuggestions();
+  streamTerminalSyncInput();
+  input.focus({preventScroll:true});
+  input.setSelectionRange(input.value.length,input.value.length);
+  return true;
+}
+function streamTerminalCycleCompletion(reverse){
   const input=streamTerminalElement('ext_terminal_input');if(!input)return false;
   if(input.selectionStart!==input.value.length||input.selectionEnd!==input.value.length)return false;
-  let cycle=streamTerminalCompletionCycle;
-  if(!cycle||cycle.applied!==input.value){
-    const source=input.value,values=await streamTerminalCompletionValues(source);
-    if(input.value!==source)return false;
-    const candidates=values.map(function(item){return item.value;});
-    if(!candidates.length)return false;
-    cycle={source:source,candidates:candidates,index:-1,applied:source};
+  const source=input.value,cycle=streamTerminalCompletionCycle;
+  if(cycle&&cycle.applied===source){
+    return streamTerminalApplyCompletion(input,source,cycle.candidates,reverse,cycle);
   }
-  cycle.index=(cycle.index+(reverse?-1:1)+cycle.candidates.length)%cycle.candidates.length;
-  cycle.applied=cycle.candidates[cycle.index];streamTerminalCompletionCycle=cycle;
-  input.value=cycle.applied;streamTerminalHideSuggestions();streamTerminalSyncInput();
-  input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
-  return true;
+  const values=streamTerminalCompletionValues(source);
+  if(values&&typeof values.then==='function'){
+    return values.then(function(items){
+      if(input.value!==source)return false;
+      return streamTerminalApplyCompletion(input,source,items.map(function(item){return item.value;}),reverse,null);
+    });
+  }
+  return streamTerminalApplyCompletion(input,source,values.map(function(item){return item.value;}),reverse,null);
 }
 
 function openCommandTerminal(){
@@ -464,13 +479,13 @@ function installCommandTerminal(){
     if(event.key==='Tab'){
       event.preventDefault();
       if(streamTerminalSuggestionsOpen&&streamTerminalChooseSuggestion())return;
-      streamTerminalCycleCompletion(event.shiftKey).catch(function(){});
+      const cycleResult=streamTerminalCycleCompletion(event.shiftKey);if(cycleResult&&typeof cycleResult.catch==='function')cycleResult.catch(function(){});
       return;
     }
     if(event.key==='ArrowRight'&&input.selectionStart===input.value.length&&input.selectionEnd===input.value.length){
       event.preventDefault();
       if(streamTerminalSuggestionsOpen&&streamTerminalChooseSuggestion())return;
-      streamTerminalCycleCompletion(false).catch(function(){});
+      const cycleResult=streamTerminalCycleCompletion(false);if(cycleResult&&typeof cycleResult.catch==='function')cycleResult.catch(function(){});
       return;
     }
     if(event.key==='Escape'){
