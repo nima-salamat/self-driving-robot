@@ -302,17 +302,6 @@ class StreamConfigurationMixin:
                 calibration_path_from_reference(normalized, require_exists=True)
             advanced[key] = normalized
 
-        calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
-        calibration_changed = any(
-            key in advanced and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
-            for key in calibration_fields
-        )
-        if calibration_changed and str(getattr(self.config, "RUN_LVL", "MOVE")).upper() != "STOP":
-            raise ValueError(
-                "Camera calibration can only be changed while RUN_LVL=STOP. "
-                "Stop the robot first, then apply the profile."
-            )
-
         if "SERVO_CENTER" in advanced:
             center = int(advanced["SERVO_CENTER"])
             servo_min = float(getattr(self.config, "MIN_SERVO_ANGLE", 55))
@@ -322,21 +311,6 @@ class StreamConfigurationMixin:
                     f"SERVO_CENTER must be strictly between MIN_SERVO_ANGLE ({servo_min:g}) "
                     f"and MAX_SERVO_ANGLE ({servo_max:g})"
                 )
-            current_center = int(getattr(self.config, "SERVO_CENTER", 95))
-            if center != current_center and str(getattr(self.config, "RUN_LVL", "MOVE")).upper() != "STOP":
-                raise ValueError(
-                    "SERVO_CENTER can only be changed while RUN_LVL=STOP. "
-                    "Stop the robot first, then apply the new servo center."
-                )
-
-        if ("SPEED" in advanced
-                and advanced["SPEED"] != getattr(self.config, "SPEED", ADVANCED_VARS["SPEED"])
-                and str(getattr(self.config, "RUN_LVL", "MOVE")).upper() != "STOP"):
-            raise ValueError(
-                "SPEED can only be changed while RUN_LVL=STOP. "
-                "Stop the robot before applying a new lane-following motor speed."
-            )
-
         if (str(getattr(self.config, "RUN_LVL", "MOVE")) == "STOP"
                 and advanced.get("RUN_LVL", "STOP") == "MOVE"):
             # Undo/redo may target a snapshot from before the operator stopped
