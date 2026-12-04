@@ -282,21 +282,62 @@ class ArduinoConnection:
                 break
 
     def _establish_safe_state(self):
-        """Send STOP before exposing a new serial generation to the controller.
+        """Require a correlated MCU STOP acknowledgement before publishing CONNECTED.
 
-        Firmware STOP also centers the servo and latches host motion. A separate
-        servo command after STOP is rejected until an explicit motion-enable ACK.
+        The reader thread deliberately ignores a RECONNECTING transport, so this
+        method drains lines itself until the command-ID STOPPED reply arrives.
+        Firmware STOP already centers the servo; sending a second servo command
+        would be rejected while the MCU motion latch is active.
         """
+        connection = self.serial_connection
+        if connection is None or not getattr(connection, "is_open", False):
+            return False
+
+        with self._ack_lock:
+            command_id = self._next_ack_id
+            self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
+            pending = {"event": threading.Event(), "status": None}
+            self._pending_acks[command_id] = pending
+
         try:
             with self._serial_lock:
-                connection = self.serial_connection
-                if connection is None or not connection.is_open:
+                if (
+                    self._stop_event.is_set()
+                    or self.serial_connection is not connection
+                    or not connection.is_open
+                ):
                     return False
-                self._write_all(connection, b"stop\n")
-            return True
+                self._write_all(connection, f"@{command_id} stop\\n".encode("ascii"))
+
+            deadline = time.monotonic() + max(
+                0.5, min(1.5, self.reconnect_timeout + self.timeout)
+            )
+            read_line = getattr(connection, "readline", None)
+            while not self._stop_event.is_set() and time.monotonic() < deadline:
+                if pending["event"].is_set():
+                    return pending["status"] == "STOPPED"
+
+                if callable(read_line):
+                    raw = read_line()
+                else:
+                    # Keep non-pySerial transports bounded. A transport without
+                    # a line reader must at least expose buffered bytes via read.
+                    waiting = int(getattr(connection, "in_waiting", 0) or 0)
+                    raw = connection.read(waiting) if waiting > 0 else b""
+
+                if raw:
+                    self._consume_bytes(raw)
+                else:
+                    time.sleep(0.005)
+
+            return pending["status"] == "STOPPED"
         except Exception as exc:
-            self._mark_disconnected(exc, expected_connection=self.serial_connection)
+            if not self._stop_event.is_set():
+                self._mark_disconnected(exc, expected_connection=connection)
             return False
+        finally:
+            with self._ack_lock:
+                self._pending_acks.pop(command_id, None)
 
     def _mark_disconnected(self, error=None, expected_connection=None):
         with self._serial_lock:
