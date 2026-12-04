@@ -301,6 +301,19 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertEqual(javascript.count("function installCommandTerminal()"), 1)
         self.assertEqual(javascript.count("async function streamTerminalExecute(line)"), 1)
         self.assertNotIn("row.append(prompt,command);", javascript.split("function installCommandTerminal()")[1])
+        suggestions_start = template.index('id="ext_terminal_suggestions"')
+        self.assertLess(output_start, suggestions_start)
+        self.assertLess(suggestions_start, form_start)
+        self.assertIn("function streamTerminalInterruptInput()", javascript)
+        self.assertIn("event.ctrlKey&&event.code==='KeyC'", javascript)
+        self.assertIn("streamTerminalPrompt('')", javascript)
+        self.assertIn("streamTerminalCycleCompletion(event.shiftKey)", javascript)
+        self.assertIn("streamTerminalCycleCompletion(false)", javascript)
+        self.assertIn("event.key==='ArrowRight'", javascript)
+        self.assertIn(".terminal-token-command{", stylesheet)
+        self.assertIn(".terminal-token-command-unknown{", stylesheet)
+        self.assertIn("visibility:visible", stylesheet)
+        self.assertIn("position:absolute!important", stylesheet)
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
