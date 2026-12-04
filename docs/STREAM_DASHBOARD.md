@@ -35,7 +35,7 @@ The feature set is mode-aware. CARLA provides simulator-specific scene, vehicle,
 
 ## Command terminal
 
-The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal. Use `Ctrl+Space` for context-sensitive suggestions, `Tab` to accept a completion, and the Up/Down arrows to recall commands.
+The workspace includes a built-in command terminal. Press `Ctrl+K` once to open Quick Find; press it again while Quick Find or the settings search is active to switch to the terminal. The terminal uses the same wide editor dimensions as the Maneuver editor. Its input is directly editable; `Ctrl+Space` opens a floating contextual suggestion popup, `Tab` accepts a completion, and the Up/Down arrows recall commands.
 
 Examples:
 
@@ -55,7 +55,7 @@ camera.freeze
 camera.live
 ```
 
-The interpreter dispatches only registered dashboard commands and existing validated Stream APIs; it does not execute operating-system shell commands or evaluate input as code. `arduino.auto` controls `SEND_AUTOMATIC_ARDUINO_COMMANDS`, not the serial connection. Turning it off suppresses ordinary Python-generated commands while the explicit manual serial command path remains separate. Resume still requires the existing safety confirmation, and manual serial commands remain subject to the backend motion-inhibit checks.
+The interpreter dispatches only registered dashboard commands and existing validated Stream APIs; it does not execute operating-system shell commands or evaluate input as code. `arduino.auto` controls `SEND_AUTOMATIC_ARDUINO_COMMANDS`, not the serial connection. Turning it off suppresses ordinary Python-generated commands without an extra confirmation dialog; the terminal prints a warning that this does not stop the robot. The explicit manual serial command path remains separate. Resume still requires the existing safety confirmation, and manual serial commands remain subject to the backend motion-inhibit checks.
 
 No third-party JavaScript dependency is required for this feature, so it works without an internet connection once the dashboard's local assets are installed.
 
