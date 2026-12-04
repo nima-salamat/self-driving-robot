@@ -25,6 +25,7 @@ let streamTerminalSuggestionsOpen=false,streamTerminalSuggestionIndex=0;
 let streamTerminalCompletionCycle=null;
 let streamTerminalOpener=null,streamTerminalHasWelcomed=false,streamTerminalConfigCache=null,streamTerminalConfigLoadPromise=null;
 let streamTerminalSuggestionRenderToken=0;
+let streamTerminalMeasureContext=null;
 let streamTerminalMode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toLowerCase();
 
 function streamTerminalElement(id){return document.getElementById(id);}
@@ -390,10 +391,59 @@ function streamTerminalSyncInput(){
   const maybe=streamTerminalCompletionValues(query,false);
   if(maybe&&typeof maybe.then==='function')maybe.then(update);else update(maybe);
 }
+function streamTerminalPositionSuggestions(){
+  const input=streamTerminalElement('ext_terminal_input');
+  const host=streamTerminalElement('ext_terminal_suggestions');
+  const output=streamTerminalElement('ext_terminal_output');
+  if(!input||!host||!output||host.hidden)return;
+  const outputRect=output.getBoundingClientRect(),inputRect=input.getBoundingClientRect();
+  if(!outputRect.width||!outputRect.height||!inputRect.width)return;
+
+  const caretIndex=typeof input.selectionStart==='number'?input.selectionStart:input.value.length;
+  const prefix=input.value.slice(0,caretIndex);
+  let textWidth=prefix.length*7.2;
+  try{
+    if(!streamTerminalMeasureContext){
+      const canvas=document.createElement('canvas');
+      streamTerminalMeasureContext=canvas.getContext('2d');
+    }
+    if(streamTerminalMeasureContext){
+      const inputStyle=window.getComputedStyle(input);
+      streamTerminalMeasureContext.font=inputStyle.font||'12px monospace';
+      textWidth=streamTerminalMeasureContext.measureText(prefix).width;
+      const letterSpacing=parseFloat(inputStyle.letterSpacing);
+      if(Number.isFinite(letterSpacing))textWidth+=letterSpacing*prefix.length;
+    }
+  }catch(_){}
+  const panelWidth=Math.max(120,Math.min(520,output.clientWidth-24));
+  host.style.width=panelWidth+'px';
+  host.style.maxHeight=Math.max(80,Math.min(190,Math.round(output.clientHeight*.5)))+'px';
+
+  const scrollLeft=output.scrollLeft||0,scrollTop=output.scrollTop||0;
+  const caretX=inputRect.left-outputRect.left+scrollLeft-output.clientLeft+
+    Math.max(0,Math.min(inputRect.width,textWidth-(input.scrollLeft||0)));
+  const caretTop=inputRect.top-outputRect.top+scrollTop-output.clientTop;
+  const caretBottom=caretTop+inputRect.height;
+  const visibleLeft=scrollLeft+8,visibleRight=scrollLeft+output.clientWidth-8;
+  const visibleTop=scrollTop+8,visibleBottom=scrollTop+output.clientHeight-8;
+  const measuredHeight=host.getBoundingClientRect().height;
+  let left=caretX;
+  if(left+panelWidth>visibleRight)left=caretX-panelWidth;
+  left=Math.max(visibleLeft,Math.min(left,visibleRight-panelWidth));
+  let top=caretTop-measuredHeight-8;
+  if(top<visibleTop)top=caretBottom+8;
+  if(top+measuredHeight>visibleBottom)top=Math.max(visibleTop,visibleBottom-measuredHeight);
+  host.style.left=left+'px';
+  host.style.right='auto';
+  host.style.top=top+'px';
+  host.style.bottom='auto';
+  host.dataset.anchor='caret';
+}
 function streamTerminalRenderSuggestionMessage(host,message,state){
   host.replaceChildren();
   const row=document.createElement('div');row.className='terminal-suggestion-empty'+(state?' is-'+state:'');
   row.textContent=message;host.appendChild(row);host.dataset.state=state||'empty';host.hidden=false;
+  streamTerminalPositionSuggestions();
 }
 function streamTerminalRenderSuggestionValues(host,input,query,token,values){
   if(token!==streamTerminalSuggestionRenderToken||input.value!==query||!streamTerminalSuggestionsOpen)return;
@@ -418,6 +468,7 @@ function streamTerminalRenderSuggestionValues(host,input,query,token,values){
     host.appendChild(button);
   });
   host.hidden=false;
+  streamTerminalPositionSuggestions();
 }
 function streamTerminalRenderSuggestions(){
   const input=streamTerminalElement('ext_terminal_input'),host=streamTerminalElement('ext_terminal_suggestions');
@@ -522,7 +573,11 @@ function installCommandTerminal(){
     if(target&&target.closest&&target.closest('button,input,textarea,select,a,[contenteditable="true"]'))return;
     input.focus({preventScroll:true});
     input.setSelectionRange(input.value.length,input.value.length);
+    if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();
   });
+  input.addEventListener('click',function(){if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();});
+  input.addEventListener('select',function(){if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();});
+  window.addEventListener('resize',function(){if(streamTerminalSuggestionsOpen)streamTerminalPositionSuggestions();});
   close.addEventListener('click',closeCommandTerminal);
   modal.addEventListener('click',function(event){if(event.target===modal)closeCommandTerminal();});
   form.addEventListener('submit',function(event){
