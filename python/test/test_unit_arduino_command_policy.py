@@ -298,6 +298,9 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
         self.assertIn('.terminal-entry.terminal-active-command-line{', stylesheet)
         self.assertIn('.terminal-active-command-line .terminal-input-wrap input{', stylesheet)
         self.assertIn('background:transparent', stylesheet)
+        self.assertEqual(javascript.count("function installCommandTerminal()"), 1)
+        self.assertEqual(javascript.count("async function streamTerminalExecute(line)"), 1)
+        self.assertNotIn("row.append(prompt,command);", javascript.split("function installCommandTerminal()")[1])
 
     def test_terminal_contains_arduino_command_tab_and_telemetry_policy_button(self):
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
