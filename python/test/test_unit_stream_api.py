@@ -51,7 +51,7 @@ class StreamApiTests(unittest.TestCase):
             "_editor_tools.js", "_workspace_data.js", "_runtime_panels.js",
             "_dialog_helpers.js", "_maneuver_dialogs.js", "_pid_dialog.js",
             "_settings_search.js", "_workspace_shortcuts.js",
-            "_command_palette.js", "_docks.js", "_workspace_extension.js",
+            "_command_palette.js", "_command_terminal.js", "_docks.js", "_workspace_extension.js",
         )
         return "\n".join((root / name).read_text(encoding="utf-8") for name in names)
 
@@ -68,7 +68,7 @@ class StreamApiTests(unittest.TestCase):
         static = PYTHON_ROOT / "stream" / "static"
         names = (
             "stream.css", "css/stream-base.css", "css/stream-workspace.css",
-            "css/stream-responsive.css", "css/stream-panels.css", "css/stream-vision.css",
+            "css/stream-command-terminal.css", "css/stream-responsive.css", "css/stream-panels.css", "css/stream-vision.css",
         )
         return "\n".join((static / name).read_text(encoding="utf-8") for name in names)
 
@@ -83,6 +83,7 @@ class StreamApiTests(unittest.TestCase):
             partials / "_workspace_canvas.html",
             partials / "_workspace_dock.html",
             partials / "_dialogs.html",
+            partials / "_command_terminal.html",
             partials / "_workspace_overlays.html",
         ]
         files.extend(sorted((partials / "panels").glob("*.html")))
@@ -740,6 +741,32 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("case 'import-config':", core)
         self.assertNotIn("$('ext_export_config').onclick", extensions)
         self.assertNotIn("$('ext_undo').onclick=doUndo", extensions)
+
+    def test_command_terminal_has_registered_commands_completion_and_ctrl_k_handoff(self):
+        stream_dir = PYTHON_ROOT / "stream"
+        terminal_js = (stream_dir / "templates" / "stream" / "js" / "_command_terminal.js").read_text(encoding="utf-8")
+        terminal_html = (stream_dir / "templates" / "stream" / "partials" / "_command_terminal.html").read_text(encoding="utf-8")
+        extension = "\n".join((stream_dir / "templates" / "stream" / "js" / name).read_text(encoding="utf-8") for name in (
+            "_command_palette.js", "_command_terminal.js", "_workspace_extension.js",
+        ))
+        css = (stream_dir / "static" / "css" / "stream-command-terminal.css").read_text(encoding="utf-8")
+        for command in (
+            "robot.status", "robot.stop", "robot.resume", "arduino.status",
+            "arduino.auto", "arduino.enable", "arduino.disable", "arduino.send",
+            "config.list", "config.get", "config.set", "panel",
+            "camera.freeze", "camera.live",
+        ):
+            self.assertIn("name:'" + command + "'", terminal_js)
+        self.assertIn("SEND_AUTOMATIC_ARDUINO_COMMANDS:!!enabled", terminal_js)
+        self.assertIn("'/set_advanced'", terminal_js)
+        self.assertIn("Ctrl+Space", terminal_html)
+        self.assertIn("ext_terminal_ghost_suffix", terminal_html)
+        self.assertIn("event.code==='Space'", terminal_js)
+        self.assertIn("openCommandTerminal();return;", extension)
+        self.assertIn("if(quickFindOpen||settingsSearchFocused)", extension)
+        self.assertIn("installCommandTerminal();", extension)
+        self.assertIn(".terminal-ghost-suffix", css)
+        self.assertNotIn("eval(", terminal_js)
 
     def _valid_camera_calibration_bytes(self):
         payload = io.BytesIO()
