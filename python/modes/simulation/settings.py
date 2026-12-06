@@ -897,7 +897,24 @@ def load_simulator_settings(config, mode, backend):
     saved_values = {}
     if path.is_file():
         with path.open("r", encoding="utf-8") as handle:
-            saved_values = _validate_settings(json.load(handle), backend=backend, mode=mode)
+            raw_values = json.load(handle)
+        if backend == "avis" and isinstance(raw_values, dict):
+            # Normalize legacy profiles before validation. Otherwise an old
+            # 44-degree value would be rejected before the v4 migration can run.
+            try:
+                profile_version = int(raw_values.get("SIMULATOR_AVIS_SAFETY_PROFILE_VERSION", 0))
+            except (TypeError, ValueError, OverflowError):
+                profile_version = 0
+            if profile_version < 4:
+                try:
+                    legacy_angle = float(raw_values.get(
+                        "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG"
+                    ))
+                except (TypeError, ValueError, OverflowError):
+                    legacy_angle = None
+                if legacy_angle is None or not 1.0 <= legacy_angle <= 25.0:
+                    raw_values["SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG"] = 20
+        saved_values = _validate_settings(raw_values, backend=backend, mode=mode)
         for key, value in saved_values.items():
             setattr(config, key, value)
     if backend == "carla" and path.is_file() and int(saved_values.get("SIMULATOR_TUNING_PROFILE_VERSION", 0)) < 2:
