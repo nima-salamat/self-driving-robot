@@ -338,7 +338,20 @@ class VisionProcessor:
             cw_roi_diagonal = math.hypot(cw_right - cw_left, cw_bottom - cw_top)
             min_line_ratio = float(getattr(conf, "CROSSWALK_MIN_LINE_LENGTH_RATIO", 0.10))
             min_line_floor = int(getattr(conf, "CROSSWALK_MIN_LINE_LENGTH_PX", 10))
-            angle_tolerance = float(getattr(conf, "CROSSWALK_LINE_ANGLE_TOLERANCE_DEG", 30))
+            legacy_angle_tolerance = float(getattr(conf, "CROSSWALK_LINE_ANGLE_TOLERANCE_DEG", 30))
+            if simulator_backend:
+                # CARLA/AVIS profiles retain their historical shared tolerance.
+                horizontal_angle_tolerance = legacy_angle_tolerance
+                vertical_angle_tolerance = legacy_angle_tolerance
+            else:
+                horizontal_angle_tolerance = float(getattr(
+                    conf, "CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG",
+                    legacy_angle_tolerance,
+                ))
+                vertical_angle_tolerance = float(getattr(
+                    conf, "CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG",
+                    legacy_angle_tolerance,
+                ))
             bottom_distance_ratio = float(getattr(conf, "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO", 0.70))
             crosswalk_pixel_dist = bottom_distance_ratio * (cw_bottom - cw_top)
             line_min_length = max(cw_roi_diagonal * min_line_ratio, min_line_floor)
@@ -352,7 +365,7 @@ class VisionProcessor:
                     length = math.hypot(x1 - x0, y1 - y0)
                     
                     if length >= line_min_length:
-                        if angle <= angle_tolerance:
+                        if angle <= horizontal_angle_tolerance:
                             horizontal += 1
                             cw_lines.append(line)
                             if lowest_horizontal_line is not None:
@@ -362,7 +375,7 @@ class VisionProcessor:
                             else:
                                 lowest_horizontal_line = line
                                     
-                        elif angle >= 90.0 - angle_tolerance:
+                        elif angle >= 90.0 - vertical_angle_tolerance:
                             vertical += 1
                             cw_lines.append(line)
                         

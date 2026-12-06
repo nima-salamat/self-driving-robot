@@ -221,7 +221,20 @@ class StreamConfigurationMixin:
                 and not capabilities.get("supports_bev", False)
                 and bool(raw_advanced["USE_BEV"]) != bool(getattr(self.config, "USE_BEV", False))):
             raise ValueError("USE_BEV cannot be changed by the active perception pipeline")
-        crosswalk_keys = {"CROSSWALK_THRESHOLD", "CROSSWALK_SLEEP", "CROSSWALK_THRESH_SPEND", "CW_TRAPEZOID_MODE", "CW_TOP_WIDTH_FACTOR", "CROSSWALK_VERTICAL_MIN_LINES", "CROSSWALK_HORIZONTAL_MIN_LINES", "CITY_CROSSWALK_TURN_RIGHT_SEQUENCE", "CITY_CROSSWALK_TURN_LEFT_SEQUENCE", "CITY_CROSSWALK_STRAIGHT_SEQUENCE"}
+        crosswalk_keys = {
+            "CROSSWALK_THRESHOLD", "CROSSWALK_SLEEP", "CROSSWALK_THRESH_SPEND",
+            "CW_TRAPEZOID_MODE", "CW_TOP_WIDTH_FACTOR", "CW_OLD_METHOD",
+            "CROSSWALK_VERTICAL_MIN_LINES", "CROSSWALK_HORIZONTAL_MIN_LINES",
+            "CROSSWALK_CANNY_LOW_THRESHOLD", "CROSSWALK_CANNY_HIGH_THRESHOLD",
+            "CROSSWALK_HOUGH_THRESHOLD", "CROSSWALK_HOUGH_MIN_LINE_LENGTH",
+            "CROSSWALK_HOUGH_MAX_LINE_GAP",
+            "CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG",
+            "CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG",
+            "CROSSWALK_MIN_LINE_LENGTH_RATIO", "CROSSWALK_MIN_LINE_LENGTH_PX",
+            "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO",
+            "CITY_CROSSWALK_TURN_RIGHT_SEQUENCE", "CITY_CROSSWALK_TURN_LEFT_SEQUENCE",
+            "CITY_CROSSWALK_STRAIGHT_SEQUENCE",
+        }
         lane_shape_keys = {"LANE_ROI_MODE", "RL_TOP_WIDTH_FACTOR", "LL_TOP_WIDTH_FACTOR"}
         changed_crosswalk = any(
             key in raw_advanced and raw_advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
@@ -283,6 +296,16 @@ class StreamConfigurationMixin:
                 "PID_DERIVATIVE_FILTER": (0.0, 1.0),
                 "SPEED": (-255.0, 255.0), "HARDCODE_SPEED": (0.0, 255.0),
                 "ENCODER_PULSE_DISTANCE_CM": (0.0001, 100.0),
+                "CROSSWALK_CANNY_LOW_THRESHOLD": (0.0, 254.0),
+                "CROSSWALK_CANNY_HIGH_THRESHOLD": (1.0, 255.0),
+                "CROSSWALK_HOUGH_THRESHOLD": (1.0, 255.0),
+                "CROSSWALK_HOUGH_MIN_LINE_LENGTH": (1.0, 500.0),
+                "CROSSWALK_HOUGH_MAX_LINE_GAP": (0.0, 100.0),
+                "CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG": (1.0, 44.0),
+                "CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG": (1.0, 44.0),
+                "CROSSWALK_MIN_LINE_LENGTH_RATIO": (0.01, 1.0),
+                "CROSSWALK_MIN_LINE_LENGTH_PX": (1.0, 500.0),
+                "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": (0.0, 1.0),
             }
             if key in numeric_ranges and not numeric_ranges[key][0] <= normalized <= numeric_ranges[key][1]:
                 raise ValueError(f"{key} must be between {numeric_ranges[key][0]} and {numeric_ranges[key][1]}")
@@ -305,6 +328,17 @@ class StreamConfigurationMixin:
                 normalized = str(value).strip()
                 calibration_path_from_reference(normalized, require_exists=True)
             advanced[key] = normalized
+
+        canny_low = advanced.get(
+            "CROSSWALK_CANNY_LOW_THRESHOLD",
+            getattr(self.config, "CROSSWALK_CANNY_LOW_THRESHOLD", ADVANCED_VARS["CROSSWALK_CANNY_LOW_THRESHOLD"]),
+        )
+        canny_high = advanced.get(
+            "CROSSWALK_CANNY_HIGH_THRESHOLD",
+            getattr(self.config, "CROSSWALK_CANNY_HIGH_THRESHOLD", ADVANCED_VARS["CROSSWALK_CANNY_HIGH_THRESHOLD"]),
+        )
+        if canny_low >= canny_high:
+            raise ValueError("CROSSWALK_CANNY_HIGH_THRESHOLD must be greater than CROSSWALK_CANNY_LOW_THRESHOLD")
 
         if "SERVO_CENTER" in advanced:
             center = int(advanced["SERVO_CENTER"])

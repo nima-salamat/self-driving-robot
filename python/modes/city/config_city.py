@@ -152,6 +152,16 @@ LANE_THRESHOLD = 180  # [JSON] pixel-intensity threshold used by classical lane 
 CROSSWALK_THRESHOLD = 180  # [JSON] pixel threshold used by crosswalk detection
 CROSSWALK_VERTICAL_MIN_LINES = 6  # [JSON] minimum vertical line segments required to classify a crosswalk
 CROSSWALK_HORIZONTAL_MIN_LINES = 3  # [JSON] minimum horizontal line segments required to classify a crosswalk
+CROSSWALK_CANNY_LOW_THRESHOLD = 100  # [JSON] lower Canny edge threshold for crosswalk lines
+CROSSWALK_CANNY_HIGH_THRESHOLD = 150  # [JSON] upper Canny edge threshold for crosswalk lines
+CROSSWALK_HOUGH_THRESHOLD = 20  # [JSON] Hough accumulator threshold for crosswalk segments
+CROSSWALK_HOUGH_MIN_LINE_LENGTH = 5  # [JSON] minimum Hough segment length before geometric filtering
+CROSSWALK_HOUGH_MAX_LINE_GAP = 5  # [JSON] maximum gap for joining broken Hough line segments
+CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG = 30.0  # [JSON] maximum angle from horizontal
+CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG = 30.0  # [JSON] maximum angle away from vertical
+CROSSWALK_MIN_LINE_LENGTH_RATIO = 0.10  # [JSON] minimum segment length relative to crosswalk ROI diagonal
+CROSSWALK_MIN_LINE_LENGTH_PX = 10  # [JSON] absolute minimum crosswalk segment length
+CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO = 0.70  # [JSON] lowest horizontal stripe must reach this fraction of ROI height
 
 # Run Level 
 RUN_LVL = "MOVE"  # [JSON] runtime level selected by legacy/dashboard controls: MOVE or STOP
@@ -254,7 +264,7 @@ BLSF_STEERING_SMOOTHING = 0.70
 BLSF_NO_LANE_STEERING = 150
 
 # crosswalk detection method
-CW_OLD_METHOD = True
+CW_OLD_METHOD = True  # [JSON] use legacy LSD detector; false selects Canny + Hough
 
 # Roi Resizable
 ROI_RESIZABLE = False
