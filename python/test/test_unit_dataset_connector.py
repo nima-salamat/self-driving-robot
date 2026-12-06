@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import sys
 import tempfile
 import types
@@ -41,7 +42,39 @@ class FakeCamera:
 
 
 class DatasetConnectorTests(unittest.TestCase):
-    def make_server(self, tmp):
+    def test_remote_bind_requires_explicit_unsafe_access_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = types.SimpleNamespace(CAMERA_MODE="webcam")
+            with patch.dict(os.environ, {"DATASET_CONNECTOR_ALLOW_UNAUTHENTICATED_REMOTE": ""}):
+                with self.assertRaisesRegex(ValueError, "no authentication or TLS"):
+                    DatasetConnectorServer(
+                        config,
+                        dataset_dir=Path(tmp) / "dataset",
+                        calibration_file=Path(tmp) / "dataset" / "calibration.npz",
+                        host="0.0.0.0",
+                    )
+
+    def test_local_dataset_connector_rejects_cross_origin_mutations_and_rebinding_hosts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("dataset_connector.server.Camera", FakeCamera):
+                server = self.make_server(tmp)
+                client = server.create_app().test_client()
+
+                cross_origin = client.post(
+                    "/api/clear",
+                    headers={"Origin": "http://attacker.example"},
+                )
+                self.assertEqual(cross_origin.status_code, 403)
+
+                rebound_host = client.get("/", base_url="http://attacker.example")
+                self.assertEqual(rebound_host.status_code, 403)
+
+                same_origin = client.post(
+                    "/api/clear",
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(same_origin.status_code, 200)
+
         config = types.SimpleNamespace(
             CAMERA_MODE="webcam",
             USBCAM_ADDR=0,

@@ -210,6 +210,7 @@ class StreamMediaMixin:
         setattr(self.config, "TAKE_PICTURE", True)
         return jsonify(success=True)
 
+    @_config_transaction
     def toggle_record(self):
         if not self._control_allowed():
             return self._control_denied()
@@ -226,11 +227,13 @@ class StreamMediaMixin:
             return self._control_denied()
         with self._frame_lock:
             frames_list = getattr(self.config, "debug_frames_list", [])
-            if frames_list:
+            frame = frames_list[-1] if isinstance(frames_list, (list, tuple)) and frames_list else None
+            frame_copy = getattr(frame, "copy", None)
+            if frame is not None and callable(frame_copy) and getattr(frame, "size", 1) != 0:
                 setattr(
                     self.config,
                     "frozen_debug_frame",
-                    frames_list[-1].copy(),
+                    frame_copy(),
                 )
                 setattr(
                     self.config,
@@ -238,7 +241,7 @@ class StreamMediaMixin:
                     int(getattr(self.config, "frozen_debug_frame_seq", 0)) + 1,
                 )
                 return jsonify(success=True)
-        return jsonify(success=False, message="No frame available")
+        return jsonify(success=False, message="No frame available"), 409
 
     def unfreeze_frame(self):
         if not self._control_allowed():

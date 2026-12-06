@@ -35,6 +35,19 @@ class ConfigTuningTests(unittest.TestCase):
         for sequence in city_sequences + race_sequences:
             self.assertEqual(validate_pulse_sequence("sequence", sequence), sequence)
 
+    def test_sequence_length_matches_arduino_eeprom_capacity(self):
+        maximum = " ".join(["f 255 10000 180"] * 4)
+        self.assertEqual(len(maximum), 63)
+        self.assertEqual(validate_pulse_sequence("seq", maximum), maximum)
+
+        too_long = " ".join(["f 255 10000 180"] * 5)
+        self.assertEqual(len(too_long), 79)
+        with self.assertRaisesRegex(ValueError, "1-63 ASCII characters"):
+            validate_pulse_sequence("seq", too_long)
+
+        with self.assertRaisesRegex(ValueError, "ASCII characters"):
+            validate_pulse_sequence("seq", "f ٢٥٥ 1 90")
+
     def test_sequence_whitespace_is_normalized_and_bad_commands_are_rejected(self):
         self.assertEqual(validate_pulse_sequence("seq", "  f 220 80 95  "), "f 220 80 95")
         for sequence in (

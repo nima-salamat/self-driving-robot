@@ -424,6 +424,46 @@ class FakeCamera:
 
 
 class CalibrationStreamTests(unittest.TestCase):
+    def test_local_calibration_stream_rejects_cross_origin_mutations_and_rebinding_hosts(self):
+        config = types.SimpleNamespace(
+            CAMERA_MODE="webcam",
+            CAM_WIDTH=160,
+            CAM_HEIGHT=120,
+            resize_width=160,
+            resize_height=120,
+            CAMERA_FALLBACK_TO_OPENCV=False,
+            APPLY_CAMERA_CALIBRATION=False,
+            CALIBRATION_TARGET_FPS=30.0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("calibration.stream.Camera", FakeCamera):
+                server = CalibrationStreamServer(
+                    config,
+                    image_dir=Path(tmp) / "images",
+                    output_file=Path(tmp) / "calibration.npz",
+                )
+                client = server.create_app().test_client()
+
+                cross_origin = client.post(
+                    "/api/settings",
+                    json={"fps": 24},
+                    headers={"Origin": "http://attacker.example"},
+                )
+                self.assertEqual(cross_origin.status_code, 403)
+                self.assertEqual(server.camera.rate, 30.0)
+
+                rebound_host = client.get("/", base_url="http://attacker.example")
+                self.assertEqual(rebound_host.status_code, 403)
+
+                same_origin = client.post(
+                    "/api/settings",
+                    json={"fps": 24},
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(same_origin.status_code, 200)
+                self.assertEqual(server.camera.rate, 24.0)
+                server.stop()
+
     def test_status_and_fps_setting_api(self):
         config = types.SimpleNamespace(
             CAMERA_MODE="webcam",

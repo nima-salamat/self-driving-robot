@@ -111,8 +111,11 @@ def validate_pulse_sequence(name, value):
     if not isinstance(value, str):
         raise ValueError(f"{name} must be a command sequence string")
     sequence = value.strip()
-    if not sequence or len(sequence) > 512:
-        raise ValueError(f"{name} must contain 1-512 characters")
+    if not sequence or not sequence.isascii() or len(sequence) > 63:
+        raise ValueError(
+            f"{name} must contain 1-63 ASCII characters; the Arduino EEPROM "
+            "lane-sequence field stores at most 63 characters"
+        )
     parts = sequence.split()
     if len(parts) % 4 != 0 or len(parts) > 64:
         raise ValueError(f"{name} must contain groups of four tokens: f|b PWM PULSES SERVO")
@@ -120,7 +123,7 @@ def validate_pulse_sequence(name, value):
         direction, raw_pwm, raw_pulses, raw_servo = parts[offset:offset + 4]
         if direction not in {"f", "b"}:
             raise ValueError(f"{name}: direction must be f (forward) or b (reverse)")
-        if not all(part.isdigit() for part in (raw_pwm, raw_pulses, raw_servo)):
+        if not all(part.isascii() and part.isdigit() for part in (raw_pwm, raw_pulses, raw_servo)):
             raise ValueError(f"{name}: PWM, pulse count and servo angle must be non-negative integers")
         pwm, pulses, servo = int(raw_pwm), int(raw_pulses), int(raw_servo)
         if not 0 <= pwm <= 255:

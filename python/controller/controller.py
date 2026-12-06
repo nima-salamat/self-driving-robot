@@ -3,6 +3,7 @@ import time
 from arduino.arduino_connection import ArduinoConnection
 from controller.pid_controller import PIDController
 from controller.motion_history import MotionHistory
+from utils.json_config import validate_pulse_sequence
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +338,7 @@ class RobotController:
         persist: bool = False,
         command_delay_s: float = 0.4,
     ) -> bool:
-        """Send hardcoded lane sequences using the ordinary SET serial protocol."""
+        """Apply validated lane sequences and require firmware acknowledgement before lane auto."""
         if self.without_arduino:
             return False
 
@@ -349,26 +350,55 @@ class RobotController:
             logger.error("Cannot configure hardcoded lane sequences: Arduino is not connected.")
             return False
 
+        if not bool(getattr(self.connection, "automatic_commands_enabled", True)):
+            safety_sender = getattr(self.connection, "send_lane_manual_safety", None)
+            if not callable(safety_sender) or not safety_sender():
+                logger.error(
+                    "Automatic Arduino commands are disabled and firmware did not "
+                    "acknowledge lane-manual safety mode."
+                )
+                return False
+            logger.info(
+                "Automatic Arduino commands are disabled; firmware lane automation "
+                "is held in manual mode and configured routes are not applied."
+            )
+            return True
+
+        try:
+            left_sequence = validate_pulse_sequence("left_sequence", left_sequence)
+            right_sequence = validate_pulse_sequence("right_sequence", right_sequence)
+        except ValueError as exc:
+            logger.error("Refusing invalid Arduino lane sequences: %s", exc)
+            return False
+
         commands = [
-            ("lane manual", None, None),
+            ("lane manual", "LANE_MANUAL", None, None),
             (
-                f"set left {left_sequence.strip()}",
+                f"set left {left_sequence}",
+                "LEFT_CONFIG_UPDATED",
                 "hardcode_lane_change_configured",
                 {"side": "left"},
             ),
             (
-                f"set right {right_sequence.strip()}",
+                f"set right {right_sequence}",
+                "RIGHT_CONFIG_UPDATED",
                 "hardcode_lane_change_configured",
                 {"side": "right"},
             ),
         ]
         if persist:
-            commands.append(("save", "hardcode_lane_change_saved", None))
+            commands.append(("save", "LANE_CONFIG_SAVED", "hardcode_lane_change_saved", None))
+        commands.append(("lane auto", "LANE_AUTO", None, None))
 
-        for command, event, metadata in commands:
-            if not self._send_command(command, event=event, metadata=metadata):
+        for command, expected_ack, event, metadata in commands:
+            if not self._send_command(
+                command,
+                event=event,
+                metadata=metadata,
+                expected_ack=expected_ack,
+            ):
                 logger.error(
-                    "Failed to send Arduino lane configuration command %r; "
+                    "Arduino did not acknowledge lane configuration command %r; "
                     "automatic lane changing remains disabled.",
                     command,
                 )
@@ -376,9 +406,6 @@ class RobotController:
             if command_delay_s > 0:
                 time.sleep(command_delay_s)
 
-        if not self._send_command("lane auto"):
-            logger.error("Lane sequences were sent, but lane auto failed.")
-            return False
         return True
 
     def _send_command(

@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
+from utils.web_security import is_loopback_host, is_same_origin_request
 
 from flask import jsonify, redirect, render_template, request, session, url_for
 
@@ -113,49 +113,18 @@ class StreamAuthMixin:
             SESSION_REFRESH_EACH_REQUEST=True,
         )
 
+    def _request_host_is_loopback(self):
+        """Reject non-loopback Host aliases when the dashboard has no authentication."""
+        return is_loopback_host(request.host)
+
     def _same_origin_error(self):
         """Reject browser state changes originating from another site."""
-        origin = request.headers.get("Origin")
-        source = origin or request.headers.get("Referer")
-        if source:
-            parsed = urlsplit(source)
-            if (
-                parsed.scheme in {"http", "https"}
-                and parsed.netloc
-                and parsed.netloc.lower() == request.host.lower()
-            ):
-                return None
+        if is_same_origin_request(request):
+            return None
         return jsonify(
             success=False,
             message="state-changing Stream requests must originate from this dashboard",
         ), 403
-
-    def _authentication_guard(self):
-        if not self.auth_enabled:
-            return None
-
-        # Static JS/CSS has no private runtime data; it is needed by the login
-        # and dashboard pages and carries no dashboard control functionality.
-        if request.endpoint == "static":
-            return None
-
-        if request.endpoint == "stream_login":
-            if request.method in _UNSAFE_METHODS:
-                return self._same_origin_error()
-            return None
-
-        if not session.get("stream_authenticated"):
-            if request.method == "GET" and request.path in {"/", "/encoder-map"}:
-                return redirect(url_for("stream_login"))
-            return jsonify(
-                success=False,
-                message="authentication required",
-                login_url=url_for("stream_login"),
-            ), 401
-
-        if request.method in _UNSAFE_METHODS:
-            return self._same_origin_error()
-        return None
 
     def _auth_response_headers(self, response):
         # The dashboard contains live robot state and must not be cached by

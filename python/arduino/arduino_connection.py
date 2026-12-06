@@ -548,8 +548,21 @@ class ArduinoConnection:
         return self._send_serial_command(command)
 
     def send_confirmed_command(self, command, expected_status, timeout=0.5):
+        """Send a correlated command only when automatic serial commands are enabled."""
         if not self.automatic_commands_enabled:
             return False
+        return self._send_confirmed_command(command, expected_status, timeout)
+
+    def send_lane_manual_safety(self, timeout=0.5):
+        """Disable firmware ultrasonic lane automation without enabling motion.
+
+        This allow-listed safety command is permitted even when ordinary
+        automatic Arduino commands are disabled. No route is configured and
+        lane-auto is never enabled by this method.
+        """
+        return self._send_confirmed_command("lane manual", "LANE_MANUAL", timeout)
+
+    def _send_confirmed_command(self, command, expected_status, timeout):
         try:
             timeout = float(timeout)
         except (TypeError, ValueError, OverflowError):

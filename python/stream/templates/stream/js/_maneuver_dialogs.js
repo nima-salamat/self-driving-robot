@@ -1,4 +1,5 @@
 const CROSSWALK_CHAIN_LIMIT=16;
+const CROSSWALK_CHAIN_MAX_CHARS=63;
 const CROSSWALK_CHAIN_ROUTES=String(window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='race'
   ? {
       left:{key:'OBSTACLE_LANE_LEFT_SEQUENCE',label:'OBSTACLE LEFT',textarea:'maneuver_obstacle_left'},
@@ -61,7 +62,7 @@ function serializeCrosswalkChain(route){
     return step.direction+' '+pwm+' '+pulses+' '+servo;
   });
   const sequence=groups.join(' ');
-  if(sequence.length>512)throw new Error(CROSSWALK_CHAIN_ROUTES[route].label+' route exceeds the 512-character Arduino sequence limit.');
+  if(sequence.length>CROSSWALK_CHAIN_MAX_CHARS)throw new Error(CROSSWALK_CHAIN_ROUTES[route].label+' route exceeds the Arduino EEPROM limit of '+CROSSWALK_CHAIN_MAX_CHARS+' ASCII characters.');
   return sequence;
 }
 function updateCrosswalkChainPreview(){
@@ -72,7 +73,7 @@ function updateCrosswalkChainPreview(){
   const preview=$('crosswalk_chain_preview');
   const estimate=$('crosswalk_chain_estimate');
   const add=$('crosswalk_chain_add');
-  if(count)count.textContent=steps.length+' / '+CROSSWALK_CHAIN_LIMIT+' steps';
+  if(count)count.textContent=steps.length+' / '+CROSSWALK_CHAIN_LIMIT+' steps · '+CROSSWALK_CHAIN_MAX_CHARS+' chars max';
   if(heading)heading.textContent=CROSSWALK_CHAIN_ROUTES[route].label+' route · command chain';
   if(add)add.disabled=!STREAM_CONTROL_ALLOWED||steps.length>=CROSSWALK_CHAIN_LIMIT;
   if(preview){

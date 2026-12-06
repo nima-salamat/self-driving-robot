@@ -34,6 +34,14 @@ struct LaneConfig {
 
 LaneConfig currentConfig;
 
+void sendCommandAck(unsigned long commandId, const char* status) {
+  if (commandId == 0) return;
+  Serial.print("ACK ");
+  Serial.print(commandId);
+  Serial.print(" ");
+  Serial.println(status);
+}
+
 uint16_t calculateChecksum(const LaneConfig& cfg) {
   uint16_t sum = 0;
   const uint8_t* ptr = (const uint8_t*)&cfg;
@@ -1340,12 +1348,15 @@ void loop() {
       lane_changing_mode = false;
       hostAdaptiveMode = false;
       Serial.println("LANE MANUAL ACK");
+      sendCommandAck(commandId, "LANE_MANUAL");
     }
     else if (work == "lane auto") {
       if (hostAdaptiveMode) {
         Serial.println("LANE AUTO REJECTED ADAPTIVE OWNER");
+        sendCommandAck(commandId, "REJECTED");
       } else {
         lane_changing_mode = true;
+        sendCommandAck(commandId, "LANE_AUTO");
       }
     }
     else if (work.startsWith("set left ")) {
@@ -1353,11 +1364,14 @@ void loop() {
       seq.trim();
       if (hostAdaptiveMode) {
         Serial.println("LEFT CONFIG REJECTED ADAPTIVE OWNER");
+        sendCommandAck(commandId, "REJECTED");
       } else if (seq.length() > 0 && seq.length() < MAX_LANE_CMD_LEN) {
         seq.toCharArray(currentConfig.leftSequence, MAX_LANE_CMD_LEN);
         Serial.println("LEFT CONFIG UPDATED");
+        sendCommandAck(commandId, "LEFT_CONFIG_UPDATED");
       } else {
         Serial.println("LEFT CONFIG REJECTED");
+        sendCommandAck(commandId, "REJECTED");
       }
     }
     else if (work.startsWith("set right ")) {
@@ -1365,16 +1379,24 @@ void loop() {
       seq.trim();
       if (hostAdaptiveMode) {
         Serial.println("RIGHT CONFIG REJECTED ADAPTIVE OWNER");
+        sendCommandAck(commandId, "REJECTED");
       } else if (seq.length() > 0 && seq.length() < MAX_LANE_CMD_LEN) {
         seq.toCharArray(currentConfig.rightSequence, MAX_LANE_CMD_LEN);
         Serial.println("RIGHT CONFIG UPDATED");
+        sendCommandAck(commandId, "RIGHT_CONFIG_UPDATED");
       } else {
         Serial.println("RIGHT CONFIG REJECTED");
+        sendCommandAck(commandId, "REJECTED");
       }
     }
     else if (work == "save") {
-      if (hostAdaptiveMode) Serial.println("SAVE REJECTED ADAPTIVE OWNER");
-      else saveConfig();
+      if (hostAdaptiveMode) {
+        Serial.println("SAVE REJECTED ADAPTIVE OWNER");
+        sendCommandAck(commandId, "REJECTED");
+      } else {
+        saveConfig();
+        sendCommandAck(commandId, "LANE_CONFIG_SAVED");
+      }
     }
     else if (hostStopRequested && (work.startsWith("servo ") ||
              (work.startsWith("motor ") && work != "motor 0") || looksLikePulseGroups(work))) {

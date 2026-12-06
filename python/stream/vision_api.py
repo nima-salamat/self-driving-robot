@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 from flask import jsonify, request, send_file
+from . import _config_transaction
 
 _stream_module = _sys.modules[__package__]
 logger = logging.getLogger(__name__)
@@ -174,6 +175,7 @@ class StreamVisionMixin:
                 clean[name] = converter(number)
         return clean
 
+    @_config_transaction
     def _apply_vision_settings(self, settings, persist=True):
         clean = self._normalize_vision_settings(settings)
         module, filename = self._vision_mode_module(), self.config_filename()

@@ -212,8 +212,16 @@ class Robot(PhysicalModeRuntimeMixin):
             cmd_avoid_left = config_race.OBSTACLE_LANE_LEFT_SEQUENCE
             cmd_return_right = config_race.OBSTACLE_LANE_RIGHT_SEQUENCE
             if not getattr(config_race, "WITHOUT_ARDUINO", False) and not self._shutdown_requested():
-                self.control.configure_lane_sequences(cmd_avoid_left, cmd_return_right,
-                                                      persist=True, command_delay_s=0.4)
+                if not self.control.configure_lane_sequences(
+                    cmd_avoid_left,
+                    cmd_return_right,
+                    persist=True,
+                    command_delay_s=0.4,
+                ):
+                    raise RuntimeError(
+                        "Arduino did not confirm the Race obstacle lane sequences; "
+                        "startup aborted to prevent using stale EEPROM configuration."
+                    )
 
 
         self.vision = VisionProcessor()

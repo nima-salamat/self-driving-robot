@@ -51,12 +51,18 @@ Launch from the repository's `python/` directory:
 
 ```bash
 cd python
-python -m dataset_connector --host 0.0.0.0 --port 5051 --camera-mode picam --fps 30
+python -m dataset_connector --host 127.0.0.1 --port 5051 --camera-mode picam --fps 30
 ```
 
 The Connector provides a live camera view, responsive image gallery, capture/preview/delete/clear operations and a downloadable ZIP. A validated `camera_calibration.npz` file can be used for calibrated preview, but applying calibration to the preview does not overwrite the captured source images.
 
-The default bind host `0.0.0.0` exposes the service on all network interfaces. Use it only on a trusted network and restrict access with a firewall. Keep captured images and exported archives private when they include people or identifying environments.
+The service has no built-in authentication or TLS. Non-loopback binding is refused by default. For a trusted, isolated LAN only, explicitly acknowledge the exposure:
+
+```bash
+DATASET_CONNECTOR_ALLOW_UNAUTHENTICATED_REMOTE=1 python -m dataset_connector --host 0.0.0.0 --port 5051 --camera-mode picam --fps 30
+```
+
+Prefer an SSH tunnel, which keeps the service bound to loopback. A reverse proxy must add authentication and be configured to pass the original scheme and host through a trusted WSGI proxy boundary before browser writes are enabled; this project does not trust forwarded headers by default. The opt-in itself adds no authentication or encryption; restrict direct LAN access with a firewall.
 
 ## Camera calibration
 
@@ -69,7 +75,13 @@ cd python
 python -m calibration.stream --host 127.0.0.1
 ```
 
-The service can capture/clear images, change camera FPS and start calibration. It has no built-in authentication. Keep it bound to loopback when using the same machine, or on a trusted isolated network only when remote access is required.
+The service can capture/clear images, change camera FPS and start calibration. It has no built-in authentication or TLS. Non-loopback binding is refused by default. For a trusted, isolated LAN only, explicitly acknowledge the exposure:
+
+```bash
+CALIBRATION_STREAM_ALLOW_UNAUTHENTICATED_REMOTE=1 python -m calibration.stream --host 0.0.0.0
+```
+
+Prefer an SSH tunnel, which keeps the service bound to loopback. A reverse proxy must add authentication and pass the original scheme and host through a trusted WSGI proxy boundary before browser writes are enabled; forwarded headers are not trusted by default. The opt-in itself adds no authentication or encryption; restrict direct LAN access with a firewall.
 
 Calibration workflow:
 

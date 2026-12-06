@@ -1,7 +1,9 @@
 import argparse
 import copy
+import ipaddress
 import logging
 import math
+import os
 import socket
 import struct
 import threading
@@ -32,9 +34,23 @@ from .config import create_camera_config
 from .template import CALIBRATION_HTML
 from vision.camera import Camera
 from utils.logging_setup import configure_logging
+from utils.web_security import is_loopback_host, is_same_origin_request
 
 
 logger = logging.getLogger(__name__)
+REMOTE_BIND_OPT_IN = "CALIBRATION_STREAM_ALLOW_UNAUTHENTICATED_REMOTE"
+
+
+def _is_loopback_bind_host(host):
+    normalized = str(host).strip()
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    if normalized.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
 
 
 def _default_route_interfaces():
@@ -162,6 +178,25 @@ class CalibrationStreamServer:
         port=5050,
         target_fps=30.0,
     ):
+        self.host = str(host).strip()
+        loopback_bind = _is_loopback_bind_host(self.host)
+        remote_opt_in = os.environ.get(REMOTE_BIND_OPT_IN, "").strip().lower() in {
+            "1", "true", "yes", "on"
+        }
+        if not loopback_bind and not remote_opt_in:
+            raise ValueError(
+                "Calibration Stream has no authentication or TLS. Remote binding "
+                f"requires explicit opt-in via {REMOTE_BIND_OPT_IN}=1 and a trusted "
+                "isolated network; prefer an authenticated HTTPS reverse proxy."
+            )
+        if not loopback_bind:
+            logger.warning(
+                "Calibration Stream is exposed on %s without built-in authentication/TLS",
+                self.host,
+            )
+
+        self.remote_access_enabled = not loopback_bind
+
         self.config = camera_config
         setattr(self.config, "APPLY_CAMERA_CALIBRATION", False)
         self.image_dir = Path(image_dir)
@@ -179,7 +214,6 @@ class CalibrationStreamServer:
         )
         self.min_valid_images = int(min_valid_images)
 
-        self.host = host
         self.port = int(port)
 
         self._lock = threading.Condition()
@@ -1720,6 +1754,21 @@ class CalibrationStreamServer:
     def create_app(self):
         app = Flask(__name__)
 
+        @app.before_request
+        def protect_unauthenticated_controls():
+            if not self.remote_access_enabled and not is_loopback_host(request.host):
+                return jsonify(
+                    success=False,
+                    message="local Calibration Stream access requires a loopback Host",
+                ), 403
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                if not is_same_origin_request(request):
+                    return jsonify(
+                        success=False,
+                        message="state-changing Calibration Stream requests must be same-origin",
+                    ), 403
+            return None
+
         @app.get("/")
         def index():
             return render_template_string(CALIBRATION_HTML)
@@ -2232,7 +2281,10 @@ def build_parser():
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="Bind address. Use 0.0.0.0 for LAN access.",
+        help=(
+            "Bind address. Non-loopback access is disabled unless "
+            f"{REMOTE_BIND_OPT_IN}=1 is explicitly set."
+        ),
     )
     parser.add_argument(
         "--port",

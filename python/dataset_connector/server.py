@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import tempfile
@@ -14,6 +15,8 @@ from flask import Flask, Response, jsonify, render_template_string, request, sen
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
+from utils.web_security import is_loopback_host, is_same_origin_request
+
 from calibration.calibrator import CameraCalibration
 from calibration.config import create_camera_config
 from vision.camera import Camera
@@ -26,6 +29,19 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET_DIR = BASE_DIR / "assets" / "dataset_connector"
 DEFAULT_CALIBRATION_FILE = DEFAULT_DATASET_DIR / ".active_camera_calibration.npz"
+REMOTE_BIND_OPT_IN = "DATASET_CONNECTOR_ALLOW_UNAUTHENTICATED_REMOTE"
+
+
+def _is_loopback_bind_host(host):
+    normalized = str(host).strip()
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    if normalized.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
 
 
 class DatasetConnectorServer:
@@ -41,6 +57,25 @@ class DatasetConnectorServer:
         target_fps=30.0,
         max_upload_bytes=16 * 1024 * 1024,
     ):
+        self.host = str(host).strip()
+        loopback_bind = _is_loopback_bind_host(self.host)
+        remote_opt_in = os.environ.get(REMOTE_BIND_OPT_IN, "").strip().lower() in {
+            "1", "true", "yes", "on"
+        }
+        if not loopback_bind and not remote_opt_in:
+            raise ValueError(
+                "Dataset Connector has no authentication or TLS. Remote binding "
+                f"requires explicit opt-in via {REMOTE_BIND_OPT_IN}=1 and a trusted "
+                "isolated network; prefer an authenticated HTTPS reverse proxy."
+            )
+        if not loopback_bind:
+            logger.warning(
+                "Dataset Connector is exposed on %s without built-in authentication/TLS",
+                self.host,
+            )
+
+        self.remote_access_enabled = not loopback_bind
+
         self.config = camera_config
         setattr(self.config, "APPLY_CAMERA_CALIBRATION", False)
 
@@ -49,7 +84,6 @@ class DatasetConnectorServer:
         self.calibration_file = Path(calibration_file)
         self.calibration_file.parent.mkdir(parents=True, exist_ok=True)
 
-        self.host = str(host)
         self.port = int(port)
         self.requested_fps = float(target_fps)
         self.max_upload_bytes = int(max_upload_bytes)
@@ -464,6 +498,21 @@ class DatasetConnectorServer:
     def create_app(self):
         app = Flask(__name__)
         app.config["MAX_CONTENT_LENGTH"] = self.max_upload_bytes
+
+        @app.before_request
+        def protect_unauthenticated_controls():
+            if not self.remote_access_enabled and not is_loopback_host(request.host):
+                return jsonify(
+                    success=False,
+                    message="local Dataset Connector access requires a loopback Host",
+                ), 403
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                if not is_same_origin_request(request):
+                    return jsonify(
+                        success=False,
+                        message="state-changing Dataset Connector requests must be same-origin",
+                    ), 403
+            return None
 
         @app.errorhandler(RequestEntityTooLarge)
         def too_large(_error):

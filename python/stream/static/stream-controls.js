@@ -320,11 +320,31 @@ function loadAdvanced(){
 /* ---------- Buttons setup ---------- */
 document.getElementById('freeze_btn').addEventListener('click', ()=> {
     if(!syncActive) return showToast('Requests are stopped!');
-    fetch('/freeze_frame', {method:'POST'}).then(()=> {isFrozen=true; updateFrameModeText(); updateZoomStatus(); showToast('Frame frozen'); noteWorkspaceEvent('info','Camera frame frozen');})
+    fetch('/freeze_frame', {method:'POST'})
+        .then(async response => {
+            const result = await response.json().catch(() => ({}));
+            if(!response.ok || !result.success) throw new Error(result.message || 'No camera frame is available yet.');
+            isFrozen=true;
+            updateFrameModeText();
+            updateZoomStatus();
+            showToast('Frame frozen');
+            noteWorkspaceEvent('info','Camera frame frozen');
+        })
+        .catch(error => showToast(error.message || 'Could not freeze camera frame'));
 });
 document.getElementById('unfreeze_btn').addEventListener('click', ()=> {
     if(!syncActive) return showToast('Requests are stopped!');
-    fetch('/unfreeze_frame', {method:'POST'}).then(()=> {isFrozen=false; updateFrameModeText(); updateZoomStatus(); showToast('Back to live'); noteWorkspaceEvent('info','Live camera resumed');})
+    fetch('/unfreeze_frame', {method:'POST'})
+        .then(async response => {
+            const result = await response.json().catch(() => ({}));
+            if(!response.ok || !result.success) throw new Error(result.message || 'Could not resume the live frame.');
+            isFrozen=false;
+            updateFrameModeText();
+            updateZoomStatus();
+            showToast('Back to live');
+            noteWorkspaceEvent('info','Live camera resumed');
+        })
+        .catch(error => showToast(error.message || 'Could not resume live camera'));
 });
 
 document.getElementById('take_picture_btn').addEventListener('click', () => {

@@ -85,6 +85,7 @@ class StreamRuntimeMixin:
                        stop_detector=getattr(robot, "stop_hold_detector_kind", None),
                        run_level=str(getattr(self.config, "RUN_LVL", "MOVE")))
 
+    @_config_transaction
     def camera_calibrations_api(self):
         """List, upload, and select validated camera intrinsic calibration assets."""
         from calibration.asset_store import (
@@ -326,6 +327,7 @@ class StreamRuntimeMixin:
                 message="Could not apply calibration; previous selection restored.",
             ), 502
 
+    @_config_transaction
     def camera_settings_api(self):
         camera = getattr(self.config, "camera", None)
         if request.method == "GET":
@@ -389,6 +391,7 @@ class StreamRuntimeMixin:
             logger.exception("Failed to apply runtime Picamera2 controls")
             return jsonify(success=False, message="camera rejected these controls"), 502
 
+    @_config_transaction
     def processing_rate_api(self):
         rate = getattr(self.config, "processing_rate_controller", None)
         if request.method == "GET":

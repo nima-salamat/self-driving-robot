@@ -180,14 +180,19 @@ class Robot(PhysicalModeRuntimeMixin):
         else:
             self.confidence_estimator = self.confidence_limiter = None
 
-        # SET-based lane configuration is independent of the optional handshake.
+        # Enable the firmware lane policy only after both configured sequences
+        # have been accepted; otherwise the previous EEPROM route could run.
         if not getattr(config_city, "WITHOUT_ARDUINO", False):
-            self.control.configure_lane_sequences(
+            if not self.control.configure_lane_sequences(
                 config_city.OBSTACLE_LANE_LEFT_SEQUENCE,
                 config_city.OBSTACLE_LANE_RIGHT_SEQUENCE,
                 persist=False,
                 command_delay_s=0.4,
-            )
+            ):
+                raise RuntimeError(
+                    "Arduino did not confirm the City lane sequences; "
+                    "startup aborted to prevent using stale EEPROM configuration."
+                )
 
         lane_detector = getattr(config_city, "CITY_LANE_DETECTOR", "default")
 

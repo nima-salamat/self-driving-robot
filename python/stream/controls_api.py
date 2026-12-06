@@ -122,6 +122,7 @@ class StreamControlsMixin:
         mode = getattr(self.config, "MODE", "mode")
         return os.path.join(str(_stream_module.BASE_DIR), f"{mode}.json")
 
+    @_config_transaction
     def save_conf_to_json(self):
         filename = self.config_filename()
         try:
@@ -159,6 +160,7 @@ class StreamControlsMixin:
             logger.exception("Failed writing config JSON without dropping unrelated mode settings")
             return False
 
+    @_config_transaction
     def update_conf(self):
         if not self._control_allowed():
             return self._control_denied()
@@ -244,6 +246,7 @@ class StreamControlsMixin:
     def get_advanced(self):
         return jsonify(advanced=self.get_all_advanced())
 
+    @_config_transaction
     def set_advanced(self):
         if not self._control_allowed():
             return self._control_denied()
@@ -363,6 +366,7 @@ class StreamControlsMixin:
     def get_ui(self):
         return jsonify(ui=self.ui_settings)
 
+    @_config_transaction
     def set_ui(self):
         if not self._control_allowed():
             return self._control_denied()

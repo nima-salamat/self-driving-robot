@@ -9,6 +9,7 @@ import re
 from urllib.parse import urlsplit
 import threading
 import time
+from functools import wraps
 from collections import deque
 from flask import Flask, Response, request, render_template, render_template_string, jsonify
 from werkzeug.serving import WSGIRequestHandler, make_server
@@ -37,6 +38,15 @@ def _state_file_lock(filename):
             lock = threading.RLock()
             _STATE_FILE_LOCKS[normalized] = lock
         return lock
+
+
+def _config_transaction(method):
+    """Serialize a complete dashboard mode-config mutation in this process."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with _state_file_lock(self.config_filename()):
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 _STREAM_LOG_LOCK = threading.RLock()

@@ -536,6 +536,7 @@ class StreamConfigurationMixin:
             derivative_filter=float(getattr(self.config, "PID_DERIVATIVE_FILTER", 0.25)),
         )
 
+    @_config_transaction
     def _apply_full_config(self, payload, label="configuration restore"):
         normalized = self._normalize_full_config(payload)
         before = self._full_config_snapshot()

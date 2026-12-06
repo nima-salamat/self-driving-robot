@@ -40,6 +40,7 @@ python python/main.py --mode race --without-arduino --performance
 - Check board, cable, serial device path, baud rate and operating-system port permissions.
 - A partially failed City/Race startup attempts to close resources it already created; inspect the first initialization error, not only later disconnect messages.
 - Confirm that `arduino/main/main.ino` is the sketch uploaded to the Mega 2560. Preflight only enumerates the serial port and cannot inspect the flashed firmware image.
+- Lane-sequence setup now requires command-ID-correlated acknowledgements for `lane manual`, both sequence updates, EEPROM save (Race), and `lane auto`. After updating Python, upload the matching `arduino/main/main.ino`; older sketches will not acknowledge this contract and City/Race startup will intentionally abort rather than run stale EEPROM routes.
 - Enable `--read-arduino-output` or DEBUG logs to inspect telemetry/connection state.
 - Use `--without-arduino` only for diagnostics; it does not validate physical actuation.
 - Do not assume a reconnect or a successful serial write means the robot is safely stopped. Test reconnection behavior on the actual firmware with motion constrained.
@@ -81,7 +82,9 @@ python python/main.py --mode race --without-arduino --performance
 
 ## Network security
 
-The main Stream server binds to loopback by default. Any non-loopback bind requires both `STREAM_USERNAME` and `STREAM_PASSWORD`; plain HTTP still does not encrypt credentials in transit, so use a trusted LAN or an HTTPS reverse proxy. Do not expose a control-enabled dashboard or calibration service directly to the public internet. The separate calibration web service has no built-in authentication and can capture/clear images, adjust camera settings and start calibration; keep it on loopback or a trusted isolated network.
+The main Stream server binds to loopback by default. Any non-loopback bind requires both `STREAM_USERNAME` and `STREAM_PASSWORD`; plain HTTP still does not encrypt credentials in transit, so use an HTTPS reverse proxy. Unauthenticated Stream access also rejects non-loopback Host aliases and cross-origin state-changing browser requests.
+
+The Dataset Connector and Calibration Stream have no built-in authentication or TLS. They refuse non-loopback binds by default. Explicit environment opt-ins (`DATASET_CONNECTOR_ALLOW_UNAUTHENTICATED_REMOTE=1` and `CALIBRATION_STREAM_ALLOW_UNAUTHENTICATED_REMOTE=1`) only acknowledge the risk; they do not secure the connection. Prefer an SSH tunnel; a reverse proxy must add authentication and pass the original scheme and host through a trusted WSGI proxy boundary before browser writes are enabled. Forwarded headers are not trusted by default. Never expose these services directly to the public internet.
 
 Use `--stream-read-only` for monitoring that does not require mutations. Keep credentials, private images, raw datasets and calibration artifacts out of public commits unless they are intentionally meant to be shared.
 

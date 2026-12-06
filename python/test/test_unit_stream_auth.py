@@ -69,6 +69,37 @@ class StreamAuthTests(unittest.TestCase):
         self.assertFalse(streamer.auth_enabled)
         self.assertEqual(client.get("/login").status_code, 302)
 
+    def test_unauthenticated_control_rejects_cross_origin_and_rebinding_hosts(self):
+        streamer = self.make_streamer({})
+        client = streamer.app.test_client()
+
+        cross_origin = client.post(
+            "/api/safety",
+            json={"action": "stop"},
+            headers={"Origin": "http://attacker.example"},
+        )
+        self.assertEqual(cross_origin.status_code, 403)
+        self.assertIn("originate from this dashboard", cross_origin.get_json()["message"])
+
+        cross_scheme = client.post(
+            "/api/safety",
+            json={"action": "stop"},
+            headers={"Origin": "https://localhost"},
+        )
+        self.assertEqual(cross_scheme.status_code, 403)
+
+        same_origin = client.post(
+            "/api/safety",
+            json={"action": "stop"},
+            headers={"Origin": "http://localhost"},
+        )
+        self.assertEqual(same_origin.status_code, 403)
+        self.assertEqual(same_origin.get_json()["message"], "stream control is disabled")
+
+        rebound_host = client.get("/", base_url="http://attacker.example")
+        self.assertEqual(rebound_host.status_code, 403)
+        self.assertIn("loopback Host", rebound_host.get_json()["message"])
+
     def test_dashboard_and_api_require_login_when_credentials_are_set(self):
         streamer = self.make_streamer(
             {"STREAM_USERNAME": "robot-user", "STREAM_PASSWORD": "unique-secret"}

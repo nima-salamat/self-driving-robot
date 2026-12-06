@@ -527,8 +527,10 @@ The repository also includes a standalone web workspace for collecting camera im
 
 ~~~bash
 cd python
-python -m dataset_connector --host 0.0.0.0 --port 5051 --camera-mode picam --fps 30
+python -m dataset_connector --host 127.0.0.1 --port 5051 --camera-mode picam --fps 30
 ~~~
+
+The connector has no built-in authentication or TLS and is loopback-only by default. To explicitly allow unauthenticated exposure on a trusted, isolated LAN, set `DATASET_CONNECTOR_ALLOW_UNAUTHENTICATED_REMOTE=1` before using a non-loopback bind. Prefer an SSH tunnel, which avoids direct network exposure. A reverse proxy must add authentication and pass the original scheme and host through a trusted WSGI proxy boundary before browser writes are enabled; forwarded headers are not trusted by default. The opt-in adds no authentication or encryption.
 
 The connector:
 
@@ -547,7 +549,7 @@ The runtime distinguishes requested camera FPS from measured camera delivery FPS
 
 ### Calibration network exposure
 
-`python -m calibration.stream --host 0.0.0.0` exposes operational endpoints that can capture images, clear images, change camera FPS, and start calibration. The calibration stream has no built-in authentication, so use it only on a trusted network.
+`python -m calibration.stream --host 127.0.0.1` keeps the calibration service local. It has no built-in authentication or TLS and refuses non-loopback binds unless `CALIBRATION_STREAM_ALLOW_UNAUTHENTICATED_REMOTE=1` is set explicitly. That opt-in only acknowledges unauthenticated exposure; prefer an authenticated HTTPS reverse proxy or SSH tunnel.
 
 
 

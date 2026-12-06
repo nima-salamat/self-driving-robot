@@ -123,6 +123,9 @@ class FakeControllerConnection:
         self.closed = False
         self.result = True
         self.commands = []
+        self.confirmed_commands = []
+        self.automatic_commands_enabled = kwargs.get("automatic_commands_enabled", True)
+        self.safety_commands = []
 
     def set_print_telemetry(self, enabled):
         self.print_telemetry = enabled
@@ -132,6 +135,15 @@ class FakeControllerConnection:
 
     def send_command(self, command):
         self.commands.append(command)
+        return self.result
+
+    def send_confirmed_command(self, command, expected_status, timeout=0.5):
+        self.commands.append(command + "\n")
+        self.confirmed_commands.append((command, expected_status))
+        return self.result
+
+    def send_lane_manual_safety(self, timeout=0.5):
+        self.safety_commands.append(("lane manual", "LANE_MANUAL"))
         return self.result
 
     def close(self):
@@ -170,7 +182,7 @@ def make_controller_config(mode="race"):
 
 
 class ControllerAdversarialTests(unittest.TestCase):
-    def test_hardcoded_lane_configuration_uses_set_without_handshake(self):
+    def test_hardcoded_lane_configuration_requires_correlated_firmware_acknowledgements(self):
         from controller import controller as controller_module
 
         with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
@@ -195,9 +207,68 @@ class ControllerAdversarialTests(unittest.TestCase):
                     "lane auto\n",
                 ],
             )
+            self.assertEqual(
+                controller.connection.confirmed_commands,
+                [
+                    ("lane manual", "LANE_MANUAL"),
+                    ("set left b 170 110 70 b 170 80 125", "LEFT_CONFIG_UPDATED"),
+                    ("set right f 170 70 125 f 170 70 70", "RIGHT_CONFIG_UPDATED"),
+                    ("save", "LANE_CONFIG_SAVED"),
+                    ("lane auto", "LANE_AUTO"),
+                ],
+            )
             self.assertFalse(
                 any(command.startswith("hello\n") or command.startswith("cfg ") for command in controller.connection.commands)
             )
+
+    def test_lane_configuration_stops_when_firmware_does_not_acknowledge(self):
+        from controller import controller as controller_module
+
+        with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
+            controller = controller_module.RobotController(config=make_controller_config())
+            controller.connection.result = False
+            self.assertFalse(
+                controller.configure_lane_sequences(
+                    "f 170 10 95",
+                    "f 170 10 95",
+                    command_delay_s=0,
+                )
+            )
+            self.assertEqual(controller.connection.commands, ["lane manual\n"])
+            self.assertEqual(
+                controller.connection.confirmed_commands,
+                [("lane manual", "LANE_MANUAL")],
+            )
+
+    def test_lane_configuration_when_automatic_commands_are_disabled_only_requests_lane_manual(self):
+        from controller import controller as controller_module
+
+        with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
+            config = make_controller_config()
+            config.SEND_AUTOMATIC_ARDUINO_COMMANDS = False
+            controller = controller_module.RobotController(config=config)
+            self.assertTrue(
+                controller.configure_lane_sequences(
+                    "f 170 10 95",
+                    "f 170 10 95",
+                    persist=True,
+                    command_delay_s=0,
+                )
+            )
+            self.assertEqual(controller.connection.safety_commands, [("lane manual", "LANE_MANUAL")])
+            self.assertEqual(controller.connection.commands, [])
+            self.assertEqual(controller.connection.confirmed_commands, [])
+
+    def test_lane_configuration_rejects_sequences_larger_than_firmware_storage(self):
+        from controller import controller as controller_module
+
+        with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
+            controller = controller_module.RobotController(config=make_controller_config())
+            oversized = " ".join(["f 170 10 95"] * 8)
+            self.assertFalse(
+                controller.configure_lane_sequences(oversized, "f 170 10 95", command_delay_s=0)
+            )
+            self.assertEqual(controller.connection.commands, [])
 
     def test_failed_commands_do_not_poison_actuator_cache(self):
         from controller import controller as controller_module
