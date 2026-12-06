@@ -280,6 +280,80 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("TOP_ROI < BOTTOM_ROI", response.get_json()["message"])
         self.assertNotEqual(getattr(config, "RL_TOP_ROI", None), 0.9)
+    def test_city_crosswalk_geometry_settings_save_and_reload_from_city_json(self):
+        from utils.json_config import _load_into
+
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        client = WebStreamer(config).app.test_client()
+        settings = {
+            "CROSSWALK_VERTICAL_MIN_LINES": 5,
+            "CROSSWALK_HORIZONTAL_MIN_LINES": 2,
+            "CW_OLD_METHOD": False,
+            "CROSSWALK_CANNY_LOW_THRESHOLD": 92,
+            "CROSSWALK_CANNY_HIGH_THRESHOLD": 172,
+            "CROSSWALK_HOUGH_THRESHOLD": 26,
+            "CROSSWALK_HOUGH_MIN_LINE_LENGTH": 9,
+            "CROSSWALK_HOUGH_MAX_LINE_GAP": 8,
+            "CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG": 14.0,
+            "CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG": 9.0,
+            "CROSSWALK_MIN_LINE_LENGTH_RATIO": 0.13,
+            "CROSSWALK_MIN_LINE_LENGTH_PX": 13,
+            "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": 0.74,
+        }
+        response = client.post("/set_advanced", json=settings)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertTrue(response.get_json()["success"])
+        for key, value in settings.items():
+            self.assertEqual(getattr(config, key), value)
+
+        profile_path = Path(self._stream_test_directory.name) / "city.json"
+        persisted = json.loads(profile_path.read_text(encoding="utf-8"))
+        for key, value in settings.items():
+            self.assertEqual(persisted[key], value)
+
+        defaults = {
+            "CROSSWALK_VERTICAL_MIN_LINES": 6,
+            "CROSSWALK_HORIZONTAL_MIN_LINES": 3,
+            "CW_OLD_METHOD": True,
+            "CROSSWALK_CANNY_LOW_THRESHOLD": 100,
+            "CROSSWALK_CANNY_HIGH_THRESHOLD": 150,
+            "CROSSWALK_HOUGH_THRESHOLD": 20,
+            "CROSSWALK_HOUGH_MIN_LINE_LENGTH": 5,
+            "CROSSWALK_HOUGH_MAX_LINE_GAP": 5,
+            "CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG": 30.0,
+            "CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG": 30.0,
+            "CROSSWALK_MIN_LINE_LENGTH_RATIO": 0.10,
+            "CROSSWALK_MIN_LINE_LENGTH_PX": 10,
+            "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": 0.70,
+        }
+        reloaded = types.SimpleNamespace(**defaults)
+        _load_into(reloaded, str(profile_path))
+        for key, value in settings.items():
+            self.assertEqual(getattr(reloaded, key), value)
+
+        invalid = client.post("/set_advanced", json={"CROSSWALK_CANNY_LOW_THRESHOLD": 200})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(config.CROSSWALK_CANNY_LOW_THRESHOLD, 92)
+
+        settings_template = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_settings_lane.html"
+        ).read_text(encoding="utf-8")
+        for control_id in (
+            "crosswalk_vertical_min_lines", "crosswalk_horizontal_min_lines",
+            "crosswalk_horizontal_angle", "crosswalk_vertical_angle",
+            "crosswalk_min_line_ratio", "crosswalk_min_line_px",
+            "crosswalk_bottom_ratio", "crosswalk_canny_low", "crosswalk_canny_high",
+            "crosswalk_hough_threshold", "crosswalk_hough_min_line", "crosswalk_hough_max_gap",
+            "crosswalk_old_method",
+        ):
+            self.assertIn('id="' + control_id + '"', settings_template)
+        workbench_js = (PYTHON_ROOT / "stream" / "static" / "stream-workbench.js").read_text(encoding="utf-8")
+        self.assertIn("payload.CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG", workbench_js)
+        self.assertIn("payload.CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG", workbench_js)
+        settings_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        self.assertIn("data-city-only-setting", settings_js)
+
     def test_full_config_accepts_zero_crosswalk_line_count_thresholds(self):
         config = self.make_config()
         config.STREAM_ALLOW_CONTROL = True

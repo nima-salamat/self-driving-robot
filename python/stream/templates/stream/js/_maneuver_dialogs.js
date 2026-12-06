@@ -226,6 +226,10 @@ async function saveManeuverConfigDialog(){
     body.advanced[pair[1]]=input.value.trim();
   });
   await applyFullConfig(body,isCity?'Updated City crosswalk hardcode chains and thresholds':'Updated Race obstacle sequences',true,{preserveUnsaved:true,savedGroups:['maneuver','motion-hardcode']});
+  if(isCity&&typeof window.syncRobotSettingsSavedControl==='function'){
+    window.syncRobotSettingsSavedControl('crosswalk_vertical_min_lines',body.advanced.CROSSWALK_VERTICAL_MIN_LINES);
+    window.syncRobotSettingsSavedControl('crosswalk_horizontal_min_lines',body.advanced.CROSSWALK_HORIZONTAL_MIN_LINES);
+  }
   Object.keys(maneuverCrosswalkChains).forEach(function(route){
     (maneuverCrosswalkChains[route]||[]).forEach(function(step){
       step.__robotSettingsSavedValues={direction:step.direction,distanceM:step.distanceM,pwm:step.pwm,servo:step.servo};

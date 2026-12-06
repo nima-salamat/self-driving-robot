@@ -24,6 +24,19 @@ const TERMS={
  cross_thresh:'crosswalk threshold pixel sensitivity detection',
  crosswalk_sleep:'crosswalk wait delay sleep seconds',
  crosswalk_thresh_spend:'crosswalk cooldown rediscovery interval',
+ crosswalk_vertical_min_lines:'crosswalk vertical minimum line segments count',
+ crosswalk_horizontal_min_lines:'crosswalk horizontal minimum line segments count',
+ crosswalk_horizontal_angle:'crosswalk horizontal angle tolerance',
+ crosswalk_vertical_angle:'crosswalk vertical angle tolerance',
+ crosswalk_min_line_ratio:'crosswalk minimum line length ratio',
+ crosswalk_min_line_px:'crosswalk minimum line length pixels',
+ crosswalk_bottom_ratio:'crosswalk lowest stripe bottom position distance',
+ crosswalk_canny_low:'crosswalk canny low threshold',
+ crosswalk_canny_high:'crosswalk canny high threshold',
+ crosswalk_hough_threshold:'crosswalk hough vote threshold',
+ crosswalk_hough_min_line:'crosswalk hough minimum segment length',
+ crosswalk_hough_max_gap:'crosswalk hough maximum segment gap',
+ crosswalk_old_method:'crosswalk legacy lsd or hough detector method',
  ext_motion_speed:'speed motor pwm throttle driving',
  ext_motion_hardcode_speed:'hardcode speed maneuver sequence default pwm step vehicle',
  ext_servo_center:'servo center steering calibration straight',
@@ -42,6 +55,13 @@ const SETTINGS_GROUP_BY_ID={
  wb_hall_tracking_enabled:'tracking',wb_hall_tracking_max_missed:'tracking',wb_hall_tracking_reacquire_frames:'tracking',
  wb_sign_area_enabled:'sign-vision',wb_sign_targets:'sign-vision',wb_sign_min_area:'sign-vision',
  cross_thresh:'crosswalk',crosswalk_sleep:'crosswalk',crosswalk_thresh_spend:'crosswalk',
+ crosswalk_vertical_min_lines:'crosswalk',crosswalk_horizontal_min_lines:'crosswalk',
+ crosswalk_horizontal_angle:'crosswalk',crosswalk_vertical_angle:'crosswalk',
+ crosswalk_min_line_ratio:'crosswalk',crosswalk_min_line_px:'crosswalk',
+ crosswalk_bottom_ratio:'crosswalk',crosswalk_canny_low:'crosswalk',
+ crosswalk_canny_high:'crosswalk',crosswalk_hough_threshold:'crosswalk',
+ crosswalk_hough_min_line:'crosswalk',crosswalk_hough_max_gap:'crosswalk',
+ crosswalk_old_method:'crosswalk',
  read_sign_threshold:'signs',turn_right:'signs',turn_left:'signs',straight:'signs',stop_lvl:'signs',
  with_sign:'signs',with_apriltag:'signs',
  ext_motion_speed:'motion-speed',ext_motion_hardcode_speed:'motion-hardcode',ext_servo_center:'motion-servo'
@@ -118,6 +138,13 @@ function captureRobotSettingsSavedValues(group,force){
  refreshSettingsDirtyState();
 }
 function markSettingsDirty(){refreshSettingsDirtyState();}
+function syncSettingsControlSavedValue(id,value){
+ const control=$(id);if(!control)return;
+ control.value=String(value);
+ control.__robotSettingsSavedValue=controlSnapshot(control);
+ control.__robotSettingsBaselineReady=true;
+ refreshSettingsDirtyState();
+}
 function markSettingsSaved(group){
  if(!group)return;
  trackedSettingsControls().forEach(function(control){
@@ -293,6 +320,11 @@ function handleSettingsEscape(){
 function initialize(){
  const root=$('stream_settings_center'),openButton=$('open-settings-center'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
  if(!root||!openButton||!doneButton||!search)return;
+ const isCityMode=String(window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='city';
+ root.querySelectorAll('[data-city-only-setting]').forEach(function(section){
+  section.hidden=!isCityMode;
+  section.querySelectorAll('input,select,textarea').forEach(function(control){control.disabled=!isCityMode;});
+ });
  // Ctrl+Backquote toggles the Settings center. Keep normal text editing
  // intact, but allow the shortcut to close Settings from its own search field.
  document.addEventListener('keydown',function(event){
@@ -309,6 +341,7 @@ function initialize(){
  },true);
  installSettingsDirtyTracking(root);updateSaveState();
  window.markRobotSettingsDirty=markSettingsDirty;
+ window.syncRobotSettingsSavedControl=syncSettingsControlSavedValue;
  window.markRobotSettingsSaved=markSettingsSaved;
  window.captureRobotSettingsSavedValues=captureRobotSettingsSavedValues;
  window.refreshRobotSettingsDirtyState=refreshSettingsDirtyState;

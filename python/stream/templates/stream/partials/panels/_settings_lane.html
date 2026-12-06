@@ -24,10 +24,29 @@
 <label class="robot-settings-field">Crosswalk wait · CW_SLEEP (s)<input id="crosswalk_sleep" type="number" min="0" step="0.1" data-settings-search-terms="crosswalk wait delay sleep seconds"></label>
 <label class="robot-settings-field">Crosswalk re-detection cooldown · CW_THRESHOLD_SPEND (s)<input id="crosswalk_thresh_spend" type="number" min="0" step="0.1" data-settings-search-terms="crosswalk cooldown rediscovery interval"></label>
 </div>
+<div id="wb_city_crosswalk_geometry" data-city-only-setting hidden>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">04 · CROSSWALK GEOMETRY</span><h3>Crosswalk line geometry</h3><p>City-only detector controls. Line counts are also available from the Maneuvers panel; both surfaces update the same City profile. The bottom-position ratio applies to the lowest detected horizontal stripe.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Minimum vertical line segments<input id="crosswalk_vertical_min_lines" type="number" min="0" max="1000" step="1" data-settings-search-terms="crosswalk minimum vertical line segments count"></label>
+<label class="robot-settings-field">Minimum horizontal line segments<input id="crosswalk_horizontal_min_lines" type="number" min="0" max="1000" step="1" data-settings-search-terms="crosswalk minimum horizontal line segments count"></label>
+<label class="robot-settings-field">Horizontal angle tolerance · degrees<input id="crosswalk_horizontal_angle" type="number" min="1" max="44" step="1" data-settings-search-terms="crosswalk horizontal line angle tolerance degrees"></label>
+<label class="robot-settings-field">Vertical angle tolerance · degrees<input id="crosswalk_vertical_angle" type="number" min="1" max="44" step="1" data-settings-search-terms="crosswalk vertical line angle tolerance degrees"></label>
+<label class="robot-settings-field">Minimum segment length · ROI diagonal ratio<input id="crosswalk_min_line_ratio" type="number" min="0.01" max="1" step="0.01" data-settings-search-terms="crosswalk minimum line segment length ratio"></label>
+<label class="robot-settings-field">Minimum segment length · px<input id="crosswalk_min_line_px" type="number" min="1" max="500" step="1" data-settings-search-terms="crosswalk minimum line segment length pixels"></label>
+<label class="robot-settings-field">Lowest horizontal stripe · ROI height ratio<input id="crosswalk_bottom_ratio" type="number" min="0" max="1" step="0.01" data-settings-search-terms="crosswalk bottom line position distance roi height ratio"></label>
+<label class="robot-settings-field">Canny low threshold<input id="crosswalk_canny_low" type="number" min="0" max="254" step="1" data-settings-search-terms="crosswalk canny low edge threshold"></label>
+<label class="robot-settings-field">Canny high threshold<input id="crosswalk_canny_high" type="number" min="1" max="255" step="1" data-settings-search-terms="crosswalk canny high edge threshold"></label>
+<label class="robot-settings-field">Hough vote threshold<input id="crosswalk_hough_threshold" type="number" min="1" max="255" step="1" data-settings-search-terms="crosswalk hough accumulator vote threshold"></label>
+<label class="robot-settings-field">Hough minimum segment length · px<input id="crosswalk_hough_min_line" type="number" min="1" max="500" step="1" data-settings-search-terms="crosswalk hough minimum line length pixels"></label>
+<label class="robot-settings-field">Hough maximum segment gap · px<input id="crosswalk_hough_max_gap" type="number" min="0" max="100" step="1" data-settings-search-terms="crosswalk hough max gap join broken segments"></label>
+</div>
+<label class="robot-settings-check"><input id="crosswalk_old_method" type="checkbox" data-settings-search-terms="crosswalk legacy lsd detector hough method"> Use legacy LSD detector (otherwise use Canny + Hough)</label>
+<p class="robot-settings-info">Hough vote, minimum length and maximum gap apply only when the legacy LSD option is off. Canny thresholds and geometric filters apply to both methods.</p>
+</div>
 </section>
 
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">04 · CITY EXPERIMENTAL PIPELINE</span><h3>BLSF beta parameters</h3><p>Advanced parameters are shown only when BLSF beta is selected. They do not affect Classical/Hough or Race ML.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">05 · CITY EXPERIMENTAL PIPELINE</span><h3>BLSF beta parameters</h3><p>Advanced parameters are shown only when BLSF beta is selected. They do not affect Classical/Hough or Race ML.</p></header>
 <div id="wb_blsf_fields" class="robot-settings-fields" hidden>
 <label class="robot-settings-field">Random seed<input id="wb_blsf_seed" type="number" min="0" max="1000000" step="1"></label>
 <label class="robot-settings-field">Minimum segment length<input id="wb_blsf_min_segment" type="number" min="1" max="500" step="1"></label>

@@ -38,11 +38,19 @@ function hydrateAdvancedSettings(response){
  if(!a||typeof a!=='object')throw new Error('The active mode did not return its advanced settings.');
  const fields=[
   ['cross_thresh','CROSSWALK_THRESHOLD'],['crosswalk_sleep','CROSSWALK_SLEEP'],['crosswalk_thresh_spend','CROSSWALK_THRESH_SPEND'],
+  ['crosswalk_vertical_min_lines','CROSSWALK_VERTICAL_MIN_LINES'],['crosswalk_horizontal_min_lines','CROSSWALK_HORIZONTAL_MIN_LINES'],
+  ['crosswalk_horizontal_angle','CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG'],['crosswalk_vertical_angle','CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG'],
+  ['crosswalk_min_line_ratio','CROSSWALK_MIN_LINE_LENGTH_RATIO'],['crosswalk_min_line_px','CROSSWALK_MIN_LINE_LENGTH_PX'],
+  ['crosswalk_bottom_ratio','CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO'],
+  ['crosswalk_canny_low','CROSSWALK_CANNY_LOW_THRESHOLD'],['crosswalk_canny_high','CROSSWALK_CANNY_HIGH_THRESHOLD'],
+  ['crosswalk_hough_threshold','CROSSWALK_HOUGH_THRESHOLD'],['crosswalk_hough_min_line','CROSSWALK_HOUGH_MIN_LINE_LENGTH'],
+  ['crosswalk_hough_max_gap','CROSSWALK_HOUGH_MAX_LINE_GAP'],
   ['read_sign_threshold','READ_SIGN_THRESHOLD'],['turn_right','TURN_RIGHT'],['turn_left','TURN_LEFT'],['straight','STRAIGHT'],['stop_lvl','STOP'],
   ['ext_motion_speed','SPEED'],['ext_motion_hardcode_speed','HARDCODE_SPEED'],['ext_motion_hardcode_speed_legacy','HARDCODE_SPEED'],
   ['ext_servo_center','SERVO_CENTER'],['ext_servo_direction_legacy','SERVO_DIRECTION'],['maneuver_hardcode_speed','HARDCODE_SPEED']
  ];
  fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
+ if($('crosswalk_old_method'))$('crosswalk_old_method').checked=!!a.CW_OLD_METHOD;
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
 }
@@ -155,6 +163,21 @@ async function applyAllRobotSettings(){
     payload.CROSSWALK_THRESHOLD=numberValue('cross_thresh','Crosswalk threshold',true);
     payload.CROSSWALK_SLEEP=numberValue('crosswalk_sleep','Crosswalk wait',false);
     payload.CROSSWALK_THRESH_SPEND=numberValue('crosswalk_thresh_spend','Crosswalk cooldown',false);
+    if(mode==='city'){
+     payload.CROSSWALK_VERTICAL_MIN_LINES=numberValue('crosswalk_vertical_min_lines','Minimum vertical lines',true);
+     payload.CROSSWALK_HORIZONTAL_MIN_LINES=numberValue('crosswalk_horizontal_min_lines','Minimum horizontal lines',true);
+     payload.CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG=numberValue('crosswalk_horizontal_angle','Horizontal angle tolerance',false);
+     payload.CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG=numberValue('crosswalk_vertical_angle','Vertical angle tolerance',false);
+     payload.CROSSWALK_MIN_LINE_LENGTH_RATIO=numberValue('crosswalk_min_line_ratio','Minimum line length ratio',false);
+     payload.CROSSWALK_MIN_LINE_LENGTH_PX=numberValue('crosswalk_min_line_px','Minimum line length in pixels',true);
+     payload.CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO=numberValue('crosswalk_bottom_ratio','Lowest horizontal stripe ratio',false);
+     payload.CROSSWALK_CANNY_LOW_THRESHOLD=numberValue('crosswalk_canny_low','Canny low threshold',true);
+     payload.CROSSWALK_CANNY_HIGH_THRESHOLD=numberValue('crosswalk_canny_high','Canny high threshold',true);
+     payload.CROSSWALK_HOUGH_THRESHOLD=numberValue('crosswalk_hough_threshold','Hough vote threshold',true);
+     payload.CROSSWALK_HOUGH_MIN_LINE_LENGTH=numberValue('crosswalk_hough_min_line','Hough minimum line length',true);
+     payload.CROSSWALK_HOUGH_MAX_LINE_GAP=numberValue('crosswalk_hough_max_gap','Hough maximum line gap',true);
+     payload.CW_OLD_METHOD=$('crosswalk_old_method').checked;
+    }
    }
    if(safeGroups.indexOf('signs')>=0){
     payload.READ_SIGN_THRESHOLD=numberValue('read_sign_threshold','Read sign threshold',true);

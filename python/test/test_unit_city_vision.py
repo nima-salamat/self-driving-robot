@@ -261,6 +261,47 @@ class CityVisionLineExtractionTests(unittest.TestCase):
             for call in hough.call_args_list
         ))
 
+    def test_city_crosswalk_uses_independent_horizontal_and_vertical_angle_tolerances(self):
+        import modes.city.config_city as city_config
+        from unittest.mock import patch
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        frame[48:240, 32:288] = (255, 255, 255)
+        # Accepted verticals are within 8 degrees of vertical; accepted
+        # horizontals are within 3 degrees. The tilted distractors must be ignored.
+        lines = np.asarray([
+            [[30, 20, 44, 180]], [[90, 20, 104, 180]],
+            [[220, 20, 250, 180]],
+            [[10, 160, 150, 162]], [[10, 140, 150, 142]],
+            [[20, 30, 230, 53]],
+        ], dtype=np.float32)
+        values = {
+            "SIMULATOR_BACKEND": "", "USE_BEV": False, "OLD_METHOD": False,
+            "CW_OLD_METHOD": True, "CROSSWALK_THRESHOLD": 120,
+            "CROSSWALK_VERTICAL_MIN_LINES": 2, "CROSSWALK_HORIZONTAL_MIN_LINES": 2,
+            "CROSSWALK_HORIZONTAL_ANGLE_TOLERANCE_DEG": 3.0,
+            "CROSSWALK_VERTICAL_ANGLE_TOLERANCE_DEG": 8.0,
+            "CROSSWALK_MIN_LINE_LENGTH_RATIO": 0.01,
+            "CROSSWALK_MIN_LINE_LENGTH_PX": 10,
+            "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": 0.60,
+            "CW_TOP_ROI": 0.2, "CW_BOTTOM_ROI": 1.0,
+            "CW_LEFT_ROI": 0.1, "CW_RIGHT_ROI": 0.9,
+            "DEBUG": False, "STREAM": False, "HALL_LINE_TRACKING_ENABLED": False,
+        }
+        fake_lsd = type(
+            "FakeLineSegmentDetector", (),
+            {"detect": lambda self, _image: (lines, None, None, None)},
+        )()
+        with patch.multiple(city_config, create=True, **values), patch(
+            "vision.city_vision_processing.cv2.createLineSegmentDetector",
+            return_value=fake_lsd,
+        ):
+            result = VisionProcessor().detect(frame)
+
+        self.assertTrue(result["crosswalk"])
+        bbox = result["crosswalk_geometry"]["bbox"]
+        self.assertLess(bbox[2], 220, "the tilted vertical distractor should be rejected")
+
     def test_debug_payload_is_none_when_debug_and_stream_are_disabled(self):
         import modes.city.config_city as city_config
         from unittest.mock import patch
