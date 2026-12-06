@@ -126,6 +126,36 @@ class StreamAuthMixin:
             message="state-changing Stream requests must originate from this dashboard",
         ), 403
 
+    def _authentication_guard(self):
+        if not self.auth_enabled and not self._request_host_is_loopback():
+            return jsonify(
+                success=False,
+                message="unauthenticated Stream access is restricted to loopback Host values",
+            ), 403
+
+        # Static JS/CSS has no private runtime data; it is needed by the login
+        # and dashboard pages and carries no dashboard control functionality.
+        if request.endpoint == "static":
+            return None
+
+        if request.endpoint == "stream_login":
+            if request.method in _UNSAFE_METHODS:
+                return self._same_origin_error()
+            return None
+
+        if self.auth_enabled and not session.get("stream_authenticated"):
+            if request.method == "GET" and request.path in {"/", "/encoder-map"}:
+                return redirect(url_for("stream_login"))
+            return jsonify(
+                success=False,
+                message="authentication required",
+                login_url=url_for("stream_login"),
+            ), 401
+
+        if request.method in _UNSAFE_METHODS:
+            return self._same_origin_error()
+        return None
+
     def _auth_response_headers(self, response):
         # The dashboard contains live robot state and must not be cached by
         # browsers or intermediary proxies.

@@ -75,6 +75,7 @@ class DatasetConnectorTests(unittest.TestCase):
                 )
                 self.assertEqual(same_origin.status_code, 200)
 
+    def make_server(self, tmp):
         config = types.SimpleNamespace(
             CAMERA_MODE="webcam",
             USBCAM_ADDR=0,
