@@ -1614,8 +1614,8 @@ class AVISBehaviorCoordinator:
             float(minimum_length_px),
             math.hypot(width, height) * length_ratio,
         )
-        angle_tolerance = max(1.0, min(44.0, float(getattr(
-            self.config, "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG", 40
+        angle_tolerance = max(1.0, min(25.0, float(getattr(
+            self.config, "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG", 20
         ))))
 
         horizontal_count = 0
@@ -1761,7 +1761,7 @@ class AVISBehaviorCoordinator:
                 if candidate == "left" else
                 "left ROI has a lane line; MR is clear; escape RIGHT"
                 if candidate == "right" else
-                "CW horizontal line was not detected (one required)"
+                "no sufficiently horizontal CW segment; not a deadlock candidate"
                 if horizontal < 1 else
                 "both ML and MR contain line evidence; no unique clear side"
                 if left_present and right_present else

@@ -224,7 +224,7 @@ def _defaults(mode, backend):
     return {
         "SIMULATOR_HOST": "127.0.0.1",
         "SIMULATOR_TUNING_PROFILE_VERSION": 2,
-        "SIMULATOR_AVIS_SAFETY_PROFILE_VERSION": 3 if avis else 0,
+        "SIMULATOR_AVIS_SAFETY_PROFILE_VERSION": 4 if avis else 0,
         "SIMULATOR_PORT": 25001 if avis else 2000,
         # Legacy AVIS camera responses need a realistic TCP read window.
         "SIMULATOR_TIMEOUT_S": 5.0,
@@ -301,7 +301,7 @@ def _defaults(mode, backend):
         "SIMULATOR_DEADLOCK_CONFIRM_FRAMES": 4,
         "SIMULATOR_DEADLOCK_STEP_TIMEOUT_SECONDS": 15.0,
         "SIMULATOR_DEADLOCK_ROUTE_CHAINS": '{"left":[],"right":[]}',
-        # Dedicated, deliberately more permissive CW-line detector for deadlock.
+        # Dedicated CW-line detector for deadlock, with a conservative horizontal-angle gate.
         # These settings never affect the normal City crosswalk braking detector.
         "SIMULATOR_DEADLOCK_CW_THRESHOLD": 120,
         "SIMULATOR_DEADLOCK_CW_CANNY_LOW_THRESHOLD": 30,
@@ -309,7 +309,7 @@ def _defaults(mode, backend):
         "SIMULATOR_DEADLOCK_CW_HOUGH_THRESHOLD": 4,
         "SIMULATOR_DEADLOCK_CW_HOUGH_MIN_LINE_LENGTH": 2,
         "SIMULATOR_DEADLOCK_CW_HOUGH_MAX_LINE_GAP": 30,
-        "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG": 44,
+        "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG": 20,
         "SIMULATOR_DEADLOCK_CW_HORIZONTAL_MIN_LINES": 1,
         "SIMULATOR_DEADLOCK_CW_MIN_LINE_LENGTH_PX": 2,
         "SIMULATOR_DEADLOCK_CW_MIN_LINE_LENGTH_RATIO": 0.005,
@@ -576,8 +576,8 @@ def _validate_settings(data, backend=None, mode=None):
                 raise ValueError("SIMULATOR_DEADLOCK_CW_HOUGH_MIN_LINE_LENGTH must be between 1 and 500")
             if key == "SIMULATOR_DEADLOCK_CW_HOUGH_MAX_LINE_GAP" and not 0 <= value <= 100:
                 raise ValueError("SIMULATOR_DEADLOCK_CW_HOUGH_MAX_LINE_GAP must be between 0 and 100")
-            if key == "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG" and not 1 <= value <= 44:
-                raise ValueError("SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG must be between 1 and 44 degrees")
+            if key == "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG" and not 1 <= value <= 25:
+                raise ValueError("SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG must be between 1 and 25 degrees")
             if key == "SIMULATOR_DEADLOCK_CW_HORIZONTAL_MIN_LINES" and not 1 <= value <= 1000:
                 raise ValueError("SIMULATOR_DEADLOCK_CW_HORIZONTAL_MIN_LINES must be between 1 and 1000")
             if key == "SIMULATOR_DEADLOCK_CW_MIN_LINE_LENGTH_PX" and not 1 <= value <= 500:
@@ -643,7 +643,7 @@ def _validate_settings(data, backend=None, mode=None):
                 raise ValueError("HALL_LINE_TRACKING_REACQUIRE_FRAMES must be between 1 and 10")
             if key == "SIMULATOR_TUNING_PROFILE_VERSION" and value not in {1, 2}:
                 raise ValueError("SIMULATOR_TUNING_PROFILE_VERSION must be 1 or 2")
-            if key == "SIMULATOR_AVIS_SAFETY_PROFILE_VERSION" and value not in {0, 1, 2, 3}:
+            if key == "SIMULATOR_AVIS_SAFETY_PROFILE_VERSION" and value not in {0, 1, 2, 3, 4}:
                 raise ValueError("SIMULATOR_AVIS_SAFETY_PROFILE_VERSION must be 0, 1, 2, or 3")
         elif key in NUMERIC_KEYS:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
@@ -977,6 +977,23 @@ def load_simulator_settings(config, mode, backend):
             "SIMULATOR_OBSTACLE_SPEED_LIMIT_RIGHT_SENSOR_ENABLED": False,
         }
         save_simulator_settings(config, mode, migration)
+
+    if backend == "avis" and path.is_file() and int(
+        saved_values.get("SIMULATOR_AVIS_SAFETY_PROFILE_VERSION", 0)
+    ) < 4:
+        # The previous 44-degree default admitted visibly diagonal markings as
+        # horizontal CW evidence. Tighten only missing/legacy-out-of-range values;
+        # keep valid user calibration values intact.
+        migration = {"SIMULATOR_AVIS_SAFETY_PROFILE_VERSION": 4}
+        try:
+            previous_angle = float(saved_values.get(
+                "SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG"
+            ))
+        except (TypeError, ValueError, OverflowError):
+            previous_angle = None
+        if previous_angle is None or not 1.0 <= previous_angle <= 25.0:
+            migration["SIMULATOR_DEADLOCK_CW_LINE_ANGLE_TOLERANCE_DEG"] = 20
+        save_simulator_settings(config, mode, migration)
     return path
 
 
@@ -997,7 +1014,7 @@ def save_simulator_settings(config, mode, patch):
     elif backend == "avis":
         # Persist the current AVIS profile schema marker so a freshly created
         # profile does not re-run one-time migrations and override user choices.
-        values.setdefault("SIMULATOR_AVIS_SAFETY_PROFILE_VERSION", 3)
+        values.setdefault("SIMULATOR_AVIS_SAFETY_PROFILE_VERSION", 4)
     values = _validate_settings(values, backend=backend, mode=mode)
     fd, temporary = tempfile.mkstemp(prefix=".sim-settings-", suffix=".json", dir=str(path.parent))
     try:
