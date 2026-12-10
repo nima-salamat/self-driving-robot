@@ -105,7 +105,7 @@ class ActionRegistry:
             raise TypeError("enabled must be bool")
         self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
 
-    def set_enabled(self, name, enabled):
+    def _set_enabled(self, name, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
         try:
