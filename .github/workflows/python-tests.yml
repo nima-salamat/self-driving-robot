@@ -2,7 +2,7 @@ name: Python tests
 
 on:
   push:
-    branches: [main, system-hardening, multiprocessing, feat/hall-line-tracking]
+    branches: [main, system-hardening, multiprocessing, feat/hall-line-tracking, feat/robot-middleware-foundation]
   pull_request:
     branches: [main]
 
