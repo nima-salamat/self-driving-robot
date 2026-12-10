@@ -82,6 +82,14 @@ class Node:
         ))
 
     @property
+    def fully_qualified_name(self):
+        prefix = "" if self.namespace == "/" else self.namespace
+        return f"{prefix}/{self.name}"
+
+    def resolve_name(self, name):
+        return resolve_name(name, self.name, self.namespace)
+
+    @property
     def subscriptions(self):
         return tuple(self._subscriptions)
 
@@ -101,7 +109,7 @@ class Node:
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Publishers can only be created before node activation")
         topic = self._resolve_endpoint_name(topic)
-        publisher = self.bus.create_publisher(topic, message_type, qos=qos)
+        publisher = self.bus.create_publisher(self.resolve_name(topic), message_type, qos=qos)
         self._publishers.append(publisher)
         return publisher
 
@@ -109,7 +117,7 @@ class Node:
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Subscriptions can only be created before node activation")
         topic = self._resolve_endpoint_name(topic)
-        subscription = self.bus.subscribe(topic, message_type, callback, qos)
+        subscription = self.bus.subscribe(self.resolve_name(topic), message_type, callback, qos)
         self._subscriptions.append(subscription)
         return subscription
 
@@ -170,9 +178,10 @@ class Node:
         if self.services is None:
             raise RuntimeError("No ServiceRegistry is attached to this node")
         name = self._resolve_endpoint_name(name)
-        self.services.register(name, request_type, response_type, handler, enabled=False)
-        self._service_names.append(name)
-        return name
+        resolved = self.resolve_name(name)
+        self.services.register(resolved, request_type, response_type, handler, enabled=False)
+        self._service_names.append(resolved)
+        return resolved
 
     def create_action(self, name, goal_type, feedback_type, result_type, handler):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
@@ -180,11 +189,12 @@ class Node:
         if self.actions is None:
             raise RuntimeError("No ActionRegistry is attached to this node")
         name = self._resolve_endpoint_name(name)
+        resolved = self.resolve_name(name)
         self.actions.register(
-            name, goal_type, feedback_type, result_type, handler, enabled=False
+            resolved, goal_type, feedback_type, result_type, handler, enabled=False
         )
-        self._action_names.append(name)
-        return name
+        self._action_names.append(resolved)
+        return resolved
 
     def configure(self):
         previous = self.state
