@@ -218,13 +218,20 @@ class CameraNode(Node):
     def _release_camera(self):
         # Wait for an explicitly requested capture_once() to finish before
         # releasing the device, even when no background capture thread exists.
-        with self._capture_lock:
+        if not self._capture_lock.acquire(timeout=self.join_timeout_s):
+            raise RuntimeError(
+                f"camera capture call did not finish within {self.join_timeout_s:.2f}s; "
+                "the camera is deliberately not released while capture may still be running"
+            )
+        try:
             camera = self.camera
             if camera is not None:
                 release = getattr(camera, "release", None)
                 if callable(release):
                     release()
                 self.camera = None
+        finally:
+            self._capture_lock.release()
 
     def diagnostics(self):
         thread = self._capture_thread
