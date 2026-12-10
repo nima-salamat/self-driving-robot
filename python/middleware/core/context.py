@@ -29,10 +29,10 @@ class MiddlewareContext:
         self.closed = False
         self.shutdown_errors = []
 
-    def create_node(self, name):
+    def create_node(self, name, *, namespace="/", remappings=None):
         if self.closed:
             raise RuntimeError("Middleware context is closed")
-        node = Node(name, self.bus)
+        node = Node(name, self.bus, namespace=namespace, remappings=remappings)
         node.attach_communication(services=self.services, actions=self.actions)
         node.context = self
         node.parameters = self.parameters
