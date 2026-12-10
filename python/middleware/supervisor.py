@@ -332,25 +332,48 @@ class RuntimeSupervisor:
                     if self._policies[dependency][0].state != LifecycleState.ACTIVE:
                         raise RuntimeError(f"dependency {dependency} is not active")
 
-            if node.state == LifecycleState.ERROR:
-                node.reset_error()
-                node.configure()
-            elif node.state == LifecycleState.UNCONFIGURED:
-                node.configure()
-            elif node.state != LifecycleState.INACTIVE:
+            if node.state not in (
+                LifecycleState.ERROR,
+                LifecycleState.UNCONFIGURED,
+                LifecycleState.INACTIVE,
+            ):
                 raise RuntimeError(
                     "only inactive, unconfigured, or safely-resettable error nodes can recover"
                 )
 
-            with self._lock:
-                self._faulting.discard(node_key)
-            node.activate()
-            with self._lock:
-                self._heartbeats[node_key] = self.clock.now_ns()
-                self._started = all(
-                    candidate.state == LifecycleState.ACTIVE
-                    for candidate, _ in self._policies.values()
-                )
+            try:
+                if node.state == LifecycleState.ERROR:
+                    node.reset_error()
+                if node.state == LifecycleState.UNCONFIGURED:
+                    node.configure()
+
+                with self._lock:
+                    self._faulting.discard(node_key)
+                node.activate()
+                with self._lock:
+                    self._heartbeats[node_key] = self.clock.now_ns()
+                    self._started = all(
+                        candidate.state == LifecycleState.ACTIVE
+                        for candidate, _ in self._policies.values()
+                    )
+            except Exception as exc:
+                # A failed lifecycle transition must remain visible as a fault.
+                # If activation completed before a later bookkeeping failure,
+                # return the node to its safe inactive/error state as well.
+                if node.state == LifecycleState.ACTIVE:
+                    try:
+                        node.deactivate()
+                    except Exception:
+                        pass
+                with self._lock:
+                    self._faulting.add(node_key)
+                    self._append_fault_locked(
+                        (self.clock.now_ns(), "recovery_failed", f"{node_key}: {exc}")
+                    )
+                    self._started = False
+                self._record("supervisor_recovery_failed", node_key, reason=str(exc))
+                raise
+
             self._record("supervisor_node_recovered", node_key)
             return node.state
 

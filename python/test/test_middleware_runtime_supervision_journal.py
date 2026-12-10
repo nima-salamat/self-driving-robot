@@ -222,5 +222,39 @@ class RuntimeSupervisionTests(unittest.TestCase):
         node.shutdown()
 
 
+    def test_single_node_recovery_failure_remains_faulted_and_can_retry(self):
+        class RecoverOnceNode(Node):
+            def __init__(self, name, bus, **kwargs):
+                super().__init__(name, bus, **kwargs)
+                self.fail_next_activation = False
+
+            def on_activate(self):
+                if self.fail_next_activation:
+                    self.fail_next_activation = False
+                    raise RuntimeError("synthetic activation failure")
+
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node("recover_once", node_class=RecoverOnceNode)
+        context.start()
+        context.supervisor.report_fault("recover_once", "test fault")
+        node.fail_next_activation = True
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic activation failure"):
+            context.supervisor.recover("recover_once")
+
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+        self.assertIn("/recover_once", context.supervisor._faulting)
+        self.assertTrue(any(
+            item[1] == "recovery_failed" for item in context.supervisor.snapshot()["faults"]
+        ))
+
+        recovered = context.supervisor.recover_subtree("recover_once")
+        self.assertEqual(recovered, ("/recover_once",))
+        self.assertEqual(node.state, LifecycleState.ACTIVE)
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        self.assertNotIn("/recover_once", context.supervisor._faulting)
+        context.shutdown()
+
 if __name__ == "__main__":
     unittest.main()
