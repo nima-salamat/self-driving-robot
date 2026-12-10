@@ -3,6 +3,7 @@ import queue
 import sys
 import threading
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
@@ -106,6 +107,11 @@ class _SharedMemory:
 
     def unlink(self):
         self.unlinked = True
+
+
+class _ClosedQueue:
+    def get_nowait(self):
+        raise ValueError("Queue is closed")
 
 
 class ProcessSignDetectorShutdownTests(unittest.TestCase):
@@ -224,6 +230,31 @@ class ProcessSignDetectorShutdownTests(unittest.TestCase):
         self.assertTrue(detector._shared_frame.closed)
         self.assertTrue(detector._shared_frame.unlinked)
         self.assertTrue(detector.close())
+
+
+    def test_control_operations_after_close_do_not_touch_closed_queues(self):
+        detector = ProcessSignDetector.__new__(ProcessSignDetector)
+        detector._closed = True
+        detector._resources_closed = True
+        detector._submit_lock = threading.Lock()
+        detector._frame_lock = threading.Lock()
+        detector._generation = SimpleNamespace(value=0)
+        detector._paused = threading.Event()
+        detector._requests_enabled = threading.Event()
+        detector._stop = threading.Event()
+        detector._idle = threading.Event()
+        detector._active = threading.Event()
+        detector._request_event = threading.Event()
+        detector._requests = _ClosedQueue()
+
+        detector.pause()
+        detector.resume()
+        detector.pause_requests()
+        detector.resume_requests()
+        detector._discard_waiting_requests()
+
+        self.assertEqual(detector._generation.value, 0)
+
 
 
 if __name__ == "__main__":

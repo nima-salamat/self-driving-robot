@@ -459,41 +459,62 @@ class ProcessSignDetector:
             self._request_event.set()
 
     def pause(self):
-        with self._frame_lock:
-            self._generation.value += 1
-            self._paused.set()
-            self._discard_waiting_requests_locked()
-            self._refresh_idle_locked()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                self._generation.value += 1
+                self._paused.set()
+                self._discard_waiting_requests_locked()
+                self._refresh_idle_locked()
 
     def resume(self):
-        with self._frame_lock:
-            if not self._stop.is_set():
-                self._paused.clear()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                if not self._stop.is_set():
+                    self._paused.clear()
 
     def pause_requests(self):
-        with self._frame_lock:
-            self._generation.value += 1
-            self._requests_enabled.clear()
-            self._discard_waiting_requests_locked()
-            self._refresh_idle_locked()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                self._generation.value += 1
+                self._requests_enabled.clear()
+                self._discard_waiting_requests_locked()
+                self._refresh_idle_locked()
 
     def resume_requests(self):
-        with self._frame_lock:
-            if not self._stop.is_set():
-                self._requests_enabled.set()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                if not self._stop.is_set():
+                    self._requests_enabled.set()
 
     def _discard_waiting_requests(self):
-        with self._frame_lock:
-            self._discard_waiting_requests_locked()
-            self._refresh_idle_locked()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                self._discard_waiting_requests_locked()
+                self._refresh_idle_locked()
 
     def _discard_waiting_requests_locked(self):
         self._request_event.clear()
+        if self._closed:
+            return
         while True:
             try:
                 self._requests.get_nowait()
             except queue.Empty:
                 break
+            except (EOFError, OSError, ValueError):
+                if self._closed:
+                    break
+                raise
 
     def wait_until_idle(self, timeout=None):
         return self._idle.wait(timeout)
