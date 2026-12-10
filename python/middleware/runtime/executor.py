@@ -5,11 +5,14 @@ from .timers import Timer
 
 
 class Executor:
-    def __init__(self, bus, *, error_handler=None, max_timers=128, action_registry=None):
+    def __init__(self, bus, *, error_handler=None, max_timers=128, action_registry=None, supervisor=None):
         if isinstance(max_timers, bool) or not isinstance(max_timers, int) or max_timers < 1:
             raise ValueError("max_timers must be a positive integer")
         self.bus = bus
         self.error_handler = error_handler
+        self.supervisor = supervisor
+        if supervisor is not None and not callable(getattr(supervisor, "check_health", None)):
+            raise TypeError("supervisor must provide check_health()")
         self.max_timers = max_timers
         self._cursor = 0
         self._timers = []
@@ -79,8 +82,22 @@ class Executor:
             or max_duration_ns < 0
         ):
             raise ValueError("max_duration_ns must be a non-negative integer")
-        # Liveliness is monitored by the executor, not a hidden heartbeat thread.
-        self.bus.check_liveliness()
+        # Health checks run on the deterministic executor thread; no hidden
+        # watchdog thread can race lifecycle transitions or touch hardware.
+        lost_publishers = self.bus.check_liveliness()
+        journal = getattr(self.bus, "journal", None)
+        if journal is not None:
+            for event in lost_publishers:
+                try:
+                    journal.record(
+                        "publisher_liveliness_lost",
+                        topic=event["topic"],
+                        details={"lost_count": event["count"]},
+                    )
+                except Exception:
+                    pass
+        if self.supervisor is not None:
+            self.supervisor.check_health()
         check_liveliness = getattr(self.bus, "check_liveliness", None)
         if callable(check_liveliness):
             check_liveliness()
