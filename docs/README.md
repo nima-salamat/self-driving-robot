@@ -7,6 +7,7 @@ This directory contains the architecture and engineering guides for the current 
 | Guide | Use it when |
 |---|---|
 | [Architecture](ARCHITECTURE.md) | You need the runtime lifecycle, data flow, mode boundaries, or extension points. |
+| [Robot Middleware](ROBOT_MIDDLEWARE.md) | You are reviewing the ROS 2-inspired communication foundation and its staged migration plan. |
 | [Module Reference](MODULES.md) | You need to find the implementation responsible for a feature. |
 | [Perception Pipeline](PERCEPTION.md) | You are working on camera frames, lanes, signs, traffic lights, crosswalks, or AprilTags. |
 | [Configuration](CONFIGURATION.md) | You need to understand mode JSON files, CLI overrides, and simulator profiles. |
