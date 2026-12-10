@@ -91,6 +91,8 @@ class Node:
         finally:
             for subscription in tuple(self._subscriptions):
                 self.bus.unsubscribe(subscription)
+            for publisher in tuple(self._publishers):
+                publisher.close()
             self._subscriptions.clear()
             self._publishers.clear()
             self.state = LifecycleState.FINALIZED
