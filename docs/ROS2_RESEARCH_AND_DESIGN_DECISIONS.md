@@ -64,6 +64,12 @@ Primary source links:
 - Xu et al., *Real-Time Scheduling and Analysis of Processing Chains on
   Multi-threaded Executor in ROS 2*, RTSS 2022.
   [DOI: 10.1109/RTSS55097.2022.00013](https://doi.org/10.1109/RTSS55097.2022.00013)
+- Tang et al., *Timing Analysis of Processing Chains with Data Refreshing in
+  ROS 2*, Journal of Systems Architecture, 2024.
+  [DOI: 10.1016/j.sysarc.2024.103259](https://doi.org/10.1016/j.sysarc.2024.103259)
+- Casini et al., *A Survey of Real-Time Support, Analysis, and Advancements in
+  ROS 2*, 2025.
+  [arXiv:2601.10722](https://arxiv.org/abs/2601.10722)
 
 The recurring research lesson is that an executor's scheduling semantics,
 callback execution time, data age and end-to-end processing-chain latency matter
@@ -91,7 +97,7 @@ The scheduling papers reinforce that end-to-end response time depends on executo
 | Topics and type contracts | `TopicBus`, `Publisher`, `Subscription` | Typed, process-local fan-out with bounded per-subscriber queues. Not a DDS/RMW implementation. |
 | QoS reliability | `ReliabilityPolicy`, `BackpressureError` | Best-effort can lose samples. A reliable local publish is rejected atomically when a reliable subscriber queue is full; it does not silently discard data or block forever. |
 | QoS durability | `DurabilityPolicy` and publisher history | Transient-local history is bounded by depth and lives only as long as the publisher. It is not disk persistence. |
-| QoS deadline | `QoSProfile.deadline_ns` and subscription deadline counters | Missed intervals are counted on executor/take activity and late samples. There is no DDS status-event API. |
+| QoS deadline | `QoSProfile.deadline_ns`, publisher/subscriber deadline counters and `EventJournal` events | Missed intervals are counted on executor checks and late samples; publisher misses are journaled. There is no DDS status-event API. |
 | QoS liveliness | `LivelinessPolicy`, `Publisher.assert_liveliness()`, `TopicBus.check_liveliness()` | Manual-by-topic lease detects a publisher that stops publishing/asserting while the executor is running. Automatic liveliness is renewed by executor progress. This is local monitoring, not remote process discovery. |
 | QoS lifespan | Subscriber source-age and queue-residence limits | Separate publisher-side lifespan/history eviction is not yet implemented. Do not treat these two limits as identical to DDS lifespan. |
 | Services | `ServiceRegistry` | Typed synchronous request/response. Timeouts are observed after a handler returns; Python cannot preempt a blocking handler. |
