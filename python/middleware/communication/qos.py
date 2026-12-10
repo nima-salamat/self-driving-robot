@@ -50,6 +50,7 @@ class QoSProfile:
             ("overflow", OverflowPolicy),
             ("reliability", ReliabilityPolicy),
             ("durability", DurabilityPolicy),
+            ("liveliness", LivelinessPolicy),
         ):
             value = getattr(self, name)
             if not isinstance(value, enum_type):
