@@ -103,6 +103,7 @@ class Subscription:
         with self._lock:
             self.enabled = False
             self.closed = True
+            self.dropped += len(self._queue)
             self._queue.clear()
 
 
