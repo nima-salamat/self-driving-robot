@@ -1,6 +1,6 @@
 """Lightweight robot middleware; process-local and not DDS/ROS 2."""
 from .communication import (
-    ActionRegistry, ActionStatus, BackpressureError, DurabilityPolicy, OverflowPolicy,
+    ActionRegistry, ActionStatus, BackpressureError, DurabilityPolicy, LivelinessPolicy, OverflowPolicy,
     QoSIncompatibleError,
     PERCEPTION_LATEST, Publisher, QoSProfile, ReliabilityPolicy, SENSOR_LATEST,
     STATE_BOUNDED, ServiceRegistry, ServiceTimeout, Subscription, TopicBus,
@@ -22,11 +22,11 @@ from .supervisor import NodePolicy, RuntimeSupervisor
 from .tf import Transform3D, TransformBuffer, TransformStamped
 
 __all__ = [
-    "ActionRegistry", "ActionStatus", "Clock", "DurabilityPolicy", "EventJournal",
-    "Executor", "ImageFrame", "JournalEvent", "LifecycleState", "ManualClock",
+    "ActionRegistry", "ActionStatus", "BackpressureError", "Clock", "DurabilityPolicy", "EventJournal",
+    "Executor", "ImageFrame", "JournalEvent", "LifecycleEvent", "LifecycleState", "ManualClock",
     "MessageHeader", "MessageSchema", "Metrics", "MiddlewareContext", "MotionCommand",
-    "Node", "NodePolicy", "NodeRegistry", "OverflowPolicy", "PERCEPTION_LATEST",
-    "ParameterStore", "Publisher", "QoSProfile", "ReliabilityPolicy",
+    "LivelinessPolicy", "Node", "NodePolicy", "NodeRegistry", "OverflowPolicy", "PERCEPTION_LATEST",
+    "ParameterDescriptor", "ParameterEvent", "ParameterStore", "Publisher", "QoSIncompatibleError", "QoSProfile", "ReliabilityPolicy",
     "RuntimeSupervisor", "SENSOR_LATEST", "STATE_BOUNDED", "SchemaRegistry",
     "ServiceRegistry", "ServiceTimeout", "StateConflict", "StateStore", "Subscription",
     "SystemClock", "Timer", "TimerEvent", "TopicBus", "Transform3D",
