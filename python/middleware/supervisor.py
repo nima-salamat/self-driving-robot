@@ -60,16 +60,23 @@ class RuntimeSupervisor:
             dependency_names = tuple(dependencies)
         except TypeError:
             raise TypeError("dependencies must be an iterable of node names") from None
-        if node.name in dependency_names:
+        node_key = getattr(node, "fully_qualified_name", node.name)
+        namespace = getattr(node, "namespace", "/")
+        dependency_names = tuple(
+            dependency if dependency.startswith("/")
+            else (f"{namespace.rstrip('/')}/{dependency}" if namespace != "/" else f"/{dependency}")
+            for dependency in dependency_names
+        )
+        if node_key in dependency_names:
             raise ValueError("a node cannot depend on itself")
         policy = NodePolicy(dependency_names, heartbeat_timeout_ns, critical)
         with self._lock:
             if self._started:
                 raise RuntimeError("cannot register supervision policy after startup")
-            if node.name in self._policies:
-                raise ValueError(f"node already supervised: {node.name}")
-            self._policies[node.name] = (node, policy)
-            self._heartbeats[node.name] = self.clock.now_ns()
+            if node_key in self._policies:
+                raise ValueError(f"node already supervised: {node_key}")
+            self._policies[node_key] = (node, policy)
+            self._heartbeats[node_key] = self.clock.now_ns()
         return policy
 
     def _ordered_names(self):
@@ -129,11 +136,23 @@ class RuntimeSupervisor:
                 self._faults.append((self.clock.now_ns(), "startup_failed", str(exc)))
                 raise
 
+    def _resolve_key(self, node_name):
+        if node_name in self._policies:
+            return node_name
+        matches = [
+            key for key, (node, _) in self._policies.items()
+            if node.name == node_name
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise LookupError(f"ambiguous supervised node name: {node_name}")
+        raise LookupError(f"unknown supervised node: {node_name}")
+
     def heartbeat(self, node_name):
         with self._lock:
-            if node_name not in self._policies:
-                raise LookupError(f"unknown supervised node: {node_name}")
-            self._heartbeats[node_name] = self.clock.now_ns()
+            key = self._resolve_key(node_name)
+            self._heartbeats[key] = self.clock.now_ns()
 
     def check_health(self):
         now = self.clock.now_ns()
@@ -155,9 +174,8 @@ class RuntimeSupervisor:
         if not isinstance(reason, str) or not reason:
             raise ValueError("reason must be a non-empty string")
         with self._lock:
-            if node_name not in self._policies:
-                raise LookupError(f"unknown supervised node: {node_name}")
-            self._handle_fault_locked(node_name, reason)
+            key = self._resolve_key(node_name)
+            self._handle_fault_locked(key, reason)
 
     def _handle_fault_locked(self, node_name, reason):
         affected = {node_name}
@@ -187,16 +205,15 @@ class RuntimeSupervisor:
 
     def recover(self, node_name):
         with self._lock:
-            if node_name not in self._policies:
-                raise LookupError(f"unknown supervised node: {node_name}")
-            node, policy = self._policies[node_name]
+            node_key = self._resolve_key(node_name)
+            node, policy = self._policies[node_key]
             if node.state != LifecycleState.INACTIVE:
                 raise RuntimeError("only an inactive node can be manually reactivated")
             for dependency in policy.dependencies:
                 if self._policies[dependency][0].state != LifecycleState.ACTIVE:
                     raise RuntimeError(f"dependency {dependency} is not active")
             node.activate()
-            self._heartbeats[node_name] = self.clock.now_ns()
+            self._heartbeats[node_key] = self.clock.now_ns()
             return node.state
 
     def stop_all(self):
