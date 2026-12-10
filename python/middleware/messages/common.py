@@ -23,5 +23,6 @@ class MessageHeader:
             raise TypeError("valid must be bool")
 
     @classmethod
-    def now(cls, sequence, frame_id="", source_node="", valid=True):
-        return cls(monotonic_time_ns(), int(sequence), frame_id, source_node, valid)
+    def now(cls, sequence, frame_id="", source_node="", valid=True, *, clock=None):
+        timestamp = monotonic_time_ns() if clock is None else clock.now_ns()
+        return cls(timestamp, sequence, frame_id, source_node, valid)
