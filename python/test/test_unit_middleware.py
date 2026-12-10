@@ -147,6 +147,15 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(handle.status, ActionStatus.CANCELED)
         context.shutdown()
 
+    def test_qos_profiles_reject_invalid_bounds(self):
+        for kwargs in (
+            {"depth": 0}, {"max_age_ns": -1}, {"max_queue_age_ns": -1},
+            {"max_consecutive_failures": 0}, {"max_sequence_sources": 0},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    QoSProfile(**kwargs)
+
     def test_publisher_is_gated_by_lifecycle(self):
         node = Node("publisher", self.bus)
         publisher = node.create_publisher("/test/value", int)
