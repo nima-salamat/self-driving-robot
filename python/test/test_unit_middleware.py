@@ -174,6 +174,13 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(bad_sub.callback_errors, 1)
         self.assertFalse(bad_sub.enabled)
 
+    def test_foreign_subscription_cannot_be_removed_from_another_bus(self):
+        other_bus = TopicBus(clock=self.clock)
+        other = other_bus.subscribe("/same/topic", int, lambda _: None)
+        self.assertFalse(self.bus.unsubscribe(other))
+        self.assertFalse(other.closed)
+        self.assertEqual(other_bus.subscriptions(), (other,))
+
     def test_topic_type_lives_until_last_publisher_and_subscription_close(self):
         node = Node("owner", self.bus)
         publisher = node.create_publisher("/ephemeral/topic", int)
@@ -302,6 +309,13 @@ class MiddlewareTests(unittest.TestCase):
         store.set("control/kp", 2.0)
         self.assertEqual(store.get("control/kp"), 2.0)
         self.assertEqual(len(store.listener_errors), 1)
+
+    def test_state_store_bounds_key_cardinality(self):
+        state = StateStore(max_keys=1)
+        state.update({"lane": 1})
+        with self.assertRaises(RuntimeError):
+            state.update({"speed": 2})
+        self.assertEqual(state.snapshot()[1], {"lane": 1})
 
     def test_state_store_rejects_boolean_version(self):
         state = StateStore()
@@ -494,11 +508,13 @@ class MiddlewareTests(unittest.TestCase):
             registry.add(Node("camera", self.bus))
         self.assertEqual(registry.snapshot()[0]["name"], "camera")
         registry.remove(node)
-        metrics = Metrics(sample_window=2)
+        metrics = Metrics(sample_window=2, max_series=2)
         metrics.increment("frames")
         metrics.observe_ns("latency", 10)
         metrics.observe_ns("latency", 20)
         metrics.observe_ns("latency", 30)
+        with self.assertRaises(RuntimeError):
+            metrics.increment("unexpected_dynamic_label")
         with self.assertRaises(ValueError):
             metrics.observe_ns("latency", float("nan"))
         with self.assertRaises(ValueError):
