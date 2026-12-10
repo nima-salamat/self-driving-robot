@@ -15,6 +15,7 @@ class RuntimeSupervisionTests(unittest.TestCase):
         )
         publisher = node.create_publisher("image", int)
         private = node.create_publisher("~/status", str)
+        self.assertEqual(node.resolve_name("image"), "/robot/front/sensors/image_raw")
         self.assertEqual(publisher.topic, "/robot/front/sensors/image_raw")
         self.assertEqual(private.topic, "/robot/front/camera/status")
 
