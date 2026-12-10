@@ -230,6 +230,8 @@ class Publisher:
         self._last_assert_ns = None
         self._liveliness_alive = False
         self.liveliness_lost_count = 0
+        self._next_deadline_ns = None
+        self.deadline_misses = 0
 
     @property
     def enabled(self):
@@ -244,10 +246,16 @@ class Publisher:
                 raise RuntimeError("A closed publisher cannot be reactivated")
             self._enabled = value
             if value:
-                self._last_assert_ns = self._bus.clock.now_ns()
+                now_ns = self._bus.clock.now_ns()
+                self._last_assert_ns = now_ns
                 self._liveliness_alive = True
+                self._next_deadline_ns = (
+                    now_ns + self.qos.deadline_ns
+                    if self.qos.deadline_ns is not None else None
+                )
             else:
                 self._liveliness_alive = False
+                self._next_deadline_ns = None
 
     @property
     def liveliness_alive(self):
@@ -464,6 +472,12 @@ class TopicBus:
                 now_ns = self.clock.now_ns()
                 publisher._last_assert_ns = now_ns
                 publisher._liveliness_alive = True
+                if publisher.qos.deadline_ns is not None:
+                    due_ns = publisher._next_deadline_ns
+                    if due_ns is not None and now_ns >= due_ns:
+                        missed = (now_ns - due_ns) // publisher.qos.deadline_ns + 1
+                        publisher.deadline_misses += int(missed)
+                    publisher._next_deadline_ns = now_ns + publisher.qos.deadline_ns
                 if publisher._history is not None:
                     publisher._history.append(message)
                 accepted = sum(
@@ -572,6 +586,35 @@ class TopicBus:
                     })
         return tuple(lost)
 
+    def check_deadlines(self, *, now_ns=None):
+        """Evaluate publisher deadline contracts and return newly missed intervals."""
+        now = self.clock.now_ns() if now_ns is None else now_ns
+        if isinstance(now, bool) or not isinstance(now, int) or now < 0:
+            raise ValueError("now_ns must be a non-negative integer")
+        missed_events = []
+        with self._lock:
+            publishers = tuple(
+                publisher for group in self._publishers.values() for publisher in group
+            )
+            for publisher in publishers:
+                if publisher.closed or not publisher.enabled:
+                    continue
+                deadline = publisher.qos.deadline_ns
+                due_ns = publisher._next_deadline_ns
+                if deadline is None or due_ns is None or now < due_ns:
+                    continue
+                missed = (now - due_ns) // deadline + 1
+                publisher.deadline_misses += int(missed)
+                publisher._next_deadline_ns = due_ns + int(missed) * deadline
+                missed_events.append({
+                    "topic": publisher.topic,
+                    "publisher": publisher,
+                    "timestamp_ns": now,
+                    "count": publisher.deadline_misses,
+                    "missed_intervals": int(missed),
+                })
+        return tuple(missed_events)
+
     @staticmethod
     def _subscription_stats(subscription):
         with subscription._lock:
@@ -621,6 +664,7 @@ class TopicBus:
                             "schema_name": pub.schema_name,
                             "schema_version": pub.schema_version,
                             "deadline_ns": pub.qos.deadline_ns,
+                            "deadline_misses": pub.deadline_misses,
                             "liveliness": pub.qos.liveliness.value,
                             "liveliness_lease_duration_ns": pub.qos.liveliness_lease_duration_ns,
                             "liveliness_alive": pub.liveliness_alive,
