@@ -79,6 +79,25 @@ class Node:
             timestamp_ns=timestamp_ns,
             error=message,
         ))
+        journal = getattr(self.context, "journal", None)
+        if journal is not None:
+            try:
+                journal.record(
+                    "node_lifecycle",
+                    timestamp_ns=timestamp_ns,
+                    node=self.fully_qualified_name,
+                    details={
+                        "transition": transition,
+                        "previous_state": previous_state.value,
+                        "current_state": self.state.value,
+                        "success": bool(success),
+                        "error": message or "",
+                    },
+                )
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"journal lifecycle event: {type(exc).__name__}: {exc}"
+                )
 
     @property
     def fully_qualified_name(self):
