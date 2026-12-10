@@ -84,6 +84,63 @@ class MiddlewareExtensionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             registry.register("robot.pose", "1.1", tuple)
 
+    def test_topic_bus_enforces_compatible_schema_versions(self):
+        context = MiddlewareContext()
+        context.schemas.register("robot.motion", "1.0", int)
+        context.schemas.register(
+            "robot.motion", "1.1", int,
+            compatible_versions=("1.0",),
+        )
+        writer = context.create_node("writer")
+        reader = context.create_node("reader")
+        publisher = writer.create_publisher(
+            "/motion", int, schema_name="robot.motion", schema_version="1.0"
+        )
+        received = []
+        reader.create_subscription(
+            "/motion", int, received.append,
+            schema_name="robot.motion", schema_version="1.1",
+        )
+        writer.configure()
+        reader.configure()
+        writer.activate()
+        reader.activate()
+        publisher.publish(42)
+        context.executor.spin_once()
+        self.assertEqual(received, [42])
+        self.assertEqual(context.bus.schema_registry, context.schemas)
+        context.shutdown()
+
+    def test_topic_bus_rejects_incompatible_or_missing_schema_contracts(self):
+        context = MiddlewareContext()
+        context.schemas.register("robot.pose", "1.0", tuple)
+        context.schemas.register("robot.pose", "2.0", tuple)
+        writer = context.create_node("writer")
+        writer.create_publisher(
+            "/pose", tuple, schema_name="robot.pose", schema_version="2.0"
+        )
+        reader = context.create_node("reader")
+        with self.assertRaisesRegex(ValueError, "Incompatible message schemas"):
+            reader.create_subscription(
+                "/pose", tuple, lambda value: None,
+                schema_name="robot.pose", schema_version="1.0",
+            )
+        with self.assertRaisesRegex(ValueError, "Both endpoints"):
+            reader.create_subscription("/pose", tuple, lambda value: None)
+        context.shutdown()
+
+    def test_invalid_schema_does_not_leave_orphan_topic_type(self):
+        context = MiddlewareContext()
+        context.schemas.register("robot.count", "1.0", int)
+        node = context.create_node("publisher")
+        with self.assertRaises(TypeError):
+            node.create_publisher(
+                "/invalid/schema", str,
+                schema_name="robot.count", schema_version="1.0",
+            )
+        self.assertNotIn("/invalid/schema", context.bus.describe())
+        context.shutdown()
+
     def test_transform_composition_and_inverse(self):
         transforms = TransformBuffer()
         root_from_base = Transform3D((1, 0, 0), (0, 0, math.sqrt(0.5), math.sqrt(0.5)))
