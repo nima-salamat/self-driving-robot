@@ -5,6 +5,8 @@ from ..journal import EventJournal
 from ..runtime import Executor
 from ..schema import SchemaRegistry
 from ..state import StateStore
+from ..schema import SchemaRegistry
+from ..tf import TransformBuffer
 from ..supervisor import RuntimeSupervisor
 from ..tf import TransformBuffer
 from .clock import SystemClock
@@ -29,6 +31,8 @@ class MiddlewareContext:
         self.state = StateStore()
         self.schemas = SchemaRegistry()
         self.transforms = TransformBuffer()
+        self.schemas = SchemaRegistry()
+        self.transforms = TransformBuffer()
         self.journal = EventJournal(self.clock)
         self.supervisor = RuntimeSupervisor(self.nodes, self.clock)
         self.executor = Executor(
@@ -42,7 +46,7 @@ class MiddlewareContext:
     ):
         if self.closed:
             raise RuntimeError("Middleware context is closed")
-        node = Node(name, self.bus)
+        node = Node(name, self.bus, namespace=namespace)
         node.attach_communication(services=self.services, actions=self.actions)
         node.context = self
         node.parameters = self.parameters
@@ -65,6 +69,8 @@ class MiddlewareContext:
             "topics": self.bus.describe(),
             "services": self.services.describe(),
             "actions": self.actions.describe(),
+            "schemas": self.schemas.describe(),
+            "transform_frames": self.transforms.frames(),
             "schemas": self.schemas.describe(),
             "frames": self.transforms.frames(),
             "supervisor": self.supervisor.snapshot(),
