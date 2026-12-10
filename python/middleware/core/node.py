@@ -20,6 +20,10 @@ class Node:
         self.state = LifecycleState.UNCONFIGURED
         self._subscriptions = []
         self._publishers = []
+        self.services = None
+        self.actions = None
+        self._service_names = []
+        self._action_names = []
         self._shutdown_called = False
         self.cleanup_errors = []
 
@@ -45,6 +49,34 @@ class Node:
         self._subscriptions.append(subscription)
         return subscription
 
+    def attach_communication(self, *, services=None, actions=None):
+        if self.state != LifecycleState.UNCONFIGURED:
+            raise RuntimeError("Communication registries must be attached before configuration")
+        if services is not None:
+            self.services = services
+        if actions is not None:
+            self.actions = actions
+
+    def create_service(self, name, request_type, response_type, handler):
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Services can only be created before node activation")
+        if self.services is None:
+            raise RuntimeError("No ServiceRegistry is attached to this node")
+        self.services.register(name, request_type, response_type, handler, enabled=False)
+        self._service_names.append(name)
+        return name
+
+    def create_action(self, name, goal_type, feedback_type, result_type, handler):
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Actions can only be created before node activation")
+        if self.actions is None:
+            raise RuntimeError("No ActionRegistry is attached to this node")
+        self.actions.register(
+            name, goal_type, feedback_type, result_type, handler, enabled=False
+        )
+        self._action_names.append(name)
+        return name
+
     def configure(self):
         self._require(LifecycleState.UNCONFIGURED)
         try:
@@ -62,6 +94,10 @@ class Node:
                 publisher.enabled = True
             for subscription in self._subscriptions:
                 subscription.enabled = True
+            for name in self._service_names:
+                self.services.set_enabled(name, True)
+            for name in self._action_names:
+                self.actions.set_enabled(name, True)
             self.state = LifecycleState.ACTIVE
         except Exception as exc:
             self._fail_and_cleanup(exc)
@@ -72,6 +108,10 @@ class Node:
         for subscription in self._subscriptions:
             subscription.enabled = False
             subscription.clear()
+        for name in self._service_names:
+            self.services.set_enabled(name, False)
+        for name in self._action_names:
+            self.actions.set_enabled(name, False)
         try:
             # Publishers remain enabled during the hook so a node can publish
             # a final safe-state/status message after inbound work is stopped.
@@ -143,6 +183,22 @@ class Node:
                 )
         self._subscriptions.clear()
         self._publishers.clear()
+        for name in tuple(self._service_names):
+            try:
+                self.services.unregister(name)
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"unregister service {name}: {type(exc).__name__}: {exc}"
+                )
+        for name in tuple(self._action_names):
+            try:
+                self.actions.unregister(name)
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"unregister action {name}: {type(exc).__name__}: {exc}"
+                )
+        self._service_names.clear()
+        self._action_names.clear()
 
     def _disable_entities(self, *, clear):
         for publisher in self._publishers:
@@ -151,6 +207,12 @@ class Node:
             subscription.enabled = False
             if clear:
                 subscription.clear()
+        if self.services is not None:
+            for name in self._service_names:
+                self.services.set_enabled(name, False)
+        if self.actions is not None:
+            for name in self._action_names:
+                self.actions.set_enabled(name, False)
 
     def _require(self, expected):
         if self.state != expected:
