@@ -43,6 +43,27 @@ class _Worker:
         return False
 
 
+class _ObservedLock:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.acquire_attempted = threading.Event()
+
+    def acquire(self):
+        self.acquire_attempted.set()
+        return self._lock.acquire()
+
+    def release(self):
+        return self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.release()
+        return False
+
+
 class _StubbornWorker:
     def __init__(self):
         self.alive = True
@@ -127,6 +148,48 @@ class ProcessSignDetectorShutdownTests(unittest.TestCase):
         self.assertEqual(status["queue_depth"], 0)
         self.assertFalse(status["inference_in_flight"])
 
+    def test_close_waits_for_an_in_flight_submit_before_closing_shared_memory(self):
+        detector = ProcessSignDetector.__new__(ProcessSignDetector)
+        detector._closed = False
+        detector._resources_closed = False
+        detector._submit_lock = _ObservedLock()
+        detector._stop = threading.Event()
+        detector._request_event = threading.Event()
+        detector._paused = threading.Event()
+        detector._requests_enabled = threading.Event()
+        detector._idle = threading.Event()
+        detector._worker = _StubbornWorker()
+        detector._requests = _ClosableQueue()
+        detector._results = _ClosableQueue()
+        detector._ready_payload = _ClosableQueue()
+        detector._shared_frame = _SharedMemory()
+
+        detector._submit_lock._lock.acquire()
+        results = []
+        closer = threading.Thread(target=lambda: results.append(detector.close()))
+        closer.start()
+        self.assertTrue(detector._submit_lock.acquire_attempted.wait(1.0))
+
+        # The close call has reached the producer lock but must not mark the
+        # detector closed or release its frame slot while submit still owns it.
+        self.assertFalse(detector._closed)
+        self.assertFalse(detector._shared_frame.closed)
+        self.assertFalse(detector._shared_frame.unlinked)
+
+        detector._submit_lock._lock.release()
+        closer.join(1.0)
+
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(results, [False])
+        self.assertTrue(detector._closed)
+        self.assertFalse(detector._shared_frame.closed)
+        self.assertFalse(detector._shared_frame.unlinked)
+
+        detector._worker.alive = False
+        self.assertTrue(detector.close())
+        self.assertTrue(detector._shared_frame.closed)
+        self.assertTrue(detector._shared_frame.unlinked)
+
     def test_process_still_alive_after_kill_keeps_shared_resources_for_retry(self):
         detector = ProcessSignDetector.__new__(ProcessSignDetector)
         detector._closed = False
@@ -137,6 +200,7 @@ class ProcessSignDetectorShutdownTests(unittest.TestCase):
         detector._requests_enabled = threading.Event()
         detector._idle = threading.Event()
         detector._worker = _StubbornWorker()
+        detector._submit_lock = threading.Lock()
         detector._requests = _ClosableQueue()
         detector._results = _ClosableQueue()
         detector._ready_payload = _ClosableQueue()

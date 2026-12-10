@@ -551,70 +551,84 @@ class ProcessSignDetector:
     def close(self):
         """Stop the worker before releasing IPC and shared-memory resources.
 
-        A process that survives terminate/kill keeps its shared-memory slot and
-        queues allocated. A later close() call may retry the shutdown safely.
+        Serialize shutdown with submit() so the shared frame slot cannot be
+        closed/unlinked while a producer is still copying a new image into it.
+        A process that survives terminate/kill keeps its resources allocated;
+        a later close() call may retry the shutdown safely.
         """
-        if getattr(self, "_resources_closed", False):
-            return True
+        submit_lock = getattr(self, "_submit_lock", None)
+        if submit_lock is None:
+            logger.error(
+                "Cannot safely close process sign detector: submit lock is unavailable"
+            )
+            return False
 
-        self._closed = True
-        self._stop.set()
-        self._request_event.set()
-        self._paused.clear()
-        self._requests_enabled.clear()
-        self._idle.set()
-        worker = getattr(self, "_worker", None)
-        if worker is not None:
-            try:
-                if worker.is_alive():
-                    worker.join(timeout=3.0)
-                if worker.is_alive():
-                    worker.terminate()
-                    worker.join(timeout=1.0)
-                if worker.is_alive():
-                    kill = getattr(worker, "kill", None)
-                    if callable(kill):
-                        kill()
-                        worker.join(timeout=1.0)
-            except Exception:
-                logger.exception("Failed to stop process sign detector")
+        # submit() takes this lock before _frame_lock. close() only takes the
+        # submit lock, then signals/stops the process and waits for it to exit.
+        # This preserves one lock order and prevents new shared-slot writes
+        # before queue/shared-memory teardown begins.
+        with submit_lock:
+            if getattr(self, "_resources_closed", False):
+                return True
 
-            try:
-                still_alive = worker.is_alive()
-            except Exception:
-                logger.exception("Could not verify process sign detector shutdown")
-                return False
-            if still_alive:
-                logger.critical(
-                    "Process sign detector is still alive after terminate/kill; "
-                    "keeping its IPC queues and shared memory allocated for a safe retry"
-                )
-                return False
-
-        for channel in (
-            getattr(self, "_requests", None),
-            getattr(self, "_results", None),
-            getattr(self, "_ready_payload", None),
-        ):
-            if channel is not None:
+            self._closed = True
+            self._stop.set()
+            self._request_event.set()
+            self._paused.clear()
+            self._requests_enabled.clear()
+            self._idle.set()
+            worker = getattr(self, "_worker", None)
+            if worker is not None:
                 try:
-                    channel.cancel_join_thread()
-                    channel.close()
+                    if worker.is_alive():
+                        worker.join(timeout=3.0)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=1.0)
+                    if worker.is_alive():
+                        kill = getattr(worker, "kill", None)
+                        if callable(kill):
+                            kill()
+                            worker.join(timeout=1.0)
                 except Exception:
-                    logger.exception("Could not close a process sign detector IPC queue")
+                    logger.exception("Failed to stop process sign detector")
 
-        shared_frame = getattr(self, "_shared_frame", None)
-        if shared_frame is not None:
-            try:
-                shared_frame.close()
-            except Exception:
-                logger.debug("Could not close parent sign shared memory", exc_info=True)
-            try:
-                shared_frame.unlink()
-            except FileNotFoundError:
-                pass
-            except Exception:
-                logger.exception("Could not unlink parent sign shared memory")
+                try:
+                    still_alive = worker.is_alive()
+                except Exception:
+                    logger.exception("Could not verify process sign detector shutdown")
+                    return False
+                if still_alive:
+                    logger.critical(
+                        "Process sign detector is still alive after terminate/kill; "
+                        "keeping its IPC queues and shared memory allocated for a safe retry"
+                    )
+                    return False
 
-        self._resources_closed = True
-        return True
+            for channel in (
+                getattr(self, "_requests", None),
+                getattr(self, "_results", None),
+                getattr(self, "_ready_payload", None),
+            ):
+                if channel is not None:
+                    try:
+                        channel.cancel_join_thread()
+                        channel.close()
+                    except Exception:
+                        logger.exception("Could not close a process sign detector IPC queue")
+
+            shared_frame = getattr(self, "_shared_frame", None)
+            if shared_frame is not None:
+                try:
+                    shared_frame.close()
+                except Exception:
+                    logger.debug("Could not close parent sign shared memory", exc_info=True)
+                try:
+                    shared_frame.unlink()
+                except FileNotFoundError:
+                    pass
+                except Exception:
+                    logger.exception("Could not unlink parent sign shared memory")
+
+            self._resources_closed = True
+            return True
