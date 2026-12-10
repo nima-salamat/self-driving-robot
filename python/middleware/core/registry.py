@@ -26,6 +26,10 @@ class NodeRegistry:
         with self._lock:
             return self._nodes.get(name)
 
+    def nodes(self):
+        with self._lock:
+            return tuple(self._nodes.values())
+
     def snapshot(self):
         with self._lock:
             return tuple({
