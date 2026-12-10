@@ -21,6 +21,20 @@ python main.py --mode race
 
 The default mode is \`city\`.
 
+## Middleware foundation
+
+The `middleware/` package provides a dependency-free in-process topic bus,
+bounded subscriber queues, a deterministic executor, node lifecycle,
+versioned parameters, and typed message contracts. It is not ROS 2, does not
+implement DDS, and is not connected to motor actuation in this initial
+increment.
+
+Read [Robot Middleware Architecture](../docs/ROBOT_MIDDLEWARE.md) before
+integrating camera, perception, behavior, controller, or simulator components.
+The migration is incremental: current City/Race behavior, Picamera2 setup,
+shared-memory capture, Arduino serial transport, and simulator adapters remain
+unchanged.
+
 ## Command-line help
 
 The exact command-line interface is generated from the checked-out code. Run:
