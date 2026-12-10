@@ -72,6 +72,10 @@ class SchemaRegistry:
         self, name, version, message_type, *, fields=(), units="",
         frame_semantics="", compatible_versions=(),
     ):
+        if isinstance(fields, str) or not isinstance(fields, (tuple, list)):
+            raise TypeError("fields must be a tuple or list of field names")
+        if isinstance(compatible_versions, str) or not isinstance(compatible_versions, (tuple, list)):
+            raise TypeError("compatible_versions must be a tuple or list of versions")
         schema = MessageSchema(
             name, _version(version), message_type, tuple(fields), units,
             frame_semantics, tuple(compatible_versions),
