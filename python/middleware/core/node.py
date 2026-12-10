@@ -108,10 +108,7 @@ class Node:
         for subscription in self._subscriptions:
             subscription.enabled = False
             subscription.clear()
-        for name in self._service_names:
-            self.services.set_enabled(name, False)
-        for name in self._action_names:
-            self.actions.set_enabled(name, False)
+        self._set_communication_enabled(False)
         try:
             # Publishers remain enabled during the hook so a node can publish
             # a final safe-state/status message after inbound work is stopped.
@@ -202,17 +199,40 @@ class Node:
 
     def _disable_entities(self, *, clear):
         for publisher in self._publishers:
-            publisher.enabled = False
+            try:
+                publisher.enabled = False
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"disable publisher {publisher.topic}: {type(exc).__name__}: {exc}"
+                )
         for subscription in self._subscriptions:
-            subscription.enabled = False
-            if clear:
-                subscription.clear()
+            try:
+                subscription.enabled = False
+                if clear:
+                    subscription.clear()
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"disable subscription {subscription.topic}: {type(exc).__name__}: {exc}"
+                )
+        self._set_communication_enabled(False)
+
+    def _set_communication_enabled(self, enabled):
         if self.services is not None:
             for name in self._service_names:
-                self.services.set_enabled(name, False)
+                try:
+                    self.services.set_enabled(name, enabled)
+                except Exception as exc:
+                    self.cleanup_errors.append(
+                        f"set service {name} enabled={enabled}: {type(exc).__name__}: {exc}"
+                    )
         if self.actions is not None:
             for name in self._action_names:
-                self.actions.set_enabled(name, False)
+                try:
+                    self.actions.set_enabled(name, enabled)
+                except Exception as exc:
+                    self.cleanup_errors.append(
+                        f"set action {name} enabled={enabled}: {type(exc).__name__}: {exc}"
+                    )
 
     def _require(self, expected):
         if self.state != expected:
