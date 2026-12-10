@@ -43,6 +43,57 @@ class MiddlewareAdvancedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.register("robot.motion", (1, -1), dict)
 
+    def test_topic_endpoints_enforce_explicit_schema_compatibility(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        context.schemas.register("robot.motion", "1.0", dict, fields=("speed",))
+        context.schemas.register(
+            "robot.motion", "1.1", dict,
+            fields=("speed", "confidence"), compatible_versions=("1.0",),
+        )
+        producer = context.create_node("schema_producer")
+        consumer = context.create_node("schema_consumer")
+        publisher = producer.create_publisher(
+            "/schema/compatible", dict,
+            schema_name="robot.motion", schema_version="1.0",
+        )
+        subscription = consumer.create_subscription(
+            "/schema/compatible", dict, lambda value: None,
+            schema_name="robot.motion", schema_version="1.1",
+        )
+        self.assertEqual(publisher.schema_version, "1.0")
+        self.assertEqual(subscription.schema_version, "1.1")
+
+        newer = context.create_node("newer_producer")
+        newer.create_publisher(
+            "/schema/incompatible", dict,
+            schema_name="robot.motion", schema_version="1.1",
+        )
+        old_consumer = context.create_node("old_consumer")
+        with self.assertRaises(ValueError):
+            old_consumer.create_subscription(
+                "/schema/incompatible", dict, lambda value: None,
+                schema_name="robot.motion", schema_version="1.0",
+            )
+        with self.assertRaises(ValueError):
+            old_consumer.create_subscription(
+                "/schema/incompatible", dict, lambda value: None,
+            )
+
+        invalid = context.create_node("invalid_schema")
+        with self.assertRaises(LookupError):
+            invalid.create_publisher(
+                "/schema/unregistered", dict,
+                schema_name="robot.unknown", schema_version="1.0",
+            )
+        # A failed endpoint creation must not leave a stale topic type behind.
+        replacement = invalid.create_publisher("/schema/unregistered", str)
+        self.assertEqual(replacement.message_type, str)
+        self.assertEqual(
+            context.graph()["topics"]["/schema/compatible"]["qos"]["publishers"][0]["schema_name"],
+            "robot.motion",
+        )
+        context.shutdown()
+
     def test_transform_lookup_interpolates_translation(self):
         buffer = TransformBuffer(max_interpolation_gap_ns=100)
         buffer.set_transform("odom", "base_link", 0, (0, 0, 0))
