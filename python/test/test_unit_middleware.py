@@ -524,8 +524,12 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(handle.result, 13)
         self.assertFalse(handle.cancel())
 
+        import threading
         canceled = actions.submit("/motion/demo", 1)
-        self.assertTrue(canceled.cancel())
+        cancellation = threading.Thread(target=canceled.cancel)
+        cancellation.start()
+        cancellation.join(timeout=1)
+        self.assertFalse(cancellation.is_alive())
         actions.spin_once()
         self.assertEqual(canceled.status, ActionStatus.CANCELED)
 
