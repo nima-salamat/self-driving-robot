@@ -36,7 +36,31 @@ class QoSLivelinessTests(unittest.TestCase):
         clock.advance_ns(11)
         runtime.executor.spin_once()
         self.assertEqual(subscription.deadline_misses, 1)
-        self.assertEqual(runtime.graph()["topics"]["/deadline/data"]["deadline_misses"], 1)
+        self.assertEqual(publisher.deadline_misses, 1)
+        self.assertEqual(runtime.graph()["topics"]["/deadline/data"]["publishers"][0]["deadline_misses"], 1)
+        self.assertIn(
+            "publisher_deadline_missed",
+            {event.event_type for event in runtime.journal.snapshot()},
+        )
+        runtime.shutdown()
+
+
+    def test_publisher_deadline_starts_at_activation_without_first_sample(self):
+        clock = ManualClock(50)
+        runtime = MiddlewareContext(clock=clock)
+        node = runtime.create_node("silent_publisher")
+        publisher = node.create_publisher(
+            "/deadline/silent", int, qos=QoSProfile(deadline_ns=10)
+        )
+        node.configure()
+        node.activate()
+        clock.advance_ns(10)
+        runtime.executor.spin_once()
+        self.assertEqual(publisher.deadline_misses, 1)
+        self.assertEqual(
+            runtime.graph()["topics"]["/deadline/silent"]["publishers"][0]["deadline_misses"],
+            1,
+        )
         runtime.shutdown()
 
     def test_late_sample_counts_elapsed_deadline_intervals(self):
@@ -61,6 +85,7 @@ class QoSLivelinessTests(unittest.TestCase):
         clock.advance_ns(25)
         publisher.publish(2)
         self.assertEqual(subscription.deadline_misses, 2)
+        self.assertEqual(publisher.deadline_misses, 2)
         runtime.shutdown()
 
     def test_manual_liveliness_lease_detects_a_stalled_publisher(self):
