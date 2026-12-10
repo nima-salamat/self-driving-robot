@@ -87,6 +87,8 @@ class MiddlewareContext:
             "metrics": self.metrics.snapshot(),
             "schemas": self.schemas.describe(),
             "transforms": self.transforms.describe(),
+            "transform_frames": self.transforms.frames(),
+            "frames": self.transforms.frames(),
             "supervisor": self.supervisor.snapshot(),
             "journal": self.journal.snapshot(limit=256),
             "journal_dropped": self.journal.dropped,
