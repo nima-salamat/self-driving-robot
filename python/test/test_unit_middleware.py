@@ -252,6 +252,23 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(received, [])
         self.assertEqual(sub.dropped, 1)
 
+    def test_sequence_tracking_replaces_old_epochs_and_bounds_sources(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append,
+            qos=QoSProfile(depth=3, enforce_sequence=True, max_sequence_sources=1),
+            message_type=Stamped,
+        )
+        publisher.publish(Stamped(MessageHeader(1000, 8, source_node="camera", source_epoch="boot-a")))
+        publisher.publish(Stamped(MessageHeader(1000, 0, source_node="camera", source_epoch="boot-b")))
+        publisher.publish(Stamped(MessageHeader(1000, 1, source_node="lidar", source_epoch="boot-a")))
+        executor = Executor(self.bus)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(executor.spin_once(), 0)
+        self.assertEqual([item.header.sequence for item in received], [8, 0])
+        self.assertEqual(sub.dropped, 1)
+
     def test_sequence_epoch_allows_producer_restart(self):
         received = []
         _, _, publisher, sub = self._active_pair(
