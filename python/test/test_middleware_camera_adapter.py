@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from middleware import ManualClock, MiddlewareContext, SENSOR_LATEST
+from middleware import ImageFrame, ManualClock, MiddlewareContext, SENSOR_LATEST
 from middleware.adapters import CameraFramePublisher
 
 
@@ -19,13 +19,13 @@ class CameraFramePublisherTests(unittest.TestCase):
         received_resized = []
         consumer.create_subscription(
             "/sensors/camera/image_raw",
-            __import__("middleware").ImageFrame,
+            ImageFrame,
             received_raw.append,
             qos=SENSOR_LATEST,
         )
         consumer.create_subscription(
             "/sensors/camera/image_resized",
-            __import__("middleware").ImageFrame,
+            ImageFrame,
             received_resized.append,
             qos=SENSOR_LATEST,
         )
@@ -58,13 +58,20 @@ class CameraFramePublisherTests(unittest.TestCase):
     def test_reuses_one_payload_when_raw_and_resized_are_same_frame(self):
         context = MiddlewareContext(clock=ManualClock(10))
         camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
         adapter = CameraFramePublisher(camera)
-        frame = np.zeros((3, 4, 3), dtype=np.uint8)
-        prepared, *_ = adapter._prepare_payload(frame)
+        received_raw = []
+        received_resized = []
+        consumer.create_subscription("image_raw", ImageFrame, received_raw.append, qos=SENSOR_LATEST)
+        consumer.create_subscription("image_resized", ImageFrame, received_resized.append, qos=SENSOR_LATEST)
         camera.configure()
+        consumer.configure()
         camera.activate()
+        consumer.activate()
+        frame = np.zeros((3, 4, 3), dtype=np.uint8)
         adapter.publish_capture(frame, frame)
-        self.assertIs(adapter.raw_publisher.qos, adapter.resized_publisher.qos)
+        context.executor.spin_once(max_callbacks=8)
+        self.assertIs(received_raw[0].data, received_resized[0].data)
         context.shutdown()
 
     def test_rejects_invalid_frames_and_non_monotonic_timestamps(self):
