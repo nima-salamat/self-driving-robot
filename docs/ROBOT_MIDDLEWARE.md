@@ -69,7 +69,10 @@ well as topic callbacks and timers. The runtime also provides bounded QoS
 queues, sequence-aware freshness checks, node lifecycle and cleanup, atomic
 parameter updates, typed message contracts, a bounded versioned world-state
 store, injectable clocks, node graph snapshots, and bounded diagnostics
-(including metric-series cardinality). Remote discovery,
+(including metric-series cardinality). Node parameter helpers automatically
+namespace keys by node name and permit writes only before activation or while
+inactive; live changes to safety-sensitive parameters are intentionally not
+enabled in this foundation. Remote discovery,
 cross-process transport, and hardware actuation integration remain deferred.
 
 ### Topic naming
@@ -90,8 +93,9 @@ Messages carry monotonic timestamps, sequence numbers, source identity,
 source epoch, and validity. Timestamps must use the same monotonic clock domain
 as the receiving bus. Sequence-aware QoS requires a non-empty source identity
 and epoch, then rejects duplicates and out-of-order samples per
-(source, frame, epoch); a producer restart must issue a new source epoch before
-its sequence counter resets. Actuator commands
+(source, frame, epoch). Sequence tracking is bounded by the QoS profile and
+replaces the previous epoch for a source/frame when a producer restarts; a
+producer restart must issue a new source epoch before its sequence counter resets. Actuator commands
 additionally carry an exclusive expiry deadline.
 
 Image payloads remain references in-process; the frozen dataclass does not
@@ -121,10 +125,14 @@ and sequence protocol.
 - The executor rotates from the task after the last dispatched callback. A
   continuously busy early subscription must not starve later subscriptions.
   The executor is cooperatively single-threaded; callbacks must not block.
-- A node shutdown unregisters its subscriptions and clears queued messages.
-  Topic type contracts remain registered while any publisher or subscriber
-  remains; after the final endpoint closes, the topic contract is released.
-  Publishing through a closed publisher always fails as a lifecycle error.
+- Node shutdown unregisters its publishers, subscriptions, services and action
+  servers and clears queued messages. Topic type contracts remain registered
+  while any publisher or subscriber remains; after the final topic endpoint
+  closes, the topic contract is released. Publishing through a closed publisher
+  always fails as a lifecycle error.
+- Node-owned Service and Action endpoints are active only while their owner
+  Node is active. Deactivation prevents new service calls/goals; active action
+  goals receive cancellation requests and are finalized by the executor.
 - Periodic timers use monotonic deadlines and coalesce missed periods into one
   callback with an explicit missed-period count; they never generate a burst
   of stale catch-up callbacks.
