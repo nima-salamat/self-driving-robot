@@ -4,7 +4,7 @@
 
 This document records the three capabilities added after the middleware foundation audit. The designs were checked against working robotics and observability implementations, then adapted to the repository's process-local Python runtime.
 
-These additions do not convert the foundation into ROS 2, DDS, a hard real-time scheduler, or a motor driver. City/Race runtime, `RobotController`, and `ArduinoConnection` remain unchanged.
+These additions do not convert the foundation into ROS 2, DDS, a hard real-time scheduler, or a motor driver. City/Race control-loop orchestration, `RobotController`, and `ArduinoConnection` remain in their existing ownership layers; selected mode behaviors now live in focused mixins.
 
 ## Research basis
 
@@ -194,5 +194,21 @@ frame and configured crosswalk ROI used by that processor and contributes
 geometry to the existing debug overlay. A second independent image subscriber
 would need a sequence-matched transformed-frame handoff to avoid duplicating
 or drifting that geometry. Green confirmation, dwell timing and crossing
-permission remain City behavior policy. A separate Crosswalk Node is the next
-safe extraction after that handoff is designed and tested.
+permission remain City behavior policy in `modes/city/behaviors/crosswalk.py`; image processing remains in the City processor because it depends on transformed-frame geometry. A separate Crosswalk Node still requires an explicit sequence-matched transformed-frame handoff.
+
+
+## Current integration status
+
+The topic implementation is separated into publisher, subscription, and topic
+bus modules with compatibility re-exports. Physical image, lane, and detector
+endpoints declare registered version `1.0` schemas. Node lifecycle methods are
+serialized across concurrent transitions without holding the transition
+condition lock while hooks or endpoint drains execute. City crosswalk and Race
+start-gate/obstacle behavior now live in mode-specific mixins.
+
+The Stream API exposes `/api/middleware/graph` under the existing authentication
+guard. It returns a bounded, read-only view and journal counters rather than
+journal event payloads. It does not expose image/tensor data. Hardware telemetry,
+odometry, safety status, and physical motion-command integration remain
+unimplemented because their typed middleware and hardware-boundary contracts
+are not established here.

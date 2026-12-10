@@ -9,7 +9,7 @@ hard real-time scheduling.
 ```text
 middleware/
 ├── core/           # Runtime context, node lifecycle, clocks, registry, parameters
-├── communication/  # Topics, QoS, services, actions
+├── communication/  # QoS, publisher, subscription, topic bus, services, actions
 ├── runtime/        # Cooperative executor and lifecycle-owned timers
 ├── adapters/       # Camera, perception, and lifecycle-managed camera nodes
 ├── safety/         # Fail-closed motion-command validation (not an actuator)
@@ -244,3 +244,11 @@ transport. All Middleware callbacks currently run on the same cooperative
 executor; this is a process-local architecture boundary, not parallel
 inference or DDS. See \`docs/ROBOT_MIDDLEWARE_CAMERA_ADAPTER.md\` for topics,
 ownership and hardware benchmark requirements.
+
+
+Physical perception schemas are registered by `MiddlewareContext` and bound to
+the image, lane and detector topic endpoints. Current contracts use version
+`1.0`; hardware telemetry, odometry and safety status are not registered until
+those middleware message types exist. The authenticated Stream API exposes a
+read-only, bounded diagnostics snapshot at `/api/middleware/graph` while the
+physical perception context is available.

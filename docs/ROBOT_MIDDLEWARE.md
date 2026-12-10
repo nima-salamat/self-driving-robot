@@ -383,7 +383,7 @@ Research-to-implementation mapping:
   ceiling and bounded sample windows.
 - [ROS diagnostic_updater](https://github.com/ros/diagnostics):
   periodic diagnostic updates informed the use of snapshots and metrics; this
-  branch does not yet expose an exporter, aggregator or Prometheus endpoint.
+  branch does not yet expose an exporter, aggregator or Prometheus endpoint. The authenticated Stream API does provide a read-only `/api/middleware/graph` snapshot.
 
 Tests:
 `test_middleware_command_safety.py`, `test_middleware_frame_lease.py`,
@@ -440,3 +440,26 @@ crosswalk green-confirmation policy, Race start/finish gates, obstacle planning,
 control and Stream. The pipeline uses a process-local cooperative executor and
 owned image copies. Raspberry Pi performance and physical behavior still
 require hardware validation.
+
+
+## Current architecture integration update
+
+Communication implementations now live in `communication/publisher.py`,
+`subscription.py`, and `topic_bus.py`; `topics.py` and `middleware/bus.py`
+remain import facades. `Node` lifecycle entry points serialize concurrent
+transitions with a condition gate, while the gate lock is released during
+lifecycle hooks and service/action draining. Reentrant lifecycle transitions
+from a hook raise an explicit error.
+
+Lane tracking now separates candidate selection, lane pairing, geometry,
+recovery, boundary state, and tracker orchestration. City crosswalk and Race
+start-gate/obstacle decisions are extracted into behavior mixins while their
+mode `Robot` APIs and control-loop ownership remain in place.
+
+The physical perception graph registers and binds schema version `1.0` for
+image, lane and implemented detector messages. Stream's authenticated
+`GET /api/middleware/graph` endpoint returns a read-only graph, QoS, supervisor,
+metrics, schema, transform and journal summary. Hardware telemetry, odometry
+and safety status remain outside middleware because no corresponding typed
+message/adapter contract has been introduced. The motion validator remains
+infrastructure-only and is not connected to Arduino commands.

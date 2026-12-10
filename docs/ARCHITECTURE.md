@@ -78,3 +78,12 @@ When adding a feature or changing a module contract:
 3. Preserve existing firmware compatibility and make new handshakes or protocol extensions explicit.
 4. Add hardware-free tests for deterministic logic and API contracts; use dedicated simulator or hardware validation for integration behavior.
 5. Update the relevant page in this directory and the corresponding component README when CLI usage or an externally visible contract changes.
+
+
+## Current middleware and runtime module ownership
+
+The process-local middleware communication layer separates publisher lifecycle/history, subscription queues and callback delivery, topic routing/QoS/schema checks, services, and cooperative actions. `communication.topics` and the older `middleware.bus` remain compatibility re-exports. Physical perception endpoints declare versioned schemas for image frames, lane results, detector requests and detector observations. `MiddlewareContext` registers those contracts before the graph creates endpoints.
+
+Lane boundary tracking is organized under `python/vision/lane_tracking/` by candidates, pairing, geometry, recovery and state, with `tracker.py` retaining orchestration. The old `vision.lane_boundary_tracking.LaneBoundaryTracker` import remains supported. City crosswalk and Race start/finish and obstacle behavior are complete behavior mixins; mode objects keep their public `Robot` APIs and runtime loops. The Stream server exposes the middleware snapshot through its existing authentication guard at `/api/middleware/graph`.
+
+The migration does not connect middleware command validation to physical actuation, add a second camera or serial owner, or replace the firmware watchdog. The executor and physical perception callbacks remain cooperative and are not hard real-time.

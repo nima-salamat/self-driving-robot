@@ -987,6 +987,47 @@ class StreamRuntimeMixin:
             }
         return jsonify(payload)
 
+    def middleware_graph(self):
+        """Return a bounded, read-only view of the process-local middleware."""
+        context = getattr(self.config, "middleware_context", None)
+        if context is None or bool(getattr(context, "closed", False)):
+            return jsonify(available=False, state="unavailable")
+        try:
+            graph = context.graph()
+            nodes = graph.get("nodes", ())
+            supervisor = graph.get("supervisor", {})
+            journal = graph.get("journal", ())
+            return jsonify(
+                available=True,
+                nodes=nodes,
+                active_nodes=tuple(
+                    node.get("fully_qualified_name")
+                    for node in nodes if node.get("state") == "active"
+                ),
+                topics=graph.get("topics", {}),
+                services=graph.get("services", {}),
+                actions=graph.get("actions", {}),
+                supervisor={
+                    "started": bool(supervisor.get("started", False)),
+                    "nodes": supervisor.get("nodes", {}),
+                    "faults": supervisor.get("faults", ()),
+                    "faults_dropped": supervisor.get("faults_dropped", 0),
+                },
+                metrics=graph.get("metrics", {}),
+                schemas=graph.get("schemas", ()),
+                transforms={
+                    "frames": graph.get("transform_frames", ()),
+                    "edges": graph.get("transforms", ()),
+                },
+                journal={
+                    "entries_in_snapshot": len(journal),
+                    "dropped": graph.get("journal_dropped", 0),
+                },
+            )
+        except Exception:
+            logger.exception("Could not snapshot middleware diagnostics")
+            return jsonify(available=False, state="snapshot_error"), 503
+
     def arduino_output(self):
         without_arduino = bool(getattr(self.config, "WITHOUT_ARDUINO", False))
         automatic_commands_enabled = bool(
@@ -1247,6 +1288,7 @@ def register_runtime_routes(app, streamer):
     app.add_url_rule("/api/arduino-output", "arduino_output", streamer.arduino_output)
     app.add_url_rule("/api/arduino-command", "arduino_command_api", streamer.arduino_command_api, methods=["POST"])
     app.add_url_rule("/api/health", "health", streamer.health)
+    app.add_url_rule("/api/middleware/graph", "middleware_graph", streamer.middleware_graph)
     app.add_url_rule("/api/logs", "server_logs", streamer.server_logs)
     app.add_url_rule("/api/traffic-lights", "traffic_lights_api", streamer.traffic_lights_api)
     app.add_url_rule("/api/race", "race_status_api", streamer.race_status_api)

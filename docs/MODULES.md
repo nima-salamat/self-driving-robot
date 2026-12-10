@@ -22,7 +22,7 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | Path | Responsibility |
 |---|---|
 | `python/middleware/core/` | Unified runtime context, Node lifecycle, validated parameters, injectable clocks and node registry. |
-| `python/middleware/communication/` | Typed topics, QoS profiles, request/response services and cancellable actions. |
+| `python/middleware/communication/` | Central QoS plus separate publisher, subscription, topic bus, service and action implementations. |
 | `python/middleware/runtime/` | Cooperative executor, action scheduling and drift-aware periodic timers. |
 | `python/middleware/state/` | Versioned world-state snapshots with optimistic concurrency. |
 | `python/middleware/diagnostics/` | Bounded counters and latency samples. |
@@ -40,6 +40,9 @@ This is a navigation guide to the implementation. It groups files by responsibil
 |---|---|
 | `python/vision/camera.py` | Camera backend initialization, capture, calibration integration, frame resizing, frame-rate controls and cleanup. |
 | `python/vision/vision_processing.py` | Shared/base lane-processing implementation used where selected by the runtime. |
+| `python/vision/lane_tracking/` | Lane boundary state, candidate ranking, pairing, geometry, recovery and tracker orchestration; `lane_boundary_tracking.py` preserves the public import. |
+| `python/modes/city/behaviors/crosswalk.py` | City crosswalk STOP, traffic-light gate and firmware-confirmed route state machine, mixed into the existing Robot API. |
+| `python/modes/race/behaviors/` | Race start-gate motion inhibition and adaptive obstacle behavior, mixed into the existing Robot API. |
 | `python/vision/city_vision_processing.py` | City lane and image-region processing. |
 | `python/vision/race_vision_processing.py` | Race lane and image-region processing. |
 | `python/vision/blsf_lane/` | Experimental classical BLSF-style lane detector, selectable in City mode. |

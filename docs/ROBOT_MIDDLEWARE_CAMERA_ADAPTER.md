@@ -216,3 +216,13 @@ Copy mode is intentional. The camera publisher owns immutable frame snapshots,
 and the lane processor receives a writable working copy. These costs, along
 with capture-to-result age, FPS, CPU and memory, must be benchmarked on the
 target Raspberry Pi before any zero-copy or additional worker-thread change.
+
+
+## Versioned topic contracts
+
+The physical `MiddlewareContext` registers and binds schema version `1.0` to
+`ImageFrame`, `LanePerception`, `ImageDetectionRequest`, and the implemented
+AprilTag, traffic-light, object, and sign messages. The camera adapter declares
+`sensor.image_frame` on both image topics. Schemas document pixel units and
+`camera_optical_frame` semantics; they do not perform type inference, unit
+conversion, or payload serialization.
