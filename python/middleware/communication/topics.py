@@ -33,7 +33,7 @@ class Subscription:
         with self._lock:
             return self._enabled
 
-    def set_enabled(self, enabled):
+    def _set_enabled(self, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("subscription enabled state must be bool")
         with self._lock:
