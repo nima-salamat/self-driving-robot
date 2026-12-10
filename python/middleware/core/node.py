@@ -2,8 +2,10 @@
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from .names import normalize_namespace, resolve_name
+import re
 import time
+
+from .names import normalize_namespace, resolve_name
 
 
 class LifecycleState(str, Enum):
@@ -27,13 +29,10 @@ class LifecycleEvent:
 
 class Node:
     def __init__(self, name, bus, *, namespace="/", remappings=None):
-        if not isinstance(name, str) or not name or not name.replace("_", "a").isalnum() or name[0].isdigit():
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError("Node name must be a simple identifier (letters, digits and underscores)")
         self.name = name
         self.namespace = normalize_namespace(namespace)
-        self.fully_qualified_name = (
-            f"/{name}" if self.namespace == "/" else f"{self.namespace}/{name}"
-        )
         if remappings is None:
             remappings = {}
         if not isinstance(remappings, dict):
@@ -89,6 +88,11 @@ class Node:
     def resolve_name(self, name):
         return resolve_name(name, self.name, self.namespace)
 
+    def heartbeat(self):
+        if self.context is None:
+            raise RuntimeError("Node is not attached to a MiddlewareContext")
+        return self.context.supervisor.heartbeat(self.fully_qualified_name)
+
     @property
     def subscriptions(self):
         return tuple(self._subscriptions)
@@ -109,7 +113,7 @@ class Node:
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Publishers can only be created before node activation")
         topic = self._resolve_endpoint_name(topic)
-        publisher = self.bus.create_publisher(self.resolve_name(topic), message_type, qos=qos)
+        publisher = self.bus.create_publisher(topic, message_type, qos=qos)
         self._publishers.append(publisher)
         return publisher
 
@@ -117,7 +121,7 @@ class Node:
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Subscriptions can only be created before node activation")
         topic = self._resolve_endpoint_name(topic)
-        subscription = self.bus.subscribe(self.resolve_name(topic), message_type, callback, qos)
+        subscription = self.bus.subscribe(topic, message_type, callback, qos)
         self._subscriptions.append(subscription)
         return subscription
 
@@ -178,7 +182,7 @@ class Node:
         if self.services is None:
             raise RuntimeError("No ServiceRegistry is attached to this node")
         name = self._resolve_endpoint_name(name)
-        resolved = self.resolve_name(name)
+        resolved = name
         self.services.register(resolved, request_type, response_type, handler, enabled=False)
         self._service_names.append(resolved)
         return resolved
@@ -189,7 +193,7 @@ class Node:
         if self.actions is None:
             raise RuntimeError("No ActionRegistry is attached to this node")
         name = self._resolve_endpoint_name(name)
-        resolved = self.resolve_name(name)
+        resolved = name
         self.actions.register(
             resolved, goal_type, feedback_type, result_type, handler, enabled=False
         )
