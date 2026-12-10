@@ -248,14 +248,7 @@ class TopicBus:
 
     def publish(self, topic, message, *, publisher=None):
         with self._lock:
-            expected = self._topic_types.get(topic)
-            if expected is None:
-                raise LookupError(f"Topic has no registered type: {topic}")
-            if not isinstance(message, expected):
-                raise TypeError(f"{topic} expects {expected.__name__}")
-            if publisher is None:
-                raise RuntimeError("Publish through an active Publisher owned by a Node")
-            if (
+            if publisher is not None and (
                 publisher._bus is not self
                 or publisher.topic != topic
                 or publisher._closed
@@ -263,6 +256,13 @@ class TopicBus:
                 or publisher not in self._publishers.get(topic, ())
             ):
                 raise RuntimeError(f"Publisher for {topic} is inactive or closed")
+            expected = self._topic_types.get(topic)
+            if expected is None:
+                raise LookupError(f"Topic has no registered type: {topic}")
+            if not isinstance(message, expected):
+                raise TypeError(f"{topic} expects {expected.__name__}")
+            if publisher is None:
+                raise RuntimeError("Publish through an active Publisher owned by a Node")
             subscriptions = tuple(self._subscriptions.get(topic, ()))
         return sum(bool(sub.enqueue(message)) for sub in subscriptions)
 
