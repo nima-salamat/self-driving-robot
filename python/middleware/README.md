@@ -4,6 +4,21 @@ A lightweight, process-local robotics runtime foundation. It borrows useful
 ideas from ROS 2 but is not ROS 2, does not implement DDS, and does not claim
 hard real-time scheduling.
 
+## Package layout
+
+```text
+middleware/
+├── core/           # Node lifecycle, clocks, registry, parameters
+├── communication/  # Topics, QoS, services, actions
+├── runtime/        # Cooperative executor and timers
+├── messages/       # Typed sensor and actuator contracts
+├── state/          # Versioned world state
+└── diagnostics/    # Bounded metrics
+```
+
+The old top-level modules are compatibility shims. New internal code should
+depend on the grouped package APIs, not the shims.
+
 ## Included capabilities
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.
