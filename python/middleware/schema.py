@@ -9,6 +9,7 @@ import threading
 
 
 _VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+_SCHEMA_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 
 
 def _version(value):
@@ -36,7 +37,7 @@ class MessageSchema:
     compatible_versions: tuple = ()
 
     def __post_init__(self):
-        if not isinstance(self.name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*", self.name):
+        if not isinstance(self.name, str) or not _SCHEMA_RE.fullmatch(self.name):
             raise ValueError("schema name must be a dotted lowercase identifier")
         object.__setattr__(self, "version", _version(self.version))
         if not isinstance(self.message_type, type):
