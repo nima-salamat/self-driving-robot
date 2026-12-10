@@ -62,10 +62,10 @@ worker processes only when profiling demonstrates a benefit.
 | Lifecycle | Explicit configure/activate/deactivate/shutdown transitions |
 
 The current foundation implements in-process topics, bounded QoS queues,
-cooperative callback scheduling, node lifecycle and cleanup, atomic parameter
-updates, typed message contracts, request/response services, cooperative
-cancellable actions, a versioned world-state store, injectable clocks, node
-graph snapshots, and bounded diagnostics. Remote discovery, cross-process
+cooperative callback scheduling and timers, node lifecycle and cleanup,
+atomic parameter updates, typed message contracts, request/response services,
+cooperative cancellable actions, a versioned world-state store, injectable
+clocks, node graph snapshots, and bounded diagnostics. Remote discovery, cross-process
 transport, and hardware actuation integration remain deferred.
 
 ### Topic naming
@@ -104,6 +104,9 @@ shared-memory ownership and sequence protocol.
 - A node shutdown unregisters its subscriptions and clears queued messages.
   Topic type contracts remain registered so surviving publishers retain their
   type invariant.
+- Periodic timers use monotonic deadlines and coalesce missed periods into one
+  callback with an explicit missed-period count; they never generate a burst
+  of stale catch-up callbacks.
 - The executor dispatches callbacks only when asked. Callbacks must be short;
   expensive inference belongs in a measured worker.
 - The control loop owns its cadence and rejects stale/expired commands.
