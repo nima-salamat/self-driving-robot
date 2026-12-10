@@ -169,6 +169,14 @@ class MiddlewareTests(unittest.TestCase):
         node.shutdown()
         self.assertEqual(node.shutdown_calls, 1)
 
+    def test_unsubscribe_counts_pending_messages_as_dropped(self):
+        received = []
+        _, consumer, publisher, sub = self._active_pair(received.append)
+        publisher.publish(9)
+        consumer.shutdown()
+        self.assertEqual(sub.dropped, 1)
+        self.assertTrue(sub.closed)
+
     def test_node_shutdown_unregisters_subscriptions(self):
         received = []
         producer, consumer, publisher, sub = self._active_pair(received.append)
@@ -304,6 +312,11 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(handle.status, ActionStatus.FAILED)
         self.assertIn("TypeError", handle.error)
 
+    def test_action_scheduler_rejects_invalid_step_budget(self):
+        actions = ActionRegistry(clock=self.clock)
+        with self.assertRaises(ValueError):
+            actions.spin_once(max_steps=0)
+
     def test_action_goal_count_is_bounded(self):
         actions = ActionRegistry(clock=self.clock, max_active_goals=1)
         def long_action(*_):
@@ -338,6 +351,13 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(received[1].missed_periods, 2)
         self.assertEqual(timer.missed_periods, 2)
         self.assertEqual(timer.next_due_ns, 1050)
+
+    def test_executor_rejects_invalid_time_budget(self):
+        executor = Executor(self.bus)
+        with self.assertRaises(ValueError):
+            executor.spin_once(max_duration_ns=1.5)
+        with self.assertRaises(ValueError):
+            executor.spin_once(max_duration_ns=True)
 
     def test_timer_callback_error_is_contained(self):
         executor = Executor(self.bus)
