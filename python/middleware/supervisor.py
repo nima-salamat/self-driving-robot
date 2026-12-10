@@ -207,7 +207,7 @@ class RuntimeSupervisor:
                     node.deactivate()
             except Exception as exc:
                 self._faults.append((self.clock.now_ns(), "deactivation_failed", f"{name}: {exc}"))
-        self._faults.append((self.clock.now_ns(), node_name, reason, "critical" if critical else "node"))
+        self._faults.append((self.clock.now_ns(), node_name, reason))
         if self.fault_handler is not None:
             try:
                 self.fault_handler(node_name, reason, tuple(name for name in reversed(order) if name in affected))
