@@ -59,8 +59,12 @@ class ActionHandle:
 class ActionRegistry:
     """Action handlers are generators advanced by spin_once; no implicit threads."""
 
-    def __init__(self, clock=None):
+    def __init__(self, clock=None, *, max_active_goals=32, history_limit=256):
+        if max_active_goals < 1 or history_limit < 1:
+            raise ValueError("Action limits must be positive")
         self.clock = clock or SystemClock()
+        self.max_active_goals = max_active_goals
+        self.history_limit = history_limit
         self._servers = {}
         self._goals = {}
         self._next_goal_id = 1
@@ -70,6 +74,8 @@ class ActionRegistry:
             raise ValueError("Action names must be absolute paths")
         if name in self._servers:
             raise ValueError(f"Action already registered: {name}")
+        if not all(isinstance(t, type) for t in (goal_type, feedback_type, result_type)):
+            raise TypeError("Action goal, feedback and result contracts must be types")
         if not callable(handler):
             raise TypeError("Action handler must be callable")
         self._servers[name] = (goal_type, feedback_type, result_type, handler)
@@ -84,8 +90,13 @@ class ActionRegistry:
             raise LookupError(f"Action unavailable: {name}") from None
         if not isinstance(goal, goal_type):
             raise TypeError(f"{name} expects {goal_type.__name__}")
-        if timeout_ns is not None and (isinstance(timeout_ns, bool) or timeout_ns < 1):
-            raise ValueError("timeout_ns must be positive")
+        if timeout_ns is not None and (
+            isinstance(timeout_ns, bool) or not isinstance(timeout_ns, int) or timeout_ns < 1
+        ):
+            raise ValueError("timeout_ns must be a positive integer")
+        if len(self.active_goals()) >= self.max_active_goals:
+            raise RuntimeError("Maximum number of active action goals reached")
+        self._prune_history()
         goal_id = self._next_goal_id
         self._next_goal_id += 1
         deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
@@ -105,10 +116,12 @@ class ActionRegistry:
             if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
                 continue
             if handle.context.cancel_requested:
+                self._close_runner(handle)
                 handle.status = ActionStatus.CANCELED
                 advanced += 1
                 continue
             if handle.context.is_expired():
+                self._close_runner(handle)
                 handle.status = ActionStatus.EXPIRED
                 advanced += 1
                 continue
@@ -136,6 +149,7 @@ class ActionRegistry:
                     else:
                         self._feedback(handle, feedback, feedback_type)
             except Exception as exc:
+                self._close_runner(handle)
                 handle.status = ActionStatus.FAILED
                 handle.error = f"{type(exc).__name__}: {exc}"
             advanced += 1
@@ -153,6 +167,22 @@ class ActionRegistry:
             raise TypeError(f"Action result must be {result_type.__name__}")
         handle.result = result
         handle.status = ActionStatus.SUCCEEDED
+
+    @staticmethod
+    def _close_runner(handle):
+        runner = handle._runner[0] if handle._runner else None
+        close = getattr(runner, "close", None)
+        if callable(close):
+            close()
+
+    def _prune_history(self):
+        terminal = [
+            key for key, handle in self._goals.items()
+            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING)
+        ]
+        excess = max(0, len(self._goals) - self.history_limit + 1)
+        for key in terminal[:excess]:
+            self._goals.pop(key, None)
 
     def get(self, goal_id):
         return self._goals.get(goal_id)
