@@ -108,7 +108,7 @@ class MiddlewareTests(unittest.TestCase):
     def test_invalid_header_and_out_of_order_sequences_are_rejected(self):
         received = []
         _, _, publisher, sub = self._active_pair(
-            received.append, qos=QoSProfile(depth=4, enforce_sequence=True),
+            received.append, qos=QoSProfile(depth=5, enforce_sequence=True),
             message_type=Stamped,
         )
         publisher.publish(Stamped(MessageHeader(1000, 1, source_node="camera")))
