@@ -22,6 +22,8 @@ depend on the grouped package APIs, not the shims.
 ## Included capabilities
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.
+- ROS 2-inspired offered/requested QoS matching for reliability and durability.
+- Transient-local publishers retain bounded history and replay it to late-joining transient-local subscribers.
 - Source-age and queue-residence limits, sequence ordering per producer epoch,
   and separate freshness policies.
 - Cooperative executor with callback error isolation, fairness and optional time budget.
@@ -84,8 +86,7 @@ runtime.executor.spin_once()
 runtime.shutdown()
 ```
 
-Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned
-endpoints. Action handlers must be generator functions and are advanced by the
+Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
 same executor as topic callbacks and timers.
 
 ## Execution and safety model
