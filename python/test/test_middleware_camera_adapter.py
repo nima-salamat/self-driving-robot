@@ -123,6 +123,16 @@ class CameraFramePublisherTests(unittest.TestCase):
             adapter.publish_capture(frame, timestamp_ns=99)
         context.shutdown()
 
+    def test_failed_camera_endpoint_pair_creation_rolls_back_first_publisher(self):
+        context = MiddlewareContext()
+        camera = context.create_node("camera")
+        camera.create_publisher("~/image_resized", str)
+        with self.assertRaises(TypeError):
+            CameraFramePublisher(camera)
+        self.assertNotIn("/camera/image_raw", context.bus.describe())
+        self.assertEqual(len(camera.publishers), 1)
+        context.shutdown()
+
     def test_publisher_obeys_node_lifecycle(self):
         context = MiddlewareContext(clock=ManualClock(1))
         camera = context.create_node("camera")
