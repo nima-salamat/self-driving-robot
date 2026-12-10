@@ -71,6 +71,16 @@ as much as the nominal message transport. A multi-threaded executor is not
 automatically more deterministic; callback grouping and resource contention
 must be modelled and measured.
 
+## Source-level findings applied to this design
+
+- `rclcpp::Executor` owns a wait set and rebuilds entity collections when nodes or callback groups change; guard conditions wake it for shutdown and entity updates. The local executor keeps a simpler cooperative polling loop because the current node graph is small and no Raspberry Pi benchmark yet justifies an event queue.
+- `EventsExecutor` moves readiness into a queue and uses a timer manager. This is the basis for a future event-driven option, but adopting it now would add wake-up, cancellation and queue-ordering complexity without measured evidence of benefit.
+- `CallbackGroup` stores entity ownership and an atomic `can_be_taken_from` gate. The local executor is single-threaded, so mutually-exclusive/reentrant groups would not add concurrency guarantees today. They are deferred until a worker executor is justified and its processing chains can be measured.
+- `rcl_node_init` validates names and namespaces before resource setup; `rcl_publisher_init` resolves/remaps the topic, passes requested QoS into RMW, registers type metadata, and has explicit failure cleanup. This project adopts validation, remapping, endpoint contracts and rollback, but replaces RMW/DDS type support with its local SchemaRegistry.
+- The ROS 2 intra-process design emphasizes ownership and buffer lifetime. This is why the camera adapter copies by default and exposes no implicit zero-copy/reusable-buffer promise.
+
+The scheduling papers reinforce that end-to-end response time depends on executor policy, callback execution time, callback-group contention and processing-chain dependencies. The 2024 Events Executor work shows how an event queue can make classical periodic-task analysis more applicable; the multi-threaded executor work analyzes the effects of priority scheduling and mutually-exclusive groups. For this robot, the first step is bounded fair single-threaded dispatch, explicit freshness, coalesced timers and profiling; a worker pool is not a default optimization.
+
 ## Mapping to this repository
 
 | ROS 2 concept | Repository implementation | Decision and limitation |
@@ -87,11 +97,11 @@ must be modelled and measured.
 | Services | `ServiceRegistry` | Typed synchronous request/response. Timeouts are observed after a handler returns; Python cannot preempt a blocking handler. |
 | Actions | `ActionRegistry` | Cooperative generator handlers with feedback, cancellation and deadlines. A blocking generator step still blocks the executor. |
 | Parameters | `ParameterStore`, `ParameterDescriptor`, `ParameterEvent` | Namespaced, validated, atomic updates; read-only metadata and bounded change history. Active-node writes remain disabled by default for safety. |
-| Transform tree | `TransformBuffer` | Timestamped 3-D transforms, interpolation bounds and no extrapolation by default. This is a small local transform utility, not full tf2 interoperability. |
-| Message schema | `SchemaRegistry` | Explicit version/units/frame metadata and compatibility declarations. TopicBus validates schema identity and version compatibility at endpoint registration whenever either endpoint declares a schema; both endpoints must declare one. |
+| Transform tree | `TransformBuffer` | Timestamped 3-D transforms, bounded frame/edge/history cardinality, interpolation bounds and no extrapolation by default. This is a small local transform utility, not full tf2 interoperability. |
+| Message schema | `SchemaRegistry` | Explicit version/units/frame metadata and compatibility declarations. TopicBus validates schema identity/version at endpoint registration and required field presence before publish; both endpoints must declare a schema whenever either does. It does not infer field types or unit conversions. |
 | Event tracing | `EventJournal` | Bounded scalar metadata only; image and other large payloads are deliberately excluded. It is not a rosbag replacement. |
 | Runtime supervision | `RuntimeSupervisor` | Dependency-ordered startup, heartbeat checks and dependent-node deactivation. No automatic restart of hardware owners. |
-| Executors | `runtime.Executor` | Cooperative, single-threaded, fair round-robin dispatch. No callback preemption, worker pool or hard real-time guarantee. |
+| Executors | `runtime.Executor` | Cooperative, single-threaded, fair round-robin dispatch with lifecycle-owned timers. No callback preemption, worker pool or hard real-time guarantee. |
 
 ## Robot-specific decisions
 
@@ -149,8 +159,9 @@ be introduced as a performance claim without a repeatable benchmark.
 1. Unit-test all message contracts, QoS compatibility, deadline/liveliness
    behavior, lifecycle rollback, parameter transactions, schema versions,
    transform interpolation, journal bounds and supervisor dependency failures.
-2. Add a CameraNode wrapper that preserves the existing Picamera2 configuration,
-   calibration, capture dimensions and resize behavior.
+2. Connect `CameraFramePublisher` to the existing Camera capture loop; preserve
+   Picamera2 configuration, calibration, capture dimensions and resize behavior.
+   A separate capture-owning CameraNode is not yet introduced.
 3. Add perception adapters without rewriting lane/sign/traffic-light/crosswalk
    algorithms; compare outputs against the existing path.
 4. Add City and Race behavior adapters separately; compare stop-hold,
