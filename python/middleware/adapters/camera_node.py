@@ -77,6 +77,7 @@ class CameraNode(Node):
         }
         self.frame_publisher = None
         self._capture_stop = threading.Event()
+        self._capture_lock = threading.Lock()
         self._capture_thread = None
         self.frames_published = 0
         self.frames_skipped = 0
@@ -147,36 +148,31 @@ class CameraNode(Node):
 
     def capture_once(self):
         """Capture and publish one frame pair; useful for deterministic tests."""
-        if self.camera is None:
-            raise RuntimeError("camera is not configured")
-        if self.frame_publisher is None:
-            raise RuntimeError("camera publishers are not configured")
-        if not self.frame_publisher.raw_publisher.enabled:
-            raise RuntimeError("camera publishers are not active")
-        raw, resized = self.camera.capture_frame(with_resize=True)
-        if raw is None or getattr(self.camera, "last_capture_valid", True) is False:
-            # Camera.capture_frame() can return a non-None intermediate array
-            # after an exception. Never relabel that stale/invalid buffer with
-            # a fresh middleware timestamp.
-            self.frames_skipped += 1
-            return None
-
-        timestamp_ns = self.bus.clock.now_ns()
-        capture_at = getattr(self.camera, "last_capture_at", None)
-        if (
-            isinstance(self.bus.clock, SystemClock)
-            and isinstance(capture_at, (int, float))
-            and not isinstance(capture_at, bool)
-            and math.isfinite(capture_at)
-            and capture_at > 0
-        ):
-            timestamp_ns = int(capture_at * 1_000_000_000)
-        receipt = self.frame_publisher.publish_capture(
-            raw, resized, timestamp_ns=timestamp_ns
-        )
-        self.frames_published += 1
-        self.last_error = None
-        return receipt
+        with self._capture_lock:
+            if self.camera is None:
+                raise RuntimeError("camera is not configured")
+            if self.frame_publisher is None:
+                raise RuntimeError("camera publishers are not configured")
+            if not self.frame_publisher.raw_publisher.enabled:
+                raise RuntimeError("camera publishers are not active")
+            raw, resized = self.camera.capture_frame(with_resize=True)
+            # A live capture loop is also the camera node's health heartbeat.
+            # Data freshness is monitored separately through topic QoS.
+            if self.context is not None:
+                self.heartbeat()
+            if hasattr(self.camera, "last_capture_valid") and not self.camera.last_capture_valid:
+                self.frames_skipped += 1
+                return None
+            if raw is None:
+                self.frames_skipped += 1
+                return None
+            timestamp_ns = self.bus.clock.now_ns()
+            receipt = self.frame_publisher.publish_capture(
+                raw, resized, timestamp_ns=timestamp_ns
+            )
+            self.frames_published += 1
+            self.last_error = None
+            return receipt
 
     def _stop_capture_thread(self):
         self._capture_stop.set()
@@ -192,11 +188,11 @@ class CameraNode(Node):
 
     def _release_camera(self):
         camera = self.camera
-        self.camera = None
         if camera is not None:
             release = getattr(camera, "release", None)
             if callable(release):
                 release()
+            self.camera = None
 
     def diagnostics(self):
         thread = self._capture_thread
