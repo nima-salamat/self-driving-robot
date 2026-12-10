@@ -93,6 +93,7 @@ class Subscription:
                             or not source
                             or not isinstance(frame, str)
                             or not isinstance(epoch, str)
+                            or not epoch
                         ):
                             self.dropped += 1
                             continue
