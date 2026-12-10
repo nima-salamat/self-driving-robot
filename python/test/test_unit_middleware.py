@@ -187,6 +187,8 @@ class MiddlewareTests(unittest.TestCase):
             self.bus.create_publisher("/test/value", str)
         with self.assertRaises(TypeError):
             self.bus.publish("/test/value", "wrong type")
+        with self.assertRaises(RuntimeError):
+            self.bus.publish("/test/value", 1)
 
     def test_message_age_is_measured_from_source_timestamp(self):
         received = []
