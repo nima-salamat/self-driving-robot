@@ -268,11 +268,12 @@ class ActionRegistry:
             if self.metrics is not None:
                 self.metrics.try_increment("action.steps")
                 if current_status != previous_status:
+                    # CANCELED/EXPIRED are counted at the exact transition
+                    # boundary in _terminate_if_requested/_finish. Here we
+                    # account only for transitions performed by this step.
                     status_metric = {
                         ActionStatus.SUCCEEDED: "action.goals_succeeded",
                         ActionStatus.FAILED: "action.goals_failed",
-                        ActionStatus.CANCELED: "action.goals_canceled",
-                        ActionStatus.EXPIRED: "action.goals_expired",
                     }.get(current_status)
                     if status_metric is not None:
                         self.metrics.try_increment(status_metric)
@@ -311,6 +312,13 @@ class ActionRegistry:
                     terminalized = False
             if should_close:
                 self._close_runner(handle)
+            if transitioned and self.metrics is not None:
+                metric = (
+                    "action.goals_canceled"
+                    if handle.status == ActionStatus.CANCELED
+                    else "action.goals_expired"
+                )
+                self.metrics.try_increment(metric)
             if report_transition:
                 return terminalized, transitioned
             return terminalized
@@ -321,8 +329,7 @@ class ActionRegistry:
             raise TypeError(f"Action feedback must be {feedback_type.__name__}")
         handle.context.publish_feedback(feedback)
 
-    @staticmethod
-    def _finish(handle, result, result_type):
+    def _finish(self, handle, result, result_type):
         if not isinstance(result, result_type):
             raise TypeError(f"Action result must be {result_type.__name__}")
         with handle._lock:
@@ -339,7 +346,14 @@ class ActionRegistry:
                 handle.status = ActionStatus.SUCCEEDED
                 return True
         if terminalized:
-            ActionRegistry._close_runner(handle)
+            self._close_runner(handle)
+            if self.metrics is not None:
+                metric = (
+                    "action.goals_canceled"
+                    if handle.status == ActionStatus.CANCELED
+                    else "action.goals_expired"
+                )
+                self.metrics.try_increment(metric)
         return False
 
     @staticmethod
@@ -405,7 +419,6 @@ class ActionRegistry:
                     with handle._lock:
                         canceled += handle.status == ActionStatus.CANCELED
         if self.metrics is not None:
-            self.metrics.try_increment("action.goals_canceled", canceled)
             self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
         return canceled
 

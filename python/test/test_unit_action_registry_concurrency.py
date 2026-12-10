@@ -58,6 +58,50 @@ class ActionRegistryConcurrencyTests(unittest.TestCase):
         self.assertIn(cancel_result[0], (0, 1))
         self.assertEqual(metrics.snapshot()["counters"].get("action.goals_canceled"), 1)
 
+    def test_terminal_transitions_before_first_generator_step_are_counted_once(self):
+        metrics = Metrics()
+        clock = ManualClock(0)
+        registry = ActionRegistry(clock=clock, metrics=metrics)
+
+        def action(goal, context):
+            yield "started"
+            return goal
+
+        registry.register("/test/action", int, str, int, action)
+        canceled = registry.submit("/test/action", 1)
+        expired = registry.submit("/test/action", 2, timeout_ns=10)
+
+        self.assertTrue(canceled.cancel())
+        clock.advance_ns(10)
+        registry.spin_once(max_steps=4)
+
+        counters = metrics.snapshot()["counters"]
+        self.assertEqual(canceled.status, ActionStatus.CANCELED)
+        self.assertEqual(expired.status, ActionStatus.EXPIRED)
+        self.assertEqual(counters.get("action.goals_canceled"), 1)
+        self.assertEqual(counters.get("action.goals_expired"), 1)
+        self.assertEqual(registry.active_goals(), ())
+
+    def test_cancel_all_counts_a_pending_goal_once(self):
+        metrics = Metrics()
+        registry = ActionRegistry(clock=ManualClock(0), metrics=metrics)
+
+        def action(goal, context):
+            try:
+                yield "started"
+            finally:
+                pass
+
+        registry.register("/test/action", int, str, int, action)
+        handle = registry.submit("/test/action", 1)
+
+        self.assertEqual(registry.cancel_all(), 1)
+        self.assertEqual(handle.status, ActionStatus.CANCELED)
+        self.assertEqual(
+            metrics.snapshot()["counters"].get("action.goals_canceled"), 1
+        )
+        self.assertEqual(registry.active_goals(), ())
+
     def test_concurrent_submit_and_dispatch_keep_goal_registry_consistent(self):
         registry = ActionRegistry(
             clock=ManualClock(0), max_active_goals=128, history_limit=256
