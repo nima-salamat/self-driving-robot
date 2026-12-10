@@ -16,7 +16,7 @@ class Subscription:
     message_type: type
     qos: QoSProfile
     clock: object = field(default_factory=SystemClock, repr=False)
-    enabled: bool = False
+    _enabled: bool = field(default=False, init=False, repr=False)
     _queue: object = field(default_factory=deque, init=False, repr=False)
     _lock: object = field(default_factory=threading.RLock, init=False, repr=False)
     _last_sequences: dict = field(default_factory=dict, init=False, repr=False)
@@ -28,6 +28,19 @@ class Subscription:
     last_callback_duration_ns: int = 0
     closed: bool = False
 
+    @property
+    def enabled(self):
+        with self._lock:
+            return self._enabled
+
+    def set_enabled(self, enabled):
+        if not isinstance(enabled, bool):
+            raise TypeError("subscription enabled state must be bool")
+        with self._lock:
+            if self.closed and enabled:
+                raise RuntimeError("A closed subscription cannot be reactivated")
+            self._enabled = enabled
+
     def enqueue(self, message, *, now_ns=None):
         if not isinstance(message, self.message_type):
             raise TypeError(f"{self.topic} expects {self.message_type.__name__}")
@@ -35,7 +48,7 @@ class Subscription:
         if isinstance(stamp, bool) or not isinstance(stamp, int) or stamp < 0:
             raise ValueError("enqueue timestamp must be a non-negative integer")
         with self._lock:
-            if not self.enabled or self.closed:
+            if not self._enabled or self.closed:
                 return False
             if len(self._queue) >= self.qos.depth:
                 self.dropped += 1
@@ -126,7 +139,7 @@ class Subscription:
                     and self.consecutive_failures >= self.qos.max_consecutive_failures
                 )
                 if trip_breaker:
-                    self.enabled = False
+                    self._enabled = False
             if trip_breaker:
                 self.clear()
             raise
@@ -149,7 +162,7 @@ class Subscription:
 
     def close(self):
         with self._lock:
-            self.enabled = False
+            self._enabled = False
             self.closed = True
             self.dropped += len(self._queue)
             self._queue.clear()
@@ -171,8 +184,7 @@ class Publisher:
         with self._bus._lock:
             return self._enabled
 
-    @enabled.setter
-    def enabled(self, value):
+    def _set_enabled(self, value):
         if not isinstance(value, bool):
             raise TypeError("publisher enabled state must be bool")
         with self._bus._lock:
