@@ -57,7 +57,8 @@ class Subscription:
                 header = getattr(message, "header", None)
                 source_ns = getattr(header, "timestamp_ns", None)
                 if self.qos.max_age_ns is not None and source_ns is not None:
-                    if current - source_ns > self.qos.max_age_ns:
+                    age_ns = current - source_ns
+                    if age_ns < 0 or age_ns > self.qos.max_age_ns:
                         self.dropped += 1
                         continue
                 return message
