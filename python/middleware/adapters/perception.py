@@ -153,21 +153,33 @@ class LanePerceptionNode(Node):
 
 
 class PhysicalPerceptionPipeline:
-    """Bridge the legacy physical capture loop through camera and lane topics.
+    """Process-local graph bridging physical capture and independent detectors.
 
-    It does not open the camera, create a capture thread, send motor commands,
-    or change the controller. A synchronous executor spin at each existing
-    lane-detection call ensures the result belongs to that control-cycle frame.
+    The legacy mode retains camera ownership and control-cycle ordering. Image
+    detectors have independent lifecycle Nodes and typed request/result topics;
+    synchronous clients spin the same cooperative executor and return the
+    observation associated with their request sequence. Sign inference keeps
+    its existing bounded async/process worker behind a topic facade.
     """
 
-    def __init__(self, processor, *, mode, config):
+    def __init__(
+        self, processor, *, mode, config, sign_worker=None,
+        apriltag_detector=None, traffic_light_detector=None, object_detector=None,
+    ):
         if mode not in {"city", "race"}:
             raise ValueError("mode must be 'city' or 'race'")
         if not callable(getattr(processor, "detect", None)):
             raise TypeError("processor must provide detect(frame, debug_frame=None)")
         if config is None:
             raise ValueError("mode config is required")
+
         from ..core.context import MiddlewareContext
+        from .detectors import (
+            AprilTagDetectionClient, AprilTagDetectionNode,
+            ObjectDetectionClient, ObjectDetectionNode,
+            SignDetectionClient, SignDetectionNode,
+            TrafficLightDetectionClient, TrafficLightDetectionNode,
+        )
 
         self.mode = mode
         self.config = config
@@ -178,6 +190,7 @@ class PhysicalPerceptionPipeline:
         self.raw_topic = "/sensors/camera/image_raw"
         self.resized_topic = "/sensors/camera/image_resized"
         self.result_topic = f"/perception/{mode}/lane"
+        self.detector_nodes = {}
 
         try:
             self.camera_node = self.context.create_node(
@@ -202,20 +215,107 @@ class PhysicalPerceptionPipeline:
                 },
                 dependencies=(self.camera_node.fully_qualified_name,),
             )
+
+            self.sign_node = self.context.create_node(
+                "detector",
+                namespace="/perception/sign",
+                node_class=SignDetectionNode,
+                node_options={"worker": sign_worker},
+                dependencies=(self.camera_node.fully_qualified_name,),
+            )
+            self.detector_nodes["sign"] = self.sign_node
+
+            self.apriltag_node = None
+            if apriltag_detector is not None:
+                self.apriltag_node = self.context.create_node(
+                    "detector",
+                    namespace="/perception/apriltag",
+                    node_class=AprilTagDetectionNode,
+                    node_options={
+                        "detector": apriltag_detector,
+                        "request_topic": "/perception/apriltag/requests",
+                    },
+                    dependencies=(self.camera_node.fully_qualified_name,),
+                )
+                self.detector_nodes["apriltag"] = self.apriltag_node
+
+            self.traffic_light_node = None
+            if traffic_light_detector is not None:
+                self.traffic_light_node = self.context.create_node(
+                    "detector",
+                    namespace="/perception/traffic_light",
+                    node_class=TrafficLightDetectionNode,
+                    node_options={
+                        "detector": traffic_light_detector,
+                        "request_topic": "/perception/traffic_light/requests",
+                    },
+                    dependencies=(self.camera_node.fully_qualified_name,),
+                )
+                self.detector_nodes["traffic_light"] = self.traffic_light_node
+
+            self.object_node = None
+            if object_detector is not None:
+                self.object_node = self.context.create_node(
+                    "detector",
+                    namespace="/perception/object",
+                    node_class=ObjectDetectionNode,
+                    node_options={
+                        "detector": object_detector,
+                        "request_topic": "/perception/object/requests",
+                    },
+                    dependencies=(self.camera_node.fully_qualified_name,),
+                )
+                self.detector_nodes["object"] = self.object_node
+
+            dependencies = (
+                self.perception_node.fully_qualified_name,
+                *(node.fully_qualified_name for node in self.detector_nodes.values()),
+            )
             self.mode_node = self.context.create_node(
                 "runtime",
                 namespace=f"/modes/{mode}",
-                dependencies=(self.perception_node.fully_qualified_name,),
+                dependencies=dependencies,
             )
             self.mode_node.create_subscription(
                 self.result_topic, LanePerception, self._receive_observation,
                 qos=PERCEPTION_LATEST,
+            )
+
+            self.sign_client = SignDetectionClient(
+                self.mode_node, self.sign_node,
+                request_topic="/perception/sign/requests",
+            )
+            self.apriltag_client = (
+                AprilTagDetectionClient(
+                    self.mode_node, self.apriltag_node,
+                    request_topic="/perception/apriltag/requests",
+                )
+                if self.apriltag_node is not None else None
+            )
+            self.traffic_light_client = (
+                TrafficLightDetectionClient(
+                    self.mode_node, self.traffic_light_node,
+                    request_topic="/perception/traffic_light/requests",
+                )
+                if self.traffic_light_node is not None else None
+            )
+            self.object_client = (
+                ObjectDetectionClient(
+                    self.mode_node, self.object_node,
+                    request_topic="/perception/object/requests",
+                )
+                if self.object_node is not None else None
             )
             self.context.start()
         except Exception:
             self.context.shutdown()
             self.closed = True
             raise
+
+    def attach_sign_worker(self, worker):
+        if self.closed:
+            raise RuntimeError("physical perception pipeline is closed")
+        self.sign_client.set_worker(worker)
 
     def publish_capture(self, raw_frame, resized_frame=None, *, timestamp_ns=None):
         if self.closed:
@@ -232,8 +332,6 @@ class PhysicalPerceptionPipeline:
         if receipt.resized_subscribers < 1:
             raise RuntimeError("no perception subscriber accepted the resized frame")
         self.perception_node.set_debug_frame(receipt.sequence, debug_frame)
-        # Dispatch image processing and the matching result callback on this
-        # same executor thread, preserving the old synchronous control order.
         self.context.executor.spin_once(max_callbacks=32)
         with self._lock:
             observation = self._observations.pop(receipt.sequence, None)
@@ -251,6 +349,21 @@ class PhysicalPerceptionPipeline:
         result = observation.to_dict()
         result["debug"] = self.perception_node.take_debug_result(receipt.sequence)
         return result
+
+    def detect_apriltag(self, frame, debug_frame=None):
+        if self.apriltag_client is None:
+            raise RuntimeError("AprilTag detector is not configured in this pipeline")
+        return self.apriltag_client.detect(frame, debug_frame)
+
+    def detect_traffic_light(self, frame):
+        if self.traffic_light_client is None:
+            raise RuntimeError("traffic-light detector is not configured in this pipeline")
+        return self.traffic_light_client.detect(frame)
+
+    def detect_object(self, frame):
+        if self.object_client is None:
+            raise RuntimeError("object detector is not configured in this pipeline")
+        return self.object_client.detect(frame)
 
     def _receive_observation(self, observation):
         with self._lock:

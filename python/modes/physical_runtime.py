@@ -39,10 +39,20 @@ class PhysicalModeRuntimeMixin:
             return pipeline
         from middleware.adapters import PhysicalPerceptionPipeline
         pipeline = PhysicalPerceptionPipeline(
-            processor, mode=mode_name, config=self.runtime_config
+            processor,
+            mode=mode_name,
+            config=self.runtime_config,
+            sign_worker=getattr(self, "_sign_worker", None),
+            apriltag_detector=getattr(self, "apriltag_detector", None),
+            traffic_light_detector=getattr(self, "traffic_light_detector", None),
+            object_detector=getattr(self, "object_detector", None),
         )
         self._perception_middleware = pipeline
         self._last_camera_publish_receipt = None
+        # The legacy API remains available, but sign requests/results now use
+        # the dedicated middleware topics.
+        self.sign_detector = pipeline.sign_client
+        setattr(self.runtime_config, "sign_detector", self.sign_detector)
         setattr(self.runtime_config, "middleware_context", pipeline.context)
         return pipeline
 
@@ -82,6 +92,30 @@ class PhysicalModeRuntimeMixin:
                 "lane detection requested without a valid middleware camera frame"
             )
         return pipeline.detect(receipt, debug_frame=debug_frame)
+
+
+
+    def _detect_apriltag(self, frame, debug_frame=None):
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
+            return pipeline.detect_apriltag(frame, debug_frame)
+        return self.apriltag_detector.detect(frame, debug_frame)
+
+    def _detect_traffic_light(self, frame):
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed and pipeline.traffic_light_client is not None:
+            return pipeline.detect_traffic_light(frame)
+        detector = getattr(self, "traffic_light_detector", None)
+        return detector.detect(frame) if detector is not None else (None, None)
+
+    def _detect_object(self, frame):
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed and pipeline.object_client is not None:
+            return pipeline.detect_object(frame)
+        detector = self.object_detector
+        detected, percent, mask = detector.detect(frame)
+        component = detector.localize(frame, mask)
+        return detected, percent, component
 
     def _shutdown_perception_middleware(self):
         """Stop the local graph before releasing camera resources."""
