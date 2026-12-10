@@ -51,5 +51,33 @@ class AsyncSignDetectorShutdownTests(unittest.TestCase):
             self.assertTrue(worker.close(timeout_s=1.0))
 
 
+    def test_close_atomically_blocks_resume_and_new_submissions(self):
+        detector_impl = _BlockingDetector()
+        worker = AsyncSignDetector(detector_impl)
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        try:
+            self.assertIsNotNone(worker.submit(frame))
+            self.assertTrue(detector_impl.started.wait(1.0))
+            with self.assertLogs(
+                "traffic_sign_detector.async_detector", level="ERROR"
+            ):
+                self.assertFalse(worker.close(timeout_s=0.01))
+
+            worker.resume()
+            worker.resume_requests()
+            worker.pause()
+            worker.pause_requests()
+            self.assertIsNone(worker.submit(frame))
+            status = worker.status()
+            self.assertTrue(status["closed"])
+            self.assertTrue(status["paused"])
+            self.assertFalse(status["requests_enabled"])
+            self.assertTrue(status["worker_alive"])
+        finally:
+            detector_impl.release.set()
+
+        self.assertTrue(worker.close(timeout_s=1.0))
+        self.assertFalse(worker.status()["worker_alive"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ class AsyncSignDetector:
         self._last_latency_ms = None
         self._last_error = None
         self._stop = threading.Event()
+        self._closed = False
         self._paused = False  # phase-owned pause, managed by pause()/resume()
         self._requests_enabled = True  # operator-owned gate, independent of phase state
         self._active = False
@@ -51,7 +52,7 @@ class AsyncSignDetector:
         except (TypeError, ValueError):
             frame_captured_at = submitted_at
         with self._lock:
-            if self._paused or not self._requests_enabled or self._stop.is_set():
+            if self._closed or self._paused or not self._requests_enabled or self._stop.is_set():
                 return None
             self._next_id += 1
             request_id = self._next_id
@@ -78,44 +79,43 @@ class AsyncSignDetector:
             self._idle_event.clear()
             return request_id
 
+    def _discard_queued_requests_locked(self):
+        while True:
+            try:
+                self._requests.get_nowait()
+            except queue.Empty:
+                break
+            else:
+                self._requests.task_done()
+        if not self._active and self._requests.empty():
+            self._idle_event.set()
+
     def pause(self):
         """Stop accepting requests and discard queued frames at a phase boundary."""
         with self._lock:
+            if self._closed:
+                return
             self._paused = True
-            while True:
-                try:
-                    self._requests.get_nowait()
-                except queue.Empty:
-                    break
-                else:
-                    self._requests.task_done()
-            if not self._active and self._requests.empty():
-                self._idle_event.set()
+            self._discard_queued_requests_locked()
 
     def resume(self):
         """Clear the phase pause; the independent operator request gate still applies."""
         with self._lock:
-            if not self._stop.is_set():
+            if not self._closed and not self._stop.is_set():
                 self._paused = False
 
     def pause_requests(self):
         """Reject new inference requests and discard queued frames without changing phase state."""
         with self._lock:
+            if self._closed:
+                return
             self._requests_enabled = False
-            while True:
-                try:
-                    self._requests.get_nowait()
-                except queue.Empty:
-                    break
-                else:
-                    self._requests.task_done()
-            if not self._active and self._requests.empty():
-                self._idle_event.set()
+            self._discard_queued_requests_locked()
 
     def resume_requests(self):
         """Re-enable operator-gated inference requests; phase pause still takes precedence."""
         with self._lock:
-            if not self._stop.is_set():
+            if not self._closed and not self._stop.is_set():
                 self._requests_enabled = True
 
     def wait_until_idle(self, timeout=None):
@@ -206,6 +206,7 @@ class AsyncSignDetector:
             )
             return {
                 "worker_alive": self._worker.is_alive(),
+                "closed": self._closed,
                 "paused": self._paused,
                 "requests_enabled": self._requests_enabled,
                 "queue_depth": self._requests.qsize(),
@@ -252,8 +253,16 @@ class AsyncSignDetector:
         ):
             raise ValueError("timeout_s must be a finite non-negative number")
 
-        self.pause()
-        self._stop.set()
+        # Close the request gate and publish the stop event under the same
+        # lock used by submit()/resume(). No caller can reopen the worker in
+        # the gap between draining queued frames and signaling shutdown.
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._paused = True
+                self._requests_enabled = False
+                self._discard_queued_requests_locked()
+                self._stop.set()
         if self._worker is threading.current_thread():
             return False
         if self._worker.is_alive():
