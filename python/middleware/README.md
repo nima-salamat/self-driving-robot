@@ -14,6 +14,10 @@ middleware/
 ├── messages/       # Typed sensor and actuator contracts
 ├── state/          # Versioned world state
 ├── diagnostics/    # Bounded metrics
+├── schema.py       # Versioned message contracts
+├── tf.py           # Timestamped 3-D transform graph
+├── journal.py      # Bounded metadata event journal
+└── supervisor.py   # Dependency-aware lifecycle supervision
 ├── schema.py       # Explicit message schema/version registry
 ├── tf.py           # Timestamped 3-D transform buffer
 ├── journal.py      # Bounded metadata event journal
@@ -55,6 +59,14 @@ depend on the grouped package APIs, not the shims.
 - Explicit schema/version registry, bounded timestamped transform graph,
   metadata-only event journal and dependency-aware runtime supervisor.
 - Typed image and expiring motion command contracts.
+- Explicit message schema names, versions, units, frame semantics and compatibility.
+- Timestamped 3-D transforms with bounded history, interpolation, quaternion SLERP,
+  latest-common-time lookup and no extrapolation by default.
+- Bounded metadata event journal; image/tensor payloads are never retained.
+- Dependency-aware supervisor with topological startup, heartbeat leases,
+  dependent-node deactivation and explicit recovery.
+- ROS-style node namespaces, name resolution and endpoint remappings.
+- Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
 ## Minimal topic example
 
@@ -104,6 +116,39 @@ runtime.shutdown()
 Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Deadline counters and manual liveliness leases are evaluated when the executor runs; they cannot detect a stopped executor from inside the same process. The schema registry is currently an explicit contract registry and is not automatically negotiated by every topic endpoint. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
 same executor as topic callbacks and timers.
 
+
+## Supervised runtime and frame transforms
+
+```python
+from middleware import MiddlewareContext
+
+runtime = MiddlewareContext()
+camera = runtime.create_node("camera", heartbeat_timeout_ns=500_000_000)
+perception = runtime.create_node("perception", dependencies=("camera",))
+runtime.start()
+camera.heartbeat()
+runtime.executor.spin_once()
+runtime.stop()
+runtime.shutdown()
+```
+
+Transform convention is parent_frame <- child_frame. Supply timestamps from
+the same monotonic clock domain used by the runtime:
+
+```python
+runtime.transforms.set_transform(
+    "base_link", "camera_optical", timestamp_ns=1_000,
+    translation=(0.10, 0.0, 0.15), static=True,
+)
+base_from_camera = runtime.transforms.lookup(
+    "base_link", "camera_optical", timestamp_ns=1_000,
+)
+```
+
+The supervisor does not automatically restart failed nodes. A hardware-owning
+node may need a firmware handshake, serial reinitialization, or operator
+approval before it can safely be reactivated.
+
 ## Execution and safety model
 
 - The executor creates no worker threads; callbacks run on the thread calling
@@ -125,6 +170,9 @@ same executor as topic callbacks and timers.
 - Action handlers must be generator functions and yield progress frequently.
   Cancellation and deadlines are checked between yields; a blocking step still
   blocks the cooperative executor.
+- Deadline misses and manual publisher-liveliness leases are checked by the
+  executor; automatic liveliness is renewed while the executor is running.
+  These local contracts do not provide a network watchdog.
 - The middleware does not directly control motors. Existing controller,
   Arduino transport, firmware watchdog, and physical emergency-stop path remain
   authoritative.
