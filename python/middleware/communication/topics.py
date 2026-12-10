@@ -70,16 +70,16 @@ class Subscription:
         with self._lock:
             if not self._enabled or self.closed:
                 return False
-            if self.qos.deadline_ns is not None:
-                if self._next_deadline_ns is None:
-                    self._next_deadline_ns = stamp + self.qos.deadline_ns
-                else:
-                    self._next_deadline_ns = stamp + self.qos.deadline_ns
             if len(self._queue) >= self.qos.depth:
                 self.dropped += 1
                 if self.qos.overflow == OverflowPolicy.DROP_NEWEST:
                     return False
                 self._queue.popleft()
+            if self.qos.deadline_ns is not None:
+                if self._next_deadline_ns is not None and stamp >= self._next_deadline_ns:
+                    missed = (stamp - self._next_deadline_ns) // self.qos.deadline_ns + 1
+                    self.deadline_misses += int(missed)
+                self._next_deadline_ns = stamp + self.qos.deadline_ns
             self._queue.append((stamp, message))
             return True
 
