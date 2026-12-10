@@ -9,7 +9,9 @@ class ParameterStore:
         self._lock = threading.RLock()
         self._values = {}
         self._validators = {}
+        self._listeners = []
         self._version = 0
+        self.listener_errors = []
 
     @property
     def version(self):
@@ -17,8 +19,7 @@ class ParameterStore:
             return self._version
 
     def declare(self, name, default, validator=None):
-        if not name or name.startswith("/") or "//" in name:
-            raise ValueError("Parameter names must be non-empty relative paths")
+        self._validate_name(name)
         with self._lock:
             if name in self._values:
                 raise KeyError(f"Parameter already declared: {name}")
@@ -29,15 +30,36 @@ class ParameterStore:
             self._version += 1
 
     def set(self, name, value):
+        return self.set_many({name: value})
+
+    def set_many(self, changes):
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("changes must be a non-empty dictionary")
+        prepared = deepcopy(changes)
         with self._lock:
-            if name not in self._values:
-                raise KeyError(f"Undeclared parameter: {name}")
-            validator = self._validators[name]
-            if validator is not None and not validator(value):
-                raise ValueError(f"Invalid value for parameter: {name}")
-            self._values[name] = deepcopy(value)
+            for name, value in prepared.items():
+                if name not in self._values:
+                    raise KeyError(f"Undeclared parameter: {name}")
+                validator = self._validators[name]
+                if validator is not None and not validator(value):
+                    raise ValueError(f"Invalid value for parameter: {name}")
+            self._values.update(prepared)
             self._version += 1
-            return self._version
+            version = self._version
+            snapshot = MappingProxyType(deepcopy(self._values))
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            try:
+                listener(version, snapshot)
+            except Exception as exc:
+                self.listener_errors.append(f"{type(exc).__name__}: {exc}")
+        return version
+
+    def add_listener(self, callback):
+        if not callable(callback):
+            raise TypeError("listener must be callable")
+        with self._lock:
+            self._listeners.append(callback)
 
     def get(self, name):
         with self._lock:
@@ -46,3 +68,12 @@ class ParameterStore:
     def snapshot(self):
         with self._lock:
             return self._version, MappingProxyType(deepcopy(self._values))
+
+    @staticmethod
+    def _validate_name(name):
+        if (
+            not isinstance(name, str) or not name
+            or name.startswith("/") or name.endswith("/")
+            or any(not part or part in (".", "..") for part in name.split("/"))
+        ):
+            raise ValueError("Parameter names must be normalized relative paths")
