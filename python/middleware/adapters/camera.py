@@ -10,6 +10,7 @@ import uuid
 import numpy as np
 
 from ..communication import SENSOR_LATEST, QoSProfile
+from ..core.node import LifecycleState
 from ..messages import ImageFrame, MessageHeader
 
 
@@ -68,14 +69,37 @@ class CameraFramePublisher:
             raise ValueError("source_epoch must be a non-empty string")
 
         self.node = node
+        self.raw_topic = raw_topic
+        self.resized_topic = resized_topic
+        self.qos = qos
         self.frame_id = frame_id
         self.encoding = encoding
         self.copy_payload = copy_payload
         self.source_epoch = source_epoch
         self._sequence = 0
         self._last_timestamp_ns = -1
-        self.raw_publisher = node.create_publisher(raw_topic, ImageFrame, qos=qos)
-        self.resized_publisher = node.create_publisher(resized_topic, ImageFrame, qos=qos)
+        self._create_publishers()
+
+    def _create_publishers(self):
+        self.raw_publisher = self.node.create_publisher(
+            self.raw_topic, ImageFrame, qos=self.qos
+        )
+        self.resized_publisher = self.node.create_publisher(
+            self.resized_topic, ImageFrame, qos=self.qos
+        )
+
+    def rebind(self):
+        """Recreate endpoint handles after Node.cleanup(), before reconfigure."""
+        if self.node.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Camera publishers can only be rebound before node activation")
+        raw_closed = self.raw_publisher.closed
+        resized_closed = self.resized_publisher.closed
+        if not raw_closed and not resized_closed:
+            return False
+        if raw_closed != resized_closed:
+            raise RuntimeError("Camera publisher endpoints are in an inconsistent lifecycle state")
+        self._create_publishers()
+        return True
 
     def _prepare_payload(self, frame):
         if frame is None:
