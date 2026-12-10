@@ -1,0 +1,53 @@
+"""Composition root for a complete in-process middleware runtime."""
+from ..communication import ActionRegistry, ServiceRegistry, TopicBus
+from ..diagnostics import Metrics
+from ..runtime import Executor
+from ..state import StateStore
+from .clock import SystemClock
+from .node import Node
+from .parameters import ParameterStore
+from .registry import NodeRegistry
+
+
+class MiddlewareContext:
+    """Owns shared registries and wires nodes, actions, and the executor."""
+
+    def __init__(self, clock=None, *, max_timers=128):
+        self.clock = clock or SystemClock()
+        self.bus = TopicBus(clock=self.clock)
+        self.services = ServiceRegistry()
+        self.actions = ActionRegistry(clock=self.clock)
+        self.parameters = ParameterStore()
+        self.nodes = NodeRegistry()
+        self.metrics = Metrics()
+        self.state = StateStore()
+        self.executor = Executor(
+            self.bus, action_registry=self.actions, max_timers=max_timers
+        )
+        self.closed = False
+        self.shutdown_errors = []
+
+    def create_node(self, name):
+        if self.closed:
+            raise RuntimeError("Middleware context is closed")
+        node = Node(name, self.bus)
+        node.attach_communication(services=self.services, actions=self.actions)
+        self.nodes.add(node)
+        return node
+
+    def shutdown(self):
+        if self.closed:
+            return tuple(self.shutdown_errors)
+        for node in reversed(self.nodes.nodes()):
+            try:
+                node.shutdown()
+            except Exception as exc:
+                self.shutdown_errors.append(
+                    f"node {node.name}: {type(exc).__name__}: {exc}"
+                )
+            finally:
+                self.nodes.remove(node)
+        self.actions.cancel_all()
+        self.executor.close()
+        self.closed = True
+        return tuple(self.shutdown_errors)
