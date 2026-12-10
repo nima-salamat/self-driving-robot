@@ -997,8 +997,27 @@ class StreamRuntimeMixin:
             nodes = graph.get("nodes", ())
             supervisor = graph.get("supervisor", {})
             journal = graph.get("journal", ())
+            robot = getattr(self.config, "runtime_robot", None)
+            pipeline = getattr(robot, "_perception_middleware", None)
+            latest_telemetry = (
+                pipeline.latest_hardware_telemetry()
+                if pipeline is not None
+                and callable(getattr(pipeline, "latest_hardware_telemetry", None))
+                else None
+            )
+            hardware_telemetry = None
+            if latest_telemetry is not None:
+                hardware_telemetry = {
+                    "sequence": latest_telemetry.header.sequence,
+                    "received_at_ns": latest_telemetry.received_at_ns,
+                    "parsed_status": (
+                        dict(latest_telemetry.parsed_status)
+                        if latest_telemetry.parsed_status is not None else None
+                    ),
+                }
             return jsonify(
                 available=True,
+                hardware_telemetry=hardware_telemetry,
                 nodes=nodes,
                 active_nodes=tuple(
                     node.get("fully_qualified_name")

@@ -226,3 +226,11 @@ AprilTag, traffic-light, object, and sign messages. The camera adapter declares
 `sensor.image_frame` on both image topics. Schemas document pixel units and
 `camera_optical_frame` semantics; they do not perform type inference, unit
 conversion, or payload serialization.
+
+
+The same physical graph may include `ArduinoTelemetryNode`. It samples only the
+existing `ArduinoConnection.telemetry_records()` buffer and publishes a fresh
+record as best-effort typed telemetry. The connection's original reader thread
+remains the only serial reader; the middleware node does not send commands or
+update odometry state. The cooperative executor means this is diagnostic
+telemetry, not an independent watchdog.

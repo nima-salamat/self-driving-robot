@@ -9,7 +9,7 @@ import numpy as np
 
 from ..communication import PERCEPTION_LATEST, SENSOR_LATEST
 from ..core.node import Node
-from ..messages import ImageFrame, LanePerception, MessageHeader
+from ..messages import ArduinoTelemetry, ImageFrame, LanePerception, MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from .camera import CameraFramePublisher
 
@@ -166,6 +166,7 @@ class PhysicalPerceptionPipeline:
     def __init__(
         self, processor, *, mode, config, sign_worker=None,
         apriltag_detector=None, traffic_light_detector=None, object_detector=None,
+        arduino_connection=None, telemetry_parser=None,
     ):
         if mode not in {"city", "race"}:
             raise ValueError("mode must be 'city' or 'race'")
@@ -187,6 +188,7 @@ class PhysicalPerceptionPipeline:
         self.context = MiddlewareContext()
         self.closed = False
         self._observations = OrderedDict()
+        self._hardware_telemetry = OrderedDict()
         self._lock = threading.RLock()
         self.raw_topic = "/sensors/camera/image_raw"
         self.resized_topic = "/sensors/camera/image_resized"
@@ -307,6 +309,30 @@ class PhysicalPerceptionPipeline:
                 )
                 if self.object_node is not None else None
             )
+            self.telemetry_node = None
+            if (
+                arduino_connection is not None
+                and bool(getattr(arduino_connection, "enabled", False))
+                and callable(telemetry_parser)
+            ):
+                from .arduino_telemetry import (
+                    ArduinoTelemetryNode, HARDWARE_TELEMETRY_QOS,
+                )
+                self.telemetry_node = self.context.create_node(
+                    "telemetry",
+                    namespace="/hardware/arduino",
+                    node_class=ArduinoTelemetryNode,
+                    node_options={
+                        "connection": arduino_connection,
+                        "parser": telemetry_parser,
+                    },
+                    dependencies=(self.mode_node.fully_qualified_name,),
+                )
+                create_schema_subscription(
+                    self.mode_node, "/hardware/arduino/telemetry",
+                    ArduinoTelemetry, self._receive_hardware_telemetry,
+                    qos=HARDWARE_TELEMETRY_QOS,
+                )
             self.context.start()
         except Exception:
             self.context.shutdown()
@@ -372,6 +398,19 @@ class PhysicalPerceptionPipeline:
             while len(self._observations) > 8:
                 self._observations.popitem(last=False)
 
+    def _receive_hardware_telemetry(self, message):
+        with self._lock:
+            self._hardware_telemetry[message.header.sequence] = message
+            while len(self._hardware_telemetry) > 64:
+                self._hardware_telemetry.popitem(last=False)
+
+    def latest_hardware_telemetry(self):
+        with self._lock:
+            if not self._hardware_telemetry:
+                return None
+            sequence = next(reversed(self._hardware_telemetry))
+            return self._hardware_telemetry[sequence]
+
     def graph(self):
         return self.context.graph()
 
@@ -381,4 +420,5 @@ class PhysicalPerceptionPipeline:
         self.closed = True
         with self._lock:
             self._observations.clear()
+            self._hardware_telemetry.clear()
         return self.context.shutdown()

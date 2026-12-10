@@ -14,7 +14,7 @@ from .core import (
 )
 from .diagnostics import Metrics
 from .journal import EventJournal, JournalEvent
-from .messages import FrameLease, FrameLeaseHandle, ImageFrame, MessageHeader, MotionCommand
+from .messages import ArduinoTelemetry, FrameLease, FrameLeaseHandle, ImageFrame, MessageHeader, MotionCommand
 from .runtime import Executor, Timer, TimerEvent
 from .schema import MessageSchema, SchemaRegistry
 from .state import StateConflict, StateStore
@@ -26,7 +26,7 @@ from .safety import (
 )
 
 __all__ = [
-    "ActionRegistry", "ActionStatus", "BackpressureError", "Clock", "DurabilityPolicy", "EventJournal",
+    "ActionRegistry", "ActionStatus", "ArduinoTelemetry", "BackpressureError", "Clock", "DurabilityPolicy", "EventJournal",
     "Executor", "ImageFrame", "JournalEvent", "LifecycleEvent", "LifecycleState", "ManualClock",
     "MessageHeader", "MessageSchema", "Metrics", "MiddlewareContext", "MotionCommand",
     "FrameLease", "FrameLeaseHandle",

@@ -4,10 +4,12 @@ from .detectors import (
     SignDetectionCommand, SignDetectionObservation, TrafficLightObservation,
 )
 from .image import ImageFrame
+from .hardware import ArduinoTelemetry
 from .perception import LanePerception
 
 
 _SCHEMA_DEFINITIONS = (
+    ("hardware.arduino_telemetry", ArduinoTelemetry, ("header", "received_at_ns", "line", "parsed_status"), "monotonic timestamps in ns; ultrasonic distances in cm; encoder counts in pulses; servo is a firmware command", "serial status has no common sensor frame; individual sensor frames are unspecified"),
     ("sensor.image_frame", ImageFrame, ("header", "width", "height", "channels", "encoding", "data"), "pixels; width and height in px", "camera_optical_frame image pixels"),
     ("perception.lane", LanePerception, ("header", "steering_angle", "error", "lane_type", "perception_valid", "crosswalk", "kp", "details"), "steering_angle in servo degrees; error in image pixels", "camera_optical_frame image geometry"),
     ("detector.image_request", ImageDetectionRequest, ("header", "detector", "frame"), "image pixels", "camera_optical_frame"),

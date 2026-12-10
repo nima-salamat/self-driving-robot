@@ -11,7 +11,7 @@ middleware/
 ├── core/           # Runtime context, node lifecycle, clocks, registry, parameters
 ├── communication/  # QoS, publisher, subscription, topic bus, services, actions
 ├── runtime/        # Cooperative executor and lifecycle-owned timers
-├── adapters/       # Camera, perception, and lifecycle-managed camera nodes
+├── adapters/       # Camera, perception, detector, and read-only Arduino telemetry nodes
 ├── safety/         # Fail-closed motion-command validation (not an actuator)
 ├── messages/       # Typed sensor/actuator contracts and reference-counted frame leases
 ├── state/          # Versioned world state
@@ -79,8 +79,8 @@ depend on the grouped package APIs, not the shims.
 - CameraFramePublisher for owned, read-only raw/resized frame payloads and
   CameraNode for optional lifecycle-managed capture. Physical City/Race now use
   CameraFramePublisher at their existing capture handoff and a
-  PhysicalPerceptionPipeline for typed lane, AprilTag, traffic-light, object
-  and sign-worker request/result topics. CameraNode is not started alongside
+  PhysicalPerceptionPipeline for typed lane, AprilTag, traffic-light, object,
+  sign-worker, and read-only buffered Arduino telemetry topics. CameraNode is not started alongside
   the legacy City/Race camera loop.
 - Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
@@ -248,7 +248,7 @@ ownership and hardware benchmark requirements.
 
 Physical perception schemas are registered by `MiddlewareContext` and bound to
 the image, lane and detector topic endpoints. Current contracts use version
-`1.0`; hardware telemetry, odometry and safety status are not registered until
-those middleware message types exist. The authenticated Stream API exposes a
+`1.0`; odometry and safety status remain outside middleware until their
+stateful mode-owned update paths have explicit contracts. The authenticated Stream API exposes a
 read-only, bounded diagnostics snapshot at `/api/middleware/graph` while the
 physical perception context is available.

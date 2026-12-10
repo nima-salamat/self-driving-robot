@@ -5,8 +5,9 @@ from .detectors import (
     SignDetectionCommand, SignDetectionObservation, TrafficLightObservation,
 )
 from .image import ImageFrame
+from .hardware import ArduinoTelemetry
 from .lease import FrameLease, FrameLeaseHandle
 from .motion import MotionCommand
 from .perception import LanePerception
 
-__all__ = ["AprilTagObservation", "FrameLease", "FrameLeaseHandle", "ImageDetectionRequest", "ImageFrame", "LanePerception", "MessageHeader", "MotionCommand", "ObjectDetectionObservation", "SignDetectionCommand", "SignDetectionObservation", "TrafficLightObservation"]
+__all__ = ["ArduinoTelemetry", "AprilTagObservation", "FrameLease", "FrameLeaseHandle", "ImageDetectionRequest", "ImageFrame", "LanePerception", "MessageHeader", "MotionCommand", "ObjectDetectionObservation", "SignDetectionCommand", "SignDetectionObservation", "TrafficLightObservation"]

@@ -1,0 +1,97 @@
+"""Read-only bridge from the sole serial owner's bounded telemetry buffer."""
+import math
+import time
+import uuid
+
+from ..communication import OverflowPolicy, QoSProfile, ReliabilityPolicy
+from ..core.node import Node
+from ..messages import ArduinoTelemetry, MessageHeader
+from ..messages.schemas import create_schema_publisher
+
+
+HARDWARE_TELEMETRY_QOS = QoSProfile(
+    depth=1, overflow=OverflowPolicy.DROP_OLDEST,
+    max_queue_age_ns=500_000_000,
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+)
+
+
+class ArduinoTelemetryNode(Node):
+    """Publish buffered serial records without opening or reading the port."""
+
+    def __init__(self, name, bus, *, connection, parser, namespace="/", remappings=None):
+        super().__init__(name, bus, namespace=namespace, remappings=remappings)
+        if not callable(getattr(connection, "telemetry_records", None)):
+            raise TypeError("connection must expose telemetry_records()")
+        if not callable(parser):
+            raise TypeError("parser must be callable")
+        self.connection = connection
+        self.parser = parser
+        self.publisher = None
+        self._epoch = uuid.uuid4().hex
+        self._sequence = 0
+        self._last_record_key = None
+
+    def on_configure(self):
+        latest = self.connection.telemetry_records(limit=1)
+        if latest and isinstance(latest[-1], dict):
+            line = latest[-1].get("line")
+            received_at = latest[-1].get("received_at")
+            if isinstance(line, str) and isinstance(received_at, (int, float)) and not isinstance(received_at, bool):
+                self._last_record_key = (float(received_at), line)
+        self.publisher = create_schema_publisher(
+            self, "~/telemetry", ArduinoTelemetry, qos=HARDWARE_TELEMETRY_QOS
+        )
+        self.create_timer(100_000_000, self._publish_new_records)
+
+    def _publish_new_records(self, _event=None):
+        records = self.connection.telemetry_records(limit=1)
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            line = record.get("line")
+            received_at = record.get("received_at")
+            if not isinstance(line, str) or not line:
+                continue
+            if (isinstance(received_at, bool) or not isinstance(received_at, (int, float))
+                    or not math.isfinite(float(received_at)) or received_at < 0):
+                continue
+            key = (float(received_at), line)
+            if self._last_record_key is not None and key <= self._last_record_key:
+                continue
+            age = time.monotonic() - float(received_at)
+            if len(line) > 512 or age < 0.0 or age > 1.0:
+                continue
+            status = self.parser(line)
+            if isinstance(status, dict):
+                safe_status = all(
+                    value is None or isinstance(value, (str, bool, int))
+                    or (
+                        isinstance(value, float)
+                        and math.isfinite(value)
+                    )
+                    for value in status.values()
+                )
+                if not safe_status:
+                    status = None
+            header = MessageHeader(
+                timestamp_ns=self.bus.clock.now_ns(),
+                sequence=self._sequence,
+                frame_id="",
+                source_node=self.fully_qualified_name,
+                valid=True,
+                source_epoch=self._epoch,
+            )
+            message = ArduinoTelemetry(
+                header=header,
+                received_at_ns=int(float(received_at) * 1_000_000_000),
+                line=line,
+                parsed_status=status if isinstance(status, dict) else None,
+            )
+            self.publisher.publish(message)
+            self._sequence += 1
+            self._last_record_key = key
+        self.heartbeat()
+
+    def on_cleanup(self):
+        self.publisher = None

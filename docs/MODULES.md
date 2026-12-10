@@ -28,6 +28,7 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/middleware/diagnostics/` | Bounded counters and latency samples. |
 | `python/middleware/adapters/perception.py` | Physical City/Race camera-to-lane Topic pipeline and LanePerceptionNode. |
 | `python/middleware/adapters/detectors.py` | Independent AprilTag, traffic-light, object and sign-worker Nodes/clients. |
+| `python/middleware/adapters/arduino_telemetry.py` | Best-effort publisher over the existing ArduinoConnection telemetry buffer; it owns no serial I/O. |
 | `python/middleware/messages/perception.py` | Typed lane geometry and control-relevant lane observations. |
 | `python/middleware/messages/detectors.py` | Typed detector requests and AprilTag/light/object/sign observations. |
 | `python/middleware/messages/` | Timestamped image, perception and expiring motion message contracts. |

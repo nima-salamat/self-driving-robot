@@ -457,9 +457,12 @@ start-gate/obstacle decisions are extracted into behavior mixins while their
 mode `Robot` APIs and control-loop ownership remain in place.
 
 The physical perception graph registers and binds schema version `1.0` for
-image, lane and implemented detector messages. Stream's authenticated
+image, lane, implemented detector messages, and read-only Arduino telemetry.
+The telemetry adapter samples the existing locked connection buffer with a
+best-effort latest-value topic; it does not create a serial reader or writer. Stream's authenticated
 `GET /api/middleware/graph` endpoint returns a read-only graph, QoS, supervisor,
-metrics, schema, transform and journal summary. Hardware telemetry, odometry
-and safety status remain outside middleware because no corresponding typed
-message/adapter contract has been introduced. The motion validator remains
-infrastructure-only and is not connected to Arduino commands.
+metrics, schema, transform and journal summary, plus the latest parsed telemetry
+status. Odometry and safety status remain outside middleware because moving
+their stateful mode-owned update paths requires a separate contract and timing
+review. The motion validator remains infrastructure-only and is not connected
+to Arduino commands.

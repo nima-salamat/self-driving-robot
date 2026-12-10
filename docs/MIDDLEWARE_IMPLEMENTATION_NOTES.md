@@ -206,9 +206,11 @@ serialized across concurrent transitions without holding the transition
 condition lock while hooks or endpoint drains execute. City crosswalk and Race
 start-gate/obstacle behavior now live in mode-specific mixins.
 
-The Stream API exposes `/api/middleware/graph` under the existing authentication
-guard. It returns a bounded, read-only view and journal counters rather than
-journal event payloads. It does not expose image/tensor data. Hardware telemetry,
-odometry, safety status, and physical motion-command integration remain
-unimplemented because their typed middleware and hardware-boundary contracts
-are not established here.
+The physical graph publishes typed Arduino telemetry by sampling the existing
+connection buffer; it does not add a serial reader/writer or feed odometry or
+control. The Stream API exposes `/api/middleware/graph` under the existing
+authentication guard. It returns a bounded, read-only view and journal counters
+rather than journal event payloads, and includes the latest parsed hardware
+status without image/tensor data. Odometry, safety status, and physical
+motion-command integration remain outside middleware pending a contract and
+timing review.
