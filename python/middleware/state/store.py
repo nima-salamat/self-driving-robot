@@ -30,6 +30,12 @@ class StateStore:
             raise ValueError("changes must be a non-empty dictionary")
         prepared = deepcopy(changes)
         with self._lock:
+            if expected_version is not None and (
+                isinstance(expected_version, bool)
+                or not isinstance(expected_version, int)
+                or expected_version < 0
+            ):
+                raise ValueError("expected_version must be a non-negative integer or None")
             if expected_version is not None and expected_version != self._version:
                 raise StateConflict(
                     f"State version changed: expected {expected_version}, current {self._version}"
