@@ -81,12 +81,22 @@ class CameraFramePublisher:
         self._create_publishers()
 
     def _create_publishers(self):
-        self.raw_publisher = self.node.create_publisher(
+        raw_publisher = self.node.create_publisher(
             self.raw_topic, ImageFrame, qos=self.qos
         )
-        self.resized_publisher = self.node.create_publisher(
-            self.resized_topic, ImageFrame, qos=self.qos
-        )
+        try:
+            resized_publisher = self.node.create_publisher(
+                self.resized_topic, ImageFrame, qos=self.qos
+            )
+        except Exception:
+            # Endpoint creation is transactional: do not leave a raw publisher
+            # behind if the resized endpoint cannot be registered.
+            raw_publisher.close()
+            if raw_publisher in self.node._publishers:
+                self.node._publishers.remove(raw_publisher)
+            raise
+        self.raw_publisher = raw_publisher
+        self.resized_publisher = resized_publisher
 
     def rebind(self):
         """Recreate endpoint handles after Node.cleanup(), before reconfigure."""
