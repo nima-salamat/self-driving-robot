@@ -248,7 +248,8 @@ ownership and hardware benchmark requirements.
 
 Physical perception schemas are registered by `MiddlewareContext` and bound to
 the image, lane and detector topic endpoints. Current contracts use version
-`1.0`; odometry and safety status remain outside middleware until their
-stateful mode-owned update paths have explicit contracts. The authenticated Stream API exposes a
+`1.0`; version `1.0` producers and consumers interoperate, and no cross-version
+compatibility is declared. Odometry and safety status remain outside middleware
+until their stateful mode-owned update paths have explicit contracts. The authenticated Stream API exposes a
 read-only, bounded diagnostics snapshot at `/api/middleware/graph` while the
 physical perception context is available.

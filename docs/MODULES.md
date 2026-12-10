@@ -59,7 +59,8 @@ This is a navigation guide to the implementation. It groups files by responsibil
 
 | Path | Responsibility |
 |---|---|
-| `python/controller/controller.py` | High-level steering, motor command and controller-to-transport integration. |
+| `python/controller/controller.py` | Stable RobotController facade and ArduinoConnection owner. |
+| `python/controller/actuation.py`, `safety.py`, `steering.py`, `protocol.py` | Existing command methods, inhibit/release rules, PID steering and status parsing mixed into RobotController without adding another transport owner. |
 | `python/controller/pid_controller.py` | PID update/reset logic for steering correction. |
 | `python/controller/odometry.py` and related controller helpers | Encoder-derived path estimates and motion/planning helpers when enabled. Confirm the exact helper selected by the mode before changing behavior. |
 | `python/arduino/arduino_connection.py` | Thread-safe serial connection, background telemetry reading, heartbeat/reconnect lifecycle and command writes. |

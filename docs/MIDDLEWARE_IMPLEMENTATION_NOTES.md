@@ -201,10 +201,13 @@ permission remain City behavior policy in `modes/city/behaviors/crosswalk.py`; i
 
 The topic implementation is separated into publisher, subscription, and topic
 bus modules with compatibility re-exports. Physical image, lane, and detector
-endpoints declare registered version `1.0` schemas. Node lifecycle methods are
+endpoints declare registered version `1.0` schemas. Those schemas declare same-version compatibility only.
+Node lifecycle methods are
 serialized across concurrent transitions without holding the transition
-condition lock while hooks or endpoint drains execute. City crosswalk and Race
-start-gate/obstacle behavior now live in mode-specific mixins.
+condition lock while hooks or endpoint drains execute. City crosswalk, inhibited diagnostics and Stream rendering, and Race
+start-gate/obstacle, inhibited diagnostics and Stream rendering now live in
+mode-specific mixins. Controller steering, actuation, safety and status parsing
+are separated into mixins behind the existing RobotController facade.
 
 The physical graph publishes typed Arduino telemetry by sampling the existing
 connection buffer; it does not add a serial reader/writer or feed odometry or
