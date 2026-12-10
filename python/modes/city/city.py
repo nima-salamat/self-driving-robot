@@ -245,6 +245,7 @@ class Robot(PhysicalModeRuntimeMixin):
         self._stop_connection_state = None
         self._marker_lock = threading.RLock()
         self.sign_detector = None
+        self._sign_worker = None
         if config_city.WITH_SIGN:
             try:
                 self._ensure_sign_detector()
@@ -290,26 +291,37 @@ class Robot(PhysicalModeRuntimeMixin):
         config_city.runtime_robot = self
 
     def _ensure_sign_detector(self):
-        if self.sign_detector is not None:
-            return
-        if bool(getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)):
-            camera = getattr(self, "camera", None)
-            frame_width = int(getattr(camera, "width", getattr(config_city, "CAM_WIDTH", 640)))
-            frame_height = int(getattr(camera, "height", getattr(config_city, "CAM_HEIGHT", 480)))
-            self.sign_detector = ProcessSignDetector(
-                config_city.SIGN_DETECTOR_METHOD,
-                intra_op_num_threads=getattr(
-                    config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
-                ),
-                max_frame_bytes=max(1, frame_width * frame_height * 3),
-            )
+        worker = getattr(self, "_sign_worker", None)
+        current = getattr(self, "sign_detector", None)
+        if worker is None and current is not None and not hasattr(current, "detector_node"):
+            worker = current
+        if worker is None:
+            if bool(getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)):
+                camera = getattr(self, "camera", None)
+                frame_width = int(getattr(camera, "width", getattr(config_city, "CAM_WIDTH", 640)))
+                frame_height = int(getattr(camera, "height", getattr(config_city, "CAM_HEIGHT", 480)))
+                worker = ProcessSignDetector(
+                    config_city.SIGN_DETECTOR_METHOD,
+                    intra_op_num_threads=getattr(
+                        config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
+                    ),
+                    max_frame_bytes=max(1, frame_width * frame_height * 3),
+                )
+            else:
+                detector = (
+                    SVMTrafficSignDetector()
+                    if config_city.SIGN_DETECTOR_METHOD == "svm"
+                    else YOLOTrafficSignDetector()
+                )
+                worker = AsyncSignDetector(detector)
+            self._sign_worker = worker
+
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed:
+            pipeline.attach_sign_worker(worker)
+            self.sign_detector = pipeline.sign_client
         else:
-            detector = (
-                SVMTrafficSignDetector()
-                if config_city.SIGN_DETECTOR_METHOD == "svm"
-                else YOLOTrafficSignDetector()
-            )
-            self.sign_detector = AsyncSignDetector(detector)
+            self.sign_detector = worker
         setattr(config_city, "sign_detector", self.sign_detector)
 
     def apply_marker_mode(self, mode):
@@ -713,7 +725,7 @@ class Robot(PhysicalModeRuntimeMixin):
             else:
                 traffic_started = time.monotonic()
                 try:
-                    color, _ = self.traffic_light_detector.detect(frame)
+                    color, _ = self._detect_traffic_light(frame)
                 except Exception:
                     logger.exception("Traffic-light detector failed; holding")
                     color = None
@@ -1338,7 +1350,7 @@ class Robot(PhysicalModeRuntimeMixin):
                                     config_city.OBJ_LEFT_ROI, 
                                     config_city.OBJ_RIGHT_ROI
         )
-        detected = self.object_detector.detect(object_frame)[1]
+        detected = self._detect_object(object_frame)[1]
         logger.debug("Object detector result: %s", detected)
 
     @staticmethod
@@ -1400,7 +1412,7 @@ class Robot(PhysicalModeRuntimeMixin):
 
         if use_apriltag:
             apriltag_started = time.monotonic()
-            _, debug_frame, largest_tag, coordinate = self.apriltag_detector.detect(
+            _, debug_frame, largest_tag, coordinate = self._detect_apriltag(
                 sign_tag_frame,
                 debug_frame,
             )
