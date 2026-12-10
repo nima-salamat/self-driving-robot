@@ -5,11 +5,12 @@ from utils.config_mode import set_city_mode
 from manager.output_manager import OutputManager
 from modes.physical_runtime import PhysicalModeRuntimeMixin
 from modes.city.behaviors.crosswalk import CrosswalkBehaviorMixin
+from modes.city.diagnostics import CityDiagnosticsMixin
+from modes.city.streaming import CityStreamingMixin
 from vision.camera import Camera
 from vision.city_vision_processing import VisionProcessor
 from vision.blsf_lane import create_blsf_lane_detector
-from visualization.lane_debug_overlay import render_lane_debug_overlay, normalize_display_frame, resolve_visual_steering_angle, roi_color_bgr
-from visualization.frame_telemetry import build_frame_telemetry, draw_frame_telemetry
+from visualization.lane_debug_overlay import roi_color_bgr
 from vision.apriltag import ApriltagDetector
 from vision.object_detector import ObjectDetector
 from vision.traffic_light import TrafficLightDetector, GreenConfirmationWindow
@@ -33,7 +34,7 @@ from controller.physical_lane_policy import (
 from modes.city.config_city import (
     SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
-from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug, start_stream, stop_stream
+from stream import publish_camera_frame_fallback, publish_vision_debug, start_stream, stop_stream
 from vision.frame_health import is_camera_frame_obscured
 import logging
 import cv2
@@ -132,7 +133,7 @@ if not hasattr(config_city, "debug_frames_list") or not isinstance(config_city.d
 config_city.DEBUG = False
 
 
-class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin):
+class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMixin, CityStreamingMixin):
     @property
     def runtime_config(self):
         return config_city
@@ -344,103 +345,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin):
 
 
 
-
-
-    def _run_inhibited_diagnostic_cycle(self, update_sign=True):
-        """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
-        frame, frame_resized = self._capture_camera_frame(with_resize=True)
-        self.camera.last_frame = frame
-        if (
-            not getattr(self.camera, "last_capture_valid", False)
-            or frame is None
-            or frame_resized is None
-        ):
-            return False
-        if is_camera_frame_obscured(frame):
-            self._handle_camera_obscured_frame(frame_resized)
-            return True
-
-        self._clear_camera_obscured_state()
-        publish_camera_frame_fallback(config_city, frame)
-        debug_frame = frame_resized.copy() if (config_city.STREAM or config_city.DEBUG) else None
-        perception_started = time.monotonic()
-        lane_started = time.monotonic()
-        result = self._detect_lane(frame_resized, debug_frame)
-        publish_vision_debug(config_city, result)
-        self.fps.update()
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_stage(
-                "lane", (time.monotonic() - lane_started) * 1000.0
-            )
-
-        if getattr(self, "confidence_estimator", None) is not None:
-            confidence_started = time.monotonic()
-            confidence = self.confidence_estimator.evaluate(
-                result,
-                frame_valid=self.camera.last_capture_valid,
-                frame_at=self.camera.last_capture_at,
-                observation_token=getattr(
-                    self.camera, "frame_sequence", self.camera.last_capture_at
-                ),
-            )
-            if getattr(self, "metrics", None) is not None:
-                self.metrics.record_stage(
-                    "confidence", (time.monotonic() - confidence_started) * 1000.0
-                )
-            config_city.perception_confidence = confidence
-
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_perception(
-                (time.monotonic() - perception_started) * 1000.0,
-                bool(result.get("perception_valid", False)),
-            )
-
-        sign_text = ""
-        if update_sign and (config_city.WITH_SIGN or config_city.WITH_APRILTAG):
-            sign_text, _, debug_frame, _ = self.handle_read_sign_or_tag(
-                frame, debug_frame
-            )
-        stopped_for_sign = bool(
-            getattr(self, "stop_hold", None) and self.stop_hold.active
-        )
-        if stopped_for_sign:
-            self._keep_stop_hold()
-
-        if config_city.STREAM or config_city.DEBUG:
-            angle = result.get(
-                "steering_angle",
-                int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER)),
-            )
-            self.handle_debug_stream(
-                result,
-                frame_resized,
-                angle,
-                result.get("crosswalk", False),
-                "STOP HOLD" if stopped_for_sign else "motion inhibited — waiting for controller release",
-                "STOP" if stopped_for_sign else sign_text,
-            )
-        return True
-
-    def update_debug_frames(self, frame):
-        publish_debug_frame(config_city, frame)
-
-
-
-
-
-    def _handle_camera_obscured_frame(self, frame):
-        """Hold motion and publish diagnostics while the camera view is obscured."""
-        result, angle = maintain_camera_obscured_state(
-            self, config_city, frame
-        )
-        if result is not None:
-            self.handle_debug_stream(
-                result, frame, angle, False,
-                "camera obscured; holding motion", ""
-            )
-
-    def _clear_camera_obscured_state(self):
-        clear_camera_obscured_state(self, logger)
 
 
     def _run_stop_hold_cycle(self):
@@ -1222,215 +1126,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin):
         self._observe_stop_result(stop_seen, detector_kind=detector_kind)
         return tag_id, stop_seen, debug_frame, coordinate
 
-
-    def handle_debug_stream(self, result, frame, angle, crosswalk, status, sign_text):
-        if not (config_city.DEBUG or config_city.STREAM):
-            return
-
-        worker = getattr(self, "_stream_render_thread", None)
-        render_queue = getattr(self, "_stream_render_queue", None)
-        output = getattr(self, "output", None)
-        recording_active = bool(getattr(config_city, "RECORD_VIDEO", False))
-        if output is not None:
-            try:
-                recording_active = recording_active or bool(output.is_recording())
-            except Exception:
-                # Fall back to the synchronous path if recording state is unknown.
-                recording_active = True
-        capture_requested = bool(getattr(config_city, "TAKE_PICTURE", False))
-        controller = getattr(self, "control", None)
-        fps_counter = getattr(self, "fps", None)
-        camera = getattr(self, "camera", None)
-        telemetry_snapshot = {
-            "applied_angle": getattr(controller, "last_angle", None),
-            "processing_fps": getattr(fps_counter, "second_fps", None),
-            "camera_fps": getattr(camera, "measured_frame_rate", None),
-        }
-
-        if (
-            config_city.STREAM
-            and not config_city.DEBUG
-            and worker is not None
-            and worker.is_alive()
-            and render_queue is not None
-            and not recording_active
-            and not capture_requested
-        ):
-            try:
-                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 12.0))
-            except (TypeError, ValueError, OverflowError):
-                preview_fps = 12.0
-            if not 1.0 <= preview_fps <= 30.0:
-                preview_fps = 12.0
-
-            now = time.monotonic()
-            if now < self._stream_render_next_at:
-                return
-            self._stream_render_next_at = now + (1.0 / preview_fps)
-
-            debug = result.get("debug") if isinstance(result, dict) else None
-            if not isinstance(debug, dict):
-                debug = {}
-            source_frame = debug.get("combined")
-            if source_frame is None:
-                source_frame = frame
-            if source_frame is None:
-                return
-
-            # Copy once before handing ownership to the render thread. The
-            # controller can immediately continue with the next camera frame.
-            result_snapshot = {
-                "error": result.get("error") if isinstance(result, dict) else None,
-                "lane_type": result.get("lane_type") if isinstance(result, dict) else None,
-                "debug": {
-                    "combined": source_frame.copy(),
-                    "draw_data": debug.get("draw_data"),
-                },
-            }
-            payload = (
-                result_snapshot, result_snapshot["debug"]["combined"],
-                angle, crosswalk, status, sign_text, telemetry_snapshot,
-            )
-            try:
-                render_queue.put_nowait(payload)
-            except queue.Full:
-                # Keep the queue bounded to one waiting frame. A stale
-                # dashboard image is less useful than the newest preview.
-                try:
-                    render_queue.get_nowait()
-                    render_queue.task_done()
-                except queue.Empty:
-                    pass
-                try:
-                    render_queue.put_nowait(payload)
-                except queue.Full:
-                    pass
-            return
-
-        # On the transition to recording or a requested snapshot, finish any
-        # queued preview first so the synchronous recording path stays ordered.
-        if worker is not None and worker.is_alive() and render_queue is not None:
-            render_queue.join()
-        self._render_debug_stream(
-            result, frame, angle, crosswalk, status, sign_text,
-            telemetry=telemetry_snapshot,
-        )
-
-    def _stream_render_loop(self):
-        render_queue = self._stream_render_queue
-        while not self._stream_render_stop.is_set() or not render_queue.empty():
-            try:
-                payload = render_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            try:
-                self._render_debug_stream(*payload)
-            except Exception:
-                logger.exception("Asynchronous City Stream rendering failed")
-            finally:
-                render_queue.task_done()
-
-    @_measure_stage("debug_stream")
-    def _render_debug_stream(
-        self, result, frame, angle, crosswalk, status, sign_text, telemetry=None
-    ):
-        if not (config_city.DEBUG or config_city.STREAM):
-            return
-        frame = normalize_display_frame(frame, config_city)
-        debug = result.get("debug")
-        if not isinstance(debug, dict):
-            debug = {}
-            result["debug"] = debug
-        source_frame = debug.get("combined")
-        if source_frame is None:
-            source_frame = frame
-        else:
-            source_frame = normalize_display_frame(source_frame, config_city)
-        if not isinstance(telemetry, dict):
-            controller = getattr(self, "control", None)
-            fps_counter = getattr(self, "fps", None)
-            camera = getattr(self, "camera", None)
-            telemetry = {
-                "applied_angle": getattr(controller, "last_angle", None),
-                "processing_fps": getattr(fps_counter, "second_fps", None),
-                "camera_fps": getattr(camera, "measured_frame_rate", None),
-            }
-        controller_angle = telemetry.get("applied_angle")
-        visual_angle = resolve_visual_steering_angle(
-            config_city, controller_angle, angle
-        )
-        if source_frame is not None:
-            try:
-                rendered = render_lane_debug_overlay(
-                    source_frame, debug.get("draw_data"), config_city, visual_angle
-                )
-                debug["combined"] = rendered if rendered is not None else source_frame
-                if getattr(self, "_lane_overlay_error_active", False):
-                    self._lane_overlay_error_active = False
-                    logger.info("City lane debug overlay recovered")
-            except Exception:
-                debug["combined"] = source_frame
-                if not getattr(self, "_lane_overlay_error_active", False):
-                    logger.exception(
-                        "City lane debug overlay failed; continuing with the clean camera frame"
-                    )
-                self._lane_overlay_error_active = True
-        debug = result.get("debug") or {}
-        display_source = debug.get("combined")
-        if display_source is None:
-            display_source = frame
-        if display_source is None:
-            return
-
-        texts = build_frame_telemetry(
-            config_city,
-            processing_fps=telemetry.get("processing_fps"),
-            camera_fps=telemetry.get("camera_fps"),
-            status=status,
-            applied_angle=controller_angle,
-            vision_angle=angle,
-            crosswalk=crosswalk,
-            sign=sign_text,
-            last_tag=getattr(self, "last_tag", None),
-            error=result.get("error"),
-            lane_type=result.get("lane_type"),
-            speed=getattr(getattr(self, "control", None), "current_speed", None),
-            confidence=getattr(config_city, "perception_confidence", None),
-            obstacle=getattr(config_city, "obstacle_diagnostics", None),
-        )
-        display_frame = draw_frame_telemetry(display_source, texts)
-
-        if config_city.DEBUG:
-            if display_frame is not None:
-                cv2.imshow("combined", display_frame)
-            if frame is not None:
-                cv2.imshow("frame", frame)
-
-        if config_city.STREAM:
-            if display_frame is None:
-                return
-            self.update_debug_frames(display_frame)
-
-            if getattr(config_city, "TAKE_PICTURE", False):
-                try:
-                    self.output.save_image(display_frame)
-                except Exception as e:
-                    logger.error(f"save_image failed: {e}")
-                config_city.TAKE_PICTURE = False
-
-            if getattr(config_city, "RECORD_VIDEO", False):
-                if not self.output.is_recording():
-                    try:
-                        self.output.start_recording(display_frame.shape, fps=VIDEO_FPS, codec=VIDEO_CODEC)
-                    except Exception as e:
-                        logger.error(f"start_recording failed: {e}")
-                self.output.write_frame(display_frame)
-            else:
-                if self.output.is_recording():
-                    try:
-                        self.output.stop_recording()
-                    except Exception as e:
-                        logger.error(f"stop_recording failed: {e}")
 
     def close(self, keep_dashboard=False):
         try:
