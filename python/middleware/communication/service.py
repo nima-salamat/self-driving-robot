@@ -51,6 +51,13 @@ class ServiceRegistry:
         with self._lock:
             return tuple(sorted(self._handlers))
 
+    def describe(self):
+        with self._lock:
+            return {
+                name: {"enabled": enabled}
+                for name, (_, _, _, enabled) in sorted(self._handlers.items())
+            }
+
     def call(self, name, request, *, timeout_s=1.0):
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("timeout_s must be a finite positive number")
