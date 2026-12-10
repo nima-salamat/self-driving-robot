@@ -603,6 +603,24 @@ class MiddlewareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             actions.spin_once(max_steps=0)
 
+    def test_action_terminal_history_is_bounded(self):
+        actions = ActionRegistry(clock=self.clock, history_limit=2)
+        def quick_action(goal, context):
+            if False:
+                yield None
+            return goal
+        actions.register("/history", int, int, int, quick_action)
+        first = actions.submit("/history", 1)
+        actions.spin_once()
+        second = actions.submit("/history", 2)
+        actions.spin_once()
+        third = actions.submit("/history", 3)
+        actions.spin_once()
+        self.assertEqual(first.status, ActionStatus.SUCCEEDED)
+        self.assertIsNone(actions.get(first.goal_id))
+        self.assertIs(actions.get(second.goal_id), second)
+        self.assertIs(actions.get(third.goal_id), third)
+
     def test_action_goal_count_is_bounded(self):
         actions = ActionRegistry(clock=self.clock, max_active_goals=1)
         def long_action(*_):
