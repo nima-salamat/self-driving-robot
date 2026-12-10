@@ -18,6 +18,8 @@ class Subscription:
     callback: object
     message_type: type
     qos: QoSProfile
+    schema_name: str | None = None
+    schema_version: str | None = None
     clock: object = field(default_factory=SystemClock, repr=False)
     _bus: object = field(default=None, repr=False)
     _enabled: bool = field(default=False, init=False, repr=False)
@@ -212,11 +214,13 @@ class Subscription:
 class Publisher:
     """Publisher state changes and publish admission are serialized by its bus."""
 
-    def __init__(self, bus, topic, message_type, qos):
+    def __init__(self, bus, topic, message_type, qos, schema_name=None, schema_version=None):
         self._bus = bus
         self.topic = topic
         self.message_type = message_type
         self.qos = qos
+        self.schema_name = schema_name
+        self.schema_version = schema_version
         self._enabled = False
         self._closed = False
         self._history = (
@@ -274,9 +278,12 @@ class Publisher:
 class TopicBus:
     """Callbacks are dispatched by an Executor, never from publish()."""
 
-    def __init__(self, clock=None):
+    def __init__(self, clock=None, *, schema_registry=None):
         self._lock = threading.RLock()
         self.clock = clock if clock is not None else SystemClock()
+        self.schema_registry = schema_registry
+        if schema_registry is not None and not callable(getattr(schema_registry, "accepts", None)):
+            raise TypeError("schema_registry must provide accepts()")
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
         self._subscriptions = {}
@@ -301,19 +308,65 @@ class TopicBus:
                 f"Incompatible QoS for {topic}: {'; '.join(reason)}"
             )
 
-    def create_publisher(self, topic, message_type, qos=None):
+    def _schema_contract(self, message_type, schema_name, schema_version):
+        if schema_name is None and schema_version is None:
+            return None
+        if not isinstance(schema_name, str) or not isinstance(schema_version, str):
+            raise ValueError("schema_name and schema_version must be provided together")
+        if self.schema_registry is None:
+            raise RuntimeError("This TopicBus has no SchemaRegistry")
+        schema = self.schema_registry.get(schema_name, schema_version)
+        if schema.message_type is not message_type:
+            raise TypeError(
+                f"Schema {schema_name}@{schema.version_string} expects "
+                f"{schema.message_type.__name__}, got {message_type.__name__}"
+            )
+        return schema.name, schema.version_string
+
+    def _check_schema_compatible(self, topic, offered, requested):
+        if offered is None and requested is None:
+            return
+        if offered is None or requested is None:
+            raise ValueError(
+                f"Both endpoints on {topic} must declare a schema when either endpoint does"
+            )
+        compatible = self.schema_registry.accepts(
+            requested[0], requested[1], offered[0], offered[1]
+        )
+        if not compatible:
+            raise ValueError(
+                f"Incompatible message schemas on {topic}: "
+                f"publisher {offered[0]}@{offered[1]}, "
+                f"subscriber {requested[0]}@{requested[1]}"
+            )
+
+    def create_publisher(
+        self, topic, message_type, qos=None, *, schema_name=None, schema_version=None,
+    ):
         qos = QoSProfile() if qos is None else qos
         if not isinstance(qos, QoSProfile):
             raise TypeError("qos must be a QoSProfile")
         self._register_type(topic, message_type)
+        schema = self._schema_contract(message_type, schema_name, schema_version)
         with self._lock:
             for sub in self._subscriptions.get(topic, ()):
                 self._check_compatible(topic, qos, sub.qos)
-            publisher = Publisher(self, topic, message_type, qos)
+                self._check_schema_compatible(
+                    topic, schema,
+                    (sub.schema_name, sub.schema_version) if sub.schema_name is not None else None,
+                )
+            publisher = Publisher(
+                self, topic, message_type, qos,
+                schema_name=schema[0] if schema else None,
+                schema_version=schema[1] if schema else None,
+            )
             self._publishers.setdefault(topic, []).append(publisher)
         return publisher
 
-    def subscribe(self, topic, message_type, callback, qos=None):
+    def subscribe(
+        self, topic, message_type, callback, qos=None, *,
+        schema_name=None, schema_version=None,
+    ):
         if not callable(callback):
             raise TypeError("Subscription callback must be callable")
         if qos is None:
@@ -321,10 +374,22 @@ class TopicBus:
         if not isinstance(qos, QoSProfile):
             raise TypeError("qos must be a QoSProfile")
         self._register_type(topic, message_type)
+        schema = self._schema_contract(message_type, schema_name, schema_version)
         with self._lock:
             for publisher in self._publishers.get(topic, ()):
                 self._check_compatible(topic, publisher.qos, qos)
-            sub = Subscription(topic, callback, message_type, qos, clock=self.clock, _bus=self)
+                self._check_schema_compatible(
+                    topic,
+                    (publisher.schema_name, publisher.schema_version)
+                    if publisher.schema_name is not None else None,
+                    schema,
+                )
+            sub = Subscription(
+                topic, callback, message_type, qos,
+                schema_name=schema[0] if schema else None,
+                schema_version=schema[1] if schema else None,
+                clock=self.clock, _bus=self,
+            )
             self._subscriptions.setdefault(topic, []).append(sub)
         return sub
 
@@ -408,6 +473,8 @@ class TopicBus:
                     timestamp_ns=now_ns,
                     node=source_node if isinstance(source_node, str) else "",
                     topic=topic,
+                    schema=publisher.schema_name or "",
+                    schema_version=publisher.schema_version or "",
                     source_sequence=(
                         source_sequence
                         if isinstance(source_sequence, int)
@@ -535,6 +602,8 @@ class TopicBus:
                             "reliability": pub.qos.reliability.value,
                             "durability": pub.qos.durability.value,
                             "depth": pub.qos.depth,
+                            "schema_name": pub.schema_name,
+                            "schema_version": pub.schema_version,
                             "deadline_ns": pub.qos.deadline_ns,
                             "liveliness": pub.qos.liveliness.value,
                             "liveliness_lease_duration_ns": pub.qos.liveliness_lease_duration_ns,
@@ -545,6 +614,8 @@ class TopicBus:
                             "reliability": sub.qos.reliability.value,
                             "durability": sub.qos.durability.value,
                             "depth": sub.qos.depth,
+                            "schema_name": sub.schema_name,
+                            "schema_version": sub.schema_version,
                         } for sub in self._subscriptions.get(topic, ())),
                     },
                 }
