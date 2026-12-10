@@ -1,13 +1,28 @@
-# Middleware Foundation
+# Robot Middleware
 
-This package is a small, dependency-free, in-process communication foundation.
-It is inspired by ROS 2 concepts but is not ROS 2 and does not implement DDS.
+A lightweight, process-local robotics runtime foundation. It borrows useful
+ideas from ROS 2 but is not ROS 2, does not implement DDS, and does not claim
+hard real-time scheduling.
 
-## Minimal example
+## Included capabilities
+
+- Typed topics with bounded per-subscriber queues and explicit overflow rules.
+- Source-age and queue-residence limits, separate freshness policies.
+- Cooperative executor with callback error isolation and optional time budget.
+- Node lifecycle with deterministic subscription cleanup.
+- Injectable system/manual clocks for deterministic tests and simulation.
+- Validated, versioned parameters with atomic multi-key updates and observers.
+- Typed request/response services with post-call deadline reporting.
+- Cooperative generator-based actions with feedback, cancellation, deadlines,
+  and bounded active-goal/history retention.
+- Versioned state store with optimistic concurrency control.
+- Node graph snapshots and bounded counters/latency samples.
+- Typed image and expiring motion command contracts.
+
+## Minimal topic example
 
 ```python
 from middleware import Executor, Node, QoSProfile, TopicBus
-
 
 bus = TopicBus()
 sensor = Node("sensor", bus)
@@ -18,20 +33,32 @@ consumer.create_subscription(
     "/demo/value", int, received.append, qos=QoSProfile(depth=1)
 )
 sensor.configure()
-sensor.activate()
 consumer.configure()
+sensor.activate()
 consumer.activate()
 publisher.publish(42)
 Executor(bus).spin_once()
 assert received == [42]
 ```
 
-## Constraints
+## Execution and safety model
 
-- The executor creates no background threads.
-- Subscriber queues are bounded; the default depth is one.
-- Callbacks run on the thread calling `spin_once`.
-- Message type is fixed per topic within a bus.
-- The bus is process-local and does not serialize or transport remotely.
-- QoS is a local queue policy, not a DDS delivery guarantee.
-- Physical motor commands are not wired to this bus in this foundation.
+- The executor creates no worker threads; callbacks run on the thread calling
+  `spin_once`.
+- Subscriber queues and action feedback/history are bounded.
+- A callback exception is isolated from other subscriptions. Repeated failures
+  may disable the failing subscription according to its QoS policy.
+- Deactivating a node clears pending input; shutting it down unregisters its
+  subscriptions.
+- Service handlers are synchronous. Their timeout is detected after return,
+  not used to preempt Python code.
+- Action handlers should be generators that yield progress frequently. A
+  blocking handler blocks the cooperative executor.
+- The middleware does not directly control motors. Existing controller,
+  Arduino transport, firmware watchdog, and physical emergency-stop path remain
+  authoritative.
+- The bus is process-local; no remote transport, DDS discovery, or serialization
+  is implemented. Image payloads are passed by reference in-process.
+
+See [Robot Middleware Architecture](../../docs/ROBOT_MIDDLEWARE.md) for the
+migration plan and invariants.
