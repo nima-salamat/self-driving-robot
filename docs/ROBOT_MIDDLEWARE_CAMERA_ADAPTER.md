@@ -56,6 +56,75 @@ Subscribers should use `SENSOR_LATEST` for camera streams so that a delayed
 consumer does not accumulate an old-frame backlog. A consumer that needs to
 modify pixels must copy the read-only payload before processing.
 
+## Choosing the capture owner
+
+There are two supported integration patterns. They are alternatives for a
+given physical camera, not two components to run against the same device at
+the same time.
+
+### A. Keep the existing City/Race capture loop
+
+Use `CameraFramePublisher` when the legacy loop must remain the only caller
+of `Camera.capture_frame()`. It publishes the frames already captured by that
+loop and does not create a worker thread:
+
+```python
+from middleware import MiddlewareContext
+from middleware.adapters import CameraFramePublisher
+
+runtime = MiddlewareContext()
+camera_node = runtime.create_node("camera", namespace="/sensors")
+frames = CameraFramePublisher(camera_node)
+camera_node.configure()
+camera_node.activate()
+
+# Existing mode loop remains the sole camera reader:
+raw, resized = robot.camera.capture_frame(with_resize=True)
+if robot.camera.last_capture_valid and raw is not None:
+    frames.publish_capture(raw, resized)
+runtime.executor.spin_once(max_callbacks=16)
+```
+
+This is the preferred bridge while the current City/Race loops still own
+capture and processing.
+
+### B. Let `CameraNode` own capture
+
+Use `CameraNode` only when migrating a mode away from direct calls to
+`capture_frame()`. It starts one dedicated capture I/O thread, publishes
+raw/resized frames, rejects invalid or repeated shared-memory frames, and
+reports a heartbeat only after a fresh frame is published.
+
+```python
+from middleware import MiddlewareContext
+from middleware.adapters import CameraNode
+
+runtime = MiddlewareContext()
+camera_node = runtime.create_node(
+    "camera",
+    namespace="/sensors",
+    node_class=CameraNode,
+    node_options={"camera": existing_camera, "owns_camera": False},
+)
+camera_node.configure()
+camera_node.activate()
+
+# Do not call existing_camera.capture_frame() from the old mode loop here.
+# The runtime executor dispatches subscriber callbacks separately.
+runtime.executor.spin_once(max_callbacks=16)
+```
+
+When an existing camera object is injected, `owns_camera=False` leaves
+`release()` to its original owner. A `camera_factory` can be supplied instead
+when the node should construct and own the camera. Deactivation stops and joins
+the capture thread; cleanup releases an owned camera and closes its publishers.
+The node can be configured again after cleanup.
+
+**Do not run CameraNode and the old City/Race capture loop against the same
+camera object concurrently.** They would compete for frames and alter the
+capture cadence. The existing modes have not yet been migrated to either
+pattern by default; the adapters are opt-in building blocks.
+
 ## Deliberately not changed
 
 This adapter does not:
