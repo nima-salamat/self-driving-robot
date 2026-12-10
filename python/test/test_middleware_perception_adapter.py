@@ -26,6 +26,9 @@ class FakeLaneProcessor:
             "kp": 0.72,
             "perception_quality": 0.91,
             "observed_lane_boundaries": 2 if self.valid else 0,
+            "lane_segments_px": np.asarray(
+                [[12, 24, 36, 48], [16, 25, 38, 49]], dtype=np.float32
+            ),
             "line_tracking": {"state": "TRACKED", "track_id": 7},
             "debug": {"combined": debug_frame},
         }
@@ -58,6 +61,10 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertTrue(result["perception_valid"])
         self.assertEqual(result["perception_quality"], 0.91)
         self.assertEqual(result["line_tracking"], {"state": "TRACKED", "track_id": 7})
+        self.assertEqual(
+            result["lane_segments_px"],
+            ((12.0, 24.0, 36.0, 48.0), (16.0, 25.0, 38.0, 49.0)),
+        )
         self.assertIs(result["debug"]["combined"], debug_frame)
 
         graph = pipeline.graph()

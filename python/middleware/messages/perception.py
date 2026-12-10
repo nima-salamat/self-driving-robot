@@ -20,6 +20,19 @@ def _freeze(value):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else _UNSUPPORTED
+    # Small NumPy arrays are used by the existing Race obstacle planner
+    # (lane_segments_px). Preserve bounded numeric geometry as immutable
+    # tuples, but never serialize arbitrary image/debug-sized arrays.
+    array_size = getattr(value, "size", None)
+    to_list = getattr(value, "tolist", None)
+    if callable(to_list) and isinstance(array_size, int) and not isinstance(array_size, bool):
+        if array_size > 4096:
+            return _UNSUPPORTED
+        try:
+            return _freeze(to_list())
+        except (TypeError, ValueError):
+            return _UNSUPPORTED
+
     scalar_item = getattr(value, "item", None)
     if callable(scalar_item):
         try:
