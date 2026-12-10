@@ -21,6 +21,8 @@ class Timer:
             raise TypeError("timer callback must be callable")
         if not isinstance(start_immediately, bool):
             raise TypeError("start_immediately must be bool")
+        if not isinstance(start_immediately, bool):
+            raise TypeError("start_immediately must be bool")
         if max_consecutive_failures is not None and (
             isinstance(max_consecutive_failures, bool)
             or not isinstance(max_consecutive_failures, int)
@@ -55,6 +57,8 @@ class Timer:
         if enabled and not self._enabled:
             now = self.clock.now_ns()
             self.next_due_ns = now if self._start_immediately else now + self.period_ns
+            self.consecutive_failures = 0
+            self.last_error = None
         self._enabled = enabled
 
     def dispatch_if_due(self):
