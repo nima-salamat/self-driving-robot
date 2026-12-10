@@ -298,7 +298,6 @@ class TopicBus:
             existing = self._topic_types.get(topic)
             if existing is not None and existing is not message_type:
                 raise TypeError(f"Topic {topic} already uses {existing.__name__}")
-            self._topic_types[topic] = message_type
 
     @staticmethod
     def _check_compatible(topic, offered, requested):
@@ -349,12 +348,16 @@ class TopicBus:
         self._register_type(topic, message_type)
         schema = self._schema_contract(message_type, schema_name, schema_version)
         with self._lock:
+            existing = self._topic_types.get(topic)
+            if existing is not None and existing is not message_type:
+                raise TypeError(f"Topic {topic} already uses {existing.__name__}")
             for sub in self._subscriptions.get(topic, ()):
                 self._check_compatible(topic, qos, sub.qos)
                 self._check_schema_compatible(
                     topic, schema,
                     (sub.schema_name, sub.schema_version) if sub.schema_name is not None else None,
                 )
+            self._topic_types[topic] = message_type
             publisher = Publisher(
                 self, topic, message_type, qos,
                 schema_name=schema[0] if schema else None,
@@ -376,6 +379,9 @@ class TopicBus:
         self._register_type(topic, message_type)
         schema = self._schema_contract(message_type, schema_name, schema_version)
         with self._lock:
+            existing = self._topic_types.get(topic)
+            if existing is not None and existing is not message_type:
+                raise TypeError(f"Topic {topic} already uses {existing.__name__}")
             for publisher in self._publishers.get(topic, ()):
                 self._check_compatible(topic, publisher.qos, qos)
                 self._check_schema_compatible(
@@ -384,6 +390,7 @@ class TopicBus:
                     if publisher.schema_name is not None else None,
                     schema,
                 )
+            self._topic_types[topic] = message_type
             sub = Subscription(
                 topic, callback, message_type, qos,
                 schema_name=schema[0] if schema else None,
