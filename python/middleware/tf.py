@@ -102,6 +102,18 @@ class TransformStamped:
     transform: Transform3D
     static: bool = False
 
+    def __post_init__(self):
+        parent = _frame(self.parent_frame)
+        child = _frame(self.child_frame)
+        if parent == child:
+            raise ValueError("parent and child frames must differ")
+        if isinstance(self.timestamp_ns, bool) or not isinstance(self.timestamp_ns, int) or self.timestamp_ns < 0:
+            raise ValueError("timestamp_ns must be a non-negative integer")
+        if not isinstance(self.transform, Transform3D):
+            raise TypeError("transform must be a Transform3D")
+        if not isinstance(self.static, bool):
+            raise TypeError("static must be bool")
+
 
 class TransformBuffer:
     """Thread-safe transform tree with bounded histories and interpolation."""
@@ -278,6 +290,37 @@ class TransformBuffer:
     def frames(self):
         with self._lock:
             return tuple(sorted({frame for pair in (*self._static.keys(), *self._dynamic.keys()) for frame in pair}))
+
+    def describe(self):
+        """Return a stable, metadata-only snapshot of the transform graph."""
+        with self._lock:
+            static_edges = tuple(
+                {
+                    "parent": parent,
+                    "child": child,
+                    "timestamp_ns": stamped.timestamp_ns,
+                }
+                for (parent, child), stamped in sorted(self._static.items())
+            )
+            dynamic_edges = tuple(
+                {
+                    "parent": parent,
+                    "child": child,
+                    "samples": len(history),
+                    "oldest_timestamp_ns": history[0].timestamp_ns,
+                    "latest_timestamp_ns": history[-1].timestamp_ns,
+                }
+                for (parent, child), history in sorted(self._dynamic.items())
+                if history
+            )
+            return {
+                "frames": self.frames(),
+                "static_edges": static_edges,
+                "dynamic_edges": dynamic_edges,
+                "cache_time_ns": self.cache_time_ns,
+                "max_interpolation_gap_ns": self.max_interpolation_gap_ns,
+                "max_extrapolation_ns": self.max_extrapolation_ns,
+            }
 
     def clear_dynamic(self):
         with self._lock:
