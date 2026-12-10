@@ -11,7 +11,7 @@ middleware/
 ├── core/           # Runtime context, node lifecycle, clocks, registry, parameters
 ├── communication/  # Topics, QoS, services, actions
 ├── runtime/        # Cooperative executor and lifecycle-owned timers
-├── adapters/       # Safe camera-frame publication adapter
+├── adapters/       # CameraFramePublisher and lifecycle-managed CameraNode
 ├── messages/       # Typed sensor and actuator contracts
 ├── state/          # Versioned world state
 ├── diagnostics/    # Bounded metrics
@@ -64,9 +64,10 @@ depend on the grouped package APIs, not the shims.
 - Dependency-aware supervisor with topological startup, heartbeat leases,
   dependent-node deactivation and explicit recovery.
 - ROS-style node namespaces, name resolution and endpoint remappings.
-- CameraFramePublisher for owned, read-only raw/resized frame payloads on
-  node-private topics. It wraps frames from the existing capture loop; it does
-  not create, configure, or restart Picamera2.
+- CameraFramePublisher for owned, read-only raw/resized frame payloads and
+  CameraNode for lifecycle-managed capture on a dedicated I/O thread. CameraNode
+  wraps an existing Camera object or an owned factory; it does not duplicate
+  Picamera2 configuration or modify the legacy City/Race capture loops.
 - Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
 ## Minimal topic example
