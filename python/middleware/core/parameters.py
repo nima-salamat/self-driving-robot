@@ -2,6 +2,7 @@
 from collections import deque
 from copy import deepcopy
 from types import MappingProxyType
+import re
 import threading
 
 
@@ -51,7 +52,7 @@ class ParameterStore:
                 if name not in self._values:
                     raise KeyError(f"Undeclared parameter: {name}")
                 validator = self._validators[name]
-                if validator is not None and not validator(value):
+                if validator is not None and not validator(deepcopy(value)):
                     raise ValueError(f"Invalid value for parameter: {name}")
             self._values.update(prepared)
             self._version += 1
@@ -83,8 +84,7 @@ class ParameterStore:
     @staticmethod
     def _validate_name(name):
         if (
-            not isinstance(name, str) or not name
-            or name.startswith("/") or name.endswith("/")
-            or any(not part or part in (".", "..") for part in name.split("/"))
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*", name)
         ):
             raise ValueError("Parameter names must be normalized relative paths")
