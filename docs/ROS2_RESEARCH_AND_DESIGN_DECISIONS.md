@@ -88,7 +88,7 @@ must be modelled and measured.
 | Actions | `ActionRegistry` | Cooperative generator handlers with feedback, cancellation and deadlines. A blocking generator step still blocks the executor. |
 | Parameters | `ParameterStore`, `ParameterDescriptor`, `ParameterEvent` | Namespaced, validated, atomic updates; read-only metadata and bounded change history. Active-node writes remain disabled by default for safety. |
 | Transform tree | `TransformBuffer` | Timestamped 3-D transforms, interpolation bounds and no extrapolation by default. This is a small local transform utility, not full tf2 interoperability. |
-| Message schema | `SchemaRegistry` | Explicit version/units/frame metadata and compatibility declarations. It is not yet automatically negotiated by every TopicBus endpoint. |
+| Message schema | `SchemaRegistry` | Explicit version/units/frame metadata and compatibility declarations. TopicBus validates schema identity and version compatibility at endpoint registration whenever either endpoint declares a schema; both endpoints must declare one. |
 | Event tracing | `EventJournal` | Bounded scalar metadata only; image and other large payloads are deliberately excluded. It is not a rosbag replacement. |
 | Runtime supervision | `RuntimeSupervisor` | Dependency-ordered startup, heartbeat checks and dependent-node deactivation. No automatic restart of hardware owners. |
 | Executors | `runtime.Executor` | Cooperative, single-threaded, fair round-robin dispatch. No callback preemption, worker pool or hard real-time guarantee. |
