@@ -60,6 +60,8 @@ class RuntimeSupervisor:
             dependency_names = tuple(dependencies)
         except TypeError:
             raise TypeError("dependencies must be an iterable of node names") from None
+        if any(not isinstance(dependency, str) or not dependency for dependency in dependency_names):
+            raise TypeError("dependencies must contain non-empty node names")
         node_key = getattr(node, "fully_qualified_name", node.name)
         namespace = getattr(node, "namespace", "/")
         dependency_names = tuple(
@@ -137,6 +139,8 @@ class RuntimeSupervisor:
                 raise
 
     def _resolve_key(self, node_name):
+        if not isinstance(node_name, str) or not node_name:
+            raise TypeError("node_name must be a non-empty string")
         if node_name in self._policies:
             return node_name
         matches = [
@@ -152,6 +156,9 @@ class RuntimeSupervisor:
     def heartbeat(self, node_name):
         with self._lock:
             key = self._resolve_key(node_name)
+            node = self._policies[key][0]
+            if node.state != LifecycleState.ACTIVE:
+                raise RuntimeError(f"cannot heartbeat inactive node: {key}")
             self._heartbeats[key] = self.clock.now_ns()
 
     def check_health(self):
