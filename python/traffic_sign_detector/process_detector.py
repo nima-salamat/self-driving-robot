@@ -264,6 +264,7 @@ class ProcessSignDetector:
         self._last_latency_ms = None
         self._last_error = None
         self._closed = False
+        self._resources_closed = False
 
         self._worker = self._context.Process(
             target=_sign_worker,
@@ -548,8 +549,14 @@ class ProcessSignDetector:
         }
 
     def close(self):
-        if self._closed:
-            return
+        """Stop the worker before releasing IPC and shared-memory resources.
+
+        A process that survives terminate/kill keeps its shared-memory slot and
+        queues allocated. A later close() call may retry the shutdown safely.
+        """
+        if getattr(self, "_resources_closed", False):
+            return True
+
         self._closed = True
         self._stop.set()
         self._request_event.set()
@@ -564,8 +571,26 @@ class ProcessSignDetector:
                 if worker.is_alive():
                     worker.terminate()
                     worker.join(timeout=1.0)
+                if worker.is_alive():
+                    kill = getattr(worker, "kill", None)
+                    if callable(kill):
+                        kill()
+                        worker.join(timeout=1.0)
             except Exception:
                 logger.exception("Failed to stop process sign detector")
+
+            try:
+                still_alive = worker.is_alive()
+            except Exception:
+                logger.exception("Could not verify process sign detector shutdown")
+                return False
+            if still_alive:
+                logger.critical(
+                    "Process sign detector is still alive after terminate/kill; "
+                    "keeping its IPC queues and shared memory allocated for a safe retry"
+                )
+                return False
+
         for channel in (
             getattr(self, "_requests", None),
             getattr(self, "_results", None),
@@ -576,7 +601,7 @@ class ProcessSignDetector:
                     channel.cancel_join_thread()
                     channel.close()
                 except Exception:
-                    pass
+                    logger.exception("Could not close a process sign detector IPC queue")
 
         shared_frame = getattr(self, "_shared_frame", None)
         if shared_frame is not None:
@@ -590,3 +615,6 @@ class ProcessSignDetector:
                 pass
             except Exception:
                 logger.exception("Could not unlink parent sign shared memory")
+
+        self._resources_closed = True
+        return True

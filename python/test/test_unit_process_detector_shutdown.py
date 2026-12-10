@@ -43,6 +43,50 @@ class _Worker:
         return False
 
 
+class _StubbornWorker:
+    def __init__(self):
+        self.alive = True
+        self.terminate_calls = 0
+        self.kill_calls = 0
+        self.join_calls = []
+
+    def is_alive(self):
+        return self.alive
+
+    def join(self, timeout=None):
+        self.join_calls.append(timeout)
+
+    def terminate(self):
+        self.terminate_calls += 1
+
+    def kill(self):
+        self.kill_calls += 1
+
+
+class _ClosableQueue:
+    def __init__(self):
+        self.closed = False
+        self.cancelled = False
+
+    def cancel_join_thread(self):
+        self.cancelled = True
+
+    def close(self):
+        self.closed = True
+
+
+class _SharedMemory:
+    def __init__(self):
+        self.closed = False
+        self.unlinked = False
+
+    def close(self):
+        self.closed = True
+
+    def unlink(self):
+        self.unlinked = True
+
+
 class ProcessSignDetectorShutdownTests(unittest.TestCase):
     def test_collect_results_tolerates_queue_closed_during_health_poll(self):
         detector = ProcessSignDetector.__new__(ProcessSignDetector)
@@ -82,6 +126,40 @@ class ProcessSignDetectorShutdownTests(unittest.TestCase):
         self.assertFalse(status["worker_alive"])
         self.assertEqual(status["queue_depth"], 0)
         self.assertFalse(status["inference_in_flight"])
+
+    def test_process_still_alive_after_kill_keeps_shared_resources_for_retry(self):
+        detector = ProcessSignDetector.__new__(ProcessSignDetector)
+        detector._closed = False
+        detector._resources_closed = False
+        detector._stop = threading.Event()
+        detector._request_event = threading.Event()
+        detector._paused = threading.Event()
+        detector._requests_enabled = threading.Event()
+        detector._idle = threading.Event()
+        detector._worker = _StubbornWorker()
+        detector._requests = _ClosableQueue()
+        detector._results = _ClosableQueue()
+        detector._ready_payload = _ClosableQueue()
+        detector._shared_frame = _SharedMemory()
+
+        self.assertFalse(detector.close())
+        self.assertTrue(detector._closed)
+        self.assertEqual(detector._worker.terminate_calls, 1)
+        self.assertEqual(detector._worker.kill_calls, 1)
+        self.assertFalse(detector._requests.closed)
+        self.assertFalse(detector._results.closed)
+        self.assertFalse(detector._shared_frame.closed)
+        self.assertFalse(detector._shared_frame.unlinked)
+
+        detector._worker.alive = False
+        self.assertTrue(detector.close())
+        self.assertTrue(detector._resources_closed)
+        self.assertTrue(detector._requests.closed)
+        self.assertTrue(detector._results.closed)
+        self.assertTrue(detector._ready_payload.closed)
+        self.assertTrue(detector._shared_frame.closed)
+        self.assertTrue(detector._shared_frame.unlinked)
+        self.assertTrue(detector.close())
 
 
 if __name__ == "__main__":
