@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: python-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unit:
     # Keep Playwright's browser image supported and deterministic.
