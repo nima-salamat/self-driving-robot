@@ -22,13 +22,19 @@ class ActionContext:
     clock: object
     deadline_ns: int | None
     _cancel_requested: bool = False
+    feedback_type: type
     _feedback: object = field(default_factory=lambda: deque(maxlen=32))
+    feedback_dropped: int = 0
 
     @property
     def cancel_requested(self):
         return self._cancel_requested
 
     def publish_feedback(self, feedback):
+        if not isinstance(feedback, self.feedback_type):
+            raise TypeError(f"Action feedback must be {self.feedback_type.__name__}")
+        if len(self._feedback) == self._feedback.maxlen:
+            self.feedback_dropped += 1
         self._feedback.append(feedback)
 
     def is_expired(self):
@@ -100,7 +106,7 @@ class ActionRegistry:
         goal_id = self._next_goal_id
         self._next_goal_id += 1
         deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
-        context = ActionContext(goal_id, self.clock, deadline)
+        context = ActionContext(goal_id, self.clock, deadline, feedback_type=feedback_type)
         handle = ActionHandle(goal_id, ActionStatus.PENDING, context)
         handle._runner = (handler, goal, feedback_type, result_type)
         self._goals[goal_id] = handle
@@ -173,7 +179,10 @@ class ActionRegistry:
         runner = handle._runner[0] if handle._runner else None
         close = getattr(runner, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except Exception:
+                pass
 
     def _prune_history(self):
         terminal = [
