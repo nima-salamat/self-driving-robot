@@ -6,7 +6,7 @@ from .communication import (
     qos_compatibility,
 )
 from .core import (
-    Clock, LifecycleState, ManualClock, MiddlewareContext, Node, NodeRegistry, ParameterStore,
+    Clock, LifecycleEvent, LifecycleState, ManualClock, MiddlewareContext, Node, NodeRegistry, ParameterDescriptor, ParameterEvent, ParameterStore,
     SystemClock,
 )
 from .diagnostics import Metrics
