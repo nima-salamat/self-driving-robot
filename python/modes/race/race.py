@@ -6,10 +6,11 @@ from utils.config_mode import set_race_mode
 from manager.output_manager import OutputManager
 from modes.physical_runtime import PhysicalModeRuntimeMixin
 from modes.race.behaviors import RaceStartFinishMixin, RaceObstacleBehaviorMixin
+from modes.race.diagnostics import RaceDiagnosticsMixin
+from modes.race.streaming import RaceStreamingMixin
 from vision.camera import Camera
 from vision.race_vision_processing import VisionProcessor
-from visualization.lane_debug_overlay import render_lane_debug_overlay, normalize_display_frame, resolve_visual_steering_angle, roi_color_bgr
-from visualization.frame_telemetry import build_frame_telemetry, draw_frame_telemetry
+from visualization.lane_debug_overlay import roi_color_bgr
 from vision.apriltag import ApriltagDetector
 from vision.object_detector import ObjectDetector
 from traffic_sign_detector.svm_detector import TrafficSignDetector as SVMTrafficSignDetector
@@ -28,15 +29,13 @@ from controller.odometry import EncoderOdometry
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
     apply_physical_lane_policy,
-    clear_camera_obscured_state,
-    maintain_camera_obscured_state,
     stop_for_actuator_failure,
 )
 from controller.adaptive_obstacle import AdaptiveObstaclePlanner
 from modes.race.config_race import (
     SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
-from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug, start_stream, stop_stream
+from stream import publish_camera_frame_fallback, publish_vision_debug, start_stream, stop_stream
 from vision.frame_health import is_camera_frame_obscured
 import logging
 import cv2
@@ -166,7 +165,8 @@ config_race.DEBUG = False
 
 
 class Robot(
-    PhysicalModeRuntimeMixin, RaceStartFinishMixin, RaceObstacleBehaviorMixin
+    PhysicalModeRuntimeMixin, RaceStartFinishMixin, RaceObstacleBehaviorMixin,
+    RaceDiagnosticsMixin, RaceStreamingMixin,
 ):
     @property
     def runtime_config(self):
@@ -382,99 +382,6 @@ class Robot(
 
 
 
-
-
-    def _run_inhibited_diagnostic_cycle(self, update_sign=True):
-        """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
-        frame, frame_resized = self._capture_camera_frame(with_resize=True)
-        self.camera.last_frame = frame
-        if (
-            not getattr(self.camera, "last_capture_valid", False)
-            or frame is None
-            or frame_resized is None
-        ):
-            return False
-        if is_camera_frame_obscured(frame):
-            self._handle_camera_obscured_frame(frame_resized)
-            return True
-
-        self._clear_camera_obscured_state()
-        publish_camera_frame_fallback(config_race, frame)
-        debug_frame = frame_resized.copy() if (config_race.STREAM or config_race.DEBUG) else None
-        perception_started = time.monotonic()
-        lane_started = time.monotonic()
-        result = self._detect_lane(frame_resized, debug_frame)
-        publish_vision_debug(config_race, result)
-        self.fps.update()
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_stage(
-                "lane", (time.monotonic() - lane_started) * 1000.0
-            )
-
-        if getattr(self, "confidence_estimator", None) is not None:
-            confidence_started = time.monotonic()
-            confidence = self.confidence_estimator.evaluate(
-                result,
-                frame_valid=self.camera.last_capture_valid,
-                frame_at=self.camera.last_capture_at,
-                observation_token=getattr(
-                    self.camera, "frame_sequence", self.camera.last_capture_at
-                ),
-            )
-            if getattr(self, "metrics", None) is not None:
-                self.metrics.record_stage(
-                    "confidence", (time.monotonic() - confidence_started) * 1000.0
-                )
-            config_race.perception_confidence = confidence
-
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_perception(
-                (time.monotonic() - perception_started) * 1000.0,
-                bool(result.get("perception_valid", False)),
-            )
-
-        sign_text = "None"
-        if update_sign:
-            sign_text, debug_frame = self._read_stop_sign_if_active(frame, debug_frame)
-        stopped_for_sign = bool(
-            getattr(self, "stop_hold", None) and self.stop_hold.active
-        )
-        if stopped_for_sign:
-            self._keep_stop_hold()
-
-        if config_race.STREAM or config_race.DEBUG:
-            angle = result.get(
-                "steering_angle",
-                int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
-            )
-            self.handle_debug_stream(
-                result,
-                frame_resized,
-                angle,
-                "STOP HOLD" if stopped_for_sign else "motion inhibited — waiting for controller release",
-                "STOP" if stopped_for_sign else sign_text,
-            )
-        return True
-
-    def update_debug_frames(self, frame):
-        publish_debug_frame(config_race, frame)
-
-
-
-
-
-    def _handle_camera_obscured_frame(self, frame):
-        """Hold motion and publish diagnostics while the camera view is obscured."""
-        result, angle = maintain_camera_obscured_state(
-            self, config_race, frame
-        )
-        if result is not None:
-            self.handle_debug_stream(
-                result, frame, angle, "camera obscured; holding motion", ""
-            )
-
-    def _clear_camera_obscured_state(self):
-        clear_camera_obscured_state(self, logger)
 
 
     def _run_stop_hold_cycle(self):
@@ -1115,113 +1022,6 @@ class Robot(
 
 
     @_measure_stage("debug_stream")
-    def handle_debug_stream(self, result, frame, angle, status, sign_text):
-        if not (config_race.DEBUG or config_race.STREAM):
-            return
-        frame = normalize_display_frame(frame, config_race)
-        controller = getattr(self, "control", None)
-        fps_counter = getattr(self, "fps", None)
-        camera = getattr(self, "camera", None)
-        telemetry = {
-            "applied_angle": getattr(controller, "last_angle", None),
-            "processing_fps": getattr(fps_counter, "second_fps", None),
-            "camera_fps": getattr(camera, "measured_frame_rate", None),
-        }
-        debug = result.get("debug")
-        if not isinstance(debug, dict):
-            debug = {}
-            result["debug"] = debug
-        if config_race.STREAM:
-            diagnostics = []
-            confidence = getattr(config_race, "perception_confidence", None)
-            if confidence:
-                diagnostics.append(f"Confidence:{confidence['score']:.2f} {confidence['name']}")
-            obstacle = getattr(config_race, "obstacle_diagnostics", None)
-            if obstacle:
-                diagnostics.append(f"Obstacle:{obstacle['state']} {obstacle['reason']}")
-            debug["runtime_diagnostics"] = diagnostics
-        source_frame = debug.get("combined")
-        if source_frame is None:
-            source_frame = frame
-        else:
-            source_frame = normalize_display_frame(source_frame, config_race)
-        controller_angle = telemetry.get("applied_angle")
-        visual_angle = resolve_visual_steering_angle(
-            config_race, controller_angle, angle
-        )
-        if source_frame is not None:
-            try:
-                rendered = render_lane_debug_overlay(
-                    source_frame, debug.get("draw_data"), config_race, visual_angle
-                )
-                debug["combined"] = rendered if rendered is not None else source_frame
-                if getattr(self, "_lane_overlay_error_active", False):
-                    self._lane_overlay_error_active = False
-                    logger.info("Race lane debug overlay recovered")
-            except Exception:
-                debug["combined"] = source_frame
-                if not getattr(self, "_lane_overlay_error_active", False):
-                    logger.exception(
-                        "Race lane debug overlay failed; continuing with the clean camera frame"
-                    )
-                self._lane_overlay_error_active = True
-        debug = result.get("debug") or {}
-        display_source = debug.get("combined")
-        if display_source is None:
-            display_source = frame
-        if display_source is None:
-            return
-
-        texts = build_frame_telemetry(
-            config_race,
-            processing_fps=telemetry.get("processing_fps"),
-            camera_fps=telemetry.get("camera_fps"),
-            status=status,
-            applied_angle=controller_angle,
-            vision_angle=angle,
-            crosswalk=result.get("crosswalk"),
-            sign=sign_text,
-            last_tag=getattr(self, "last_tag", None),
-            error=result.get("error"),
-            lane_type=result.get("lane_type"),
-            speed=getattr(getattr(self, "control", None), "current_speed", None),
-            confidence=getattr(config_race, "perception_confidence", None),
-            obstacle=getattr(config_race, "obstacle_diagnostics", None),
-        )
-        display_frame = draw_frame_telemetry(display_source, texts)
-
-        if config_race.DEBUG:
-            if display_frame is not None:
-                cv2.imshow("combined", display_frame)
-            if frame is not None:
-                cv2.imshow("frame", frame)
-
-        if config_race.STREAM:
-            if display_frame is None:
-                return
-            self.update_debug_frames(display_frame)
-
-            if getattr(config_race, "TAKE_PICTURE", False):
-                try:
-                    self.output.save_image(display_frame)
-                except Exception as e:
-                    logger.error(f"save_image failed: {e}")
-                config_race.TAKE_PICTURE = False
-
-            if getattr(config_race, "RECORD_VIDEO", False):
-                if not self.output.is_recording():
-                    try:
-                        self.output.start_recording(display_frame.shape, fps=VIDEO_FPS, codec=VIDEO_CODEC)
-                    except Exception as e:
-                        logger.error(f"start_recording failed: {e}")
-                self.output.write_frame(display_frame)
-            else:
-                if self.output.is_recording():
-                    try:
-                        self.output.stop_recording()
-                    except Exception as e:
-                        logger.error(f"stop_recording failed: {e}")
-
     def close(self, keep_dashboard=False):
         try:
             self._shutdown_perception_middleware()

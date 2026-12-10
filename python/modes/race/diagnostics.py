@@ -1,0 +1,107 @@
+"""Race sensing and diagnostics while motion is inhibited."""
+import logging
+import time
+
+import modes.race.config_race as config_race
+from modes.race.config_race import SERVO_CENTER
+from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug
+from vision.frame_health import is_camera_frame_obscured
+from controller.physical_lane_policy import (
+    clear_camera_obscured_state, maintain_camera_obscured_state,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class RaceDiagnosticsMixin:
+    def _run_inhibited_diagnostic_cycle(self, update_sign=True):
+        """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
+        frame, frame_resized = self._capture_camera_frame(with_resize=True)
+        self.camera.last_frame = frame
+        if (
+            not getattr(self.camera, "last_capture_valid", False)
+            or frame is None
+            or frame_resized is None
+        ):
+            return False
+        if is_camera_frame_obscured(frame):
+            self._handle_camera_obscured_frame(frame_resized)
+            return True
+
+        self._clear_camera_obscured_state()
+        publish_camera_frame_fallback(config_race, frame)
+        debug_frame = frame_resized.copy() if (config_race.STREAM or config_race.DEBUG) else None
+        perception_started = time.monotonic()
+        lane_started = time.monotonic()
+        result = self._detect_lane(frame_resized, debug_frame)
+        publish_vision_debug(config_race, result)
+        self.fps.update()
+        if getattr(self, "metrics", None) is not None:
+            self.metrics.record_stage(
+                "lane", (time.monotonic() - lane_started) * 1000.0
+            )
+
+        if getattr(self, "confidence_estimator", None) is not None:
+            confidence_started = time.monotonic()
+            confidence = self.confidence_estimator.evaluate(
+                result,
+                frame_valid=self.camera.last_capture_valid,
+                frame_at=self.camera.last_capture_at,
+                observation_token=getattr(
+                    self.camera, "frame_sequence", self.camera.last_capture_at
+                ),
+            )
+            if getattr(self, "metrics", None) is not None:
+                self.metrics.record_stage(
+                    "confidence", (time.monotonic() - confidence_started) * 1000.0
+                )
+            config_race.perception_confidence = confidence
+
+        if getattr(self, "metrics", None) is not None:
+            self.metrics.record_perception(
+                (time.monotonic() - perception_started) * 1000.0,
+                bool(result.get("perception_valid", False)),
+            )
+
+        sign_text = "None"
+        if update_sign:
+            sign_text, debug_frame = self._read_stop_sign_if_active(frame, debug_frame)
+        stopped_for_sign = bool(
+            getattr(self, "stop_hold", None) and self.stop_hold.active
+        )
+        if stopped_for_sign:
+            self._keep_stop_hold()
+
+        if config_race.STREAM or config_race.DEBUG:
+            angle = result.get(
+                "steering_angle",
+                int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+            )
+            self.handle_debug_stream(
+                result,
+                frame_resized,
+                angle,
+                "STOP HOLD" if stopped_for_sign else "motion inhibited — waiting for controller release",
+                "STOP" if stopped_for_sign else sign_text,
+            )
+        return True
+
+    def update_debug_frames(self, frame):
+        publish_debug_frame(config_race, frame)
+
+
+
+
+
+    def _handle_camera_obscured_frame(self, frame):
+        """Hold motion and publish diagnostics while the camera view is obscured."""
+        result, angle = maintain_camera_obscured_state(
+            self, config_race, frame
+        )
+        if result is not None:
+            self.handle_debug_stream(
+                result, frame, angle, "camera obscured; holding motion", ""
+            )
+
+    def _clear_camera_obscured_state(self):
+        clear_camera_obscured_state(self, logger)

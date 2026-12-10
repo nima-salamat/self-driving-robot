@@ -43,7 +43,9 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/vision/vision_processing.py` | Shared/base lane-processing implementation used where selected by the runtime. |
 | `python/vision/lane_tracking/` | Lane boundary state, candidate ranking, pairing, geometry, recovery and tracker orchestration; `lane_boundary_tracking.py` preserves the public import. |
 | `python/modes/city/behaviors/crosswalk.py` | City crosswalk STOP, traffic-light gate and firmware-confirmed route state machine, mixed into the existing Robot API. |
+| `python/modes/city/diagnostics.py` and `streaming.py` | Inhibited sensing diagnostics and debug rendering/Stream coordination. |
 | `python/modes/race/behaviors/` | Race start-gate motion inhibition and adaptive obstacle behavior, mixed into the existing Robot API. |
+| `python/modes/race/diagnostics.py` and `streaming.py` | Inhibited sensing diagnostics and debug rendering/Stream output. |
 | `python/vision/city_vision_processing.py` | City lane and image-region processing. |
 | `python/vision/race_vision_processing.py` | Race lane and image-region processing. |
 | `python/vision/blsf_lane/` | Experimental classical BLSF-style lane detector, selectable in City mode. |
