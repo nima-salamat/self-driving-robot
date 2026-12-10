@@ -167,13 +167,13 @@ class MiddlewareAdvancedTests(unittest.TestCase):
         perception = context.create_node("perception", dependencies=("camera",))
         behavior = context.create_node("behavior", dependencies=("perception",))
         self.assertEqual(
-            context.supervisor.start_all(), ("camera", "perception", "behavior")
+            context.supervisor.start_all(), ("/camera", "/perception", "/behavior")
         )
         self.assertTrue(all(
             node.state.value == "active" for node in (camera, perception, behavior)
         ))
         clock.advance_ns(101)
-        self.assertEqual(context.supervisor.check_health(), ("camera",))
+        self.assertEqual(context.supervisor.check_health(), ("/camera",))
         self.assertEqual(camera.state.value, "inactive")
         self.assertEqual(perception.state.value, "inactive")
         self.assertEqual(behavior.state.value, "inactive")
