@@ -105,6 +105,24 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(received, [])
         self.assertEqual(sub.dropped, 1)
 
+    def test_invalid_header_and_out_of_order_sequences_are_rejected(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=4, enforce_sequence=True),
+            message_type=Stamped,
+        )
+        publisher.publish(Stamped(MessageHeader(1000, 1, source_node="camera")))
+        publisher.publish(Stamped(MessageHeader(1000, 3, source_node="camera")))
+        publisher.publish(Stamped(MessageHeader(1000, 2, source_node="camera")))
+        publisher.publish(Stamped(MessageHeader(1000, 3, source_node="camera")))
+        publisher.publish(Stamped(MessageHeader(1000, 4, source_node="camera", valid=False)))
+        executor = Executor(self.bus)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(executor.spin_once(), 0)
+        self.assertEqual([item.header.sequence for item in received], [1, 3])
+        self.assertEqual(sub.dropped, 3)
+
     def test_queue_age_is_separate_from_source_age(self):
         received = []
         _, _, publisher, sub = self._active_pair(
@@ -114,6 +132,27 @@ class MiddlewareTests(unittest.TestCase):
         self.clock.advance_ns(11)
         self.assertEqual(Executor(self.bus).spin_once(), 0)
         self.assertEqual(sub.dropped, 1)
+
+    def test_callback_breaker_discards_pending_messages(self):
+        producer = Node("producer", self.bus)
+        consumer = Node("consumer", self.bus)
+        publisher = producer.create_publisher("/test/breaker", int)
+        sub = consumer.create_subscription(
+            "/test/breaker", int,
+            lambda _: (_ for _ in ()).throw(RuntimeError("broken")),
+            QoSProfile(depth=3, max_consecutive_failures=1),
+        )
+        producer.configure()
+        consumer.configure()
+        producer.activate()
+        consumer.activate()
+        publisher.publish(1)
+        publisher.publish(2)
+        with self.assertRaises(RuntimeError):
+            Executor(self.bus).spin_once()
+        self.assertFalse(sub.enabled)
+        self.assertEqual(sub.dropped, 1)
+        self.assertEqual(len(sub._queue), 0)
 
     def test_callback_failure_does_not_starve_other_subscribers(self):
         received = []
@@ -189,6 +228,12 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(received, [])
         producer.shutdown()
 
+    def test_node_names_are_strict_identifiers(self):
+        with self.assertRaises(ValueError):
+            Node("camera node", self.bus)
+        with self.assertRaises(ValueError):
+            Node("camera/node", self.bus)
+
     def test_active_node_rejects_late_entity_creation(self):
         node = Node("active", self.bus)
         node.configure()
@@ -213,6 +258,15 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(self.clock.now_ns(), 1025)
         with self.assertRaises(ValueError):
             self.clock.set_ns(1000)
+
+    def test_parameter_schema_rejects_invalid_validator_and_limits(self):
+        with self.assertRaises(ValueError):
+            ParameterStore(listener_error_limit=1.5)
+        store = ParameterStore()
+        with self.assertRaises(TypeError):
+            store.declare("camera/gain", 1, validator=42)
+        with self.assertRaises(ValueError):
+            store.set_many({"../escape": 1})
 
     def test_parameter_batch_is_atomic_and_snapshot_isolated(self):
         store = ParameterStore()
@@ -249,6 +303,12 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(store.get("control/kp"), 2.0)
         self.assertEqual(len(store.listener_errors), 1)
 
+    def test_state_store_rejects_boolean_version(self):
+        state = StateStore()
+        state.update({"mode": "city"})
+        with self.assertRaises(ValueError):
+            state.update({"mode": "race"}, expected_version=True)
+
     def test_state_store_optimistic_concurrency(self):
         state = StateStore()
         version = state.update({"lane": {"confidence": 0.9}})
@@ -265,6 +325,10 @@ class MiddlewareTests(unittest.TestCase):
             services.call("/system/add", "4")
         with self.assertRaises(LookupError):
             services.call("/missing", 1)
+
+    def test_service_rejects_non_normalized_names(self):
+        with self.assertRaises(ValueError):
+            ServiceRegistry().register("/system//status", int, int, lambda x: x)
 
     def test_service_deadline_is_reported_after_synchronous_handler(self):
         import time
@@ -301,6 +365,25 @@ class MiddlewareTests(unittest.TestCase):
         actions.spin_once()
         self.assertEqual(expired.status, ActionStatus.EXPIRED)
 
+    def test_action_scheduler_is_fair_when_goal_count_exceeds_step_budget(self):
+        actions = ActionRegistry(clock=self.clock, max_active_goals=8)
+        advanced = []
+        def handler(goal, context):
+            advanced.append(goal)
+            yield goal
+            return goal
+        actions.register("/fair", int, int, int, handler)
+        handles = [actions.submit("/fair", index) for index in range(4)]
+        for _ in range(4):
+            actions.spin_once(max_steps=1)
+        self.assertEqual(advanced, [0, 1, 2, 3])
+        self.assertTrue(all(handle.status == ActionStatus.RUNNING for handle in handles))
+
+    def test_action_rejects_non_normalized_endpoint_names(self):
+        actions = ActionRegistry()
+        with self.assertRaises(ValueError):
+            actions.register("/motion//run", int, int, int, lambda *_: 1)
+
     def test_action_invalid_feedback_fails_goal(self):
         actions = ActionRegistry(clock=self.clock)
         def invalid_feedback(*_):
@@ -327,6 +410,16 @@ class MiddlewareTests(unittest.TestCase):
         actions.submit("/bounded", 1)
         with self.assertRaises(RuntimeError):
             actions.submit("/bounded", 2)
+
+    def test_motion_command_expires_at_deadline(self):
+        command = MotionCommand(MessageHeader(10, 1), 0, 1, 0, "test", 20)
+        self.assertTrue(command.is_fresh(19))
+        self.assertFalse(command.is_fresh(20))
+        self.assertFalse(MotionCommand(
+            MessageHeader(10, 2, valid=False), 0, 1, 0, "invalid", 20
+        ).is_fresh(15))
+        with self.assertRaises(ValueError):
+            command.is_fresh(True)
 
     def test_message_contracts_reject_invalid_values(self):
         with self.assertRaises(ValueError):
@@ -358,6 +451,17 @@ class MiddlewareTests(unittest.TestCase):
             executor.spin_once(max_duration_ns=1.5)
         with self.assertRaises(ValueError):
             executor.spin_once(max_duration_ns=True)
+
+    def test_executor_bounds_timers_and_does_not_close_foreign_timer(self):
+        executor = Executor(self.bus, max_timers=1)
+        timer = executor.add_timer(10, lambda _: None)
+        with self.assertRaises(RuntimeError):
+            executor.add_timer(10, lambda _: None)
+        foreign = Executor(self.bus).add_timer(10, lambda _: None)
+        self.assertFalse(executor.remove_timer(foreign))
+        self.assertFalse(foreign.closed)
+        self.assertTrue(executor.remove_timer(timer))
+        self.assertTrue(timer.closed)
 
     def test_timer_callback_error_is_contained(self):
         executor = Executor(self.bus)
