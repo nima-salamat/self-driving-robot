@@ -33,7 +33,7 @@ class ServiceRegistry:
                 raise ValueError(f"Service already registered: {name}")
             self._handlers[name] = (request_type, response_type, handler, enabled)
 
-    def set_enabled(self, name, enabled):
+    def _set_enabled(self, name, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
         with self._lock:
