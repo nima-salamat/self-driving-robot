@@ -61,7 +61,7 @@ class MiddlewareExtensionTests(unittest.TestCase):
         registry = SchemaRegistry()
         registry.register(
             "robot.motion", "1.0", int,
-            fields=("steering",), units="radians",
+            fields=(), units="radians",
         )
         registry.register(
             "robot.motion", "1.1", int,
@@ -109,6 +109,28 @@ class MiddlewareExtensionTests(unittest.TestCase):
         context.executor.spin_once()
         self.assertEqual(received, [42])
         self.assertEqual(context.bus.schema_registry, context.schemas)
+        context.shutdown()
+
+    def test_schema_required_fields_are_validated_before_publish(self):
+        class Motion:
+            def __init__(self, steering=None):
+                if steering is not None:
+                    self.steering = steering
+
+        context = MiddlewareContext()
+        context.schemas.register(
+            "robot.motion_payload", "1.0", Motion, fields=("steering",)
+        )
+        writer = context.create_node("writer")
+        publisher = writer.create_publisher(
+            "/motion/payload", Motion,
+            schema_name="robot.motion_payload", schema_version="1.0",
+        )
+        writer.configure()
+        writer.activate()
+        with self.assertRaisesRegex(TypeError, "missing required fields"):
+            publisher.publish(Motion())
+        self.assertEqual(context.bus.describe()["/motion/payload"]["queued_messages"], 0)
         context.shutdown()
 
     def test_topic_bus_rejects_incompatible_or_missing_schema_contracts(self):
