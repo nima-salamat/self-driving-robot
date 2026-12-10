@@ -252,12 +252,14 @@ class TopicBus:
             raise TypeError("subscription must be a Subscription")
         with self._lock:
             group = self._subscriptions.get(subscription.topic, [])
-            if subscription in group:
-                group.remove(subscription)
+            if subscription not in group:
+                return False
+            group.remove(subscription)
             if not group:
                 self._subscriptions.pop(subscription.topic, None)
             subscription.close()
             self._cleanup_topic(subscription.topic)
+            return True
 
     def _unregister_publisher(self, publisher):
         with self._lock:
@@ -280,6 +282,15 @@ class TopicBus:
         with self._lock:
             return tuple(sub for group in self._subscriptions.values() for sub in group)
 
+    @staticmethod
+    def _subscription_stats(subscription):
+        with subscription._lock:
+            return {
+                "queued_messages": len(subscription._queue),
+                "dropped": subscription.dropped,
+                "callback_errors": subscription.callback_errors,
+            }
+
     def describe(self):
         with self._lock:
             return {
@@ -292,13 +303,16 @@ class TopicBus:
                         sub.enabled and not sub.closed for sub in self._subscriptions.get(topic, ())
                     ),
                     "queued_messages": sum(
-                        len(sub._queue) for sub in self._subscriptions.get(topic, ())
+                        self._subscription_stats(sub)["queued_messages"]
+                        for sub in self._subscriptions.get(topic, ())
                     ),
                     "dropped": sum(
-                        sub.dropped for sub in self._subscriptions.get(topic, ())
+                        self._subscription_stats(sub)["dropped"]
+                        for sub in self._subscriptions.get(topic, ())
                     ),
                     "callback_errors": sum(
-                        sub.callback_errors for sub in self._subscriptions.get(topic, ())
+                        self._subscription_stats(sub)["callback_errors"]
+                        for sub in self._subscriptions.get(topic, ())
                     ),
                 }
                 for topic, message_type in self._topic_types.items()
