@@ -39,6 +39,14 @@ class Node:
     def publishers(self):
         return tuple(self._publishers)
 
+    @property
+    def service_names(self):
+        return tuple(self._service_names)
+
+    @property
+    def action_names(self):
+        return tuple(self._action_names)
+
     def create_publisher(self, topic, message_type):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Publishers can only be created before node activation")
