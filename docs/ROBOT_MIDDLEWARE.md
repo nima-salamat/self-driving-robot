@@ -65,17 +65,27 @@ The topic layer now supports ROS 2-style offered/requested reliability and durab
 
 The current foundation implements a unified MiddlewareContext that owns the
 in-process bus, service/action registries, parameters, state, diagnostics,
-node registry and executor. Nodes own their topic endpoints and can register
-lifecycle-gated services/actions. The executor advances action generators as
-well as topic callbacks and timers. The runtime also provides bounded QoS
-queues, sequence-aware freshness checks, node lifecycle and cleanup, atomic
-parameter updates, typed message contracts, a bounded versioned world-state
-store, injectable clocks, node graph snapshots, and bounded diagnostics
-(including metric-series cardinality). Node parameter helpers automatically
-namespace keys by node name and permit writes only before activation or while
-inactive; live changes to safety-sensitive parameters are intentionally not
-enabled in this foundation. Remote discovery,
-cross-process transport, and hardware actuation integration remain deferred.
+node registry, schema registry, transform buffer, metadata journal, runtime
+supervisor and executor. Nodes support namespaces/remappings, lifecycle-owned
+endpoints, configure/activate/deactivate/cleanup/shutdown transitions, bounded
+transition history and failure rollback. The executor advances action
+generators, topic callbacks and timers; it also checks publisher liveliness and
+supervisor heartbeats. The runtime provides bounded QoS queues, offered/requested
+reliability/durability/deadline/liveliness matching, reliable fan-out
+backpressure, transient-local history, sequence-aware freshness checks, atomic
+parameter updates, descriptors/read-only constraints and bounded change events,
+typed message contracts, a bounded versioned world-state store, injectable
+clocks, node graph snapshots and bounded diagnostics. The schema registry is
+explicit and versioned but is not yet negotiated automatically by every topic
+endpoint. The transform buffer is a local timestamped 3-D frame graph, not a
+tf2-compatible transport. The event journal stores bounded scalar metadata,
+not image blobs or a complete replayable bag. Node parameter helpers namespace
+keys by fully qualified node name and permit writes only before activation or
+while inactive; live changes to safety-sensitive parameters remain disabled by
+default. Remote discovery, cross-process transport and hardware actuation
+integration remain deferred. See
+[ROS 2 Source Review and Design Decisions](ROS2_RESEARCH_AND_DESIGN_DECISIONS.md)
+for the source mapping and rationale.
 
 ### Topic naming
 
@@ -170,9 +180,11 @@ and sequence protocol.
 
 ## Migration sequence
 
-1. **Foundation (this branch):** in-process bus, bounded QoS, cooperative
-   executor/actions, lifecycle cleanup, atomic parameters, state store,
-   injectable clock, graph/metrics, service/action contracts and regression tests.
+1. **Foundation (this branch):** in-process bus, bounded QoS (including local
+   deadline/liveliness checks), cooperative executor/actions, namespace/remapping,
+   lifecycle cleanup/events, parameter descriptors/change history, state store,
+   schema registry, transform buffer, metadata journal, supervisor, graph/metrics,
+   service/action contracts and regression tests.
 2. Camera adapter: wrap existing Camera without changing Picamera2 setup,
    calibration, capture dimensions, resizing, or multiprocessing behavior.
 3. Perception adapters: publish current lane/sign/light/crosswalk outputs
@@ -183,8 +195,9 @@ and sequence protocol.
    safety coordination behind explicit contracts.
 6. Simulator integration: adapt existing simulator contracts without sharing
    physical serial code.
-7. Only after profiling: add shared-memory multi-slot ownership, remote
-   transport/discovery, persistent event recording/replay, and optional bridges.
+7. Only after profiling: add shared-memory multi-slot ownership, callback groups
+   and/or event-queue scheduling, remote transport/discovery, payload recording/
+   deterministic replay, and optional bridges.
 
 
 ## Where this design deliberately goes beyond a basic ROS-like bus
@@ -216,20 +229,17 @@ identities rather than merely saving rendered video.
 
 Before implementing the next stage, define and test these contracts:
 
-1. **Schema registry:** every message type has a stable name, schema version,
-   units, coordinate frame and compatibility policy. Reject incompatible
-   publishers/subscribers during setup, not in the driving loop.
-2. **Transform service:** query transforms at a requested timestamp; return
-   unavailable when interpolation would cross a stale or invalid sample.
-3. **Event journal:** append bounded metadata records with sequence, timestamp,
-   node, topic, config version and trace ID. Large image payloads use a separate
-   blob store and explicit retention policy.
-4. **Runtime supervisor:** declare startup dependencies, health thresholds,
-   restart policy and safe-state action per node. Do not auto-restart a node
-   that owns actuator state without an explicit recovery handshake.
-5. **Adaptive workload manager:** shed noncritical work in a documented order
+1. **Schema-to-topic binding:** make publishers and subscriptions declare a
+   schema identity/version and reject incompatible endpoints at setup.
+2. **Transform integration:** connect the transform buffer to sensor/perception
+   messages and define canonical frames/units for the actual robot.
+3. **Journal replay:** add deterministic event replay and a separate bounded blob
+   store for large sensor payloads, preserving config/model/clock provenance.
+4. **Adaptive workload manager:** shed noncritical work in a documented order
    (debug overlays, stream encoding, optional detector frequency) while keeping
    the control and safety loops isolated.
+5. **Callback groups/event executor:** add only when the measured workload needs
+   concurrency or event-queue scheduling; preserve single-owner control state.
 6. **Transport contract:** every transport defines ownership, copy count,
    backpressure, ordering, loss behavior, shutdown and stale-buffer recovery.
    A shared-memory transport is not complete until its slot ownership protocol
