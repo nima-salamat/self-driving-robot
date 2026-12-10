@@ -438,6 +438,10 @@ class TopicBus:
                 raise LookupError(f"Topic has no registered type: {topic}")
             if not isinstance(message, expected):
                 raise TypeError(f"{topic} expects {expected.__name__}")
+            if publisher is not None and publisher.schema_name is not None:
+                self.schema_registry.validate(
+                    publisher.schema_name, publisher.schema_version, message
+                )
             if publisher is None:
                 raise RuntimeError("Publish through an active Publisher owned by a Node")
 
