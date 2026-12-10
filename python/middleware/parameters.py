@@ -53,7 +53,7 @@ class ParameterStore:
             listeners = tuple(self._listeners)
         for listener in listeners:
             try:
-                listener(version, snapshot)
+                listener(version, MappingProxyType(deepcopy(dict(snapshot))))
             except Exception as exc:
                 with self._lock:
                     self.listener_errors.append(f"{type(exc).__name__}: {exc}")
