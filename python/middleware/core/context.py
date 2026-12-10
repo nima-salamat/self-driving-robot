@@ -21,7 +21,9 @@ class MiddlewareContext:
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
 
+        self.journal = EventJournal(self.clock)
         self.bus = TopicBus(clock=self.clock)
+        self.bus.journal = self.journal
         self.services = ServiceRegistry()
         self.actions = ActionRegistry(clock=self.clock)
         self.parameters = ParameterStore()
@@ -30,13 +32,42 @@ class MiddlewareContext:
         self.state = StateStore()
         self.schemas = SchemaRegistry()
         self.transforms = TransformBuffer()
-        self.journal = EventJournal(self.clock)
-        self.supervisor = RuntimeSupervisor(self.nodes, self.clock)
+        self.supervisor = RuntimeSupervisor(
+            self.nodes, self.clock, fault_handler=self._record_runtime_fault
+        )
+        self.parameters.add_listener(self._record_parameter_update)
         self.executor = Executor(
-            self.bus, action_registry=self.actions, max_timers=max_timers
+            self.bus, action_registry=self.actions, max_timers=max_timers,
+            supervisor=self.supervisor,
         )
         self.closed = False
         self.shutdown_errors = []
+
+    def _record_parameter_update(self, version, snapshot):
+        self.journal.record(
+            "parameter_update",
+            config_version=version,
+            details={"parameter_count": len(snapshot)},
+        )
+
+    def _record_runtime_fault(self, node_name, reason, affected):
+        self.journal.record(
+            "runtime_fault",
+            node=node_name,
+            details={"reason": reason, "affected_nodes": len(affected)},
+        )
+
+    def start(self):
+        if self.closed:
+            raise RuntimeError("Middleware context is closed")
+        started = self.supervisor.start_all()
+        self.journal.record("runtime_started", details={"node_count": len(started)})
+        return started
+
+    def stop(self):
+        stopped = self.supervisor.stop_all()
+        self.journal.record("runtime_stopped", details={"node_count": len(stopped)})
+        return stopped
 
     def create_node(
         self,
