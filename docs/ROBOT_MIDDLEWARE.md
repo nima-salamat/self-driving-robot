@@ -63,12 +63,16 @@ worker processes only when profiling demonstrates a benefit.
 
 The topic layer now supports ROS 2-style offered/requested reliability and durability compatibility checks. Publisher and subscriber QoS are independently configured; incompatible endpoints fail at creation rather than silently forming a dead topic. Transient-local publishers retain a bounded per-publisher history and replay it to late-joining transient-local subscriptions on activation. This is deliberately a local approximation: there is no DDS transport, persistence across publisher destruction, or network reliability protocol.
 
-The camera boundary now includes `CameraFramePublisher`, which wraps frames
-from the existing capture loop into `ImageFrame` messages on node-private
-raw/resized topics. It does not own or reconfigure Picamera2, does not change
-capture dimensions or calibration, and is not yet wired into the City/Race
-loops. Its default copy mode avoids unsafe reuse of the camera's mutable capture
-buffers; zero-copy remains an explicit caller-owned lifetime contract.
+The camera boundary now includes `CameraFramePublisher` and `CameraNode`.
+CameraFramePublisher wraps frames into `ImageFrame` messages on node-private
+raw/resized topics. CameraNode runs capture on a dedicated I/O thread, publishes
+through lifecycle-owned endpoints, rejects invalid/duplicate source frames,
+and stops capture before releasing owned resources. It can wrap an existing
+Camera instance (not owned by default) or a factory-created camera (owned by
+default). It does not duplicate Picamera2 setup or change calibration,
+dimensions, FPS or controls. It is not yet wired into the City/Race startup
+paths. Default copy mode avoids unsafe reuse of mutable capture buffers;
+zero-copy remains an explicit caller-owned lifetime contract.
 
 The current foundation implements a unified MiddlewareContext that owns the
 in-process bus, service/action registries, parameters, state, diagnostics,
@@ -201,10 +205,10 @@ and sequence protocol.
    lifecycle cleanup/events, parameter descriptors/change history, state store,
    schema registry, transform buffer, metadata journal, supervisor, graph/metrics,
    service/action contracts and regression tests.
-2. Camera integration: connect CameraFramePublisher to the existing Camera
-   capture loop without changing Picamera2 setup, calibration, capture
-   dimensions, resizing, or multiprocessing behavior; compare frame age and
-   copy cost before enabling it in City/Race.
+2. Camera integration: connect CameraNode to City/Race startup using their
+   existing Camera configuration; preserve Picamera2 setup, calibration,
+   capture dimensions, resizing and multiprocessing behavior. Compare frame
+   age, drops and copy cost before enabling it by default.
 3. Perception adapters: publish current lane/sign/light/crosswalk outputs
    without rewriting detector algorithms.
 4. Behavior adapters: preserve separate City and Race state machines and
