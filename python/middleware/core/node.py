@@ -2,7 +2,7 @@
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-import re
+from .names import normalize_namespace, resolve_name
 import time
 
 
@@ -26,10 +26,25 @@ class LifecycleEvent:
 
 
 class Node:
-    def __init__(self, name, bus):
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+    def __init__(self, name, bus, *, namespace="/", remappings=None):
+        if not isinstance(name, str) or not name or not name.replace("_", "a").isalnum() or name[0].isdigit():
             raise ValueError("Node name must be a simple identifier (letters, digits and underscores)")
         self.name = name
+        self.namespace = normalize_namespace(namespace)
+        self.fully_qualified_name = (
+            f"/{name}" if self.namespace == "/" else f"{self.namespace}/{name}"
+        )
+        if remappings is None:
+            remappings = {}
+        if not isinstance(remappings, dict):
+            raise TypeError("remappings must be a dictionary")
+        self.remappings = {}
+        for source, target in remappings.items():
+            resolved_source = resolve_name(source, self.name, self.namespace)
+            resolved_target = resolve_name(target, self.name, self.namespace)
+            if resolved_source in self.remappings:
+                raise ValueError(f"Duplicate remapping source: {resolved_source}")
+            self.remappings[resolved_source] = resolved_target
         self.bus = bus
         self.state = LifecycleState.UNCONFIGURED
         self._subscriptions = []
@@ -85,6 +100,7 @@ class Node:
     def create_publisher(self, topic, message_type, qos=None):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Publishers can only be created before node activation")
+        topic = self._resolve_endpoint_name(topic)
         publisher = self.bus.create_publisher(topic, message_type, qos=qos)
         self._publishers.append(publisher)
         return publisher
@@ -92,6 +108,7 @@ class Node:
     def create_subscription(self, topic, message_type, callback, qos=None):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Subscriptions can only be created before node activation")
+        topic = self._resolve_endpoint_name(topic)
         subscription = self.bus.subscribe(topic, message_type, callback, qos)
         self._subscriptions.append(subscription)
         return subscription
@@ -135,10 +152,14 @@ class Node:
         namespaced = {self._parameter_key(name): value for name, value in changes.items()}
         return self.parameters.set_many(namespaced)
 
+    def _resolve_endpoint_name(self, name):
+        resolved = resolve_name(name, self.name, self.namespace)
+        return self.remappings.get(resolved, resolved)
+
     def _parameter_key(self, name):
         if not isinstance(name, str) or not name:
             raise ValueError("parameter name must be a non-empty string")
-        prefix = f"{self.name}/"
+        prefix = f"{self.fully_qualified_name.strip('/')}/"
         if name.startswith(prefix):
             return name
         return f"{prefix}{name}"
@@ -148,6 +169,7 @@ class Node:
             raise RuntimeError("Services can only be created before node activation")
         if self.services is None:
             raise RuntimeError("No ServiceRegistry is attached to this node")
+        name = self._resolve_endpoint_name(name)
         self.services.register(name, request_type, response_type, handler, enabled=False)
         self._service_names.append(name)
         return name
@@ -157,6 +179,7 @@ class Node:
             raise RuntimeError("Actions can only be created before node activation")
         if self.actions is None:
             raise RuntimeError("No ActionRegistry is attached to this node")
+        name = self._resolve_endpoint_name(name)
         self.actions.register(
             name, goal_type, feedback_type, result_type, handler, enabled=False
         )
