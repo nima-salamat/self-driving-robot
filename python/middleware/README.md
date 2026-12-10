@@ -8,7 +8,8 @@ hard real-time scheduling.
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.
 - Source-age and queue-residence limits, separate freshness policies.
-- Cooperative executor with callback error isolation and optional time budget.
+- Cooperative executor with callback error isolation, fairness and optional time budget.
+- Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts.
 - Node lifecycle with deterministic subscription cleanup.
 - Injectable system/manual clocks for deterministic tests and simulation.
 - Validated, versioned parameters with atomic multi-key updates and observers.
