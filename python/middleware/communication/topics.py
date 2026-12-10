@@ -275,7 +275,9 @@ class TopicBus:
     def _check_compatible(topic, offered, requested):
         compatible, reason = qos_compatibility(offered, requested)
         if not compatible:
-            raise QoSIncompatibleError(f"Incompatible QoS for {topic}: {reason}")
+            raise QoSIncompatibleError(
+                f"Incompatible QoS for {topic}: {'; '.join(reason)}"
+            )
 
     def create_publisher(self, topic, message_type, qos=None):
         qos = QoSProfile() if qos is None else qos
@@ -343,21 +345,33 @@ class TopicBus:
                 raise TypeError(f"{topic} expects {expected.__name__}")
             if publisher is None:
                 raise RuntimeError("Publish through an active Publisher owned by a Node")
+
             subscriptions = tuple(self._subscriptions.get(topic, ()))
-            if publisher.qos.reliability == ReliabilityPolicy.RELIABLE:
-                blocked = any(
-                    sub.qos.reliability == ReliabilityPolicy.RELIABLE
-                    and not sub._can_accept_reliably()
+            locked = sorted(subscriptions, key=id)
+            for sub in locked:
+                sub._lock.acquire()
+            try:
+                if publisher.qos.reliability == ReliabilityPolicy.RELIABLE:
+                    blocked = any(
+                        sub.qos.reliability == ReliabilityPolicy.RELIABLE
+                        and sub.enabled and not sub.closed
+                        and len(sub._queue) >= sub.qos.depth
+                        for sub in subscriptions
+                    )
+                    if blocked:
+                        raise BackpressureError(
+                            f"Reliable publication on {topic} rejected: a reliable subscriber queue is full"
+                        )
+                now_ns = self.clock.now_ns()
+                if publisher._history is not None:
+                    publisher._history.append(message)
+                return sum(
+                    bool(sub.enqueue(message, now_ns=now_ns))
                     for sub in subscriptions
                 )
-                if blocked:
-                    raise BackpressureError(
-                        f"Reliable publication on {topic} rejected: a reliable subscriber queue is full"
-                    )
-            if publisher._history is not None:
-                publisher._history.append(message)
-            now_ns = self.clock.now_ns()
-        return sum(bool(sub.enqueue(message, now_ns=now_ns)) for sub in subscriptions)
+            finally:
+                for sub in reversed(locked):
+                    sub._lock.release()
 
     def unsubscribe(self, subscription):
         if not isinstance(subscription, Subscription):
