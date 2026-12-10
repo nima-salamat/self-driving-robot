@@ -39,6 +39,8 @@ def freeze_metadata(value):
         for key, entry in value.items():
             if isinstance(key, str):
                 candidate = freeze_metadata(entry)
+                if candidate is _BUDGET_EXHAUSTED:
+                    return _BUDGET_EXHAUSTED
                 if candidate is not _UNSUPPORTED:
                     frozen[key] = candidate
         return MappingProxyType(frozen)
@@ -47,8 +49,8 @@ def freeze_metadata(value):
         result = []
         for entry in value:
             candidate = freeze_metadata(entry)
-            if candidate is _UNSUPPORTED:
-                return _UNSUPPORTED
+            if candidate is _UNSUPPORTED or candidate is _BUDGET_EXHAUSTED:
+                return candidate
             result.append(candidate)
         return tuple(result)
     return _UNSUPPORTED
