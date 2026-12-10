@@ -13,7 +13,11 @@ middleware/
 ├── runtime/        # Cooperative executor and timers
 ├── messages/       # Typed sensor and actuator contracts
 ├── state/          # Versioned world state
-└── diagnostics/    # Bounded metrics
+├── diagnostics/    # Bounded metrics
+├── schema.py       # Explicit message schema/version registry
+├── tf.py           # Timestamped 3-D transform buffer
+├── journal.py      # Bounded metadata event journal
+└── supervisor.py   # Dependency-aware lifecycle supervision
 ```
 
 The old top-level modules are compatibility shims. New internal code should
@@ -22,23 +26,34 @@ depend on the grouped package APIs, not the shims.
 ## Included capabilities
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.
-- ROS 2-inspired offered/requested QoS matching for reliability and durability.
-- Transient-local publishers retain bounded history and replay it to late-joining transient-local subscribers.
+- ROS 2-inspired offered/requested QoS matching for reliability, durability,
+  deadline and liveliness.
+- Reliable fan-out uses bounded admission: a full reliable subscriber queue
+  rejects the publication atomically instead of silently dropping it.
+- Transient-local publishers retain bounded in-memory history and replay it to
+  late-joining transient-local subscribers.
+- Manual-by-topic liveliness leases are checked by the executor; automatic
+  liveliness is renewed while the executor is making progress.
 - Source-age and queue-residence limits, sequence ordering per producer epoch,
   and separate freshness policies.
 - Cooperative executor with callback error isolation, fairness and optional time budget.
 - Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts.
 - Unified `MiddlewareContext` owning the shared bus, services, actions,
   parameters, world state, diagnostics, node registry and executor.
-- Node-owned services/actions that follow configure/activate/deactivate/shutdown.
+- Node-owned services/actions and full configure/activate/deactivate/cleanup/shutdown
+  lifecycle, including bounded transition history and failure rollback.
+- Node namespaces and endpoint remapping.
 - Injectable system/manual clocks for deterministic tests and simulation.
-- Validated, versioned parameters with atomic multi-key updates and observers.
+- Validated, versioned parameters with atomic multi-key updates, descriptors,
+  read-only constraints, observers and bounded change events.
 - Typed request/response services with post-call deadline reporting.
 - Cooperative generator-based actions scheduled by the executor with feedback,
   cancellation, deadlines, fair advancement, and bounded active-goal/history retention.
 - Versioned state store with optimistic concurrency control.
 - Node graph snapshots and bounded counters/latency samples with bounded
   metric-series cardinality.
+- Explicit schema/version registry, bounded timestamped transform graph,
+  metadata-only event journal and dependency-aware runtime supervisor.
 - Typed image and expiring motion command contracts.
 
 ## Minimal topic example
@@ -86,7 +101,7 @@ runtime.executor.spin_once()
 runtime.shutdown()
 ```
 
-Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
+Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Deadline counters and manual liveliness leases are evaluated when the executor runs; they cannot detect a stopped executor from inside the same process. The schema registry is currently an explicit contract registry and is not automatically negotiated by every topic endpoint. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
 same executor as topic callbacks and timers.
 
 ## Execution and safety model
@@ -99,8 +114,12 @@ same executor as topic callbacks and timers.
   and diagnostic metric cardinality are bounded.
 - A callback exception is isolated from other subscriptions. Repeated failures
   may disable the failing subscription according to its QoS policy.
-- Deactivating a node clears pending input; shutting it down unregisters its
-  subscriptions.
+- Deactivating a node clears pending input; `cleanup()` releases configured
+  endpoints and returns the node to `UNCONFIGURED`; shutting down unregisters
+  its subscriptions.
+- `RuntimeSupervisor.start_all()` can order startup by declared dependencies.
+  Heartbeat faults deactivate dependent nodes; automatic restart is deliberately
+  disabled for hardware owners.
 - Service handlers are synchronous. Their timeout is detected after return,
   not used to preempt Python code.
 - Action handlers must be generator functions and yield progress frequently.
@@ -115,4 +134,5 @@ same executor as topic callbacks and timers.
   There is no buffer lease/acknowledgement protocol in this version.
 
 See [Robot Middleware Architecture](../../docs/ROBOT_MIDDLEWARE.md) for the
-migration plan and invariants.
+migration plan and invariants, and [ROS 2 Source Review and Design Decisions](../../docs/ROS2_RESEARCH_AND_DESIGN_DECISIONS.md)
+for the source-level mapping, research references and deliberate omissions.
