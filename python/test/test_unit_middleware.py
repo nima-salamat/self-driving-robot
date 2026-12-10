@@ -41,6 +41,27 @@ class MiddlewareTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             MiddlewareContext(clock=object())
 
+    def test_context_provides_node_scoped_atomic_parameters(self):
+        context = MiddlewareContext(clock=self.clock)
+        camera = context.create_node("camera_node")
+        lane = context.create_node("lane_node")
+        camera.declare_parameter("fps", 60, validator=lambda value: value > 0)
+        camera.declare_parameter("exposure", 100)
+        lane.declare_parameter("fps", 30, validator=lambda value: value > 0)
+        self.assertEqual(camera.get_parameter("fps"), 60)
+        self.assertEqual(lane.get_parameter("fps"), 30)
+        camera.set_parameters({"fps": 45, "exposure": 200})
+        self.assertEqual(context.parameters.get("camera_node/fps"), 45)
+        self.assertEqual(camera.get_parameter("exposure"), 200)
+        camera.configure()
+        camera.activate()
+        with self.assertRaises(RuntimeError):
+            camera.set_parameter("fps", 20)
+        camera.deactivate()
+        camera.set_parameter("fps", 20)
+        self.assertEqual(camera.get_parameter("fps"), 20)
+        context.shutdown()
+
     def test_context_integrates_node_services_actions_and_executor(self):
         context = MiddlewareContext(clock=self.clock)
         node = context.create_node("runtime_node")
