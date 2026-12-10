@@ -27,11 +27,13 @@ multiprocess camera path currently exposes views into a reusable shared-memory
 latest-frame slot. Publishing those views directly would allow the capture
 worker to overwrite a frame while a subscriber is still processing it.
 
-The no-copy mode is an explicit performance escape hatch. It is safe only when
-the caller guarantees the backing memory will not be mutated or recycled until
-all subscribers have finished with the frame. The middleware does not yet
-provide a buffer lease/acknowledgement protocol, so no-copy mode must not be
-used with a reusable shared-memory slot.
+The no-copy mode is an explicit performance escape hatch. The in-process
+middleware now provides reference-counted FrameLease ownership and an
+on_buffer_released callback: the producer must not mutate or recycle the
+original buffer until the final lease is released. This lease is process-local;
+it cannot protect a reusable shared-memory slot from a separate capture
+process. Therefore the physical City/Race bridge continues to use copy mode
+with the current multiprocess camera backend.
 
 ## Integration example
 
@@ -86,8 +88,10 @@ if robot.camera.last_capture_valid and raw is not None:
 runtime.executor.spin_once(max_callbacks=16)
 ```
 
-This is the preferred bridge while the current City/Race loops still own
-capture and processing.
+This is the bridge currently used by physical City/Race: the mode retains
+ownership of the Camera and the stateful VisionProcessor instance, while the
+middleware dispatches lane processing and returns its typed result through
+topics before the same control cycle continues.
 
 ### B. Let `CameraNode` own capture
 
