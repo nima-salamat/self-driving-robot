@@ -95,8 +95,8 @@ class RuntimeSupervisor:
         return policy
 
     def _display_name(self, key):
-        # Return the fully qualified identity consistently for all namespaces.
-        return key
+        node = self._policies[key][0]
+        return key if getattr(node, "namespace", "/") != "/" else node.name
 
     def _ordered_names(self):
         names = set(self._policies)
