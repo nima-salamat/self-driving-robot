@@ -70,8 +70,10 @@ through lifecycle-owned endpoints, rejects invalid/duplicate source frames,
 and stops capture before releasing owned resources. It can wrap an existing
 Camera instance (not owned by default) or a factory-created camera (owned by
 default). It does not duplicate Picamera2 setup or change calibration,
-dimensions, FPS or controls. It is not yet wired into the City/Race startup
-paths. Default copy mode avoids unsafe reuse of mutable capture buffers.
+dimensions, FPS or controls. The physical City/Race capture loops now publish
+through CameraFramePublisher; a LanePerceptionNode consumes resized frames and
+publishes the matching typed lane result back to the same control cycle.
+Default copy mode avoids unsafe reuse of mutable capture buffers.
 Optional zero-copy mode requires an explicit buffer-return callback and uses
 reference-counted leases across queue, transient-local history and callback
 delivery. A consumer that retains pixels beyond its callback must call
@@ -221,12 +223,16 @@ its own inter-process ownership and sequence protocol.
    lifecycle cleanup/events, parameter descriptors/change history, state store,
    schema registry, transform buffer, metadata journal, supervisor, graph/metrics,
    service/action contracts and regression tests.
-2. Camera integration: connect CameraNode to City/Race startup using their
-   existing Camera configuration; preserve Picamera2 setup, calibration,
-   capture dimensions, resizing and multiprocessing behavior. Compare frame
-   age, drops and copy cost before enabling it by default.
-3. Perception adapters: publish current lane/sign/light/crosswalk outputs
-   without rewriting detector algorithms.
+2. **Camera + lane-perception vertical slice (implemented):** the existing
+   City/Race capture loops publish raw/resized frames through CameraFramePublisher;
+   LanePerceptionNode runs the existing VisionProcessor and publishes a typed
+   result. Capture ownership, calibration, dimensions, resizing and camera
+   cadence remain with the legacy runtime. The callback currently runs
+   synchronously on the control-loop executor.
+3. **Remaining perception adapters:** migrate traffic signs, AprilTags,
+   traffic lights, crosswalk/object observations and detector workers through
+   explicit message contracts. Preserve each detector's freshness and worker
+   lifecycle; do not combine this work with the lane-path migration.
 4. Behavior adapters: preserve separate City and Race state machines and
    their ordering, stop-hold, deadlock, and maneuver semantics.
 5. Control/HAL split: separate PID, command validation, Arduino transport and
@@ -413,3 +419,18 @@ client-library source, and real-time scheduling literature:
 These references are design inputs, not claims that this middleware implements
 DDS, rclcpp, tf2, or the schedulability guarantees studied in those papers.
 
+
+
+## Current physical perception migration status
+
+Only the camera-to-lane-detection path is currently routed through Middleware.
+City/Race use `_capture_camera_frame()` for valid camera captures and
+`_detect_lane()` to synchronously consume the matching result from
+`/perception/city/lane` or `/perception/race/lane`. The Camera remains owned
+by the original mode. The same VisionProcessor object and state are reused.
+
+This does not move sign inference, AprilTag, traffic-light or object detection
+into Middleware, and does not migrate City/Race behavior policies, Stream,
+controller/PID, ArduinoConnection, or firmware. The pipeline is process-local
+and same-thread; Raspberry Pi performance and physical behavior still require
+hardware validation.

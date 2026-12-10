@@ -140,3 +140,18 @@ The first command includes end-to-end instrumentation checks. The second include
 ## Deliberate non-goals
 
 No controller, City/Race behavior, serial protocol, Arduino firmware, E-stop, motor limit, camera calibration or sensor rate was changed. The validator is not wired to actuation. There is no metrics exporter, process transport, zero-copy cross-process slot protocol, hard real-time claim or automatic physical recovery. Those require separate hardware-aware design and validation.
+
+
+## Physical camera-to-lane integration
+
+Physical City and Race now publish valid frames from their existing capture
+loops to the camera image topics. A `LanePerceptionNode` invokes the same
+stateful lane processor and publishes a typed observation; the mode consumes
+the matching sequence synchronously before continuing its existing decision
+cycle. This changes the image/result transport boundary, not the detector
+algorithm, behavior policy, motor command path, or Arduino protocol.
+
+The node uses safe owned copies and a writable processing copy. Its latency,
+copy volume, CPU and memory overhead still need measurement on the target
+Raspberry Pi. Sign detection, AprilTags, traffic lights, objects, Stream,
+controller/PID and hardware transport remain outside this migration.

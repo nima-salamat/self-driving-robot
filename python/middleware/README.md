@@ -11,7 +11,7 @@ middleware/
 ├── core/           # Runtime context, node lifecycle, clocks, registry, parameters
 ├── communication/  # Topics, QoS, services, actions
 ├── runtime/        # Cooperative executor and lifecycle-owned timers
-├── adapters/       # CameraFramePublisher and lifecycle-managed CameraNode
+├── adapters/       # Camera, perception, and lifecycle-managed camera nodes
 ├── safety/         # Fail-closed motion-command validation (not an actuator)
 ├── messages/       # Typed sensor/actuator contracts and reference-counted frame leases
 ├── state/          # Versioned world state
@@ -77,9 +77,10 @@ depend on the grouped package APIs, not the shims.
   dependent-node deactivation and explicit recovery.
 - ROS-style node namespaces, name resolution and endpoint remappings.
 - CameraFramePublisher for owned, read-only raw/resized frame payloads and
-  CameraNode for lifecycle-managed capture on a dedicated I/O thread. CameraNode
-  wraps an existing Camera object or an owned factory; it does not duplicate
-  Picamera2 configuration or modify the legacy City/Race capture loops.
+  CameraNode for optional lifecycle-managed capture. Physical City/Race now use
+  CameraFramePublisher at their existing capture handoff and a
+  PhysicalPerceptionPipeline/LanePerceptionNode for the lane result topic.
+  CameraNode is not started alongside the legacy City/Race camera loop.
 - Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
 ## Minimal topic example
@@ -219,3 +220,22 @@ migration plan and invariants, [Middleware Implementation Notes](../../docs/MIDD
 for the new metrics, command-validation and frame-lease designs, and
 [ROS 2 Source Review and Design Decisions](../../docs/ROS2_RESEARCH_AND_DESIGN_DECISIONS.md)
 for the source-level mapping, research references and deliberate omissions.
+
+
+## Physical City/Race lane-perception path
+
+`PhysicalPerceptionPipeline` is the current migration bridge for physical
+City and Race. It keeps the legacy Camera as the capture owner, publishes raw
+and resized `ImageFrame` messages, dispatches the existing lane processor
+from `LanePerceptionNode`, and returns a typed `LanePerception` observation
+for the same control cycle. The executor is spun synchronously on the control
+thread; this does not create a parallel inference process. The pipeline uses
+owned image copies and a writable detector working copy. Small perception
+geometry (including Race lane segments) is preserved in the typed result;
+debug image arrays are kept out of the topic message.
+
+Traffic-sign inference, AprilTags, traffic lights, object detection, City/Race
+behavior logic, Stream, controller/PID, Arduino transport, and firmware remain
+on their existing paths. See
+`docs/ROBOT_MIDDLEWARE_CAMERA_ADAPTER.md` for the migration boundary and
+hardware benchmark requirements.
