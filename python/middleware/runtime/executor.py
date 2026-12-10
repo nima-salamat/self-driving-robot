@@ -5,7 +5,7 @@ from .timers import Timer
 
 
 class Executor:
-    def __init__(self, bus, *, error_handler=None, max_timers=128):
+    def __init__(self, bus, *, error_handler=None, max_timers=128, action_registry=None):
         if isinstance(max_timers, bool) or not isinstance(max_timers, int) or max_timers < 1:
             raise ValueError("max_timers must be a positive integer")
         self.bus = bus
@@ -13,13 +13,43 @@ class Executor:
         self.max_timers = max_timers
         self._cursor = 0
         self._timers = []
+        self._action_registries = []
+        self.closed = False
+        if action_registry is not None:
+            self.add_action_registry(action_registry)
         self.callbacks_dispatched = 0
         self.callback_errors = 0
+
+    def add_action_registry(self, registry):
+        if self.closed:
+            raise RuntimeError("Executor is closed")
+        if not callable(getattr(registry, "dispatch_one", None)):
+            raise TypeError("Action registry must provide dispatch_one()")
+        if registry not in self._action_registries:
+            self._action_registries.append(registry)
+        return registry
+
+    def remove_action_registry(self, registry):
+        if registry not in self._action_registries:
+            return False
+        self._action_registries.remove(registry)
+        return True
+
+    def close(self):
+        if self.closed:
+            return
+        for timer in tuple(self._timers):
+            timer.close()
+        self._timers.clear()
+        self._action_registries.clear()
+        self.closed = True
 
     def add_timer(
         self, period_ns, callback, *, start_immediately=False,
         max_consecutive_failures=None,
     ):
+        if self.closed:
+            raise RuntimeError("Executor is closed")
         self._timers = [item for item in self._timers if not item.closed]
         if len(self._timers) >= self.max_timers:
             raise RuntimeError("Maximum number of executor timers reached")
@@ -39,6 +69,8 @@ class Executor:
         return True
 
     def spin_once(self, max_callbacks=64, *, max_duration_ns=None):
+        if self.closed:
+            raise RuntimeError("Executor is closed")
         if isinstance(max_callbacks, bool) or not isinstance(max_callbacks, int) or max_callbacks < 1:
             raise ValueError("max_callbacks must be a positive integer")
         if max_duration_ns is not None and (
@@ -49,7 +81,7 @@ class Executor:
             raise ValueError("max_duration_ns must be a non-negative integer")
         subscriptions = self.bus.subscriptions()
         self._timers = [timer for timer in self._timers if not timer.closed]
-        tasks = [*self._timers, *subscriptions]
+        tasks = [*self._timers, *subscriptions, *self._action_registries]
         if not tasks:
             return 0
         started = monotonic_ns()
@@ -75,6 +107,8 @@ class Executor:
                                 self.error_handler(task, RuntimeError(task.last_error))
                             except Exception:
                                 pass
+                elif task in self._action_registries:
+                    did_dispatch = task.dispatch_one()
                 else:
                     did_dispatch = task.dispatch_one()
             except Exception as exc:
