@@ -152,6 +152,8 @@ class MiddlewareTests(unittest.TestCase):
         publisher = node.create_publisher("/test/value", int)
         with self.assertRaises(RuntimeError):
             publisher.publish(1)
+        with self.assertRaises(AttributeError):
+            publisher.enabled = True
         node.configure()
         node.activate()
         self.assertEqual(publisher.publish(2), 0)
@@ -382,6 +384,17 @@ class MiddlewareTests(unittest.TestCase):
             Node("camera node", self.bus)
         with self.assertRaises(ValueError):
             Node("camera/node", self.bus)
+
+    def test_subscription_activation_cannot_bypass_node_lifecycle(self):
+        node = Node("subscriber", self.bus)
+        subscription = node.create_subscription("/lifecycle/input", int, lambda _: None)
+        with self.assertRaises(AttributeError):
+            subscription.enabled = True
+        self.assertFalse(subscription.enabled)
+        node.configure()
+        node.activate()
+        self.assertTrue(subscription.enabled)
+        node.shutdown()
 
     def test_active_node_rejects_late_entity_creation(self):
         node = Node("active", self.bus)
