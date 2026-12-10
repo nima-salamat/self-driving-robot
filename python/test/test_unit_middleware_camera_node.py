@@ -140,6 +140,52 @@ class CameraNodeTests(unittest.TestCase):
         node.cleanup()
         runtime.shutdown()
 
+
+    def test_repeated_shared_memory_sequence_is_not_republished_as_fresh(self):
+        runtime = MiddlewareContext()
+        received = []
+        consumer = runtime.create_node("consumer")
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
+        )
+        consumer.configure()
+        consumer.activate()
+
+        class RepeatedFrameCamera:
+            camera_initialized = True
+            last_capture_valid = True
+            frame_sequence = 42
+
+            def __init__(self):
+                self.frame = np.full((3, 4, 3), 9, dtype=np.uint8)
+
+            def capture_frame(self, with_resize=True):
+                return self.frame, self.frame
+
+        camera = RepeatedFrameCamera()
+        node = runtime.create_node(
+            "camera",
+            node_class=CameraNode,
+            node_options={"camera": camera, "owns_camera": False},
+        )
+        node.configure()
+        # Keep this test deterministic; capture_once is invoked explicitly.
+        node._capture_loop = lambda: None
+        node.activate()
+
+        first = node.capture_once()
+        second = node.capture_once()
+        self.assertIsNotNone(first)
+        self.assertIsNone(second)
+        self.assertEqual(node.frames_published, 1)
+        self.assertEqual(node.frames_skipped, 1)
+        runtime.executor.spin_once(max_callbacks=8)
+        self.assertEqual(len(received), 1)
+
+        node.deactivate()
+        node.cleanup()
+        runtime.shutdown()
+
     def test_external_camera_is_not_released_without_ownership(self):
         runtime = MiddlewareContext()
         camera = FakeCamera()
