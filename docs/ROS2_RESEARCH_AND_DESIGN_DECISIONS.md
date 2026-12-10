@@ -99,6 +99,7 @@ The scheduling papers reinforce that end-to-end response time depends on executo
 | Parameters | `ParameterStore`, `ParameterDescriptor`, `ParameterEvent` | Namespaced, validated, atomic updates; read-only metadata and bounded change history. Active-node writes remain disabled by default for safety. |
 | Transform tree | `TransformBuffer` | Timestamped 3-D transforms, bounded frame/edge/history cardinality, interpolation bounds and no extrapolation by default. This is a small local transform utility, not full tf2 interoperability. |
 | Message schema | `SchemaRegistry` | Explicit version/units/frame metadata and compatibility declarations. TopicBus validates schema identity/version at endpoint registration and required field presence before publish; both endpoints must declare a schema whenever either does. It does not infer field types or unit conversions. |
+| Camera lifecycle | `CameraNode`, `CameraFramePublisher` | Dedicated capture I/O thread, lifecycle-owned publishers, duplicate/invalid frame rejection and explicit camera ownership. Not yet wired into City/Race startup. |
 | Event tracing | `EventJournal` | Bounded scalar metadata only; image and other large payloads are deliberately excluded. It is not a rosbag replacement. |
 | Runtime supervision | `RuntimeSupervisor` | Dependency-ordered startup, heartbeat checks and dependent-node deactivation. No automatic restart of hardware owners. |
 | Executors | `runtime.Executor` | Cooperative, single-threaded, fair round-robin dispatch with lifecycle-owned timers. No callback preemption, worker pool or hard real-time guarantee. |
@@ -159,9 +160,9 @@ be introduced as a performance claim without a repeatable benchmark.
 1. Unit-test all message contracts, QoS compatibility, deadline/liveliness
    behavior, lifecycle rollback, parameter transactions, schema versions,
    transform interpolation, journal bounds and supervisor dependency failures.
-2. Connect `CameraFramePublisher` to the existing Camera capture loop; preserve
-   Picamera2 configuration, calibration, capture dimensions and resize behavior.
-   A separate capture-owning CameraNode is not yet introduced.
+2. Connect CameraNode to City/Race startup using the existing Camera instance or
+   factory; preserve Picamera2 configuration, calibration, capture dimensions
+   and resize behavior. Measure frame age, copy cost and dropped frames first.
 3. Add perception adapters without rewriting lane/sign/traffic-light/crosswalk
    algorithms; compare outputs against the existing path.
 4. Add City and Race behavior adapters separately; compare stop-hold,
