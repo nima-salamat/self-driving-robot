@@ -133,7 +133,7 @@ class LifecycleAndParameterTests(unittest.TestCase):
         planner = runtime.create_node("planner", dependencies=("sensor",))
         sensor = runtime.create_node("sensor")
         started = runtime.supervisor.start_all()
-        self.assertEqual(started, ("sensor", "planner"))
+        self.assertEqual(started, ("/sensor", "/planner"))
         self.assertEqual(sensor.state, LifecycleState.ACTIVE)
         self.assertEqual(planner.state, LifecycleState.ACTIVE)
 
