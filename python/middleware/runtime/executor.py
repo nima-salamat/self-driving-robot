@@ -178,7 +178,7 @@ class Executor:
         # pass or the caller's callback/time budget is exhausted. A subscription
         # can therefore drain multiple queued samples in one spin without
         # starving timers, other subscriptions, or action registries.
-        while dispatched < max_callbacks and idle_tasks < count:
+        while not self.closed and dispatched < max_callbacks and idle_tasks < count:
             if max_duration_ns is not None and monotonic_ns() - started >= max_duration_ns:
                 break
             task_index = next_cursor
