@@ -48,6 +48,8 @@ class Node:
         self.state = LifecycleState.UNCONFIGURED
         self._subscriptions = []
         self._publishers = []
+        self._timers = []
+        self.executor = None
         self.services = None
         self.actions = None
         self.context = None
@@ -155,6 +157,24 @@ class Node:
         self._subscriptions.append(subscription)
         return subscription
 
+    def create_timer(
+        self, period_ns, callback, *, start_immediately=False,
+        max_consecutive_failures=None,
+    ):
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Timers can only be created before node activation")
+        if self.executor is None:
+            raise RuntimeError("No Executor is attached to this node")
+        timer = self.executor.add_timer(
+            period_ns,
+            callback,
+            start_immediately=start_immediately,
+            max_consecutive_failures=max_consecutive_failures,
+        )
+        timer._set_enabled(False)
+        self._timers.append(timer)
+        return timer
+
     def attach_communication(self, *, services=None, actions=None):
         if self.state != LifecycleState.UNCONFIGURED:
             raise RuntimeError("Communication registries must be attached before configuration")
@@ -255,6 +275,7 @@ class Node:
                 self.services._set_enabled(name, True)
             for name in self._action_names:
                 self.actions._set_enabled(name, True)
+            self._set_timers_enabled(True)
             self.state = LifecycleState.ACTIVE
         except Exception as exc:
             self._fail_and_cleanup(exc)
@@ -265,6 +286,7 @@ class Node:
     def deactivate(self):
         previous = self.state
         self._require(LifecycleState.ACTIVE)
+        self._set_timers_enabled(False)
         for subscription in self._subscriptions:
             subscription._set_enabled(False)
             subscription.clear()
@@ -350,6 +372,16 @@ class Node:
             self._close_entities()
 
     def _close_entities(self):
+        for timer in tuple(self._timers):
+            try:
+                if self.executor is not None:
+                    self.executor.remove_timer(timer)
+                timer.close()
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"close timer: {type(exc).__name__}: {exc}"
+                )
+        self._timers.clear()
         for subscription in tuple(self._subscriptions):
             try:
                 self.bus.unsubscribe(subscription)
@@ -384,6 +416,7 @@ class Node:
         self._action_names.clear()
 
     def _disable_entities(self, *, clear):
+        self._set_timers_enabled(False)
         for publisher in self._publishers:
             try:
                 publisher._set_enabled(False)
@@ -401,6 +434,15 @@ class Node:
                     f"disable subscription {subscription.topic}: {type(exc).__name__}: {exc}"
                 )
         self._set_communication_enabled(False)
+
+    def _set_timers_enabled(self, enabled):
+        for timer in tuple(self._timers):
+            try:
+                timer._set_enabled(enabled)
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"set timer state: {type(exc).__name__}: {exc}"
+                )
 
     def _set_communication_enabled(self, enabled):
         if self.services is not None:
