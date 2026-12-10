@@ -1,0 +1,284 @@
+"""Tests for independently owned synchronous and asynchronous perception nodes."""
+import time
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+
+from middleware.adapters import PhysicalPerceptionPipeline
+
+
+class FakeLane:
+    def detect(self, frame, debug_frame=None):
+        return {
+            "steering_angle": 90.0,
+            "error": 0.0,
+            "lane_type": "both",
+            "perception_valid": True,
+            "debug": {"combined": debug_frame},
+        }
+
+
+class FakeAprilTagDetector:
+    def __init__(self):
+        self.calls = 0
+
+    def detect(self, frame, debug_frame):
+        self.calls += 1
+        if debug_frame is not None:
+            debug_frame[0, 0] = 77
+        corners = np.asarray(
+            [[1.0, 2.0], [3.0, 9.0], [5.0, 8.0], [2.0, 4.0]],
+            dtype=np.float32,
+        )
+        tag = {
+            "id": 17,
+            "corners": corners,
+            "center": (2.75, 5.75),
+            "coordinate": [(1, 2), (5, 9)],
+        }
+        return [tag], debug_frame, tag, tag["coordinate"]
+
+
+class FakeTrafficLightDetector:
+    def __init__(self):
+        self.last_detections = []
+        self.last_roi = None
+        self.calls = 0
+
+    def detect(self, frame):
+        self.calls += 1
+        self.last_roi = [2, 3, 10, 12]
+        self.last_detections = [{
+            "color": "GREEN",
+            "center": [5.5, 7.5],
+            "radius": 2.0,
+            "bbox": [4, 6, 3, 4],
+            "area": 12.0,
+            "brightness": 210.0,
+        }]
+        return "GREEN", frame.copy()
+
+
+class FakeObjectDetector:
+    def __init__(self):
+        self.calls = 0
+
+    def detect(self, frame):
+        self.calls += 1
+        mask = np.zeros(frame.shape[:2], dtype=np.uint8)
+        return True, 12.5, mask
+
+    @staticmethod
+    def localize(frame, mask):
+        return {
+            "area_px": 32.0,
+            "bbox_px": [2, 3, 4, 5],
+            "centroid_px": [4.0, 5.0],
+            "quality": 0.3,
+            "valid": True,
+        }
+
+
+class FakeSignWorker:
+    multiprocess = False
+
+    def __init__(self):
+        self.request_id = 0
+        self.latest_result = None
+        self.paused = False
+        self.requests_enabled = True
+        self.closed = False
+
+    def submit(
+        self, frame, debug_frame=None, confidence_threshold=None,
+        target_sign_types=None, frame_captured_at=None,
+    ):
+        if self.closed or self.paused or not self.requests_enabled:
+            return None
+        self.request_id += 1
+        now = time.monotonic()
+        captured_at = frame_captured_at or now
+        self.latest_result = (
+            self.request_id,
+            {
+                "text": "STOP",
+                "confidence": 0.94,
+                "coordinate": [(1, 2), (9, 10)],
+                "debug_frame": debug_frame,
+                "threshold": confidence_threshold,
+                "target_sign_types": target_sign_types,
+            },
+            now,
+            now + 0.001,
+            captured_at,
+        )
+        return self.request_id
+
+    def latest(self, max_age_s=None):
+        result = self.latest_result
+        if result is None or max_age_s is None:
+            return result
+        return result if time.monotonic() - result[4] < max_age_s else None
+
+    def pause(self):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def pause_requests(self):
+        self.requests_enabled = False
+
+    def resume_requests(self):
+        self.requests_enabled = True
+
+    def wait_until_idle(self, timeout=None):
+        return True
+
+    def status(self):
+        return {
+            "worker_alive": not self.closed,
+            "paused": self.paused,
+            "requests_enabled": self.requests_enabled,
+            "submitted": self.request_id,
+            "last_error": None,
+        }
+
+    def close(self):
+        self.closed = True
+
+
+class DetectorAdapterTests(unittest.TestCase):
+    def make_pipeline(
+        self, *, sign_worker=None, april=True, traffic=True, objects=True
+    ):
+        self.apriltag = FakeAprilTagDetector() if april else None
+        self.traffic = FakeTrafficLightDetector() if traffic else None
+        self.objects = FakeObjectDetector() if objects else None
+        pipeline = PhysicalPerceptionPipeline(
+            FakeLane(),
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            sign_worker=sign_worker,
+            apriltag_detector=self.apriltag,
+            traffic_light_detector=self.traffic,
+            object_detector=self.objects,
+        )
+        self.addCleanup(pipeline.shutdown)
+        return pipeline
+
+    def test_apriltag_node_returns_legacy_shape_and_paired_debug_frame(self):
+        pipeline = self.make_pipeline()
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+        debug = np.zeros_like(frame)
+
+        tags, returned_debug, largest, coordinate = pipeline.detect_apriltag(
+            frame, debug
+        )
+
+        self.assertEqual(len(tags), 1)
+        self.assertEqual(tags[0]["id"], 17)
+        self.assertEqual(largest["id"], 17)
+        self.assertEqual(largest["corners"][1][1], 9.0)
+        self.assertEqual(coordinate, ((1, 2), (5, 9)))
+        self.assertIs(returned_debug, debug)
+        self.assertEqual(int(debug[0, 0, 0]), 77)
+        self.assertEqual(self.apriltag.calls, 1)
+        graph_nodes = {
+            node["fully_qualified_name"] for node in pipeline.graph()["nodes"]
+        }
+        self.assertIn("/perception/apriltag/detector", graph_nodes)
+
+    def test_traffic_light_node_preserves_color_debug_and_detection_metadata(self):
+        pipeline = self.make_pipeline()
+        frame = np.full((14, 18, 3), 22, dtype=np.uint8)
+
+        color, debug = pipeline.detect_traffic_light(frame)
+
+        self.assertEqual(color, "GREEN")
+        np.testing.assert_array_equal(debug, frame)
+        observation = pipeline.traffic_light_client.last_observation
+        self.assertEqual(observation.roi, (2, 3, 10, 12))
+        self.assertEqual(observation.detections[0]["color"], "GREEN")
+        self.assertEqual(self.traffic.calls, 1)
+
+    def test_object_node_returns_component_without_transporting_full_mask(self):
+        pipeline = self.make_pipeline()
+        frame = np.zeros((20, 30, 3), dtype=np.uint8)
+
+        detected, percent, component = pipeline.detect_object(frame)
+
+        self.assertTrue(detected)
+        self.assertEqual(percent, 12.5)
+        self.assertEqual(component["bbox_px"], [2, 3, 4, 5])
+        self.assertEqual(component["centroid_px"], [4.0, 5.0])
+        self.assertTrue(component["valid"])
+        # Legacy Race code adjusts ROI coordinates in place.
+        component["bbox_px"][0] += 10
+        component["centroid_px"][1] += 20
+        self.assertEqual(component["bbox_px"][0], 12)
+        self.assertEqual(component["centroid_px"][1], 25)
+        self.assertEqual(self.objects.calls, 1)
+
+    def test_sign_worker_is_kept_behind_request_result_topics(self):
+        worker = FakeSignWorker()
+        pipeline = self.make_pipeline(sign_worker=worker, april=False, traffic=False, objects=False)
+        frame = np.zeros((10, 12, 3), dtype=np.uint8)
+        debug = frame.copy()
+
+        request_id = pipeline.sign_client.submit(
+            frame,
+            debug,
+            confidence_threshold=0.3,
+            target_sign_types=(1,),
+            frame_captured_at=time.monotonic(),
+        )
+        result = pipeline.sign_client.latest()
+
+        self.assertEqual(request_id, 1)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], 1)
+        self.assertEqual(result[1]["text"], "STOP")
+        self.assertEqual(result[1]["confidence"], 0.94)
+        self.assertIs(result[1]["debug_frame"], debug)
+        self.assertEqual(result[1]["threshold"], 0.3)
+        self.assertEqual(result[1]["target_sign_types"], (1,))
+        self.assertTrue(pipeline.sign_client.status()["worker_alive"])
+
+        pipeline.sign_client.pause()
+        self.assertTrue(worker.paused)
+        self.assertIsNone(pipeline.sign_client.submit(frame))
+        pipeline.sign_client.resume()
+        self.assertFalse(worker.paused)
+        pipeline.sign_client.pause_requests()
+        self.assertFalse(worker.requests_enabled)
+        pipeline.sign_client.resume_requests()
+        self.assertTrue(worker.requests_enabled)
+
+    def test_sign_worker_can_be_attached_after_graph_startup(self):
+        pipeline = self.make_pipeline(
+            sign_worker=None, april=False, traffic=False, objects=False
+        )
+        worker = FakeSignWorker()
+        pipeline.attach_sign_worker(worker)
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+
+        request_id = pipeline.sign_client.submit(frame, frame.copy())
+        result = pipeline.sign_client.latest()
+
+        self.assertEqual(request_id, 1)
+        self.assertEqual(result[1]["text"], "STOP")
+
+    def test_disabled_detectors_do_not_create_empty_nodes_or_clients(self):
+        pipeline = self.make_pipeline(
+            sign_worker=None, april=False, traffic=False, objects=False
+        )
+        self.assertIsNone(pipeline.apriltag_client)
+        self.assertIsNone(pipeline.traffic_light_client)
+        self.assertIsNone(pipeline.object_client)
+        self.assertIsNotNone(pipeline.sign_client)
+
+
+if __name__ == "__main__":
+    unittest.main()
