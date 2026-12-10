@@ -21,8 +21,8 @@ class ActionContext:
     goal_id: int
     clock: object
     deadline_ns: int | None
-    _cancel_requested: bool = False
     feedback_type: type
+    _cancel_requested: bool = False
     _feedback: object = field(default_factory=lambda: deque(maxlen=32))
     feedback_dropped: int = 0
 
