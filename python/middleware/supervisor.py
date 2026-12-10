@@ -185,7 +185,11 @@ class RuntimeSupervisor:
             self._handle_fault_locked(key, reason)
 
     def _handle_fault_locked(self, node_name, reason):
-        affected = {node_name}
+        # A critical component failure invalidates the whole runtime, not only
+        # its dependency subtree. Deactivate every node in reverse dependency
+        # order so command-producing nodes stop before their dependencies.
+        critical = self._policies[node_name][1].critical
+        affected = set(self._policies) if critical else {node_name}
         changed = True
         while changed:
             changed = False
@@ -203,7 +207,7 @@ class RuntimeSupervisor:
                     node.deactivate()
             except Exception as exc:
                 self._faults.append((self.clock.now_ns(), "deactivation_failed", f"{name}: {exc}"))
-        self._faults.append((self.clock.now_ns(), node_name, reason))
+        self._faults.append((self.clock.now_ns(), node_name, reason, "critical" if critical else "node"))
         if self.fault_handler is not None:
             try:
                 self.fault_handler(node_name, reason, tuple(name for name in reversed(order) if name in affected))
