@@ -23,11 +23,11 @@ The default mode is \`city\`.
 
 ## Middleware foundation
 
-The `middleware/` package provides a dependency-free in-process topic bus,
-bounded subscriber queues, a deterministic executor, node lifecycle,
-versioned parameters, and typed message contracts. It is not ROS 2, does not
-implement DDS, and is not connected to motor actuation in this initial
-increment.
+The `middleware/` package provides typed in-process topics, bounded freshness-aware queues,
+a cooperative executor with periodic timers, node lifecycle and cleanup,
+injectable clocks, atomic parameters, cancellable actions, typed services,
+a versioned world-state store, graph snapshots and bounded diagnostics.
+It is not ROS 2, does not implement DDS, and is not connected to motor actuation.
 
 Read [Robot Middleware Architecture](../docs/ROBOT_MIDDLEWARE.md) before
 integrating camera, perception, behavior, controller, or simulator components.
