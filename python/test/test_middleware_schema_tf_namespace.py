@@ -181,6 +181,18 @@ class MiddlewareExtensionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transforms.set_transform("camera", "map", 2)
 
+    def test_transform_graph_bounds_frame_and_edge_cardinality(self):
+        by_frames = TransformBuffer(max_frames=3, max_edges=4)
+        by_frames.set_transform("map", "base", 1)
+        by_frames.set_transform("base", "camera", 1)
+        with self.assertRaisesRegex(RuntimeError, "frame capacity"):
+            by_frames.set_transform("camera", "lens", 1)
+
+        by_edges = TransformBuffer(max_frames=8, max_edges=1)
+        by_edges.set_transform("map", "base", 1)
+        with self.assertRaisesRegex(RuntimeError, "edge capacity"):
+            by_edges.set_transform("map", "camera", 1)
+
     def test_transform_history_is_bounded_and_described(self):
         transforms = TransformBuffer(max_samples_per_edge=2)
         for stamp in (1, 2, 3):
