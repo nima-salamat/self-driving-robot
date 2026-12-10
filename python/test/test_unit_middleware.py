@@ -562,6 +562,31 @@ class MiddlewareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             actions.register("/motion//run", int, int, int, lambda *_: 1)
 
+    def test_action_deadline_is_rechecked_after_a_generator_step(self):
+        actions = ActionRegistry(clock=self.clock)
+        def late_action(goal, context):
+            context.clock.advance_ns(5)
+            yield "too late"
+            return goal
+        actions.register("/late", int, str, int, late_action)
+        handle = actions.submit("/late", 1, timeout_ns=5)
+        actions.spin_once()
+        self.assertEqual(handle.status, ActionStatus.EXPIRED)
+        self.assertEqual(handle.take_feedback(), ())
+
+    def test_action_cancellation_during_step_discards_feedback(self):
+        actions = ActionRegistry(clock=self.clock)
+        holder = {}
+        def cancel_during_step(goal, context):
+            holder["handle"].cancel()
+            yield "must not publish"
+            return goal
+        actions.register("/cancel-during-step", int, str, int, cancel_during_step)
+        holder["handle"] = actions.submit("/cancel-during-step", 1)
+        actions.spin_once()
+        self.assertEqual(holder["handle"].status, ActionStatus.CANCELED)
+        self.assertEqual(holder["handle"].take_feedback(), ())
+
     def test_action_invalid_feedback_fails_goal(self):
         actions = ActionRegistry(clock=self.clock)
         def invalid_feedback(*_):
