@@ -81,6 +81,9 @@ class Executor:
             raise ValueError("max_duration_ns must be a non-negative integer")
         # Liveliness is monitored by the executor, not a hidden heartbeat thread.
         self.bus.check_liveliness()
+        check_liveliness = getattr(self.bus, "check_liveliness", None)
+        if callable(check_liveliness):
+            check_liveliness()
         subscriptions = self.bus.subscriptions()
         self._timers = [timer for timer in self._timers if not timer.closed]
         tasks = [*self._timers, *subscriptions, *self._action_registries]
