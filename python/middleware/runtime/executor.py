@@ -56,12 +56,14 @@ class Executor:
         count = len(tasks)
         start = self._cursor % count
         dispatched = 0
+        next_cursor = (start + 1) % count
         for offset in range(count):
             if dispatched >= max_callbacks:
                 break
             if max_duration_ns is not None and monotonic_ns() - started >= max_duration_ns:
                 break
-            task = tasks[(start + offset) % count]
+            task_index = (start + offset) % count
+            task = tasks[task_index]
             try:
                 if isinstance(task, Timer):
                     errors_before = task.callback_errors
@@ -79,6 +81,7 @@ class Executor:
                 self.callback_errors += 1
                 dispatched += 1
                 self.callbacks_dispatched += 1
+                next_cursor = (task_index + 1) % count
                 if self.error_handler is not None:
                     try:
                         self.error_handler(task, exc)
@@ -89,5 +92,6 @@ class Executor:
             if did_dispatch:
                 dispatched += 1
                 self.callbacks_dispatched += 1
-        self._cursor = (start + 1) % count
+                next_cursor = (task_index + 1) % count
+        self._cursor = next_cursor
         return dispatched
