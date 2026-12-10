@@ -71,7 +71,7 @@ camera = runtime.create_node("camera_node")
 planner = runtime.create_node("planner_node")
 
 camera.declare_parameter("fps", 60, validator=lambda value: value > 0)
-camera.create_publisher("/sensors/camera/status", str)
+publisher = camera.create_publisher("/sensors/camera/status", str)
 planner.create_subscription("/sensors/camera/status", str, print)
 
 camera.configure()
@@ -79,7 +79,7 @@ planner.configure()
 camera.activate()
 planner.activate()
 
-camera.publishers[0].publish("camera ready")
+publisher.publish("camera ready")
 runtime.executor.spin_once()
 runtime.shutdown()
 ```
