@@ -135,6 +135,14 @@ class CameraFramePublisherTests(unittest.TestCase):
             adapter._prepare_payload(np.zeros((2, 2, 3), dtype=np.float32))
         with self.assertRaises(ValueError):
             adapter._prepare_payload(np.zeros((2, 2, 2), dtype=np.uint8))
+        with self.assertRaises(ValueError):
+            adapter.publish_capture(np.zeros((2, 2, 3), dtype=np.uint8), timestamp_ns=101)
+        small = CameraFramePublisher(
+            camera, raw_topic="~/small_raw", resized_topic="~/small_resized",
+            max_frame_bytes=10,
+        )
+        with self.assertRaisesRegex(ValueError, "max_frame_bytes"):
+            small._prepare_payload(np.zeros((2, 2, 3), dtype=np.uint8))
         camera.configure()
         camera.activate()
         frame = np.zeros((2, 2, 3), dtype=np.uint8)
