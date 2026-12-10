@@ -142,9 +142,9 @@ class Node:
         try:
             self.on_activate()
             for publisher in self._publishers:
-                publisher.enabled = True
+                publisher._set_enabled(True)
             for subscription in self._subscriptions:
-                subscription.enabled = True
+                subscription.set_enabled(True)
             for name in self._service_names:
                 self.services.set_enabled(name, True)
             for name in self._action_names:
@@ -157,7 +157,7 @@ class Node:
     def deactivate(self):
         self._require(LifecycleState.ACTIVE)
         for subscription in self._subscriptions:
-            subscription.enabled = False
+            subscription.set_enabled(False)
             subscription.clear()
         self._set_communication_enabled(False)
         try:
@@ -251,14 +251,14 @@ class Node:
     def _disable_entities(self, *, clear):
         for publisher in self._publishers:
             try:
-                publisher.enabled = False
+                publisher._set_enabled(False)
             except Exception as exc:
                 self.cleanup_errors.append(
                     f"disable publisher {publisher.topic}: {type(exc).__name__}: {exc}"
                 )
         for subscription in self._subscriptions:
             try:
-                subscription.enabled = False
+                subscription.set_enabled(False)
                 if clear:
                     subscription.clear()
             except Exception as exc:
