@@ -84,16 +84,19 @@ class Subscription:
                         sequence = getattr(header, "sequence", None)
                         source = getattr(header, "source_node", "")
                         frame = getattr(header, "frame_id", "")
+                        epoch = getattr(header, "source_epoch", "")
                         if (
                             isinstance(sequence, bool)
                             or not isinstance(sequence, int)
                             or sequence < 0
                             or not isinstance(source, str)
+                            or not source
                             or not isinstance(frame, str)
+                            or not isinstance(epoch, str)
                         ):
                             self.dropped += 1
                             continue
-                        key = (source, frame)
+                        key = (source, frame, epoch)
                         previous = self._last_sequences.get(key)
                         if previous is not None and sequence <= previous:
                             self.dropped += 1
