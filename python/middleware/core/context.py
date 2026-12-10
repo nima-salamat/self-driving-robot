@@ -34,6 +34,10 @@ class MiddlewareContext:
             raise RuntimeError("Middleware context is closed")
         node = Node(name, self.bus)
         node.attach_communication(services=self.services, actions=self.actions)
+        node.context = self
+        node.parameters = self.parameters
+        node.state_store = self.state
+        node.metrics = self.metrics
         self.nodes.add(node)
         return node
 
