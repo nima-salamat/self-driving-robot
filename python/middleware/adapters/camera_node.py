@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from ..communication import SENSOR_LATEST
 from ..core.node import Node
 from .camera import CameraFramePublisher
 
@@ -73,9 +74,7 @@ class CameraNode(Node):
             self,
             raw_topic=raw_topic,
             resized_topic=resized_topic,
-            qos=qos if qos is not None else __import__(
-                "middleware.communication", fromlist=["SENSOR_LATEST"]
-            ).SENSOR_LATEST,
+            qos=qos if qos is not None else SENSOR_LATEST,
             frame_id=frame_id,
             encoding=encoding,
             copy_payload=copy_payload,
