@@ -1,0 +1,103 @@
+"""Tests for the ownership-safe camera-to-middleware adapter."""
+import unittest
+
+import numpy as np
+
+from middleware import ManualClock, MiddlewareContext, SENSOR_LATEST
+from middleware.adapters import CameraFramePublisher
+
+
+class CameraFramePublisherTests(unittest.TestCase):
+    def test_publishes_immutable_owned_raw_and_resized_frames(self):
+        clock = ManualClock(500)
+        context = MiddlewareContext(clock=clock)
+        camera = context.create_node("camera", namespace="/sensors")
+        consumer = context.create_node("vision", namespace="/perception")
+        adapter = CameraFramePublisher(camera)
+
+        received_raw = []
+        received_resized = []
+        consumer.create_subscription(
+            "/sensors/camera/image_raw",
+            __import__("middleware").ImageFrame,
+            received_raw.append,
+            qos=SENSOR_LATEST,
+        )
+        consumer.create_subscription(
+            "/sensors/camera/image_resized",
+            __import__("middleware").ImageFrame,
+            received_resized.append,
+            qos=SENSOR_LATEST,
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+
+        raw = np.full((8, 10, 3), 255, dtype=np.uint8)
+        resized = np.full((4, 5, 3), 127, dtype=np.uint8)
+        receipt = adapter.publish_capture(raw, resized)
+        raw.fill(0)
+        resized.fill(0)
+
+        self.assertEqual(receipt.sequence, 1)
+        self.assertEqual(receipt.timestamp_ns, 500)
+        self.assertEqual((receipt.raw_subscribers, receipt.resized_subscribers), (1, 1))
+        self.assertEqual(context.executor.spin_once(max_callbacks=8), 2)
+
+        self.assertEqual(received_raw[0].header.source_node, "/sensors/camera")
+        self.assertEqual(received_raw[0].header.source_epoch, adapter.source_epoch)
+        self.assertEqual(received_raw[0].header.sequence, 1)
+        self.assertEqual(received_raw[0].encoding, "bgr8")
+        self.assertTrue(np.all(received_raw[0].data == 255))
+        self.assertTrue(np.all(received_resized[0].data == 127))
+        self.assertFalse(received_raw[0].data.flags.writeable)
+        self.assertFalse(received_resized[0].data.flags.writeable)
+        context.shutdown()
+
+    def test_reuses_one_payload_when_raw_and_resized_are_same_frame(self):
+        context = MiddlewareContext(clock=ManualClock(10))
+        camera = context.create_node("camera")
+        adapter = CameraFramePublisher(camera)
+        frame = np.zeros((3, 4, 3), dtype=np.uint8)
+        prepared, *_ = adapter._prepare_payload(frame)
+        camera.configure()
+        camera.activate()
+        adapter.publish_capture(frame, frame)
+        self.assertIs(adapter.raw_publisher.qos, adapter.resized_publisher.qos)
+        context.shutdown()
+
+    def test_rejects_invalid_frames_and_non_monotonic_timestamps(self):
+        context = MiddlewareContext(clock=ManualClock(100))
+        camera = context.create_node("camera")
+        adapter = CameraFramePublisher(camera)
+        with self.assertRaises(ValueError):
+            adapter.publish_capture(None)
+        with self.assertRaises(TypeError):
+            adapter._prepare_payload(np.zeros((2, 2, 3), dtype=np.float32))
+        with self.assertRaises(ValueError):
+            adapter._prepare_payload(np.zeros((2, 2, 2), dtype=np.uint8))
+        camera.configure()
+        camera.activate()
+        frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        adapter.publish_capture(frame, timestamp_ns=100)
+        with self.assertRaises(ValueError):
+            adapter.publish_capture(frame, timestamp_ns=99)
+        context.shutdown()
+
+    def test_publisher_obeys_node_lifecycle(self):
+        context = MiddlewareContext(clock=ManualClock(1))
+        camera = context.create_node("camera")
+        adapter = CameraFramePublisher(camera)
+        with self.assertRaises(RuntimeError):
+            adapter.publish_capture(np.zeros((2, 2, 3), dtype=np.uint8))
+        camera.configure()
+        camera.activate()
+        camera.deactivate()
+        with self.assertRaises(RuntimeError):
+            adapter.publish_capture(np.zeros((2, 2, 3), dtype=np.uint8))
+        context.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()
