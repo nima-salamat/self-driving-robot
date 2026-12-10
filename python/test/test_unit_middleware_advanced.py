@@ -26,8 +26,8 @@ class MiddlewareAdvancedTests(unittest.TestCase):
             "robot.motion.command", "1.0", "robot.motion.command", "1.1"
         ))
         self.assertEqual(
-            registry.validate("robot.motion.command", "1.0", {"speed": 1}),
-            {"speed": 1},
+            registry.validate("robot.motion.command", "1.0", {"speed": 1, "steering": 0}),
+            {"speed": 1, "steering": 0},
         )
         with self.assertRaises(TypeError):
             registry.validate("robot.motion.command", "1.0", [])
@@ -167,7 +167,7 @@ class MiddlewareAdvancedTests(unittest.TestCase):
         perception = context.create_node("perception", dependencies=("camera",))
         behavior = context.create_node("behavior", dependencies=("perception",))
         self.assertEqual(
-            context.supervisor.start_all(), ("camera", "perception", "behavior")
+            context.supervisor.start_all(), ("/camera", "/perception", "/behavior")
         )
         self.assertTrue(all(
             node.state.value == "active" for node in (camera, perception, behavior)
