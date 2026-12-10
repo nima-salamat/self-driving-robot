@@ -106,13 +106,22 @@ class Publisher:
         self.topic = topic
         self.message_type = message_type
         self.enabled = False
+        self.closed = False
 
     def publish(self, message):
         if not self.enabled:
             raise RuntimeError(f"Publisher for {self.topic} is not active")
         if not isinstance(message, self.message_type):
             raise TypeError(f"{self.topic} expects {self.message_type.__name__}, got {type(message).__name__}")
+        if self.closed:
+            raise RuntimeError(f"Publisher for {self.topic} is closed")
         return self._bus.publish(self.topic, message)
+
+    def close(self):
+        if not self.closed:
+            self.enabled = False
+            self.closed = True
+            self._bus._unregister_publisher(self)
 
 
 class TopicBus:
@@ -122,6 +131,7 @@ class TopicBus:
         self._lock = threading.RLock()
         self.clock = clock or SystemClock()
         self._subscriptions = {}
+        self._publishers = {}
         self._topic_types = {}
 
     @staticmethod
@@ -141,7 +151,10 @@ class TopicBus:
 
     def create_publisher(self, topic, message_type):
         self._register_type(topic, message_type)
-        return Publisher(self, topic, message_type)
+        publisher = Publisher(self, topic, message_type)
+        with self._lock:
+            self._publishers.setdefault(topic, []).append(publisher)
+        return publisher
 
     def subscribe(self, topic, message_type, callback, qos=None):
         self._register_type(topic, message_type)
@@ -173,8 +186,22 @@ class TopicBus:
                 group.remove(subscription)
             if not group:
                 self._subscriptions.pop(subscription.topic, None)
-            # Keep the topic type registered: publishers may outlive subscribers.
         subscription.close()
+        with self._lock:
+            self._cleanup_topic(subscription.topic)
+
+    def _unregister_publisher(self, publisher):
+        with self._lock:
+            group = self._publishers.get(publisher.topic, [])
+            if publisher in group:
+                group.remove(publisher)
+            if not group:
+                self._publishers.pop(publisher.topic, None)
+            self._cleanup_topic(publisher.topic)
+
+    def _cleanup_topic(self, topic):
+        if not self._subscriptions.get(topic) and not self._publishers.get(topic):
+            self._topic_types.pop(topic, None)
 
     def subscriptions(self):
         with self._lock:
