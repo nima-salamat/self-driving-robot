@@ -48,13 +48,16 @@ class Executor:
             task = tasks[(start + offset) % count]
             try:
                 if isinstance(task, Timer):
+                    errors_before = task.callback_errors
                     did_dispatch = task.dispatch_if_due()
-                    if task.callback_errors:
+                    if task.callback_errors > errors_before:
                         self.callback_errors += 1
                 else:
                     did_dispatch = task.dispatch_one()
             except Exception as exc:
                 self.callback_errors += 1
+                dispatched += 1
+                self.callbacks_dispatched += 1
                 if self.error_handler is not None:
                     try:
                         self.error_handler(task, exc)
