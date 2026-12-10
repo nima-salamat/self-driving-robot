@@ -111,10 +111,10 @@ class MiddlewareTests(unittest.TestCase):
             received.append, qos=QoSProfile(depth=5, enforce_sequence=True),
             message_type=Stamped,
         )
-        publisher.publish(Stamped(MessageHeader(1000, 1, source_node="camera")))
-        publisher.publish(Stamped(MessageHeader(1000, 3, source_node="camera")))
-        publisher.publish(Stamped(MessageHeader(1000, 2, source_node="camera")))
-        publisher.publish(Stamped(MessageHeader(1000, 3, source_node="camera")))
+        publisher.publish(Stamped(MessageHeader(1000, 1, source_node="camera", source_epoch="boot-a")))
+        publisher.publish(Stamped(MessageHeader(1000, 3, source_node="camera", source_epoch="boot-a")))
+        publisher.publish(Stamped(MessageHeader(1000, 2, source_node="camera", source_epoch="boot-a")))
+        publisher.publish(Stamped(MessageHeader(1000, 3, source_node="camera", source_epoch="boot-a")))
         publisher.publish(Stamped(MessageHeader(1000, 4, source_node="camera", valid=False)))
         executor = Executor(self.bus)
         self.assertEqual(executor.spin_once(), 1)
