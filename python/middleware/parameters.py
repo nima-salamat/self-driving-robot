@@ -1,17 +1,20 @@
 """Thread-safe, validated, versioned parameter storage."""
+from collections import deque
 from copy import deepcopy
 from types import MappingProxyType
 import threading
 
 
 class ParameterStore:
-    def __init__(self):
+    def __init__(self, *, listener_error_limit=32):
+        if listener_error_limit < 1:
+            raise ValueError("listener_error_limit must be positive")
         self._lock = threading.RLock()
         self._values = {}
         self._validators = {}
         self._listeners = []
         self._version = 0
-        self.listener_errors = []
+        self.listener_errors = deque(maxlen=listener_error_limit)
 
     @property
     def version(self):
@@ -52,7 +55,8 @@ class ParameterStore:
             try:
                 listener(version, snapshot)
             except Exception as exc:
-                self.listener_errors.append(f"{type(exc).__name__}: {exc}")
+                with self._lock:
+                    self.listener_errors.append(f"{type(exc).__name__}: {exc}")
         return version
 
     def add_listener(self, callback):
