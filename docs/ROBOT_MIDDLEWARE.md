@@ -148,6 +148,8 @@ and sequence protocol.
   it. Automatic liveliness is renewed while the executor is making progress.
   These checks are local and cannot supervise a process after the executor has
   stopped.
+- Publisher and subscriber lifespan limits expire queued samples and prevent
+  stale transient-local history from being replayed to late joiners.
 - State queues are bounded. Service calls validate request/response types.
   Synchronous service handlers cannot be forcibly interrupted; deadline
   overruns are reported after the handler returns.
