@@ -17,6 +17,18 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/modes/race/` | Race defaults and Race control/perception orchestration. |
 | `python/modes/simulation/` | Adapter contract, CARLA/AVIS adapters, virtual actuator mapping and simulator runtime. |
 
+## Middleware foundation
+
+| Path | Responsibility |
+|---|---|
+| `python/middleware/bus.py` | Typed in-process publishers, subscriptions and bounded topic queues. |
+| `python/middleware/qos.py` | Queue depth, overflow and optional message-age policies. |
+| `python/middleware/executor.py` | Deterministic callback dispatch without worker threads. |
+| `python/middleware/node.py` | Node lifecycle and publisher/subscriber ownership. |
+| `python/middleware/parameters.py` | Thread-safe, validated, versioned parameters and snapshots. |
+| `python/middleware/messages/` | Timestamped image and expiring motion message contracts. |
+| `docs/ROBOT_MIDDLEWARE.md` | Target architecture, invariants, migration sequence and performance criteria. |
+
 ## Camera and perception
 
 | Path | Responsibility |
