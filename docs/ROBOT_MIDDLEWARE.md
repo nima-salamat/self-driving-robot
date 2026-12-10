@@ -215,8 +215,8 @@ freshness, bounded work, deterministic diagnosis, and safe degradation.
 | Transactional configuration | Atomic multi-parameter commits, validators and change observers. | A partially applied PID or camera configuration is not acceptable. |
 | Goal-oriented behavior | Cooperative actions expose progress, deadlines and cancellation. | Crosswalk and maneuver sequences need explicit state, not hidden blocking loops. |
 | Versioned world state | Optimistic concurrency protects small shared state snapshots. | Perception and behavior can detect stale decisions instead of silently overwriting newer state. |
-| Replay and provenance (planned) | Record event metadata, configuration version, model identity and clock domain; keep image blobs out of the in-memory event journal. | Reproduce a field failure with the exact detector/configuration context. |
-| Transform graph (planned) | Timestamped frame transforms with interpolation limits and validity windows. | Camera, wheel, IMU and map geometry need explicit frame semantics. |
+| Replay and provenance (metadata journal implemented; persistent replay planned) | Record event metadata, configuration version, model identity and clock domain; keep image blobs out of the in-memory event journal. | Reproduce a field failure with the exact detector/configuration context. |
+| Transform graph (3-D timestamped buffer implemented) | Timestamped frame transforms with interpolation limits and validity windows. | Camera, wheel, IMU and map geometry need explicit frame semantics. |
 | Adaptive compute budget (planned) | Measure p95 age/latency and shed optional debug, visualization or secondary inference work first. | Preserve the core control path under Raspberry Pi CPU pressure. |
 | Transport plug-ins (planned) | In-process default; ownership-safe shared-memory slots locally; optional remote transport later. | Avoid serialization and network discovery overhead until a real use case exists. |
 
@@ -262,3 +262,64 @@ an optimization:
 
 Do not claim this middleware is faster than ROS 2 or the current runtime
 without repeatable measurements under the same workload.
+
+## Implementation update: ROS 2 research and implemented extensions
+
+The original roadmap above was written before the latest extension work. The
+following items are now implemented in this branch and supersede the earlier
+planned labels:
+
+- **Schema registry:** stable dotted message names, MAJOR.MINOR versions,
+  units/frame metadata, and explicit producer-version compatibility. The
+  registry does not infer compatibility from Python annotations.
+- **Transform buffer:** bounded parent/child 3-D frame tree, normalized
+  quaternions, composition/inversion, translation interpolation, quaternion
+  SLERP, latest-common-time lookup, graph validation, and no extrapolation by
+  default. It is not a complete tf2 replacement.
+- **Event journal:** bounded metadata-only ring with monotonic sequence,
+  timestamp, node/topic, schema/config version, source sequence and trace ID.
+  Image/tensor payloads are rejected and must use a separate blob-retention path.
+- **Runtime supervisor:** dependency validation and topological startup,
+  reverse-order deactivation, heartbeat leases, fault propagation to dependent
+  nodes, and explicit manual recovery. Automatic restart is intentionally
+  omitted because hardware-owning nodes may require a firmware recovery
+  handshake or operator approval.
+- **Runtime graph:** nodes, endpoint/QoS state, parameter descriptors, schemas,
+  transform edges, supervisor state, metrics and retained journal metadata.
+- **QoS health contracts:** deadline misses and manual publisher-liveliness
+  leases are monitored by the executor. Source-age and queue-residence limits
+  remain distinct. These are local process contracts, not DDS status events or
+  network watchdog guarantees.
+
+## ROS 2 source and research references
+
+The implementation choices were checked against the ROS 2 design documents,
+client-library source, and real-time scheduling literature:
+
+- [rclcpp Executor implementation](https://github.com/ros2/rclcpp/blob/rolling/rclcpp/src/rclcpp/executor.cpp)
+  and [ROS 2 executor documentation](https://github.com/ros2/ros2_documentation/blob/rolling/source/ROS-Framework/client-libraries/About-Executors/About-Executors.rst):
+  execution is separated from node logic; scheduling behavior and callback
+  concurrency are explicit design concerns.
+- [ROS 2 QoS design](https://github.com/ros2/design/blob/gh-pages/articles/qos.md)
+  and [Deadline, Liveliness, Lifespan design](https://github.com/ros2/design/blob/gh-pages/articles/qos_deadline_liveliness_lifespan.md):
+  offered/requested compatibility and freshness/health contracts informed the
+  local QoS model.
+- [Managed-node lifecycle design](https://design.ros2.org/articles/node_lifecycle.html):
+  lifecycle transitions and external supervision informed dependency-aware
+  startup and safe deactivation.
+- [Intra-process communication design](https://github.com/ros2/design/blob/gh-pages/articles/intraprocess_communication.md):
+  per-subscriber buffering and avoiding unnecessary serialization informed
+  the local in-process path; this Python implementation does not claim
+  ownership-transfer zero-copy semantics.
+- [A Survey of Real-Time Support, Analysis, and Advancements in ROS 2](https://arxiv.org/abs/2601.10722)
+  and [Reconciling ROS 2 with Classical Real-Time Scheduling of Periodic Tasks](https://doi.org/10.1109/RTAS65571.2025.00027):
+  scheduling research motivates measuring reaction time, response time, data
+  age, dropped jobs and end-to-end latency instead of assuming a fair executor
+  alone provides hard real-time guarantees.
+- [PiCAS: Priority-Driven Chain-Aware Scheduling for ROS 2](https://doi.org/10.1109/RTAS52030.2021.00028):
+  callback-chain timing motivates preserving timestamps and traceability
+  across perception-to-control stages.
+
+These references are design inputs, not claims that this middleware implements
+DDS, rclcpp, tf2, or the schedulability guarantees studied in those papers.
+
