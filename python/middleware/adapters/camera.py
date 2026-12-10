@@ -12,6 +12,7 @@ import numpy as np
 from ..communication import SENSOR_LATEST, QoSProfile
 from ..core.node import LifecycleState
 from ..messages import FrameLease, ImageFrame, MessageHeader
+from ..messages.schemas import create_schema_publisher
 
 
 @dataclass(frozen=True)
