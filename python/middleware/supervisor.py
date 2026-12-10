@@ -94,6 +94,10 @@ class RuntimeSupervisor:
             self._heartbeats[node_key] = self.clock.now_ns()
         return policy
 
+    def _display_name(self, key):
+        node = self._policies[key][0]
+        return key if getattr(node, "namespace", "/") != "/" else node.name
+
     def _ordered_names(self):
         names = set(self._policies)
         for name, (_, policy) in self._policies.items():
@@ -141,7 +145,7 @@ class RuntimeSupervisor:
                     self._record("supervisor_node_started", name)
                 self._started = True
                 self._record("supervisor_started", details_count=len(started))
-                return tuple(started)
+                return tuple(self._display_name(name) for name in started)
             except Exception as exc:
                 for name in reversed(started):
                     node = self._policies[name][0]
@@ -190,7 +194,7 @@ class RuntimeSupervisor:
             for name in expired:
                 if self._policies[name][0].state == LifecycleState.ACTIVE:
                     self._handle_fault_locked(name, "heartbeat_timeout")
-                    results.append(name)
+                    results.append(self._display_name(name))
             return tuple(results)
 
     def report_fault(self, node_name, reason):
@@ -268,7 +272,7 @@ class RuntimeSupervisor:
                     self._faults.append((self.clock.now_ns(), "shutdown_failed", f"{name}: {exc}"))
             self._started = False
             self._record("supervisor_stopped", details_count=len(stopped))
-            return tuple(stopped)
+            return tuple(self._display_name(name) for name in stopped)
 
     def snapshot(self):
         with self._lock:
