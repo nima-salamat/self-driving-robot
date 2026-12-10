@@ -84,9 +84,11 @@ cross-process transport, and hardware actuation integration remain deferred.
 - `/safety/status`
 
 Messages carry monotonic timestamps, sequence numbers, source identity,
-source epoch, and validity. Sequence-aware QoS rejects duplicates and
-out-of-order samples per (source, frame, epoch); a producer restart must issue
-a new source epoch before its sequence counter resets. Actuator commands
+source epoch, and validity. Timestamps must use the same monotonic clock domain
+as the receiving bus. Sequence-aware QoS requires a non-empty source identity
+and epoch, then rejects duplicates and out-of-order samples per
+(source, frame, epoch); a producer restart must issue a new source epoch before
+its sequence counter resets. Actuator commands
 additionally carry an exclusive expiry deadline.
 
 Image payloads remain references in-process; the frozen dataclass does not
