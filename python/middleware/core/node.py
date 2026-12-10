@@ -128,19 +128,30 @@ class Node:
     def action_names(self):
         return tuple(self._action_names)
 
-    def create_publisher(self, topic, message_type, qos=None):
+    def create_publisher(
+        self, topic, message_type, qos=None, *, schema_name=None, schema_version=None,
+    ):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Publishers can only be created before node activation")
         topic = self._resolve_endpoint_name(topic)
-        publisher = self.bus.create_publisher(topic, message_type, qos=qos)
+        publisher = self.bus.create_publisher(
+            topic, message_type, qos=qos,
+            schema_name=schema_name, schema_version=schema_version,
+        )
         self._publishers.append(publisher)
         return publisher
 
-    def create_subscription(self, topic, message_type, callback, qos=None):
+    def create_subscription(
+        self, topic, message_type, callback, qos=None, *,
+        schema_name=None, schema_version=None,
+    ):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Subscriptions can only be created before node activation")
         topic = self._resolve_endpoint_name(topic)
-        subscription = self.bus.subscribe(topic, message_type, callback, qos)
+        subscription = self.bus.subscribe(
+            topic, message_type, callback, qos,
+            schema_name=schema_name, schema_version=schema_version,
+        )
         self._subscriptions.append(subscription)
         return subscription
 
