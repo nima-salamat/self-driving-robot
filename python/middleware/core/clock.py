@@ -17,21 +17,21 @@ class ManualClock:
     """A manually advanced monotonic clock; useful for deterministic replay."""
 
     def __init__(self, initial_ns: int = 0):
-        if initial_ns < 0:
-            raise ValueError("initial_ns cannot be negative")
-        self._now_ns = int(initial_ns)
+        if isinstance(initial_ns, bool) or not isinstance(initial_ns, int) or initial_ns < 0:
+            raise ValueError("initial_ns must be a non-negative integer")
+        self._now_ns = initial_ns
 
     def now_ns(self) -> int:
         return self._now_ns
 
     def advance_ns(self, delta_ns: int) -> int:
-        if delta_ns < 0:
-            raise ValueError("A monotonic clock cannot move backwards")
-        self._now_ns += int(delta_ns)
+        if isinstance(delta_ns, bool) or not isinstance(delta_ns, int) or delta_ns < 0:
+            raise ValueError("delta_ns must be a non-negative integer")
+        self._now_ns += delta_ns
         return self._now_ns
 
     def set_ns(self, value_ns: int) -> int:
-        if value_ns < self._now_ns:
-            raise ValueError("A monotonic clock cannot move backwards")
-        self._now_ns = int(value_ns)
+        if isinstance(value_ns, bool) or not isinstance(value_ns, int) or value_ns < self._now_ns:
+            raise ValueError("value_ns must be an integer and cannot move backwards")
+        self._now_ns = value_ns
         return self._now_ns
