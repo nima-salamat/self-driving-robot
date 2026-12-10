@@ -534,13 +534,13 @@ class SignDetectionClient:
         return worker.status()
 
     def close(self):
-        if self._closed:
-            return True
         self._closed = True
         worker = self.detector_node.worker
         if worker is None:
             return True
         close = getattr(worker, "close", None)
         if callable(close):
+            # A previous close may have timed out while inference was still
+            # running. Allow another call to wait for the worker to finish.
             return close()
         return True
