@@ -64,7 +64,9 @@ assert received == [42]
 ## Execution and safety model
 
 - The executor creates no worker threads; callbacks run on the thread calling
-  `spin_once`.
+  `spin_once`. Executor scheduling, ActionRegistry registration/submission and
+  Node lifecycle are single-owner-thread APIs. ActionHandle cancellation is
+  safe from another thread.
 - Subscriber queues, action feedback/history, timer count, world-state keys
   and diagnostic metric cardinality are bounded.
 - A callback exception is isolated from other subscriptions. Repeated failures
