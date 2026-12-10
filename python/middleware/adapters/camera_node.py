@@ -9,9 +9,12 @@ legacy shared-memory latest-frame slot cannot be overwritten under readers.
 from __future__ import annotations
 
 import logging
+import math
 import threading
+import time
 
 from ..communication import SENSOR_LATEST
+from ..core.clock import SystemClock
 from ..core.node import Node
 from .camera import CameraFramePublisher
 
@@ -79,6 +82,7 @@ class CameraNode(Node):
         self.frames_skipped = 0
         self.capture_errors = 0
         self.last_error = None
+        self._last_error_log_at = 0.0
 
     def on_configure(self):
         if self.camera is None:
@@ -135,7 +139,10 @@ class CameraNode(Node):
             except Exception as exc:
                 self.capture_errors += 1
                 self.last_error = f"{type(exc).__name__}: {exc}"
-                logger.exception("CameraNode %s failed to publish a frame", self.name)
+                now = time.monotonic()
+                if now - self._last_error_log_at >= 1.0:
+                    logger.exception("CameraNode %s failed to publish a frame", self.name)
+                    self._last_error_log_at = now
                 self._capture_stop.wait(0.02)
 
     def capture_once(self):
@@ -147,10 +154,23 @@ class CameraNode(Node):
         if not self.frame_publisher.raw_publisher.enabled:
             raise RuntimeError("camera publishers are not active")
         raw, resized = self.camera.capture_frame(with_resize=True)
-        if raw is None:
+        if raw is None or getattr(self.camera, "last_capture_valid", True) is False:
+            # Camera.capture_frame() can return a non-None intermediate array
+            # after an exception. Never relabel that stale/invalid buffer with
+            # a fresh middleware timestamp.
             self.frames_skipped += 1
             return None
+
         timestamp_ns = self.bus.clock.now_ns()
+        capture_at = getattr(self.camera, "last_capture_at", None)
+        if (
+            isinstance(self.bus.clock, SystemClock)
+            and isinstance(capture_at, (int, float))
+            and not isinstance(capture_at, bool)
+            and math.isfinite(capture_at)
+            and capture_at > 0
+        ):
+            timestamp_ns = int(capture_at * 1_000_000_000)
         receipt = self.frame_publisher.publish_capture(
             raw, resized, timestamp_ns=timestamp_ns
         )
