@@ -83,6 +83,22 @@ class Node:
         if journal is not None:
             try:
                 journal.record(
+                    "lifecycle_transition",
+                    timestamp_ns=timestamp_ns,
+                    node=self.fully_qualified_name,
+                    details={
+                        "transition": transition,
+                        "from": previous_state.value,
+                        "to": self.state.value,
+                        "success": bool(success),
+                    },
+                )
+            except Exception:
+                pass
+        journal = getattr(self.context, "journal", None)
+        if journal is not None:
+            try:
+                journal.record(
                     "node_lifecycle",
                     timestamp_ns=timestamp_ns,
                     node=self.fully_qualified_name,
