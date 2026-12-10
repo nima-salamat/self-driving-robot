@@ -66,8 +66,12 @@ class ActionRegistry:
     """Action handlers are generators advanced by spin_once; no implicit threads."""
 
     def __init__(self, clock=None, *, max_active_goals=32, history_limit=256):
-        if max_active_goals < 1 or history_limit < 1:
-            raise ValueError("Action limits must be positive")
+        for name, value in (
+            ("max_active_goals", max_active_goals),
+            ("history_limit", history_limit),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
         self.clock = clock or SystemClock()
         self.max_active_goals = max_active_goals
         self.history_limit = history_limit
@@ -113,8 +117,8 @@ class ActionRegistry:
         return handle
 
     def spin_once(self, max_steps=16):
-        if max_steps < 1:
-            return 0
+        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
+            raise ValueError("max_steps must be a positive integer")
         advanced = 0
         for handle in tuple(self._goals.values()):
             if advanced >= max_steps:
