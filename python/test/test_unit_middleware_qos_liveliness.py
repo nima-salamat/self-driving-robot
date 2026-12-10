@@ -89,6 +89,84 @@ class QoSLivelinessTests(unittest.TestCase):
         self.assertEqual(publisher.deadline_misses, 2)
         runtime.shutdown()
 
+
+    def test_publisher_lifespan_expires_queued_samples(self):
+        clock = ManualClock(100)
+        runtime = MiddlewareContext(clock=clock)
+        source = runtime.create_node("lifespan_source")
+        consumer = runtime.create_node("lifespan_consumer")
+        publisher = source.create_publisher(
+            "/lifespan/data", int, qos=QoSProfile(lifespan_ns=10)
+        )
+        received = []
+        subscription = consumer.create_subscription(
+            "/lifespan/data", int, received.append
+        )
+        source.configure()
+        consumer.configure()
+        source.activate()
+        consumer.activate()
+
+        publisher.publish(7)
+        clock.advance_ns(10)
+        runtime.executor.spin_once()
+        self.assertEqual(received, [])
+        self.assertEqual(subscription.dropped, 1)
+        runtime.shutdown()
+
+    def test_transient_local_history_does_not_replay_expired_samples(self):
+        clock = ManualClock(100)
+        runtime = MiddlewareContext(clock=clock)
+        source = runtime.create_node("lifespan_writer")
+        publisher = source.create_publisher(
+            "/lifespan/latched",
+            int,
+            qos=QoSProfile(depth=2, durability="transient_local", lifespan_ns=10),
+        )
+        source.configure()
+        source.activate()
+        publisher.publish(9)
+        clock.advance_ns(11)
+
+        consumer = runtime.create_node("late_lifespan_reader")
+        received = []
+        subscription = consumer.create_subscription(
+            "/lifespan/latched",
+            int,
+            received.append,
+            qos=QoSProfile(depth=2, durability="transient_local"),
+        )
+        consumer.configure()
+        consumer.activate()
+        runtime.executor.spin_once()
+        self.assertEqual(received, [])
+        self.assertEqual(subscription.dropped, 1)
+        runtime.shutdown()
+
+    def test_subscriber_lifespan_can_be_stricter_than_publisher(self):
+        clock = ManualClock(100)
+        runtime = MiddlewareContext(clock=clock)
+        source = runtime.create_node("lifespan_writer")
+        consumer = runtime.create_node("short_lived_reader")
+        publisher = source.create_publisher(
+            "/lifespan/short", int, qos=QoSProfile(lifespan_ns=100)
+        )
+        received = []
+        subscription = consumer.create_subscription(
+            "/lifespan/short", int, received.append,
+            qos=QoSProfile(lifespan_ns=5),
+        )
+        source.configure()
+        consumer.configure()
+        source.activate()
+        consumer.activate()
+        publisher.publish(11)
+        clock.advance_ns(6)
+        runtime.executor.spin_once()
+        self.assertEqual(received, [])
+        self.assertEqual(subscription.dropped, 1)
+        runtime.shutdown()
+
     def test_manual_liveliness_lease_detects_a_stalled_publisher(self):
         clock = ManualClock(1_000)
         runtime = MiddlewareContext(clock=clock)
