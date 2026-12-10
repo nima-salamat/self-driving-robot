@@ -13,7 +13,9 @@ class MiddlewareContext:
     """Owns shared registries and wires nodes, actions, and the executor."""
 
     def __init__(self, clock=None, *, max_timers=128):
-        self.clock = clock or SystemClock()
+        self.clock = clock if clock is not None else SystemClock()
+        if not callable(getattr(self.clock, "now_ns", None)):
+            raise TypeError("clock must provide now_ns()")
         self.bus = TopicBus(clock=self.clock)
         self.services = ServiceRegistry()
         self.actions = ActionRegistry(clock=self.clock)
