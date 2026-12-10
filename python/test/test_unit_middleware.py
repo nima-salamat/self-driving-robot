@@ -123,6 +123,20 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual([item.header.sequence for item in received], [1, 3])
         self.assertEqual(sub.dropped, 3)
 
+    def test_sequence_epoch_allows_producer_restart(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=3, enforce_sequence=True),
+            message_type=Stamped,
+        )
+        publisher.publish(Stamped(MessageHeader(1000, 10, source_node="camera", source_epoch="boot-a")))
+        publisher.publish(Stamped(MessageHeader(1000, 0, source_node="camera", source_epoch="boot-b")))
+        executor = Executor(self.bus)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual([item.header.source_epoch for item in received], ["boot-a", "boot-b"])
+        self.assertEqual(sub.dropped, 0)
+
     def test_queue_age_is_separate_from_source_age(self):
         received = []
         _, _, publisher, sub = self._active_pair(
@@ -393,6 +407,11 @@ class MiddlewareTests(unittest.TestCase):
             actions.spin_once(max_steps=1)
         self.assertEqual(advanced, [0, 1, 2, 3])
         self.assertTrue(all(handle.status == ActionStatus.RUNNING for handle in handles))
+
+    def test_action_rejects_blocking_non_generator_handler(self):
+        actions = ActionRegistry()
+        with self.assertRaises(TypeError):
+            actions.register("/blocking", int, int, int, lambda goal, context: goal)
 
     def test_action_rejects_non_normalized_endpoint_names(self):
         actions = ActionRegistry()
