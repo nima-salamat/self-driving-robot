@@ -61,12 +61,15 @@ worker processes only when profiling demonstrates a benefit.
 | Parameter | Namespaced, validated, versioned configuration |
 | Lifecycle | Explicit configure/activate/deactivate/shutdown transitions |
 
-The current foundation implements in-process topics, bounded QoS queues,
-sequence-aware freshness checks, cooperative callback scheduling and timers,
-node lifecycle and cleanup, atomic parameter updates, typed message contracts,
-request/response services, cooperative cancellable actions, a bounded
-versioned world-state store, injectable clocks, node graph snapshots, and
-bounded diagnostics (including metric-series cardinality). Remote discovery,
+The current foundation implements a unified MiddlewareContext that owns the
+in-process bus, service/action registries, parameters, state, diagnostics,
+node registry and executor. Nodes own their topic endpoints and can register
+lifecycle-gated services/actions. The executor advances action generators as
+well as topic callbacks and timers. The runtime also provides bounded QoS
+queues, sequence-aware freshness checks, node lifecycle and cleanup, atomic
+parameter updates, typed message contracts, a bounded versioned world-state
+store, injectable clocks, node graph snapshots, and bounded diagnostics
+(including metric-series cardinality). Remote discovery,
 cross-process transport, and hardware actuation integration remain deferred.
 
 ### Topic naming
