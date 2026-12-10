@@ -61,6 +61,8 @@ worker processes only when profiling demonstrates a benefit.
 | Parameter | Namespaced, validated, versioned configuration |
 | Lifecycle | Explicit configure/activate/deactivate/shutdown transitions |
 
+The topic layer now supports ROS 2-style offered/requested reliability and durability compatibility checks. Publisher and subscriber QoS are independently configured; incompatible endpoints fail at creation rather than silently forming a dead topic. Transient-local publishers retain a bounded per-publisher history and replay it to late-joining transient-local subscriptions on activation. This is deliberately a local approximation: there is no DDS transport, persistence across publisher destruction, or network reliability protocol.
+
 The current foundation implements a unified MiddlewareContext that owns the
 in-process bus, service/action registries, parameters, state, diagnostics,
 node registry and executor. Nodes own their topic endpoints and can register
@@ -109,7 +111,13 @@ and sequence protocol.
 ## QoS and scheduling rules
 
 - Sensor streams use bounded latest-value queues; old frames are discarded
-  rather than accumulating into a latency backlog.
+  rather than accumulating into a latency backlog. `SENSOR_LATEST` and
+  `PERCEPTION_LATEST` request best-effort delivery; publisher/subscriber
+  reliability and durability are checked using offered/requested compatibility.
+- Volatile endpoints do not retain samples. Transient-local publishers retain
+  up to their configured depth and replay retained samples only to transient-local
+  subscriptions when those subscriptions activate. History is process-local and
+  disappears when the publisher is destroyed.
 - Perception queues stay shallow and stale results are dropped.
 - State queues are bounded. Service calls validate request/response types.
   Synchronous service handlers cannot be forcibly interrupted; deadline
