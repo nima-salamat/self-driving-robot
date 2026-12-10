@@ -47,6 +47,7 @@ class ActionHandle:
     goal_id: int
     status: ActionStatus
     context: ActionContext
+    action_name: str = ""
     result: object = None
     error: str | None = None
     _runner: object = None
@@ -81,7 +82,7 @@ class ActionRegistry:
         self._next_goal_id = 1
         self._cursor = 0
 
-    def register(self, name, goal_type, feedback_type, result_type, handler):
+    def register(self, name, goal_type, feedback_type, result_type, handler, *, enabled=True):
         validate_endpoint_name(name, kind="action")
         if name in self._servers:
             raise ValueError(f"Action already registered: {name}")
@@ -89,16 +90,32 @@ class ActionRegistry:
             raise TypeError("Action goal, feedback and result contracts must be types")
         if not callable(handler) or not inspect.isgeneratorfunction(handler):
             raise TypeError("Action handler must be a generator function; blocking handlers are not supported")
-        self._servers[name] = (goal_type, feedback_type, result_type, handler)
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be bool")
+        self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
+
+    def set_enabled(self, name, enabled):
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be bool")
+        try:
+            goal_type, feedback_type, result_type, handler, _ = self._servers[name]
+        except KeyError:
+            raise LookupError(f"Action unavailable: {name}") from None
+        self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
 
     def unregister(self, name):
         self._servers.pop(name, None)
+        for handle in self.active_goals():
+            if handle.action_name == name:
+                handle.cancel()
 
     def submit(self, name, goal, *, timeout_ns=None):
         try:
-            goal_type, feedback_type, result_type, handler = self._servers[name]
+            goal_type, feedback_type, result_type, handler, enabled = self._servers[name]
         except KeyError:
             raise LookupError(f"Action unavailable: {name}") from None
+        if not enabled:
+            raise LookupError(f"Action inactive: {name}")
         if not isinstance(goal, goal_type):
             raise TypeError(f"{name} expects {goal_type.__name__}")
         if timeout_ns is not None and (
@@ -112,7 +129,7 @@ class ActionRegistry:
         self._next_goal_id += 1
         deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
         context = ActionContext(goal_id, self.clock, deadline, feedback_type=feedback_type)
-        handle = ActionHandle(goal_id, ActionStatus.PENDING, context)
+        handle = ActionHandle(goal_id, ActionStatus.PENDING, context, action_name=name)
         handle._runner = (handler, goal, feedback_type, result_type)
         self._goals[goal_id] = handle
         return handle
@@ -206,6 +223,17 @@ class ActionRegistry:
         excess = max(0, len(self._goals) - self.history_limit + 1)
         for key in terminal[:excess]:
             self._goals.pop(key, None)
+
+    def dispatch_one(self):
+        return self.spin_once(max_steps=1) > 0
+
+    def cancel_all(self):
+        canceled = 0
+        for handle in self.active_goals():
+            self._close_runner(handle)
+            handle.status = ActionStatus.CANCELED
+            canceled += 1
+        return canceled
 
     def get(self, goal_id):
         return self._goals.get(goal_id)
