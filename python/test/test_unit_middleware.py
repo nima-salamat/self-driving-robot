@@ -1,14 +1,34 @@
-"""Hardware-free tests for the middleware foundation."""
+"""Hardware-free regression and contract tests for the middleware."""
+import math
 import unittest
 
-from middleware import Executor, LifecycleState, Node, ParameterStore, QoSProfile, TopicBus
+from middleware import (
+    ActionRegistry, ActionStatus, Executor, LifecycleState, ManualClock, Metrics,
+    Node, NodeRegistry, ParameterStore, QoSProfile, ServiceRegistry, ServiceTimeout,
+    StateConflict, StateStore, TopicBus,
+)
+from middleware.messages import ImageFrame, MessageHeader, MotionCommand
 
 
 class MiddlewareTests(unittest.TestCase):
     def setUp(self):
-        self.bus = TopicBus()
+        self.clock = ManualClock(1_000)
+        self.bus = TopicBus(clock=self.clock)
 
-    def test_publish_is_gated_by_node_lifecycle(self):
+    def _active_pair(self, callback, *, qos=None):
+        producer = Node("producer", self.bus)
+        consumer = Node("consumer", self.bus)
+        publisher = producer.create_publisher("/test/value", int)
+        subscription = consumer.create_subscription(
+            "/test/value", int, callback, qos=qos
+        )
+        producer.configure()
+        consumer.configure()
+        producer.activate()
+        consumer.activate()
+        return producer, consumer, publisher, subscription
+
+    def test_publisher_is_gated_by_lifecycle(self):
         node = Node("publisher", self.bus)
         publisher = node.create_publisher("/test/value", int)
         with self.assertRaises(RuntimeError):
@@ -18,39 +38,228 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(publisher.publish(2), 0)
         self.assertEqual(node.state, LifecycleState.ACTIVE)
 
-    def test_bounded_latest_queue_drops_oldest(self):
-        publisher_node = Node("publisher", self.bus)
-        consumer_node = Node("consumer", self.bus)
-        publisher = publisher_node.create_publisher("/test/value", int)
+    def test_latest_queue_drops_oldest(self):
         received = []
-        sub = consumer_node.create_subscription(
-            "/test/value", int, received.append, QoSProfile(depth=1)
-        )
-        publisher_node.configure()
-        publisher_node.activate()
-        consumer_node.configure()
-        consumer_node.activate()
+        _, _, publisher, sub = self._active_pair(received.append, qos=QoSProfile(depth=1))
         publisher.publish(10)
         publisher.publish(20)
         self.assertEqual(sub.dropped, 1)
         self.assertEqual(Executor(self.bus).spin_once(), 1)
         self.assertEqual(received, [20])
 
-    def test_topic_type_is_consistent(self):
+    def test_drop_newest_policy(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=1, overflow="drop_newest")
+        )
+        publisher.publish(10)
+        publisher.publish(20)
+        Executor(self.bus).spin_once()
+        self.assertEqual(received, [10])
+        self.assertEqual(sub.dropped, 1)
+
+    def test_topic_names_and_types_are_enforced(self):
+        with self.assertRaises(ValueError):
+            self.bus.create_publisher("relative/topic", int)
+        with self.assertRaises(ValueError):
+            self.bus.create_publisher("/bad//topic", int)
         self.bus.create_publisher("/test/value", int)
         with self.assertRaises(TypeError):
             self.bus.create_publisher("/test/value", str)
+        with self.assertRaises(TypeError):
+            self.bus.publish("/test/value", "wrong type")
 
-    def test_parameter_validation_and_snapshot_isolation(self):
-        store = ParameterStore()
-        store.declare("camera.controls", {"gain": 1}, validator=lambda v: isinstance(v, dict))
-        version, snapshot = store.snapshot()
-        self.assertEqual(version, 1)
-        snapshot["camera.controls"]["gain"] = 99
-        self.assertEqual(store.get("camera.controls")["gain"], 1)
+    def test_message_age_is_measured_from_source_timestamp(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=2, max_age_ns=50)
+        )
+        header = MessageHeader(timestamp_ns=900, sequence=1)
+        # Enqueue time is 1000; source age is already 100ns.
+        publisher.message_type = object
+        sub.message_type = object
+        publisher._bus._topic_types["/test/value"] = object
+        publisher.publish(type("Stamped", (), {"header": header})())
+        self.assertEqual(Executor(self.bus).spin_once(), 0)
+        self.assertEqual(received, [])
+        self.assertEqual(sub.dropped, 1)
+
+    def test_queue_age_is_separate_from_source_age(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=1, max_queue_age_ns=10)
+        )
+        publisher.publish(7)
+        self.clock.advance_ns(11)
+        self.assertEqual(Executor(self.bus).spin_once(), 0)
+        self.assertEqual(sub.dropped, 1)
+
+    def test_callback_failure_does_not_starve_other_subscribers(self):
+        received = []
+        producer = Node("producer", self.bus)
+        bad = Node("bad", self.bus)
+        good = Node("good", self.bus)
+        publisher = producer.create_publisher("/test/value", int)
+        bad_sub = bad.create_subscription(
+            "/test/value", int, lambda _: (_ for _ in ()).throw(RuntimeError("boom")),
+            QoSProfile(max_consecutive_failures=1),
+        )
+        good.create_subscription("/test/value", int, received.append)
+        for node in (producer, bad, good):
+            node.configure()
+            node.activate()
+        publisher.publish(1)
+        self.assertEqual(Executor(self.bus).spin_once(), 1)
+        self.assertEqual(received, [1])
+        self.assertEqual(bad_sub.callback_errors, 1)
+        self.assertFalse(bad_sub.enabled)
+
+    def test_node_shutdown_unregisters_subscriptions(self):
+        received = []
+        producer, consumer, publisher, sub = self._active_pair(received.append)
+        self.assertEqual(len(self.bus.subscriptions()), 1)
+        consumer.shutdown()
+        self.assertTrue(sub.closed)
+        self.assertEqual(len(self.bus.subscriptions()), 0)
+        self.assertEqual(publisher.publish(4), 0)
+        self.assertEqual(Executor(self.bus).spin_once(), 0)
+        self.assertEqual(received, [])
+        producer.shutdown()
+
+    def test_active_node_rejects_late_entity_creation(self):
+        node = Node("active", self.bus)
+        node.configure()
+        node.activate()
+        with self.assertRaises(RuntimeError):
+            node.create_publisher("/late", int)
+
+    def test_failed_activation_leaves_entities_disabled(self):
+        class FailingNode(Node):
+            def on_activate(self):
+                raise RuntimeError("startup failure")
+        node = FailingNode("broken", self.bus)
+        publisher = node.create_publisher("/test/value", int)
+        node.configure()
+        with self.assertRaises(RuntimeError):
+            node.activate()
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertFalse(publisher.enabled)
+
+    def test_manual_clock_is_monotonic(self):
+        self.clock.advance_ns(25)
+        self.assertEqual(self.clock.now_ns(), 1025)
         with self.assertRaises(ValueError):
-            store.set("camera.controls", None)
-        self.assertEqual(store.version, 1)
+            self.clock.set_ns(1000)
+
+    def test_parameter_batch_is_atomic_and_snapshot_isolated(self):
+        store = ParameterStore()
+        store.declare("camera/gain", 1, validator=lambda value: isinstance(value, int))
+        store.declare("camera/exposure", 10, validator=lambda value: value > 0)
+        before = store.version
+        with self.assertRaises(ValueError):
+            store.set_many({"camera/gain": 2, "camera/exposure": -1})
+        self.assertEqual(store.get("camera/gain"), 1)
+        self.assertEqual(store.version, before)
+        version = store.set_many({"camera/gain": 2, "camera/exposure": 20})
+        self.assertEqual(version, before + 1)
+        _, snapshot = store.snapshot()
+        snapshot["camera/gain"] = 100
+        self.assertEqual(store.get("camera/gain"), 2)
+
+    def test_parameter_listener_failure_does_not_rollback_commit(self):
+        store = ParameterStore()
+        store.declare("control/kp", 1.0)
+        store.add_listener(lambda *_: (_ for _ in ()).throw(RuntimeError("observer")))
+        store.set("control/kp", 2.0)
+        self.assertEqual(store.get("control/kp"), 2.0)
+        self.assertEqual(len(store.listener_errors), 1)
+
+    def test_state_store_optimistic_concurrency(self):
+        state = StateStore()
+        version = state.update({"lane": {"confidence": 0.9}})
+        self.assertEqual(state.get("lane")["confidence"], 0.9)
+        with self.assertRaises(StateConflict):
+            state.update({"speed": 1}, expected_version=version - 1)
+        self.assertEqual(state.version, version)
+
+    def test_service_request_and_response_contracts(self):
+        services = ServiceRegistry()
+        services.register("/system/add", int, int, lambda value: value + 1)
+        self.assertEqual(services.call("/system/add", 4), 5)
+        with self.assertRaises(TypeError):
+            services.call("/system/add", "4")
+        with self.assertRaises(LookupError):
+            services.call("/missing", 1)
+
+    def test_service_deadline_is_reported_after_synchronous_handler(self):
+        import time
+        services = ServiceRegistry()
+        services.register("/slow", int, int, lambda value: (time.sleep(0.02), value)[1])
+        with self.assertRaises(ServiceTimeout):
+            services.call("/slow", 1, timeout_s=0.001)
+
+    def test_action_feedback_result_cancel_and_expiry(self):
+        actions = ActionRegistry(clock=self.clock)
+        def execute(goal, context):
+            yield goal + 1
+            yield goal + 2
+            return goal + 3
+        actions.register("/motion/demo", int, int, int, execute)
+        handle = actions.submit("/motion/demo", 10)
+        actions.spin_once()
+        self.assertEqual(handle.status, ActionStatus.RUNNING)
+        self.assertEqual(handle.take_feedback(), (11,))
+        actions.spin_once()
+        self.assertEqual(handle.take_feedback(), (12,))
+        actions.spin_once()
+        self.assertEqual(handle.status, ActionStatus.SUCCEEDED)
+        self.assertEqual(handle.result, 13)
+        self.assertFalse(handle.cancel())
+
+        canceled = actions.submit("/motion/demo", 1)
+        self.assertTrue(canceled.cancel())
+        actions.spin_once()
+        self.assertEqual(canceled.status, ActionStatus.CANCELED)
+
+        expired = actions.submit("/motion/demo", 1, timeout_ns=5)
+        self.clock.advance_ns(5)
+        actions.spin_once()
+        self.assertEqual(expired.status, ActionStatus.EXPIRED)
+
+    def test_action_invalid_feedback_fails_goal(self):
+        actions = ActionRegistry(clock=self.clock)
+        actions.register("/bad", int, str, int, lambda *_: iter((123,)))
+        handle = actions.submit("/bad", 1)
+        actions.spin_once()
+        self.assertEqual(handle.status, ActionStatus.FAILED)
+        self.assertIn("TypeError", handle.error)
+
+    def test_message_contracts_reject_invalid_values(self):
+        with self.assertRaises(ValueError):
+            MessageHeader(timestamp_ns=-1, sequence=0)
+        with self.assertRaises(ValueError):
+            ImageFrame(MessageHeader(1, 1), 0, 10, 3, "rgb8", object())
+        with self.assertRaises(ValueError):
+            MotionCommand(MessageHeader(10, 1), math.nan, 0, 0, "bad", 20)
+        with self.assertRaises(ValueError):
+            MotionCommand(MessageHeader(10, 1), 0, 0, 0, "expired", 9)
+
+    def test_node_registry_and_metrics(self):
+        registry = NodeRegistry()
+        node = Node("camera", self.bus)
+        registry.add(node)
+        with self.assertRaises(ValueError):
+            registry.add(Node("camera", self.bus))
+        self.assertEqual(registry.snapshot()[0]["name"], "camera")
+        registry.remove(node)
+        metrics = Metrics(sample_window=2)
+        metrics.increment("frames")
+        metrics.observe_ns("latency", 10)
+        metrics.observe_ns("latency", 20)
+        metrics.observe_ns("latency", 30)
+        snap = metrics.snapshot()
+        self.assertEqual(snap["counters"]["frames"], 1)
+        self.assertEqual(snap["samples_ns"]["latency"], (20, 30))
 
 
 if __name__ == "__main__":
