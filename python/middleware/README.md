@@ -79,8 +79,9 @@ depend on the grouped package APIs, not the shims.
 - CameraFramePublisher for owned, read-only raw/resized frame payloads and
   CameraNode for optional lifecycle-managed capture. Physical City/Race now use
   CameraFramePublisher at their existing capture handoff and a
-  PhysicalPerceptionPipeline/LanePerceptionNode for the lane result topic.
-  CameraNode is not started alongside the legacy City/Race camera loop.
+  PhysicalPerceptionPipeline for typed lane, AprilTag, traffic-light, object
+  and sign-worker request/result topics. CameraNode is not started alongside
+  the legacy City/Race camera loop.
 - Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
 ## Minimal topic example
@@ -222,20 +223,24 @@ for the new metrics, command-validation and frame-lease designs, and
 for the source-level mapping, research references and deliberate omissions.
 
 
-## Physical City/Race lane-perception path
+## Physical City/Race perception graph
 
-`PhysicalPerceptionPipeline` is the current migration bridge for physical
-City and Race. It keeps the legacy Camera as the capture owner, publishes raw
-and resized `ImageFrame` messages, dispatches the existing lane processor
-from `LanePerceptionNode`, and returns a typed `LanePerception` observation
-for the same control cycle. The executor is spun synchronously on the control
-thread; this does not create a parallel inference process. The pipeline uses
-owned image copies and a writable detector working copy. Small perception
-geometry (including Race lane segments) is preserved in the typed result;
-debug image arrays are kept out of the topic message.
+\`PhysicalPerceptionPipeline\` keeps the legacy Camera as capture owner and
+composes independent Nodes for lane, AprilTag, traffic light, object and sign
+inference. Lane, AprilTag, traffic-light and object clients synchronously
+consume their matching typed result inside the existing control cycle. Object
+masks remain inside the ObjectDetectionNode; only the compact component and
+percentage cross the Topic boundary.
 
-Traffic-sign inference, AprilTags, traffic lights, object detection, City/Race
-behavior logic, Stream, controller/PID, Arduino transport, and firmware remain
-on their existing paths. See
-`docs/ROBOT_MIDDLEWARE_CAMERA_ADAPTER.md` for the migration boundary and
-hardware benchmark requirements.
+The SignDetectionNode is a topic facade around the existing bounded
+AsyncSignDetector/ProcessSignDetector worker. It preserves latest-frame queue
+replacement, freshness filtering, and phase/operator pause controls instead
+of replacing that worker with a new inference thread. Debug images stay in
+local per-sequence handoffs, not result messages.
+
+The mode still owns camera capture, City/Race STOP and crosswalk behavior,
+Race start/finish gates, obstacle planning, Stream, controller/PID and Arduino
+transport. All Middleware callbacks currently run on the same cooperative
+executor; this is a process-local architecture boundary, not parallel
+inference or DDS. See \`docs/ROBOT_MIDDLEWARE_CAMERA_ADAPTER.md\` for topics,
+ownership and hardware benchmark requirements.

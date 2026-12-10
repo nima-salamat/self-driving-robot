@@ -71,8 +71,10 @@ and stops capture before releasing owned resources. It can wrap an existing
 Camera instance (not owned by default) or a factory-created camera (owned by
 default). It does not duplicate Picamera2 setup or change calibration,
 dimensions, FPS or controls. The physical City/Race capture loops now publish
-through CameraFramePublisher; a LanePerceptionNode consumes resized frames and
-publishes the matching typed lane result back to the same control cycle.
+through CameraFramePublisher; independent lane, AprilTag, traffic-light,
+object-detection and sign-worker adapters exchange typed requests/results
+through their own topics. The mode still consumes each synchronous response
+inside the original control cycle.
 Default copy mode avoids unsafe reuse of mutable capture buffers.
 Optional zero-copy mode requires an explicit buffer-return callback and uses
 reference-counted leases across queue, transient-local history and callback
@@ -108,10 +110,11 @@ for the source mapping and rationale.
 
 - `/sensors/camera/image_raw`
 - `/sensors/camera/image_resized`
-- `/perception/lane`
-- `/perception/signs`
-- `/perception/traffic_light`
-- `/perception/crosswalk`
+- `/perception/city/lane` and `/perception/race/lane`
+- `/perception/sign/requests` and `/perception/sign/observations`
+- `/perception/apriltag/requests` and `/perception/apriltag/observations`
+- `/perception/traffic_light/requests` and `/perception/traffic_light/observations`
+- `/perception/object/requests` and `/perception/object/observations`
 - `/state/odometry`
 - `/state/robot`
 - `/control/command`
@@ -227,12 +230,14 @@ its own inter-process ownership and sequence protocol.
    City/Race capture loops publish raw/resized frames through CameraFramePublisher;
    LanePerceptionNode runs the existing VisionProcessor and publishes a typed
    result. Capture ownership, calibration, dimensions, resizing and camera
-   cadence remain with the legacy runtime. The callback currently runs
-   synchronously on the control-loop executor.
-3. **Remaining perception adapters:** migrate traffic signs, AprilTags,
-   traffic lights, crosswalk/object observations and detector workers through
-   explicit message contracts. Preserve each detector's freshness and worker
-   lifecycle; do not combine this work with the lane-path migration.
+   cadence remain with the legacy runtime.
+3. **Independent detector adapters (implemented):** AprilTag, Traffic Light
+   and Object have separate synchronous Nodes and typed request/result topics.
+   Sign has a topic facade around the existing bounded asynchronous/process
+   worker, preserving latest-frame replacement, freshness, and pause/resume.
+   Debug images and object masks remain local to their detector boundary.
+   Crosswalk confirmation, STOP interpretation, Race gates and behavior remain
+   in the mode-specific runtime.
 4. Behavior adapters: preserve separate City and Race state machines and
    their ordering, stop-hold, deadlock, and maneuver semantics.
 5. Control/HAL split: separate PID, command validation, Arduino transport and
@@ -423,14 +428,15 @@ DDS, rclcpp, tf2, or the schedulability guarantees studied in those papers.
 
 ## Current physical perception migration status
 
-Only the camera-to-lane-detection path is currently routed through Middleware.
-City/Race use `_capture_camera_frame()` for valid camera captures and
-`_detect_lane()` to synchronously consume the matching result from
-`/perception/city/lane` or `/perception/race/lane`. The Camera remains owned
-by the original mode. The same VisionProcessor object and state are reused.
+The City/Race camera-to-lane, AprilTag, Traffic Light and Object detector
+boundaries now use independent Middleware Nodes. Their clients synchronously
+consume sequence-matched observations at the legacy call sites. Sign
+requests/results also pass through a dedicated topic pair, while the
+AsyncSignDetector/ProcessSignDetector worker continues to own asynchronous
+inference and its existing lifecycle controls.
 
-This does not move sign inference, AprilTag, traffic-light or object detection
-into Middleware, and does not migrate City/Race behavior policies, Stream,
-controller/PID, ArduinoConnection, or firmware. The pipeline is process-local
-and same-thread; Raspberry Pi performance and physical behavior still require
-hardware validation.
+City/Race continue to own marker interpretation, STOP-hold transitions,
+crosswalk green-confirmation policy, Race start/finish gates, obstacle planning,
+control and Stream. The pipeline uses a process-local cooperative executor and
+owned image copies. Raspberry Pi performance and physical behavior still
+require hardware validation.

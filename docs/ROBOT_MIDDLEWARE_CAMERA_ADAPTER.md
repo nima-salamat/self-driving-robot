@@ -149,57 +149,59 @@ the target Raspberry Pi (capture-to-perception age, copy time/bytes, FPS, CPU,
 and memory) before attempting zero-copy or moving callbacks to worker processes.
 
 
-## Current City/Race camera-to-lane path
+## Current physical City/Race detector graph
 
-At the start of each physical mode's `run()`, the runtime creates a
-`PhysicalPerceptionPipeline`. It builds three lifecycle-managed nodes:
+At the start of each physical mode's \`run()\`, the runtime creates a
+\`PhysicalPerceptionPipeline\`. It composes independent Nodes for lane
+perception, AprilTag, traffic light, object detection, and the sign-worker
+topic facade. City/Race retain the original Camera and all behavior/control
+ownership.
 
-- `/sensors/camera`: owns publishers for
-  `/sensors/camera/image_raw` and
-  `/sensors/camera/image_resized`. It does not own or capture from the camera.
-- `/perception/city/lane_detector` or
-  `/perception/race/lane_detector`: subscribes to the resized image and runs
-  the exact existing stateful `VisionProcessor` instance.
-- `/modes/city/runtime` or `/modes/race/runtime`: subscribes to the
-  corresponding `LanePerception` result topic.
+| Node | Topics | Contract and execution |
+|---|---|---|
+| \`/sensors/camera\` | \`/sensors/camera/image_raw\`, \`/sensors/camera/image_resized\` | Publishes each valid capture from the existing mode loop. It does not own or capture from the Camera. |
+| \`/perception/{city\|race}/lane_detector\` | \`/sensors/camera/image_resized\` → \`/perception/{city\|race}/lane\` | Runs the same stateful \`VisionProcessor\` instance and returns a typed \`LanePerception\`. |
+| \`/perception/apriltag/detector\` | \`/perception/apriltag/requests\` → \`/perception/apriltag/observations\` | Runs the existing AprilTag detector synchronously and returns tag IDs, geometry and coordinate. Debug pixels stay in a per-request local handoff. |
+| \`/perception/traffic_light/detector\` | \`/perception/traffic_light/requests\` → \`/perception/traffic_light/observations\` | Returns RED/GREEN/UNKNOWN plus bounded ROI/evidence metadata. |
+| \`/perception/object/detector\` | \`/perception/object/requests\` → \`/perception/object/observations\` | Keeps the binary mask inside the detector Node and publishes compact percentage/component geometry. |
+| \`/perception/sign/detector\` | \`/perception/sign/requests\` → \`/perception/sign/observations\` | Wraps the existing bounded AsyncSignDetector or ProcessSignDetector worker. Latest-frame replacement, max-age checks and phase/ operator pause gates remain in that worker. |
 
-The data path is:
+The image-to-lane path remains synchronous at the original call site:
+\`_capture_camera_frame()\` publishes a raw/resized pair, then
+\`_detect_lane()\` spins the cooperative executor and consumes the matching
+sequence before the same control cycle proceeds. The same VisionProcessor
+object and its state are reused.
 
-```text
-Existing Camera.capture_frame()
-       |
-       +-- /sensors/camera/image_raw
-       |
-       +-- /sensors/camera/image_resized
-                    |
-             LanePerceptionNode
-             (existing VisionProcessor)
-                    |
-       /perception/{city|race}/lane
-                    |
-       Same City/Race control cycle
-```
+AprilTag, Traffic Light and Object clients likewise publish a request and
+consume the corresponding response before returning to their caller. They
+run on the mode's cooperative executor thread; the new Nodes define ownership
+and message boundaries, not parallel CPU execution. The AprilTag debug canvas
+is returned through a small local sequence-keyed handoff rather than embedded
+in the result message. Object masks never leave the detector Node; Race receives
+the localized component with mutable ROI-local pixel coordinates so its
+existing full-frame translation and lane-relation logic remains unchanged.
 
-The mode still calls capture from its original control loop through
-`_capture_camera_frame()`. At the original lane-detection call site,
-`_detect_lane()` publishes/consumes through the middleware and spins the
-cooperative executor synchronously. The result sequence must match the capture
-receipt. The debug canvas is kept out of the topic payload and paired locally
-with that exact sequence.
+Sign inference is deliberately different: its existing worker remains
+asynchronous (thread or process according to the existing configuration).
+The Node translates submit/poll/pause/resume commands and completed results
+through typed topics. The original worker still owns its bounded queue/shared
+memory and remains responsible for model execution. The robot runtime retains
+worker shutdown ownership.
 
-The lane processor gets a writable copy of the immutable camera message. This
-avoids letting legacy OpenCV processing mutate an image payload that may be
-shared with other subscribers, but introduces a measurable copy cost. The
-executor callback runs on the control-loop thread: this boundary is a real
-Node/Topic contract, not parallel inference or a separate OS process.
+Traffic-light green-window confirmation, STOP-hold state, AprilTag/sign
+interpretation, City crosswalk maneuver policy, Race start/finish gates,
+adaptive-obstacle planning, stream rendering, PID/controller, Arduino serial
+transport and firmware remain in their existing mode/control paths. This
+migration changes detector boundaries and result transport; it does not merge
+City/Race state machines or change actuator commands.
 
-The topic result preserves scalar/nested metadata and bounded small NumPy
-geometry (including Race's `lane_segments_px`). Large arrays and debug images
-are excluded from the serialized perception details; debug images are carried
-only in the local per-sequence handoff.
+All synchronous detector calls are matched by request sequence. A detector
+exception or absent matching result raises instead of silently reusing a stale
+response. The graph is process-local; only the legacy sign worker may use its
+existing optional child process. The middleware itself does not provide DDS,
+network communication or hard real-time scheduling.
 
-Traffic-sign inference, AprilTags, traffic lights, object detection, City/Race
-behavior policies, Stream, PID/controller, Arduino serial transport, and
-firmware are not migrated by this vertical slice. A perception exception or
-missing matching result raises into the existing physical-mode failure path;
-the runtime never substitutes an older perception result.
+Copy mode is intentional. The camera publisher owns immutable frame snapshots,
+and the lane processor receives a writable working copy. These costs, along
+with capture-to-result age, FPS, CPU and memory, must be benchmarked on the
+target Raspberry Pi before any zero-copy or additional worker-thread change.

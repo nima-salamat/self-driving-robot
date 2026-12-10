@@ -153,5 +153,33 @@ algorithm, behavior policy, motor command path, or Arduino protocol.
 
 The node uses safe owned copies and a writable processing copy. Its latency,
 copy volume, CPU and memory overhead still need measurement on the target
-Raspberry Pi. Sign detection, AprilTags, traffic lights, objects, Stream,
-controller/PID and hardware transport remain outside this migration.
+Raspberry Pi. AprilTag, traffic-light and object detection now have independent Nodes and
+typed request/result topics; sign inference uses a topic facade around its
+existing asynchronous/process worker. Crosswalk confirmation, STOP policy,
+Race gates, Stream, controller/PID and hardware transport remain in the mode
+or hardware layers.
+
+
+## Independent detector adapters
+
+The physical graph now separates AprilTag, Traffic Light, Object and Sign
+inference from the City/Race call sites. AprilTag, Traffic Light and Object
+are synchronous request/result Nodes on the shared cooperative executor.
+AprilTag and traffic-light debug images stay in local request-sequence
+handoffs. ObjectDetectionNode consumes and discards the full binary mask
+inside its own boundary and publishes only the detection percentage and
+localized component; Race retains the existing full-frame ROI translation and
+lane-relation/planning logic.
+
+SignDetectionNode is deliberately a different adapter: it forwards typed
+submit/poll/pause/resume commands to the already-existing AsyncSignDetector
+or ProcessSignDetector worker and publishes typed completion observations.
+The worker still owns its bounded latest-frame queue, optional shared-memory
+transport and lifecycle; the robot runtime remains responsible for closing it.
+
+This vertical slice changes detector transport/ownership boundaries, not the
+City/Race interpretation policies. GreenConfirmationWindow, StopSignHold,
+RaceStartGate, RaceFinishState, adaptive obstacle planning, PID, Arduino and
+firmware remain outside the detector Nodes. The synchronous Nodes do not
+create parallel inference workers, and hardware performance still needs to
+be measured on the target Raspberry Pi.

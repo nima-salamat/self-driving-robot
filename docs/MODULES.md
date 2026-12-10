@@ -27,8 +27,10 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/middleware/state/` | Versioned world-state snapshots with optimistic concurrency. |
 | `python/middleware/diagnostics/` | Bounded counters and latency samples. |
 | `python/middleware/adapters/perception.py` | Physical City/Race camera-to-lane Topic pipeline and LanePerceptionNode. |
-| `python/middleware/messages/perception.py` | Typed lane geometry and control-relevant perception observations. |
-| `python/middleware/messages/` | Timestamped image and expiring motion message contracts. |
+| `python/middleware/adapters/detectors.py` | Independent AprilTag, traffic-light, object and sign-worker Nodes/clients. |
+| `python/middleware/messages/perception.py` | Typed lane geometry and control-relevant lane observations. |
+| `python/middleware/messages/detectors.py` | Typed detector requests and AprilTag/light/object/sign observations. |
+| `python/middleware/messages/` | Timestamped image, perception and expiring motion message contracts. |
 | `python/middleware/{bus,node,qos,parameters,executor,clock}.py` | Backward-compatible import shims; new code should import from the grouped packages. |
 | `docs/ROBOT_MIDDLEWARE.md` | Architecture, safety invariants, migration sequence and performance criteria.
 
