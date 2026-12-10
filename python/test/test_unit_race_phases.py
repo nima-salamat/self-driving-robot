@@ -251,6 +251,56 @@ class RacePhaseModeTests(unittest.TestCase):
         self.assertFalse(robot.stop_hold.active)
         self.assertEqual(robot.control.stops, [])
 
+    def test_low_confidence_stop_does_not_count_as_fresh_absence_during_hold(self):
+        robot = self.make_robot("STOP", confidence=0.69)
+        robot.stop_hold_detector_kind = "sign"
+        robot.last_sign_result_id = 1
+        robot.stop_hold.observe(
+            stop_present=True,
+            fresh=True,
+            observation_time=10.0,
+            now=10.0,
+        )
+        self.assertTrue(robot.stop_hold.active)
+
+        robot.sign_detector.latest.return_value = (
+            2,
+            {
+                "coordinate": ((0, 0), (40, 40)),
+                "debug_frame": None,
+                "text": "STOP",
+                "sign_type": 1,
+                "confidence": 0.69,
+            },
+            11.0,
+            11.01,
+            11.0,
+        )
+        config = robot._mode_module.config_race
+        with patch.multiple(
+            config,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=100,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+            SIGN_AREA_FILTER_ENABLED=False,
+            RACE_STOP_CONFIDENCE_THRESHOLD=0.7,
+        ):
+            result = robot.handle_read_sign_or_tag(
+                np.zeros((240, 320, 3), dtype=np.uint8),
+                None,
+                force_check=True,
+                phase_only="monitor",
+            )
+
+        self.assertFalse(result[1])
+        self.assertFalse(robot.last_sign_observation_fresh)
+        self.assertEqual(robot.stop_hold.clear_observations, 0)
+        self.assertTrue(robot.stop_hold.active)
+
     def test_stop_is_monitored_before_finish_speed_phase(self):
         robot = self.make_robot("STOP")
         self.run_phase_result(robot, "STOP", observation_at=0.5)

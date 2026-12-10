@@ -1476,15 +1476,23 @@ class Robot(PhysicalModeRuntimeMixin):
                     targets=getattr(config_race, "SIGN_AREA_FILTER_TARGETS", []),
                     minimum_area_px2=getattr(config_race, "SIGN_AREA_MIN_PX2", 0),
                 )
-                filtered_stop_candidate = (
+                stop_candidate = (
                     normalize_sign_name(sign_result.get("text", "")) == "STOP"
-                    and not detection_accepted
+                )
+                filtered_stop_candidate = stop_candidate and (
+                    not detection_accepted
+                    or (
+                        phase_only in {"start", "monitor"}
+                        and not confidence_ok
+                    )
                 )
                 if not filtered_stop_candidate and (
                     detection_accepted or (hold_active and phase_only != "start")
                 ):
-                    # A rejected STOP candidate is not proof that STOP is absent.
-                    # Do not let a tiny/filtered STOP count toward hold clearance.
+                    # A STOP candidate rejected by either the area filter or the
+                    # phase confidence threshold is not proof that STOP is absent.
+                    # Do not let an uncertain STOP count toward start-gate clearance
+                    # or release an already active safety hold.
                     self.last_sign_observation_fresh = True
                     self.last_sign_observation_at = (
                         latest_sign[4]
