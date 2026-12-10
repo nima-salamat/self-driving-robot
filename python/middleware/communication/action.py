@@ -102,6 +102,10 @@ class ActionRegistry:
         except KeyError:
             raise LookupError(f"Action unavailable: {name}") from None
         self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
+        if not enabled:
+            for handle in self.active_goals():
+                if handle.action_name == name:
+                    handle.cancel()
 
     def unregister(self, name):
         self._servers.pop(name, None)
