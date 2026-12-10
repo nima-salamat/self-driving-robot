@@ -61,9 +61,12 @@ worker processes only when profiling demonstrates a benefit.
 | Parameter | Namespaced, validated, versioned configuration |
 | Lifecycle | Explicit configure/activate/deactivate/shutdown transitions |
 
-The first code increment implements in-process topics, bounded QoS queues, a
-deterministic executor, node lifecycle, parameter snapshots, and image/motion
-message contracts. Services/actions and remote discovery are deferred.
+The current foundation implements in-process topics, bounded QoS queues,
+cooperative callback scheduling, node lifecycle and cleanup, atomic parameter
+updates, typed message contracts, request/response services, cooperative
+cancellable actions, a versioned world-state store, injectable clocks, node
+graph snapshots, and bounded diagnostics. Remote discovery, cross-process
+transport, and hardware actuation integration remain deferred.
 
 ### Topic naming
 
@@ -89,8 +92,18 @@ shared-memory ownership and sequence protocol.
 - Sensor streams use bounded latest-value queues; old frames are discarded
   rather than accumulating into a latency backlog.
 - Perception queues stay shallow and stale results are dropped.
-- State queues are bounded. Reliable delivery later requires defined ACK,
-  retry, timeout, and failure semantics; a Python queue is not DDS reliability.
+- State queues are bounded. Service calls validate request/response types.
+  Synchronous service handlers cannot be forcibly interrupted; deadline
+  overruns are reported after the handler returns.
+- Actions are cooperative generators advanced by the runtime. They support
+  feedback, cancellation, deadlines, bounded active goals, and bounded history.
+  A handler must yield regularly; a blocking handler still blocks its executor.
+- Callback failures are isolated per subscription, counted, and can trip a
+  configurable consecutive-failure breaker. This is fault containment, not
+  process-level isolation.
+- A node shutdown unregisters its subscriptions and clears queued messages.
+  Topic type contracts remain registered so surviving publishers retain their
+  type invariant.
 - The executor dispatches callbacks only when asked. Callbacks must be short;
   expensive inference belongs in a measured worker.
 - The control loop owns its cadence and rejects stale/expired commands.
@@ -111,8 +124,9 @@ shared-memory ownership and sequence protocol.
 
 ## Migration sequence
 
-1. **Foundation (this branch):** in-process bus, bounded QoS, executor,
-   lifecycle, parameters, message contracts and architecture documentation.
+1. **Foundation (this branch):** in-process bus, bounded QoS, cooperative
+   executor/actions, lifecycle cleanup, atomic parameters, state store,
+   injectable clock, graph/metrics, service/action contracts and regression tests.
 2. Camera adapter: wrap existing Camera without changing Picamera2 setup,
    calibration, capture dimensions, resizing, or multiprocessing behavior.
 3. Perception adapters: publish current lane/sign/light/crosswalk outputs
@@ -124,7 +138,7 @@ shared-memory ownership and sequence protocol.
 6. Simulator integration: adapt existing simulator contracts without sharing
    physical serial code.
 7. Only after profiling: add shared-memory multi-slot ownership, remote
-   transport, service/action support, graph diagnostics, and optional bridges.
+   transport/discovery, persistent event recording/replay, and optional bridges.
 
 ## Performance acceptance criteria
 
