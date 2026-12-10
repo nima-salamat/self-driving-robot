@@ -44,7 +44,7 @@ class RuntimeSupervisionTests(unittest.TestCase):
         self.assertEqual(planner.state, LifecycleState.INACTIVE)
         faults = context.supervisor.snapshot()["faults"]
         self.assertTrue(any(item[1] == "/camera" for item in faults))
-        self.assertTrue(any(event.event_type == "runtime_fault" for event in context.journal.snapshot()))
+        self.assertTrue(any(event.event_type == "supervisor_fault" for event in context.journal.snapshot()))
         context.shutdown()
 
     def test_critical_heartbeat_failure_stops_all_nodes(self):
@@ -104,6 +104,51 @@ class RuntimeSupervisionTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             node.set_parameter("max_speed", 80)
+        context.shutdown()
+
+    def test_node_timer_runs_only_while_active_and_closes_on_cleanup(self):
+        clock = ManualClock(100)
+        context = MiddlewareContext(clock)
+        node = context.create_node("periodic")
+        events = []
+        timer = node.create_timer(10, events.append)
+
+        context.executor.spin_once()
+        self.assertEqual(events, [])
+        node.configure()
+        context.executor.spin_once()
+        self.assertEqual(events, [])
+
+        node.activate()
+        clock.advance_ns(9)
+        context.executor.spin_once()
+        self.assertEqual(events, [])
+        clock.advance_ns(1)
+        context.executor.spin_once()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].scheduled_ns, 110)
+
+        node.deactivate()
+        clock.advance_ns(100)
+        context.executor.spin_once()
+        self.assertEqual(len(events), 1)
+
+        node.activate()
+        clock.advance_ns(10)
+        context.executor.spin_once()
+        self.assertEqual(len(events), 2)
+
+        node.deactivate()
+        node.cleanup()
+        self.assertTrue(timer.closed)
+        self.assertNotIn(timer, context.executor._timers)
+        context.shutdown()
+
+    def test_timer_rejects_non_boolean_start_immediately(self):
+        context = MiddlewareContext()
+        node = context.create_node("timer_validation")
+        with self.assertRaises(TypeError):
+            node.create_timer(10, lambda event: None, start_immediately="yes")
         context.shutdown()
 
     def test_manual_liveliness_lease_expires_and_can_be_asserted(self):
