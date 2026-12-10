@@ -143,6 +143,55 @@ shared-memory ownership and sequence protocol.
 7. Only after profiling: add shared-memory multi-slot ownership, remote
    transport/discovery, persistent event recording/replay, and optional bridges.
 
+
+## Where this design deliberately goes beyond a basic ROS-like bus
+
+The goal is not to recreate ROS 2's breadth or claim universal superiority.
+The goal is a robot-specific runtime whose defaults are stricter around
+freshness, bounded work, deterministic diagnosis, and safe degradation.
+
+| Capability | Design direction | Why it matters on this robot |
+|---|---|---|
+| Freshness-first data plane | Source timestamp, queue age, sequence and expiry are distinct contracts. | A late camera frame can be more dangerous than a dropped frame. |
+| Deterministic time | Every scheduler and test can use an injected monotonic or simulation clock. | City/Race and CARLA behavior can be replayed without wall-clock sleeps. |
+| Multi-rate scheduling | Cooperative periodic timers coalesce missed ticks and report overruns. | Camera, perception, behavior and control have different cadence requirements. |
+| Fault containment | Callback breakers, per-node lifecycle, bounded queues and bounded diagnostics. | One failing observer should not stall unrelated work or create an unbounded backlog. |
+| Transactional configuration | Atomic multi-parameter commits, validators and change observers. | A partially applied PID or camera configuration is not acceptable. |
+| Goal-oriented behavior | Cooperative actions expose progress, deadlines and cancellation. | Crosswalk and maneuver sequences need explicit state, not hidden blocking loops. |
+| Versioned world state | Optimistic concurrency protects small shared state snapshots. | Perception and behavior can detect stale decisions instead of silently overwriting newer state. |
+| Replay and provenance (planned) | Record event metadata, configuration version, model identity and clock domain; keep image blobs out of the in-memory event journal. | Reproduce a field failure with the exact detector/configuration context. |
+| Transform graph (planned) | Timestamped frame transforms with interpolation limits and validity windows. | Camera, wheel, IMU and map geometry need explicit frame semantics. |
+| Adaptive compute budget (planned) | Measure p95 age/latency and shed optional debug, visualization or secondary inference work first. | Preserve the core control path under Raspberry Pi CPU pressure. |
+| Transport plug-ins (planned) | In-process default; ownership-safe shared-memory slots locally; optional remote transport later. | Avoid serialization and network discovery overhead until a real use case exists. |
+
+The first version must stay small. Features marked planned are design targets,
+not implemented claims. In particular, adaptive scheduling must never silently
+reduce safety checks, and replay must preserve sensor timestamps and model/config
+identities rather than merely saving rendered video.
+
+## Future extension contracts
+
+Before implementing the next stage, define and test these contracts:
+
+1. **Schema registry:** every message type has a stable name, schema version,
+   units, coordinate frame and compatibility policy. Reject incompatible
+   publishers/subscribers during setup, not in the driving loop.
+2. **Transform service:** query transforms at a requested timestamp; return
+   unavailable when interpolation would cross a stale or invalid sample.
+3. **Event journal:** append bounded metadata records with sequence, timestamp,
+   node, topic, config version and trace ID. Large image payloads use a separate
+   blob store and explicit retention policy.
+4. **Runtime supervisor:** declare startup dependencies, health thresholds,
+   restart policy and safe-state action per node. Do not auto-restart a node
+   that owns actuator state without an explicit recovery handshake.
+5. **Adaptive workload manager:** shed noncritical work in a documented order
+   (debug overlays, stream encoding, optional detector frequency) while keeping
+   the control and safety loops isolated.
+6. **Transport contract:** every transport defines ownership, copy count,
+   backpressure, ordering, loss behavior, shutdown and stale-buffer recovery.
+   A shared-memory transport is not complete until its slot ownership protocol
+   is race-tested under producer/consumer restarts.
+
 ## Performance acceptance criteria
 
 Measure on the actual Raspberry Pi and camera configuration before claiming
