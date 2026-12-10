@@ -8,6 +8,10 @@ from .common import MessageHeader
 
 
 _UNSUPPORTED = object()
+_CORE_FIELDS = {
+    "steering_angle", "error", "lane_type", "perception_valid",
+    "crosswalk", "kp", "debug",
+}
 _BUDGET_EXHAUSTED = object()
 
 # Match detector-message bounds so lane details cannot monopolize the control
