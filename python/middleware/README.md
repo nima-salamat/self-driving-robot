@@ -10,7 +10,8 @@ hard real-time scheduling.
 middleware/
 ├── core/           # Runtime context, node lifecycle, clocks, registry, parameters
 ├── communication/  # Topics, QoS, services, actions
-├── runtime/        # Cooperative executor and timers
+├── runtime/        # Cooperative executor and lifecycle-owned timers
+├── adapters/       # Safe camera-frame publication adapter
 ├── messages/       # Typed sensor and actuator contracts
 ├── state/          # Versioned world state
 ├── diagnostics/    # Bounded metrics
@@ -37,7 +38,7 @@ depend on the grouped package APIs, not the shims.
 - Source-age and queue-residence limits, sequence ordering per producer epoch,
   and separate freshness policies.
 - Cooperative executor with callback error isolation, fairness and optional time budget.
-- Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts.
+- Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts; Node-owned timers run only while their Node is ACTIVE and are removed on cleanup.
 - Unified `MiddlewareContext` owning the shared bus, services, actions,
   parameters, world state, diagnostics, node registry and executor.
 - Node-owned services/actions and full configure/activate/deactivate/cleanup/shutdown
@@ -54,13 +55,18 @@ depend on the grouped package APIs, not the shims.
   metric-series cardinality.
 - Typed image and expiring motion command contracts.
 - Explicit message schema names, versions, units, frame semantics and compatibility,
-  enforced when publishers and subscribers are created.
-- Timestamped 3-D transforms with bounded history, interpolation, quaternion SLERP,
-  latest-common-time lookup and no extrapolation by default.
+  enforced when publishers and subscribers are created; required fields are
+  validated before publication.
+- Timestamped 3-D transforms with bounded frame/edge cardinality and history,
+  interpolation, quaternion SLERP, latest-common-time lookup and no extrapolation
+  by default.
 - Bounded metadata event journal; image/tensor payloads are never retained.
 - Dependency-aware supervisor with topological startup, heartbeat leases,
   dependent-node deactivation and explicit recovery.
 - ROS-style node namespaces, name resolution and endpoint remappings.
+- CameraFramePublisher for owned, read-only raw/resized frame payloads on
+  node-private topics. It wraps frames from the existing capture loop; it does
+  not create, configure, or restart Picamera2.
 - Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
 ## Minimal topic example
@@ -112,9 +118,10 @@ For versioned message contracts, register the schema before creating endpoints,
 then pass `schema_name` and `schema_version` to both `create_publisher()` and
 `create_subscription()`. A subscriber schema explicitly lists producer versions
 it accepts; an endpoint without a schema cannot silently connect to a
-schema-declared endpoint. TopicBus validates the Python message type and the
-declared schema/version compatibility at endpoint registration. It does not
-infer field-level or unit conversions. Successful publications are indexed in
+schema-declared endpoint. TopicBus validates the Python message type and declared schema/version
+compatibility at endpoint registration, then validates required field presence
+before publication. It does not infer field types, units, or conversions.
+Successful publications are indexed in
 the bounded event journal as metadata only, never with the message payload.
 
 Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Deadline counters and manual liveliness leases are evaluated when the executor runs; they cannot detect a stopped executor from inside the same process. Schema compatibility is checked at topic endpoint registration whenever either endpoint declares a schema; both sides must declare compatible contracts. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
@@ -183,7 +190,10 @@ approval before it can safely be reactivated.
 - The bus is process-local; no remote transport, DDS discovery, or serialization
   is implemented. Image payloads are passed by reference in-process; producers
   must not mutate or recycle a frame buffer while subscribers may still hold it.
-  There is no buffer lease/acknowledgement protocol in this version.
+  There is no buffer lease/acknowledgement protocol in this version. The
+CameraFramePublisher defaults to copying payloads into owned, read-only arrays;
+zero-copy publication requires the caller to guarantee that the source buffer
+will remain alive and unchanged until every consumer has finished.
 
 See [Robot Middleware Architecture](../../docs/ROBOT_MIDDLEWARE.md) for the
 migration plan and invariants, and [ROS 2 Source Review and Design Decisions](../../docs/ROS2_RESEARCH_AND_DESIGN_DECISIONS.md)
