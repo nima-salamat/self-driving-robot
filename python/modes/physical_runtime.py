@@ -129,7 +129,13 @@ class PhysicalModeRuntimeMixin:
         if pipeline is None:
             return ()
         try:
-            return pipeline.shutdown()
+            errors = pipeline.shutdown()
+            for error in errors or ():
+                self.runtime_logger.error(
+                    "Perception middleware shutdown reported a cleanup error: %s",
+                    error,
+                )
+            return errors
         finally:
             config = self.runtime_config
             if getattr(config, "middleware_context", None) is pipeline.context:
