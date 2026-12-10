@@ -64,21 +64,21 @@ class CameraNode(Node):
         self.camera_factory = camera_factory
         self.owns_camera = owns_camera
         self.join_timeout_s = float(join_timeout_s)
+        self._publisher_options = {
+            "raw_topic": raw_topic,
+            "resized_topic": resized_topic,
+            "qos": qos if qos is not None else SENSOR_LATEST,
+            "frame_id": frame_id,
+            "encoding": encoding,
+            "copy_payload": copy_payload,
+        }
+        self.frame_publisher = None
         self._capture_stop = threading.Event()
         self._capture_thread = None
         self.frames_published = 0
         self.frames_skipped = 0
         self.capture_errors = 0
         self.last_error = None
-        self.frame_publisher = CameraFramePublisher(
-            self,
-            raw_topic=raw_topic,
-            resized_topic=resized_topic,
-            qos=qos if qos is not None else SENSOR_LATEST,
-            frame_id=frame_id,
-            encoding=encoding,
-            copy_payload=copy_payload,
-        )
 
     def on_configure(self):
         if self.camera is None:
@@ -87,6 +87,9 @@ class CameraNode(Node):
             raise TypeError("camera must provide capture_frame(with_resize=True)")
         if hasattr(self.camera, "camera_initialized") and not self.camera.camera_initialized:
             raise RuntimeError("camera is not initialized")
+        # Endpoints are created during configure so cleanup -> configure can
+        # rebuild them after Node has deterministically released old resources.
+        self.frame_publisher = CameraFramePublisher(self, **self._publisher_options)
 
     def on_activate(self):
         if self.camera is None:
@@ -108,6 +111,7 @@ class CameraNode(Node):
         self._stop_capture_thread()
         if self.owns_camera:
             self._release_camera()
+        self.frame_publisher = None
 
     def on_shutdown(self):
         self._stop_capture_thread()
@@ -125,7 +129,9 @@ class CameraNode(Node):
 
         while not self._capture_stop.is_set():
             try:
-                self.capture_once()
+                receipt = self.capture_once()
+                if receipt is None:
+                    self._capture_stop.wait(0.005)
             except Exception as exc:
                 self.capture_errors += 1
                 self.last_error = f"{type(exc).__name__}: {exc}"
@@ -136,6 +142,8 @@ class CameraNode(Node):
         """Capture and publish one frame pair; useful for deterministic tests."""
         if self.camera is None:
             raise RuntimeError("camera is not configured")
+        if self.frame_publisher is None:
+            raise RuntimeError("camera publishers are not configured")
         if not self.frame_publisher.raw_publisher.enabled:
             raise RuntimeError("camera publishers are not active")
         raw, resized = self.camera.capture_frame(with_resize=True)
@@ -178,6 +186,7 @@ class CameraNode(Node):
                 getattr(self.camera, "camera_initialized", self.camera is not None)
             ) if self.camera is not None else False,
             "capture_thread_alive": bool(thread and thread.is_alive()),
+            "publisher_configured": self.frame_publisher is not None,
             "frames_published": self.frames_published,
             "frames_skipped": self.frames_skipped,
             "capture_errors": self.capture_errors,
