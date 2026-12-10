@@ -466,6 +466,24 @@ class MiddlewareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             executor.spin_once(max_duration_ns=True)
 
+    def test_executor_rotates_after_last_dispatched_subscription(self):
+        received_a, received_b = [], []
+        producer = Node("producer", self.bus)
+        consumer_a = Node("consumer_a", self.bus)
+        consumer_b = Node("consumer_b", self.bus)
+        publisher = producer.create_publisher("/fair/topic", int)
+        consumer_a.create_subscription("/fair/topic", int, received_a.append)
+        consumer_b.create_subscription("/fair/topic", int, received_b.append)
+        for node in (producer, consumer_a, consumer_b):
+            node.configure()
+            node.activate()
+        publisher.publish(1)
+        executor = Executor(self.bus)
+        self.assertEqual(executor.spin_once(max_callbacks=1), 1)
+        self.assertEqual(executor.spin_once(max_callbacks=1), 1)
+        self.assertEqual(received_a, [1])
+        self.assertEqual(received_b, [1])
+
     def test_executor_bounds_timers_and_does_not_close_foreign_timer(self):
         executor = Executor(self.bus, max_timers=1)
         timer = executor.add_timer(10, lambda _: None)
