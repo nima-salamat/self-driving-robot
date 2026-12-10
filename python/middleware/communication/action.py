@@ -58,6 +58,8 @@ class ActionHandle:
     error: str | None = None
     _runner: object = None
     _lock: object = field(default_factory=threading.RLock, repr=False)
+    # Generator advancement and close() must never execute concurrently.
+    _runner_lock: object = field(default_factory=threading.RLock, repr=False)
 
     def cancel(self):
         with self._lock:
@@ -74,7 +76,13 @@ class ActionHandle:
 
 
 class ActionRegistry:
-    """Action handlers are generators advanced by spin_once; no implicit threads."""
+    """Thread-safe goal registry with cooperative, single-threaded action steps.
+
+    Submission/cancellation may come from application or dashboard threads.
+    Generator code is only advanced by spin_once(); each goal serializes its
+    own next()/close() operations so cancellation cannot close an executing
+    generator or skip its cleanup/finally block.
+    """
 
     def __init__(
         self, clock=None, *, max_active_goals=32, history_limit=256, metrics=None
@@ -95,145 +103,211 @@ class ActionRegistry:
         self._goals = {}
         self._next_goal_id = 1
         self._cursor = 0
+        self._lock = threading.RLock()
+        self._spin_lock = threading.RLock()
+        self._spinning = False
 
     def register(self, name, goal_type, feedback_type, result_type, handler, *, enabled=True):
         validate_endpoint_name(name, kind="action")
-        if name in self._servers:
-            raise ValueError(f"Action already registered: {name}")
         if not all(isinstance(t, type) for t in (goal_type, feedback_type, result_type)):
             raise TypeError("Action goal, feedback and result contracts must be types")
         if not callable(handler) or not inspect.isgeneratorfunction(handler):
             raise TypeError("Action handler must be a generator function; blocking handlers are not supported")
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
-        self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
+        with self._lock:
+            if name in self._servers:
+                raise ValueError(f"Action already registered: {name}")
+            self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
 
     def _set_enabled(self, name, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
-        try:
-            goal_type, feedback_type, result_type, handler, _ = self._servers[name]
-        except KeyError:
-            raise LookupError(f"Action unavailable: {name}") from None
-        self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
-        if not enabled:
-            for handle in self.active_goals():
-                if handle.action_name == name:
-                    handle.cancel()
+        with self._lock:
+            try:
+                goal_type, feedback_type, result_type, handler, _ = self._servers[name]
+            except KeyError:
+                raise LookupError(f"Action unavailable: {name}") from None
+            self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
+            affected = (
+                tuple(
+                    handle for handle in self._goals.values()
+                    if handle.action_name == name
+                    and self._is_active(handle)
+                )
+                if not enabled else ()
+            )
+        for handle in affected:
+            handle.cancel()
 
     def unregister(self, name):
-        self._servers.pop(name, None)
-        for handle in self.active_goals():
-            if handle.action_name == name:
-                handle.cancel()
+        with self._lock:
+            self._servers.pop(name, None)
+            affected = tuple(
+                handle for handle in self._goals.values()
+                if handle.action_name == name and self._is_active(handle)
+            )
+        for handle in affected:
+            handle.cancel()
+
+    @staticmethod
+    def _is_active(handle):
+        with handle._lock:
+            return handle.status in (ActionStatus.PENDING, ActionStatus.RUNNING)
 
     def submit(self, name, goal, *, timeout_ns=None):
-        try:
-            goal_type, feedback_type, result_type, handler, enabled = self._servers[name]
-        except KeyError:
-            raise LookupError(f"Action unavailable: {name}") from None
-        if not enabled:
-            raise LookupError(f"Action inactive: {name}")
-        if not isinstance(goal, goal_type):
-            raise TypeError(f"{name} expects {goal_type.__name__}")
-        if timeout_ns is not None and (
-            isinstance(timeout_ns, bool) or not isinstance(timeout_ns, int) or timeout_ns < 1
-        ):
-            raise ValueError("timeout_ns must be a positive integer")
-        if len(self.active_goals()) >= self.max_active_goals:
-            raise RuntimeError("Maximum number of active action goals reached")
-        self._prune_history()
-        goal_id = self._next_goal_id
-        self._next_goal_id += 1
-        deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
-        context = ActionContext(goal_id, self.clock, deadline, feedback_type=feedback_type)
-        handle = ActionHandle(goal_id, ActionStatus.PENDING, context, action_name=name)
-        handle._runner = (handler, goal, feedback_type, result_type)
-        self._goals[goal_id] = handle
+        with self._lock:
+            try:
+                goal_type, feedback_type, result_type, handler, enabled = self._servers[name]
+            except KeyError:
+                raise LookupError(f"Action unavailable: {name}") from None
+            if not enabled:
+                raise LookupError(f"Action inactive: {name}")
+            if not isinstance(goal, goal_type):
+                raise TypeError(f"{name} expects {goal_type.__name__}")
+            if timeout_ns is not None and (
+                isinstance(timeout_ns, bool) or not isinstance(timeout_ns, int) or timeout_ns < 1
+            ):
+                raise ValueError("timeout_ns must be a positive integer")
+            active_count = sum(
+                self._is_active(handle) for handle in self._goals.values()
+            )
+            if active_count >= self.max_active_goals:
+                raise RuntimeError("Maximum number of active action goals reached")
+            self._prune_history_locked()
+            goal_id = self._next_goal_id
+            self._next_goal_id += 1
+            deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
+            context = ActionContext(goal_id, self.clock, deadline, feedback_type=feedback_type)
+            handle = ActionHandle(goal_id, ActionStatus.PENDING, context, action_name=name)
+            handle._runner = (handler, goal, feedback_type, result_type)
+            self._goals[goal_id] = handle
+            active_count += 1
         if self.metrics is not None:
             self.metrics.try_increment("action.goals_submitted")
-            self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
+            self.metrics.try_set_gauge("action.active_goals", active_count)
         return handle
 
     def spin_once(self, max_steps=16):
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
-        handles = tuple(self._goals.values())
-        if not handles:
-            return 0
+        # A concurrent executor caller waits for the current pass. A recursive
+        # call from inside an action is rejected instead of re-entering a
+        # currently executing generator.
+        with self._spin_lock:
+            if self._spinning:
+                raise RuntimeError("ActionRegistry.spin_once cannot be re-entered")
+            self._spinning = True
+            try:
+                return self._spin_once_locked(max_steps)
+            finally:
+                self._spinning = False
+
+    def _spin_once_locked(self, max_steps):
+        with self._lock:
+            handles = tuple(self._goals.values())
+            if not handles:
+                return 0
+            start = self._cursor % len(handles)
+
         advanced = 0
-        start = self._cursor % len(handles)
         next_cursor = start
         for offset in range(len(handles)):
             if advanced >= max_steps:
                 break
             index = (start + offset) % len(handles)
             handle = handles[index]
-            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
-                continue
-            if self._terminate_if_requested(handle):
-                advanced += 1
-                next_cursor = (index + 1) % len(handles)
-                continue
-            previous_status = handle.status
-            try:
-                if handle.status == ActionStatus.PENDING:
-                    handler, goal, feedback_type, result_type = handle._runner
-                    runner = handler(goal, handle.context)
-                    if not inspect.isgenerator(runner):
-                        raise TypeError("Action handler must return a generator")
-                    handle._runner = (runner, feedback_type, result_type)
-                    handle.status = ActionStatus.RUNNING
-                else:
-                    runner, feedback_type, result_type = handle._runner
+            with handle._runner_lock:
+                if self._terminate_if_requested(handle):
+                    advanced += 1
+                    next_cursor = (index + 1) % len(handles)
+                    continue
+                with handle._lock:
+                    if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                        continue
+                    previous_status = handle.status
+                    try:
+                        if handle.status == ActionStatus.PENDING:
+                            handler, goal, feedback_type, result_type = handle._runner
+                            runner = handler(goal, handle.context)
+                            if not inspect.isgenerator(runner):
+                                raise TypeError("Action handler must return a generator")
+                            handle._runner = (runner, feedback_type, result_type)
+                            handle.status = ActionStatus.RUNNING
+                        else:
+                            runner, feedback_type, result_type = handle._runner
+                    except Exception as exc:
+                        handle.status = ActionStatus.FAILED
+                        handle.error = f"{type(exc).__name__}: {exc}"
+                        self._close_runner(handle)
+                        runner = None
+                        feedback_type = result_type = None
 
-                try:
-                    feedback = next(runner)
-                except StopIteration as done:
-                    if not self._terminate_if_requested(handle):
-                        self._finish(handle, done.value, result_type)
-                else:
-                    if not self._terminate_if_requested(handle):
-                        self._feedback(handle, feedback, feedback_type)
-            except Exception as exc:
-                if not self._terminate_if_requested(handle):
-                    with handle._lock:
-                        if handle.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
-                            handle.status = ActionStatus.FAILED
-                            handle.error = f"{type(exc).__name__}: {exc}"
-                    self._close_runner(handle)
+                if runner is not None:
+                    try:
+                        try:
+                            feedback = next(runner)
+                        except StopIteration as done:
+                            if not self._terminate_if_requested(handle):
+                                self._finish(handle, done.value, result_type)
+                        else:
+                            if not self._terminate_if_requested(handle):
+                                self._feedback(handle, feedback, feedback_type)
+                    except Exception as exc:
+                        if not self._terminate_if_requested(handle):
+                            with handle._lock:
+                                if handle.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                                    handle.status = ActionStatus.FAILED
+                                    handle.error = f"{type(exc).__name__}: {exc}"
+                            self._close_runner(handle)
+
+                with handle._lock:
+                    current_status = handle.status
+
             advanced += 1
             if self.metrics is not None:
                 self.metrics.try_increment("action.steps")
-                if handle.status != previous_status:
+                if current_status != previous_status:
                     status_metric = {
                         ActionStatus.SUCCEEDED: "action.goals_succeeded",
                         ActionStatus.FAILED: "action.goals_failed",
                         ActionStatus.CANCELED: "action.goals_canceled",
                         ActionStatus.EXPIRED: "action.goals_expired",
-                    }.get(handle.status)
+                    }.get(current_status)
                     if status_metric is not None:
                         self.metrics.try_increment(status_metric)
             next_cursor = (index + 1) % len(handles)
-        self._cursor = next_cursor
+
+        with self._lock:
+            self._cursor = next_cursor
+            active_count = sum(
+                self._is_active(handle) for handle in self._goals.values()
+            )
         if self.metrics is not None:
-            self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
+            self.metrics.try_set_gauge("action.active_goals", active_count)
         return advanced
 
     def _terminate_if_requested(self, handle):
-        terminalized = False
-        with handle._lock:
-            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
-                return True
-            if handle.context.cancel_requested:
-                handle.status = ActionStatus.CANCELED
-                terminalized = True
-            elif handle.context.is_expired():
-                handle.status = ActionStatus.EXPIRED
-                terminalized = True
-        if terminalized:
-            self._close_runner(handle)
-        return terminalized
+        with handle._runner_lock:
+            terminalized = False
+            should_close = False
+            with handle._lock:
+                if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                    should_close = handle.status in (
+                        ActionStatus.CANCELED, ActionStatus.EXPIRED, ActionStatus.FAILED
+                    )
+                    terminalized = True
+                elif handle.context.cancel_requested:
+                    handle.status = ActionStatus.CANCELED
+                    terminalized = True
+                    should_close = True
+                elif handle.context.is_expired():
+                    handle.status = ActionStatus.EXPIRED
+                    terminalized = True
+                    should_close = True
+            if should_close:
+                self._close_runner(handle)
+            return terminalized
 
     @staticmethod
     def _feedback(handle, feedback, feedback_type):
@@ -245,7 +319,6 @@ class ActionRegistry:
     def _finish(handle, result, result_type):
         if not isinstance(result, result_type):
             raise TypeError(f"Action result must be {result_type.__name__}")
-        terminalized = False
         with handle._lock:
             if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
                 return False
@@ -265,55 +338,75 @@ class ActionRegistry:
 
     @staticmethod
     def _close_runner(handle):
-        runner = handle._runner[0] if handle._runner else None
-        close = getattr(runner, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                pass
+        with handle._runner_lock:
+            runner_state = handle._runner
+            runner = runner_state[0] if runner_state else None
+            close = getattr(runner, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    # In particular, do not discard a generator which is
+                    # still executing. The next safe boundary will close it.
+                    pass
+            if not bool(getattr(runner, "gi_running", False)):
+                handle._runner = None
 
-    def _prune_history(self):
+    def _prune_history_locked(self):
         terminal = [
             key for key, handle in self._goals.items()
-            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING)
+            if not self._is_active(handle)
         ]
         excess = max(0, len(self._goals) - self.history_limit + 1)
         for key in terminal[:excess]:
             self._goals.pop(key, None)
 
+    def _prune_history(self):
+        with self._lock:
+            self._prune_history_locked()
+
     def describe(self):
+        with self._lock:
+            servers = tuple(sorted(self._servers.items()))
+            handles = tuple(self._goals.values())
         active_by_action = {}
-        for handle in self.active_goals():
-            active_by_action[handle.action_name] = active_by_action.get(handle.action_name, 0) + 1
+        for handle in handles:
+            if self._is_active(handle):
+                active_by_action[handle.action_name] = active_by_action.get(handle.action_name, 0) + 1
         return {
             name: {
                 "enabled": enabled,
                 "active_goals": active_by_action.get(name, 0),
             }
-            for name, (_, _, _, _, enabled) in sorted(self._servers.items())
+            for name, (_, _, _, _, enabled) in servers
         }
 
     def dispatch_one(self):
         return self.spin_once(max_steps=1) > 0
 
     def cancel_all(self):
+        with self._lock:
+            handles = tuple(self._goals.values())
         canceled = 0
-        for handle in self.active_goals():
-            with handle._lock:
-                if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
-                    continue
-                handle.status = ActionStatus.CANCELED
-            self._close_runner(handle)
-            canceled += 1
+        for handle in handles:
+            if handle.cancel():
+                # This waits for an in-flight next() call to reach its yield
+                # boundary, then runs the generator's finally block safely.
+                self._terminate_if_requested(handle)
+                with handle._lock:
+                    canceled += handle.status == ActionStatus.CANCELED
         if self.metrics is not None:
             self.metrics.try_increment("action.goals_canceled", canceled)
             self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
         return canceled
 
     def get(self, goal_id):
-        return self._goals.get(goal_id)
+        with self._lock:
+            return self._goals.get(goal_id)
 
     def active_goals(self):
-        return tuple(h for h in self._goals.values()
-                     if h.status in (ActionStatus.PENDING, ActionStatus.RUNNING))
+        with self._lock:
+            return tuple(
+                handle for handle in self._goals.values()
+                if self._is_active(handle)
+            )
