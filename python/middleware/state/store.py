@@ -35,9 +35,6 @@ class StateStore:
             raise ValueError("state keys must be non-empty strings")
         prepared = deepcopy(changes)
         with self._lock:
-            new_keys = set(prepared) - self._values.keys()
-            if len(self._values) + len(new_keys) > self._max_keys:
-                raise RuntimeError("Maximum number of world-state keys reached")
             if expected_version is not None and (
                 isinstance(expected_version, bool)
                 or not isinstance(expected_version, int)
@@ -48,6 +45,9 @@ class StateStore:
                 raise StateConflict(
                     f"State version changed: expected {expected_version}, current {self._version}"
                 )
+            new_keys = set(prepared) - self._values.keys()
+            if len(self._values) + len(new_keys) > self._max_keys:
+                raise RuntimeError("Maximum number of world-state keys reached")
             self._values.update(prepared)
             self._version += 1
             return self._version
