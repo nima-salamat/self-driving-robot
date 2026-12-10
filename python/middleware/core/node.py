@@ -2,6 +2,8 @@
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
+from functools import wraps
+import threading
 import re
 import time
 
@@ -27,8 +29,30 @@ class LifecycleEvent:
     error: str | None = None
 
 
+def _serialize_lifecycle_transition(method):
+    """Serialize lifecycle methods without holding a lock through user work."""
+    @wraps(method)
+    def serialized(self, *args, **kwargs):
+        owner = threading.get_ident()
+        with self._lifecycle_condition:
+            if self._lifecycle_transition_owner == owner:
+                raise RuntimeError("Lifecycle hooks cannot start nested transitions")
+            while self._lifecycle_transition_owner is not None:
+                self._lifecycle_condition.wait()
+            self._lifecycle_transition_owner = owner
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with self._lifecycle_condition:
+                self._lifecycle_transition_owner = None
+                self._lifecycle_condition.notify_all()
+    return serialized
+
+
 class Node:
     def __init__(self, name, bus, *, namespace="/", remappings=None):
+        self._lifecycle_condition = threading.Condition(threading.RLock())
+        self._lifecycle_transition_owner = None
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError("Node name must be a simple identifier (letters, digits and underscores)")
         self.name = name
@@ -252,6 +276,7 @@ class Node:
         self._action_names.append(resolved)
         return resolved
 
+    @_serialize_lifecycle_transition
     def configure(self):
         previous = self.state
         self._require(LifecycleState.UNCONFIGURED)
@@ -264,6 +289,7 @@ class Node:
             raise
         self._record_transition("configure", previous, True)
 
+    @_serialize_lifecycle_transition
     def activate(self):
         previous = self.state
         self._require(LifecycleState.INACTIVE)
@@ -285,6 +311,7 @@ class Node:
             raise
         self._record_transition("activate", previous, True)
 
+    @_serialize_lifecycle_transition
     def deactivate(self):
         previous = self.state
         self._require(LifecycleState.ACTIVE)
@@ -303,6 +330,7 @@ class Node:
         self.state = LifecycleState.INACTIVE
         self._record_transition("deactivate", previous, True)
 
+    @_serialize_lifecycle_transition
     def cleanup(self):
         """Release configured resources and return an inactive node to unconfigured."""
         previous = self.state
@@ -318,6 +346,7 @@ class Node:
         self.state = LifecycleState.UNCONFIGURED
         self._record_transition("cleanup", previous, True)
 
+    @_serialize_lifecycle_transition
     def shutdown(self):
         if self.state == LifecycleState.FINALIZED:
             return
@@ -338,6 +367,7 @@ class Node:
         if error is not None:
             raise error
 
+    @_serialize_lifecycle_transition
     def reset_error(self):
         """Return a safely-cleaned error node to UNCONFIGURED for explicit retry."""
         previous = self.state
