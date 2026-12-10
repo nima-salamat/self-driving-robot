@@ -30,8 +30,9 @@ class Timer:
         self.clock = clock
         self.max_consecutive_failures = max_consecutive_failures
         now = clock.now_ns()
-        self.next_due_ns = now if start_immediately else now + period_ns
-        self.enabled = True
+        self._start_immediately = bool(start_immediately)
+        self.next_due_ns = now if self._start_immediately else now + period_ns
+        self._enabled = True
         self.closed = False
         self.fired = 0
         self.missed_periods = 0
@@ -40,8 +41,22 @@ class Timer:
         self.last_error = None
         self.last_duration_ns = 0
 
+    @property
+    def enabled(self):
+        return self._enabled
+
+    def _set_enabled(self, enabled):
+        if not isinstance(enabled, bool):
+            raise TypeError("timer enabled state must be bool")
+        if self.closed and enabled:
+            raise RuntimeError("A closed timer cannot be reactivated")
+        if enabled and not self._enabled:
+            now = self.clock.now_ns()
+            self.next_due_ns = now if self._start_immediately else now + self.period_ns
+        self._enabled = enabled
+
     def dispatch_if_due(self):
-        if not self.enabled or self.closed:
+        if not self._enabled or self.closed:
             return False
         now = self.clock.now_ns()
         if now < self.next_due_ns:
@@ -61,7 +76,7 @@ class Timer:
                 self.max_consecutive_failures is not None
                 and self.consecutive_failures >= self.max_consecutive_failures
             ):
-                self.enabled = False
+                self._enabled = False
         else:
             self.fired += 1
             self.consecutive_failures = 0
@@ -72,5 +87,5 @@ class Timer:
         return True
 
     def close(self):
-        self.enabled = False
+        self._enabled = False
         self.closed = True
