@@ -173,7 +173,7 @@ class MiddlewareAdvancedTests(unittest.TestCase):
             node.state.value == "active" for node in (camera, perception, behavior)
         ))
         clock.advance_ns(101)
-        self.assertEqual(context.supervisor.check_health(), ("camera",))
+        self.assertEqual(context.supervisor.check_health(), ("/camera",))
         self.assertEqual(camera.state.value, "inactive")
         self.assertEqual(perception.state.value, "inactive")
         self.assertEqual(behavior.state.value, "inactive")
