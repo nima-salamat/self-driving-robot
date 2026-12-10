@@ -25,8 +25,15 @@ class MotionCommand:
             raise TypeError("reason must be a string")
         if isinstance(self.valid_until_ns, bool) or not isinstance(self.valid_until_ns, int):
             raise ValueError("valid_until_ns must be an integer")
+        if self.valid_until_ns < 0:
+            raise ValueError("valid_until_ns must be non-negative")
         if self.valid_until_ns < self.header.timestamp_ns:
             raise ValueError("valid_until_ns cannot precede message timestamp")
 
     def is_fresh(self, now_ns: int) -> bool:
-        return self.header.valid and now_ns <= self.valid_until_ns
+        if isinstance(now_ns, bool) or not isinstance(now_ns, int) or now_ns < 0:
+            raise ValueError("now_ns must be a non-negative integer")
+        return (
+            self.header.valid
+            and self.header.timestamp_ns <= now_ns < self.valid_until_ns
+        )
