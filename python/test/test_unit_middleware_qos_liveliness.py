@@ -37,7 +37,8 @@ class QoSLivelinessTests(unittest.TestCase):
         runtime.executor.spin_once()
         self.assertEqual(subscription.deadline_misses, 1)
         self.assertEqual(publisher.deadline_misses, 1)
-        self.assertEqual(runtime.graph()["topics"]["/deadline/data"]["publishers"][0]["deadline_misses"], 1)
+        self.assertEqual(runtime.graph()["topics"]["/deadline/data"]["publisher_deadline_misses"], 1)
+        self.assertEqual(runtime.graph()["topics"]["/deadline/data"]["qos"]["publishers"][0]["deadline_misses"], 1)
         self.assertIn(
             "publisher_deadline_missed",
             {event.event_type for event in runtime.journal.snapshot()},
@@ -58,7 +59,7 @@ class QoSLivelinessTests(unittest.TestCase):
         runtime.executor.spin_once()
         self.assertEqual(publisher.deadline_misses, 1)
         self.assertEqual(
-            runtime.graph()["topics"]["/deadline/silent"]["publishers"][0]["deadline_misses"],
+            runtime.graph()["topics"]["/deadline/silent"]["qos"]["publishers"][0]["deadline_misses"],
             1,
         )
         runtime.shutdown()
