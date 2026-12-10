@@ -5,10 +5,18 @@ from controller.pid_controller import PIDController
 from controller.motion_history import MotionHistory
 from utils.json_config import validate_pulse_sequence
 
+from .actuation import ControllerActuationMixin
+from .protocol import ControllerProtocolMixin
+from .safety import ControllerSafetyMixin
+from .steering import ControllerSteeringMixin
+
 logger = logging.getLogger(__name__)
 
 
-class RobotController:
+class RobotController(
+    ControllerActuationMixin, ControllerSafetyMixin,
+    ControllerSteeringMixin, ControllerProtocolMixin,
+):
     def __init__(self, config=None):
         if config is None:
             raise ValueError("Config must be provided during the first initialization of RobotController.")
@@ -209,126 +217,8 @@ class RobotController:
             time.sleep(0.01)
         return False
 
-    @staticmethod
-    def parse_status_line(line):
-        fields = str(line).split()
-        # The selected firmware reports seven legacy fields and may append
-        # ODOM1 when encoder telemetry is explicitly enabled.
-        if len(fields) == 6:
-            try:
-                return {
-                    "lane": fields[0],
-                    "motor_status": fields[1],
-                    "right_ultrasonic_dist": float(fields[2]),
-                    "left_ultrasonic_dist": float(fields[3]),
-                    "side_ultrasonic_dist": None,
-                    "arduino_fps": int(fields[4]),
-                    "doing_hardcode": fields[5] == "1",
-                    "extended": False,
-                }
-            except (ValueError, OverflowError):
-                return None
-        if len(fields) < 7:
-            return None
-        try:
-            base = {
-                "lane": fields[0], "motor_status": fields[1],
-                "right_ultrasonic_dist": float(fields[2]),
-                "left_ultrasonic_dist": float(fields[3]),
-                "side_ultrasonic_dist": float(fields[4]),
-                "arduino_fps": int(fields[5]),
-                "doing_hardcode": fields[6] == "1",
-            }
-        except (ValueError, OverflowError):
-            return None
-        if len(fields) == 7:
-            base["extended"] = False
-            return base
-        if len(fields) == 8 and fields[7].startswith("ODOM"):
-            return None
-        # ODOM1 fields: cumulative signed pulses, raw count, servo command,
-        # epoch, front-valid, front-sequence, front-age-ms, rear-left-valid,
-        # rear-left-sequence, rear-left-age-ms.
-        if len(fields) != 18 or fields[7] != "ODOM1":
-            return None
-        try:
-            base.update({
-                "extended": True,
-                "signed_pulses": int(fields[8]), "raw_count": int(fields[9]),
-                "servo": int(fields[10]), "epoch": int(fields[11]),
-                "front_valid": fields[12] == "1", "front_sequence": int(fields[13]),
-                "front_age_ms": int(fields[14]),
-                "side_valid": fields[15] == "1", "side_sequence": int(fields[16]),
-                "side_age_ms": int(fields[17]),
-            })
-        except (ValueError, OverflowError):
-            return None
-        base["valid"] = True
-        return base
-
     def record_event(self, event, metadata=None):
         self.motion_history.record_event(event, metadata=metadata)
-
-    def set_motion_inhibited(self, inhibited, reason=None):
-        """Latch actuator commands off until an explicit successful release."""
-        inhibited = bool(inhibited)
-        reason = str(reason or "traffic_stop")
-
-        if inhibited:
-            self._motion_release_required = True
-            if not self.motion_inhibited:
-                self.current_speed = 0
-                self._last_motor_command_at = None
-                self.pid.reset()
-            self.motion_inhibited = True
-            self.motion_inhibit_reason = reason
-            return True
-
-        if not self.motion_inhibited and not self._motion_release_required:
-            return True
-
-        # A release is required after every STOP or serial reconnect, even when
-        # the Python inhibit flag was already cleared. The same serial generation
-        # must first have acknowledged STOP before it can acknowledge release.
-        if not self.without_arduino:
-            if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
-                return False
-            if not self._send_command(
-                "motion enable",
-                event="motion_inhibit_released",
-                metadata={"reason": reason},
-                allow_while_inhibited=True,
-                expected_ack="MOTION_RELEASED",
-            ):
-                return False
-            if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
-                return False
-
-        self.motion_inhibited = False
-        self._motion_release_required = False
-        self.motion_inhibit_reason = None
-        self.current_speed = 0
-        self._last_motor_command_at = None
-        self.pid.reset()
-        return True
-
-    def release_motion(self):
-        self._sync_connection_state()
-        if self.motion_inhibited:
-            return False
-        if not self._motion_release_required:
-            return True
-        if self.without_arduino:
-            self._motion_release_required = False
-            return True
-        if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
-            return False
-        if not self._send_command("motion enable", expected_ack="MOTION_RELEASED"):
-            return False
-        if not bool(getattr(self.connection, "last_stop_acknowledged", False)):
-            return False
-        self._motion_release_required = False
-        return True
 
     def configure_lane_sequences(
         self,
@@ -525,169 +415,6 @@ class RobotController:
 
     def hardware_ready(self):
         return self.without_arduino or self.connection.connected
-
-    def servo(self, angle: int):
-        self._sync_connection_state()
-        if self.motion_inhibited or self._motion_release_required:
-            return False
-        if angle < self.min_servo_angle:
-            angle = self.min_servo_angle
-        elif angle > self.max_servo_angle:
-            angle = self.max_servo_angle
-
-        return self._send_command(f"servo {angle}", expected_ack="SERVO_APPLIED")
-
-    def motor(self, speed: int):
-        if self.motion_inhibited:
-            return False
-        self._sync_connection_state()
-        if self.motion_inhibited or self._motion_release_required:
-            return False
-        if speed > 255:
-            speed = 255
-        elif speed < -255:
-            speed = -255
-
-        if speed == 0:
-            return self.stop()
-
-        if speed != 0 and not self.without_arduino and not self.connection.connected:
-            self.connection.send_command("stop\n")
-            self.current_speed = 0
-            self._last_motor_command_at = None
-            return False
-
-        now = time.monotonic()
-        refresh_interval = max(
-            0.0,
-            float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.1)),
-        )
-        if (
-            self.current_speed == speed
-            and self._last_motor_command_at is not None
-            and now - self._last_motor_command_at < refresh_interval
-        ):
-            return True
-
-        success = self._send_command(f"motor {speed}", expected_ack="MOTOR_APPLIED")
-        if success:
-            self.current_speed = speed
-            self._last_motor_command_at = time.monotonic()
-        else:
-            # Do not cache a command as applied when the serial transport failed.
-            self.current_speed = 0
-            self._last_motor_command_at = None
-        return success
-
-    def stop(self, reason=None):
-        """Stop the robot and optionally record whether firmware confirmed it."""
-        self.current_speed = 0
-        self._motion_release_required = True
-        self.last_angle = None
-        self.current_angle = None
-        self._last_motor_command_at = None
-        self.pid.reset()
-        if not self.without_arduino:
-            invalidate_stop_ack = getattr(
-                self.connection, "invalidate_stop_acknowledgement", None
-            )
-            if callable(invalidate_stop_ack):
-                invalidate_stop_ack()
-        confirmed = self._send_command("stop", expected_ack="STOPPED")
-        if reason is not None:
-            self.record_event(
-                "stop" if confirmed else "stop_unconfirmed",
-                {"reason": str(reason), "firmware_acknowledged": bool(confirmed)},
-            )
-        return confirmed
-
-    def set_angle(self, angle: int):
-        self._sync_connection_state()
-        if self.motion_inhibited or self._motion_release_required:
-            return False
-        angle = max(self.min_servo_angle, min(self.max_servo_angle, angle))
-        if self.last_angle == angle:
-            return True
-
-        success = self.servo(angle)
-        if success:
-            self.last_angle = angle
-            self.current_angle = angle
-        else:
-            self.last_angle = None
-            self.current_angle = None
-        return success
-    
-    def set_speed(self, speed: int):
-        return self.motor(speed)
-    
-    def forward(self, speed: int = None):
-        if speed is None:
-            speed = self.current_speed if self.current_speed > 0 else 150
-        return self.motor(abs(speed))
-    
-    def backward(self, speed: int = None):
-        if speed is None:
-            speed = self.current_speed if self.current_speed < 0 else -150
-        return self.motor(-abs(speed))
-        
-    def forward_pulse(self, s, event="forward_pulse", metadata=None):
-        self._sync_connection_state()
-        if self.motion_inhibited or self._motion_release_required:
-            return False
-        return self._send_command(
-            s,
-            event=event,
-            record_motion=True,
-            metadata=metadata,
-            expected_ack="PULSE_ACCEPTED",
-        )
-    
-    def backward_pulse(self, s, event="backward_pulse", metadata=None):
-        self._sync_connection_state()
-        if self.motion_inhibited or self._motion_release_required:
-            return False
-        return self._send_command(
-            s,
-            event=event,
-            record_motion=True,
-            metadata=metadata,
-            expected_ack="PULSE_ACCEPTED",
-        )
-        
-    def read(self):
-        """
-            read data from arduino . . . 
-        """
-        command = self.connection.read_command().strip()
-        if not command:
-            return {}
-
-        commands = command.split()
-        return self.parse_status_line(command) or {}
-    
-    def update_kp(self, kp):
-        self.pid.kp = kp
-
-    def calculate_angle_by_error(self, error):
-        if self.servo_direction == "rtl":
-            steering_angle = self.servo_center - self.pid.update(error)
-        else: # ltr
-            steering_angle = self.servo_center + self.pid.update(error)
-        
-        steering_angle = int(max(self.min_servo_angle, min(self.max_servo_angle, steering_angle)))
-        return steering_angle
-    
-    def set_angle_by_error(self, error, lane_type):
-        self._sync_connection_state()
-        if self.motion_inhibited:
-            return False
-        if lane_type == "none":
-            # A short dropout needs no new servo write. Hold only a steering
-            # value previously acknowledged by the firmware.
-            self.pid.reset()
-            return self.last_angle is not None
-        return self.set_angle(self.calculate_angle_by_error(error))
 
     def signal_left(self):
         self._send_command("left")
