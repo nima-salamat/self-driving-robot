@@ -8,9 +8,10 @@ from middleware.adapters import PhysicalPerceptionPipeline
 
 
 class FakeLaneProcessor:
-    def __init__(self, *, fail=False, valid=True):
+    def __init__(self, *, fail=False, valid=True, extra=None):
         self.fail = fail
         self.valid = valid
+        self.extra = {} if extra is None else dict(extra)
         self.calls = []
 
     def detect(self, frame, debug_frame=None):
@@ -31,6 +32,7 @@ class FakeLaneProcessor:
             ),
             "line_tracking": {"state": "TRACKED", "track_id": 7},
             "debug": {"combined": debug_frame},
+            **self.extra,
         }
 
 
@@ -124,6 +126,27 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "closed"):
             pipeline.publish_capture(np.zeros((2, 2, 3), dtype=np.uint8))
 
+
+    def test_lane_metadata_is_bounded_without_dropping_lane_control_fields(self):
+        huge = list(range(4097))
+        deep = 1
+        for _ in range(18):
+            deep = [deep]
+        processor = FakeLaneProcessor(extra={
+            "huge_metadata": huge,
+            "deep_metadata": deep,
+            "safe_metadata": {"state": "TRACKED", "track_id": 9},
+        })
+        pipeline, _ = self.make_pipeline(processor, debug=False)
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        result = pipeline.detect(receipt)
+
+        self.assertTrue(result["perception_valid"])
+        self.assertEqual(result["steering_angle"], 93.5)
+        self.assertNotIn("huge_metadata", result)
+        self.assertNotIn("deep_metadata", result)
+        self.assertEqual(result["safe_metadata"], {"state": "TRACKED", "track_id": 9})
 
 if __name__ == "__main__":
     unittest.main()
