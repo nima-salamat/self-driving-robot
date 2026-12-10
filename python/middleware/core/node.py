@@ -1,5 +1,6 @@
 """Node lifecycle with deterministic rollback and resource ownership."""
 from enum import Enum
+import re
 
 
 class LifecycleState(str, Enum):
@@ -12,8 +13,8 @@ class LifecycleState(str, Enum):
 
 class Node:
     def __init__(self, name, bus):
-        if not isinstance(name, str) or not name.strip() or "/" in name:
-            raise ValueError("Node name must be a non-empty simple identifier")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError("Node name must be a simple identifier (letters, digits and underscores)")
         self.name = name
         self.bus = bus
         self.state = LifecycleState.UNCONFIGURED
@@ -127,9 +128,19 @@ class Node:
 
     def _close_entities(self):
         for subscription in tuple(self._subscriptions):
-            self.bus.unsubscribe(subscription)
+            try:
+                self.bus.unsubscribe(subscription)
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"unsubscribe {subscription.topic}: {type(exc).__name__}: {exc}"
+                )
         for publisher in tuple(self._publishers):
-            publisher.close()
+            try:
+                publisher.close()
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"close publisher {publisher.topic}: {type(exc).__name__}: {exc}"
+                )
         self._subscriptions.clear()
         self._publishers.clear()
 
