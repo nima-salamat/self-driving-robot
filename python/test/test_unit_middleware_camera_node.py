@@ -86,6 +86,7 @@ class CameraNodeTests(unittest.TestCase):
         runtime.executor.spin_once(max_callbacks=8)
         self.assertEqual(camera_node.state, LifecycleState.INACTIVE)
         self.assertEqual(camera_node.frames_published, 1)
+        self.assertEqual(camera_node.capture_errors, 0)
         self.assertEqual(len(raw_frames), 1)
         self.assertEqual(len(resized_frames), 1)
         self.assertEqual((raw_frames[0].width, raw_frames[0].height), (10, 8))
@@ -184,6 +185,17 @@ class CameraNodeTests(unittest.TestCase):
 
         node.deactivate()
         node.cleanup()
+        runtime.shutdown()
+
+    def test_camera_node_rejects_non_finite_join_timeout(self):
+        runtime = MiddlewareContext()
+        camera = FakeCamera()
+        with self.assertRaises(ValueError):
+            runtime.create_node(
+                "camera",
+                node_class=CameraNode,
+                node_options={"camera": camera, "owns_camera": False, "join_timeout_s": float("inf")},
+            )
         runtime.shutdown()
 
     def test_external_camera_is_not_released_without_ownership(self):
