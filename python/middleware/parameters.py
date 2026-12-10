@@ -1,4 +1,5 @@
 """Thread-safe, validated, versioned parameter storage."""
+from copy import deepcopy
 from types import MappingProxyType
 import threading
 
@@ -23,7 +24,7 @@ class ParameterStore:
                 raise KeyError(f"Parameter already declared: {name}")
             if validator is not None and not validator(default):
                 raise ValueError(f"Invalid default for parameter: {name}")
-            self._values[name] = default
+            self._values[name] = deepcopy(default)
             self._validators[name] = validator
             self._version += 1
 
@@ -34,14 +35,14 @@ class ParameterStore:
             validator = self._validators[name]
             if validator is not None and not validator(value):
                 raise ValueError(f"Invalid value for parameter: {name}")
-            self._values[name] = value
+            self._values[name] = deepcopy(value)
             self._version += 1
             return self._version
 
     def get(self, name):
         with self._lock:
-            return self._values[name]
+            return deepcopy(self._values[name])
 
     def snapshot(self):
         with self._lock:
-            return self._version, MappingProxyType(dict(self._values))
+            return self._version, MappingProxyType(deepcopy(self._values))
