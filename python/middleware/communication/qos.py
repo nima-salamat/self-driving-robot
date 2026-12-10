@@ -39,7 +39,7 @@ class QoSProfile:
     max_consecutive_failures: int | None = None
     enforce_sequence: bool = False
     max_sequence_sources: int = 64
-    reliability: ReliabilityPolicy = ReliabilityPolicy.BEST_EFFORT
+    reliability: ReliabilityPolicy = ReliabilityPolicy.RELIABLE
     durability: DurabilityPolicy = DurabilityPolicy.VOLATILE
     deadline_ns: int | None = None
 
@@ -58,12 +58,18 @@ class QoSProfile:
                     object.__setattr__(self, name, enum_type(value))
                 except (TypeError, ValueError):
                     raise ValueError(f"Unsupported QoS {name} policy") from None
-        for name in ("max_age_ns", "max_queue_age_ns", "deadline_ns"):
+        for name in ("max_age_ns", "max_queue_age_ns"):
             value = getattr(self, name)
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value < 0
             ):
                 raise ValueError(f"{name} must be a non-negative integer or None")
+        if self.deadline_ns is not None and (
+            isinstance(self.deadline_ns, bool)
+            or not isinstance(self.deadline_ns, int)
+            or self.deadline_ns < 1
+        ):
+            raise ValueError("deadline_ns must be a positive integer or None")
         value = self.max_consecutive_failures
         if value is not None and (
             isinstance(value, bool) or not isinstance(value, int) or value < 1
