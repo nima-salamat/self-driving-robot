@@ -717,7 +717,8 @@ class Robot(PhysicalModeRuntimeMixin):
         logger.info("starting")
         self.fps.start()
         try:
-            self._start_perception_middleware(self.vision, "race")
+            if getattr(self, "vision", None) is not None:
+                self._start_perception_middleware(self.vision, "race")
             if self.health is not None:
                 from utils.health import HealthState
                 self.health.set_lifecycle(HealthState.RUNNING)
