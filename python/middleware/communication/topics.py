@@ -20,6 +20,7 @@ class Subscription:
     _queue: object = field(default_factory=deque, init=False, repr=False)
     _lock: object = field(default_factory=threading.RLock, init=False, repr=False)
     _last_sequences: dict = field(default_factory=dict, init=False, repr=False)
+    _sequence_epochs: dict = field(default_factory=dict, init=False, repr=False)
     dropped: int = 0
     delivered: int = 0
     callback_errors: int = 0
@@ -113,6 +114,15 @@ class Subscription:
                         ):
                             self.dropped += 1
                             continue
+                        base_key = (source, frame)
+                        previous_epoch = self._sequence_epochs.get(base_key)
+                        if previous_epoch != epoch:
+                            if previous_epoch is None and len(self._sequence_epochs) >= self.qos.max_sequence_sources:
+                                self.dropped += 1
+                                continue
+                            if previous_epoch is not None:
+                                self._last_sequences.pop((source, frame, previous_epoch), None)
+                            self._sequence_epochs[base_key] = epoch
                         key = (source, frame, epoch)
                         previous = self._last_sequences.get(key)
                         if previous is not None and sequence <= previous:
@@ -170,6 +180,7 @@ class Subscription:
             self.dropped += len(self._queue)
             self._queue.clear()
             self._last_sequences.clear()
+            self._sequence_epochs.clear()
 
 
 class Publisher:
