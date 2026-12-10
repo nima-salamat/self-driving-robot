@@ -16,6 +16,7 @@ class QoSProfile:
     max_queue_age_ns: int | None = None
     max_consecutive_failures: int | None = None
     enforce_sequence: bool = False
+    max_sequence_sources: int = 64
 
     def __post_init__(self):
         if isinstance(self.depth, bool) or not isinstance(self.depth, int) or self.depth < 1:
@@ -38,6 +39,12 @@ class QoSProfile:
             raise ValueError("max_consecutive_failures must be a positive integer or None")
         if not isinstance(self.enforce_sequence, bool):
             raise TypeError("enforce_sequence must be bool")
+        if (
+            isinstance(self.max_sequence_sources, bool)
+            or not isinstance(self.max_sequence_sources, int)
+            or self.max_sequence_sources < 1
+        ):
+            raise ValueError("max_sequence_sources must be a positive integer")
 
 
 SENSOR_LATEST = QoSProfile(depth=1, enforce_sequence=True)
