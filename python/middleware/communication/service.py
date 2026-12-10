@@ -20,16 +20,28 @@ class ServiceRegistry:
         self._lock = threading.RLock()
         self._handlers = {}
 
-    def register(self, name, request_type, response_type, handler):
+    def register(self, name, request_type, response_type, handler, *, enabled=True):
         validate_endpoint_name(name, kind="service")
         if not isinstance(request_type, type) or not isinstance(response_type, type):
             raise TypeError("Service request and response contracts must be types")
         if not callable(handler):
             raise TypeError("Service handler must be callable")
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be bool")
         with self._lock:
             if name in self._handlers:
                 raise ValueError(f"Service already registered: {name}")
-            self._handlers[name] = (request_type, response_type, handler)
+            self._handlers[name] = (request_type, response_type, handler, enabled)
+
+    def set_enabled(self, name, enabled):
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be bool")
+        with self._lock:
+            try:
+                request_type, response_type, handler, _ = self._handlers[name]
+            except KeyError:
+                raise LookupError(f"Service unavailable: {name}") from None
+            self._handlers[name] = (request_type, response_type, handler, enabled)
 
     def unregister(self, name):
         with self._lock:
@@ -44,9 +56,11 @@ class ServiceRegistry:
             raise ValueError("timeout_s must be a finite positive number")
         with self._lock:
             try:
-                request_type, response_type, handler = self._handlers[name]
+                request_type, response_type, handler, enabled = self._handlers[name]
             except KeyError:
                 raise LookupError(f"Service unavailable: {name}") from None
+            if not enabled:
+                raise LookupError(f"Service inactive: {name}")
         if not isinstance(request, request_type):
             raise TypeError(f"{name} expects {request_type.__name__}")
         deadline = time.monotonic() + timeout_s
