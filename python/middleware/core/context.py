@@ -41,6 +41,14 @@ class MiddlewareContext:
         self.nodes.add(node)
         return node
 
+    def graph(self):
+        return {
+            "nodes": self.nodes.snapshot(),
+            "topics": self.bus.describe(),
+            "services": self.services.describe(),
+            "actions": self.actions.describe(),
+        }
+
     def shutdown(self):
         if self.closed:
             return tuple(self.shutdown_errors)
