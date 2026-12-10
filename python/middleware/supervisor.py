@@ -208,6 +208,10 @@ class RuntimeSupervisor:
             except Exception as exc:
                 self._faults.append((self.clock.now_ns(), "deactivation_failed", f"{name}: {exc}"))
         self._faults.append((self.clock.now_ns(), node_name, reason))
+        if critical:
+            # The complete runtime has been stopped; a later explicit start_all()
+            # is the only supported way to bring the dependency graph back.
+            self._started = False
         if self.fault_handler is not None:
             try:
                 self.fault_handler(node_name, reason, tuple(name for name in reversed(order) if name in affected))
