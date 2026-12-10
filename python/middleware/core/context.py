@@ -45,7 +45,7 @@ class MiddlewareContext:
 
     def _record_parameter_update(self, version, snapshot):
         self.journal.record(
-            "parameter_update",
+            "parameters_changed",
             config_version=version,
             details={"parameter_count": len(snapshot)},
         )
