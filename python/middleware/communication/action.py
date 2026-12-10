@@ -1,0 +1,162 @@
+"""Cooperative, cancellable actions without hidden worker threads."""
+from collections import deque
+from dataclasses import dataclass, field
+from enum import Enum
+import inspect
+
+from ..core.clock import SystemClock
+
+
+class ActionStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELED = "canceled"
+    EXPIRED = "expired"
+
+
+@dataclass
+class ActionContext:
+    goal_id: int
+    clock: object
+    deadline_ns: int | None
+    _cancel_requested: bool = False
+    _feedback: object = field(default_factory=lambda: deque(maxlen=32))
+
+    @property
+    def cancel_requested(self):
+        return self._cancel_requested
+
+    def publish_feedback(self, feedback):
+        self._feedback.append(feedback)
+
+    def is_expired(self):
+        return self.deadline_ns is not None and self.clock.now_ns() >= self.deadline_ns
+
+
+@dataclass
+class ActionHandle:
+    goal_id: int
+    status: ActionStatus
+    context: ActionContext
+    result: object = None
+    error: str | None = None
+    _runner: object = None
+
+    def cancel(self):
+        if self.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
+            self.context._cancel_requested = True
+            return True
+        return False
+
+    def take_feedback(self):
+        items = tuple(self.context._feedback)
+        self.context._feedback.clear()
+        return items
+
+
+class ActionRegistry:
+    """Action handlers are generators advanced by spin_once; no implicit threads."""
+
+    def __init__(self, clock=None):
+        self.clock = clock or SystemClock()
+        self._servers = {}
+        self._goals = {}
+        self._next_goal_id = 1
+
+    def register(self, name, goal_type, feedback_type, result_type, handler):
+        if not isinstance(name, str) or not name.startswith("/") or "//" in name:
+            raise ValueError("Action names must be absolute paths")
+        if name in self._servers:
+            raise ValueError(f"Action already registered: {name}")
+        if not callable(handler):
+            raise TypeError("Action handler must be callable")
+        self._servers[name] = (goal_type, feedback_type, result_type, handler)
+
+    def unregister(self, name):
+        self._servers.pop(name, None)
+
+    def submit(self, name, goal, *, timeout_ns=None):
+        try:
+            goal_type, feedback_type, result_type, handler = self._servers[name]
+        except KeyError:
+            raise LookupError(f"Action unavailable: {name}") from None
+        if not isinstance(goal, goal_type):
+            raise TypeError(f"{name} expects {goal_type.__name__}")
+        if timeout_ns is not None and (isinstance(timeout_ns, bool) or timeout_ns < 1):
+            raise ValueError("timeout_ns must be positive")
+        goal_id = self._next_goal_id
+        self._next_goal_id += 1
+        deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
+        context = ActionContext(goal_id, self.clock, deadline)
+        handle = ActionHandle(goal_id, ActionStatus.PENDING, context)
+        handle._runner = (handler, goal, feedback_type, result_type)
+        self._goals[goal_id] = handle
+        return handle
+
+    def spin_once(self, max_steps=16):
+        if max_steps < 1:
+            return 0
+        advanced = 0
+        for handle in tuple(self._goals.values()):
+            if advanced >= max_steps:
+                break
+            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                continue
+            if handle.context.cancel_requested:
+                handle.status = ActionStatus.CANCELED
+                advanced += 1
+                continue
+            if handle.context.is_expired():
+                handle.status = ActionStatus.EXPIRED
+                advanced += 1
+                continue
+            try:
+                if handle.status == ActionStatus.PENDING:
+                    handler, goal, feedback_type, result_type = handle._runner
+                    produced = handler(goal, handle.context)
+                    if inspect.isgenerator(produced):
+                        handle._runner = (produced, feedback_type, result_type)
+                        handle.status = ActionStatus.RUNNING
+                        try:
+                            feedback = next(produced)
+                        except StopIteration as done:
+                            self._finish(handle, done.value, result_type)
+                        else:
+                            self._feedback(handle, feedback, feedback_type)
+                    else:
+                        self._finish(handle, produced, result_type)
+                else:
+                    runner, feedback_type, result_type = handle._runner
+                    try:
+                        feedback = next(runner)
+                    except StopIteration as done:
+                        self._finish(handle, done.value, result_type)
+                    else:
+                        self._feedback(handle, feedback, feedback_type)
+            except Exception as exc:
+                handle.status = ActionStatus.FAILED
+                handle.error = f"{type(exc).__name__}: {exc}"
+            advanced += 1
+        return advanced
+
+    @staticmethod
+    def _feedback(handle, feedback, feedback_type):
+        if not isinstance(feedback, feedback_type):
+            raise TypeError(f"Action feedback must be {feedback_type.__name__}")
+        handle.context.publish_feedback(feedback)
+
+    @staticmethod
+    def _finish(handle, result, result_type):
+        if not isinstance(result, result_type):
+            raise TypeError(f"Action result must be {result_type.__name__}")
+        handle.result = result
+        handle.status = ActionStatus.SUCCEEDED
+
+    def get(self, goal_id):
+        return self._goals.get(goal_id)
+
+    def active_goals(self):
+        return tuple(h for h in self._goals.values()
+                     if h.status in (ActionStatus.PENDING, ActionStatus.RUNNING))
