@@ -90,6 +90,32 @@ def _draw_process_sign_overlay(debug_frame, source_frame, coordinate, label, con
 logger = logging.getLogger(__name__)
 
 
+def _validate_race_sign_detector_policy(config, *, require_sign=False):
+    """Reject SVM when Race needs confidence-qualified STOP observations.
+
+    The SVM adapter currently returns a class label and geometry, not a
+    calibrated confidence value. Race deliberately refuses to infer confidence
+    from a hard class label; a missing score cannot be treated as STOP present.
+    """
+    method = str(getattr(config, "SIGN_DETECTOR_METHOD", "yolo")).strip().lower()
+    if method != "svm":
+        return
+
+    start_gate_requires_sign = bool(
+        getattr(config, "RACE_START_ON_STOP_SIGN", False)
+    )
+    sign_only_monitoring = bool(
+        getattr(config, "WITH_SIGN", False)
+        and not getattr(config, "WITH_APRILTAG", False)
+    )
+    if start_gate_requires_sign or require_sign or sign_only_monitoring:
+        raise ValueError(
+            "Race STOP detection requires a confidence-scored sign detector. "
+            "The SVM detector returns class labels without calibrated confidence; "
+            "select YOLO or use AprilTag-only marker detection instead."
+        )
+
+
 def _cleanup_failed_runtime_construction(config):
     """Release resources already created if Robot.__init__ aborts partway through."""
     resources = (
@@ -148,6 +174,9 @@ class Robot(PhysicalModeRuntimeMixin):
         return ProcessingRateController
 
     def __init__(self):
+        # Validate this before opening camera/serial resources. A class-only SVM
+        # result cannot satisfy Race's confidence-qualified STOP policy.
+        _validate_race_sign_detector_policy(config_race)
         self.metrics = getattr(config_race, "runtime_metrics", None)
         self.health = getattr(config_race, "health_monitor", None)
         self.camera = Camera(config=config_race)
@@ -337,6 +366,9 @@ class Robot(PhysicalModeRuntimeMixin):
         mode = str(mode).lower()
         with self._marker_lock:
             if mode == "sign":
+                _validate_race_sign_detector_policy(
+                    config_race, require_sign=True
+                )
                 self._ensure_sign_detector()
             elif mode not in {"apriltag", "none"}:
                 raise ValueError(f"unsupported marker mode: {mode}")

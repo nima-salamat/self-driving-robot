@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from main import _apply_cli_overrides, _validate_opt_in_features
+from modes.race import race as race_module
 from traffic_sign_detector.race_start_gate import RaceFinishState, RaceStartGate
 from traffic_sign_detector.stop_hold import StopSignHold
 from traffic_sign_detector.async_detector import AsyncSignDetector
@@ -400,6 +401,59 @@ class RacePhaseCliTests(unittest.TestCase):
         args = parse_args(["--mode", "race", "--race-finish-speed", "20"])
         with self.assertRaisesRegex(SystemExit, "requires --race-finish-after-seconds"):
             _validate_opt_in_features(types.SimpleNamespace(), args)
+
+
+class RaceDetectorCompatibilityTests(unittest.TestCase):
+    def test_svm_is_rejected_when_race_requires_confidence_scored_stop(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=False,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+        )
+        with self.assertRaisesRegex(ValueError, "confidence-scored sign detector"):
+            race_module._validate_race_sign_detector_policy(config)
+
+    def test_svm_cannot_be_used_for_stop_sign_start_gate_even_with_apriltag_mode(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=True,
+            WITH_SIGN=False,
+            WITH_APRILTAG=True,
+        )
+        with self.assertRaisesRegex(ValueError, "confidence-scored sign detector"):
+            race_module._validate_race_sign_detector_policy(config)
+
+    def test_svm_is_allowed_for_apriltag_only_race(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=False,
+            WITH_SIGN=False,
+            WITH_APRILTAG=True,
+        )
+        self.assertIsNone(race_module._validate_race_sign_detector_policy(config))
+
+    def test_yolo_remains_supported_for_confidence_gated_sign_use(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="yolo",
+            RACE_START_ON_STOP_SIGN=True,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+        )
+        self.assertIsNone(race_module._validate_race_sign_detector_policy(config))
+
+    def test_runtime_marker_switch_rejects_svm_sign_mode(self):
+        robot = race_module.Robot.__new__(race_module.Robot)
+        robot._marker_lock = __import__("threading").RLock()
+        with patch.multiple(
+            race_module.config_race,
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=False,
+            WITH_SIGN=False,
+            WITH_APRILTAG=True,
+        ):
+            with self.assertRaisesRegex(ValueError, "confidence-scored sign detector"):
+                robot.apply_marker_mode("sign")
 
 
 if __name__ == "__main__":
