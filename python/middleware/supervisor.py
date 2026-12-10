@@ -50,6 +50,19 @@ class RuntimeSupervisor:
         self._heartbeats = {}
         self._faults = []
         self._started = False
+        self.journal = None
+
+    def _record(self, event_type, node_name="", **details):
+        if self.journal is None:
+            return
+        try:
+            self.journal.record(
+                event_type,
+                node=node_name,
+                details=details,
+            )
+        except Exception:
+            pass
 
     def register(self, node, *, dependencies=(), heartbeat_timeout_ns=None, critical=False):
         if not hasattr(node, "name") or not hasattr(node, "state"):
@@ -125,7 +138,9 @@ class RuntimeSupervisor:
                         raise RuntimeError(f"node {name} did not become active")
                     self._heartbeats[name] = self.clock.now_ns()
                     started.append(name)
+                    self._record("supervisor_node_started", name)
                 self._started = True
+                self._record("supervisor_started", details_count=len(started))
                 return tuple(started)
             except Exception as exc:
                 for name in reversed(started):
@@ -136,6 +151,7 @@ class RuntimeSupervisor:
                     except Exception:
                         pass
                 self._faults.append((self.clock.now_ns(), "startup_failed", str(exc)))
+                self._record("supervisor_startup_failed", reason=str(exc))
                 raise
 
     def _resolve_key(self, node_name):
@@ -229,6 +245,7 @@ class RuntimeSupervisor:
                     raise RuntimeError(f"dependency {dependency} is not active")
             node.activate()
             self._heartbeats[node_key] = self.clock.now_ns()
+            self._record("supervisor_node_recovered", node_key)
             return node.state
 
     def stop_all(self):
@@ -250,6 +267,7 @@ class RuntimeSupervisor:
                 except Exception as exc:
                     self._faults.append((self.clock.now_ns(), "shutdown_failed", f"{name}: {exc}"))
             self._started = False
+            self._record("supervisor_stopped", details_count=len(stopped))
             return tuple(stopped)
 
     def snapshot(self):
