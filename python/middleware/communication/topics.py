@@ -7,8 +7,8 @@ import time
 from ..core.clock import SystemClock
 from ..core.names import validate_endpoint_name
 from .qos import (
-    BackpressureError, DurabilityPolicy, OverflowPolicy, QoSIncompatibleError,
-    QoSProfile, ReliabilityPolicy, qos_compatibility,
+    BackpressureError, DurabilityPolicy, LivelinessPolicy, OverflowPolicy,
+    QoSIncompatibleError, QoSProfile, ReliabilityPolicy, qos_compatibility,
 )
 
 
@@ -223,6 +223,9 @@ class Publisher:
             deque(maxlen=qos.depth)
             if qos.durability == DurabilityPolicy.TRANSIENT_LOCAL else None
         )
+        self._last_assert_ns = None
+        self._liveliness_alive = False
+        self.liveliness_lost_count = 0
 
     @property
     def enabled(self):
@@ -236,6 +239,25 @@ class Publisher:
             if self._closed and value:
                 raise RuntimeError("A closed publisher cannot be reactivated")
             self._enabled = value
+            if value:
+                self._last_assert_ns = self._bus.clock.now_ns()
+                self._liveliness_alive = True
+            else:
+                self._liveliness_alive = False
+
+    @property
+    def liveliness_alive(self):
+        with self._bus._lock:
+            return self._liveliness_alive
+
+    def assert_liveliness(self):
+        with self._bus._lock:
+            if self._closed or not self._enabled:
+                raise RuntimeError("Cannot assert liveliness for an inactive publisher")
+            restored = not self._liveliness_alive
+            self._last_assert_ns = self._bus.clock.now_ns()
+            self._liveliness_alive = True
+            return restored
 
     @property
     def closed(self):
@@ -363,6 +385,8 @@ class TopicBus:
                             f"Reliable publication on {topic} rejected: a reliable subscriber queue is full"
                         )
                 now_ns = self.clock.now_ns()
+                publisher._last_assert_ns = now_ns
+                publisher._liveliness_alive = True
                 if publisher._history is not None:
                     publisher._history.append(message)
                 return sum(
@@ -410,6 +434,37 @@ class TopicBus:
         with self._lock:
             return tuple(sub for group in self._subscriptions.values() for sub in group)
 
+    def check_liveliness(self, *, now_ns=None):
+        """Evaluate local publisher leases and return newly lost publishers."""
+        now = self.clock.now_ns() if now_ns is None else now_ns
+        if isinstance(now, bool) or not isinstance(now, int) or now < 0:
+            raise ValueError("now_ns must be a non-negative integer")
+        lost = []
+        with self._lock:
+            publishers = tuple(
+                publisher for group in self._publishers.values() for publisher in group
+            )
+            for publisher in publishers:
+                if publisher.closed or not publisher.enabled:
+                    continue
+                if publisher.qos.liveliness == LivelinessPolicy.AUTOMATIC:
+                    publisher._last_assert_ns = now
+                    publisher._liveliness_alive = True
+                    continue
+                lease = publisher.qos.liveliness_lease_duration_ns
+                if lease is None or publisher._last_assert_ns is None:
+                    continue
+                if publisher._liveliness_alive and now - publisher._last_assert_ns > lease:
+                    publisher._liveliness_alive = False
+                    publisher.liveliness_lost_count += 1
+                    lost.append({
+                        "topic": publisher.topic,
+                        "publisher": publisher,
+                        "timestamp_ns": now,
+                        "count": publisher.liveliness_lost_count,
+                    })
+        return tuple(lost)
+
     @staticmethod
     def _subscription_stats(subscription):
         with subscription._lock:
@@ -452,6 +507,11 @@ class TopicBus:
                             "reliability": pub.qos.reliability.value,
                             "durability": pub.qos.durability.value,
                             "depth": pub.qos.depth,
+                            "deadline_ns": pub.qos.deadline_ns,
+                            "liveliness": pub.qos.liveliness.value,
+                            "liveliness_lease_duration_ns": pub.qos.liveliness_lease_duration_ns,
+                            "liveliness_alive": pub.liveliness_alive,
+                            "liveliness_lost_count": pub.liveliness_lost_count,
                         } for pub in self._publishers.get(topic, ())),
                         "subscriptions": tuple({
                             "reliability": sub.qos.reliability.value,
