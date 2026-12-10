@@ -1,5 +1,6 @@
 """Hardware-free regression and contract tests for the middleware."""
 import math
+import threading
 import unittest
 
 from middleware import (
@@ -940,6 +941,72 @@ class MiddlewareTests(unittest.TestCase):
         self.assertFalse(metrics.try_increment("dynamic_metric"))
         self.assertEqual(metrics.snapshot()["dropped_measurements"], 1)
 
+
+    def test_executor_serializes_concurrent_spin_calls(self):
+        profile = QoSProfile(depth=2)
+        received = []
+        callback_started = threading.Event()
+        release_callback = threading.Event()
+        second_spin_started = threading.Event()
+        second_spin_finished = threading.Event()
+        state_lock = threading.Lock()
+        active_callbacks = 0
+        max_active_callbacks = 0
+
+        def callback(value):
+            nonlocal active_callbacks, max_active_callbacks
+            with state_lock:
+                active_callbacks += 1
+                max_active_callbacks = max(max_active_callbacks, active_callbacks)
+            try:
+                if value == 1:
+                    callback_started.set()
+                    release_callback.wait(2.0)
+                received.append(value)
+            finally:
+                with state_lock:
+                    active_callbacks -= 1
+
+        _, _, publisher, _ = self._active_pair(callback, qos=profile)
+        publisher.publish(1)
+        publisher.publish(2)
+        executor = Executor(self.bus)
+        first = threading.Thread(target=executor.spin_once)
+        first.start()
+        self.assertTrue(callback_started.wait(1.0))
+
+        def second_spin():
+            second_spin_started.set()
+            executor.spin_once()
+            second_spin_finished.set()
+
+        second = threading.Thread(target=second_spin)
+        second.start()
+        self.assertTrue(second_spin_started.wait(1.0))
+        self.assertFalse(second_spin_finished.wait(0.05))
+        with state_lock:
+            self.assertEqual(active_callbacks, 1)
+
+        release_callback.set()
+        first.join(1.0)
+        second.join(1.0)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertTrue(second_spin_finished.is_set())
+        self.assertEqual(max_active_callbacks, 1)
+        self.assertEqual(received, [1, 2])
+
+    def test_executor_rejects_recursive_spin_from_callback(self):
+        errors = []
+        executor = Executor(self.bus, error_handler=lambda task, error: errors.append(str(error)))
+        _, _, publisher, _ = self._active_pair(
+            lambda value: executor.spin_once()
+        )
+        publisher.publish(1)
+
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(errors, ["Executor.spin_once cannot be re-entered"])
+        self.assertEqual(executor.callback_errors, 1)
 
 if __name__ == "__main__":
     unittest.main()

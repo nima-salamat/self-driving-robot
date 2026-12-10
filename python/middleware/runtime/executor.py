@@ -1,5 +1,6 @@
 """Fair cooperative dispatcher for topic callbacks and periodic timers."""
 from time import monotonic_ns
+import threading
 
 from .timers import Timer
 
@@ -26,6 +27,10 @@ class Executor:
             self.add_action_registry(action_registry)
         self.callbacks_dispatched = 0
         self.callback_errors = 0
+        # The executor is cooperative and single-dispatch: prevent two caller
+        # threads from concurrently running subscription callbacks or timers.
+        self._spin_lock = threading.RLock()
+        self._spinning = False
 
     def add_action_registry(self, registry):
         if self.closed:
@@ -43,13 +48,16 @@ class Executor:
         return True
 
     def close(self):
-        if self.closed:
-            return
-        for timer in tuple(self._timers):
-            timer.close()
-        self._timers.clear()
-        self._action_registries.clear()
-        self.closed = True
+        # Wait for an in-progress dispatch to leave user callbacks before
+        # releasing executor-owned timers and registries.
+        with self._spin_lock:
+            if self.closed:
+                return
+            for timer in tuple(self._timers):
+                timer.close()
+            self._timers.clear()
+            self._action_registries.clear()
+            self.closed = True
 
     def add_timer(
         self, period_ns, callback, *, start_immediately=False,
@@ -81,9 +89,16 @@ class Executor:
         if self.metrics is not None:
             self.metrics.try_increment("executor.spin_calls")
         try:
-            return self._spin_once_impl(
-                max_callbacks=max_callbacks, max_duration_ns=max_duration_ns
-            )
+            with self._spin_lock:
+                if self._spinning:
+                    raise RuntimeError("Executor.spin_once cannot be re-entered")
+                self._spinning = True
+                try:
+                    return self._spin_once_impl(
+                        max_callbacks=max_callbacks, max_duration_ns=max_duration_ns
+                    )
+                finally:
+                    self._spinning = False
         finally:
             if self.metrics is not None:
                 self.metrics.try_observe_ns(
