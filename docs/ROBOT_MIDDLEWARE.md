@@ -62,11 +62,12 @@ worker processes only when profiling demonstrates a benefit.
 | Lifecycle | Explicit configure/activate/deactivate/shutdown transitions |
 
 The current foundation implements in-process topics, bounded QoS queues,
-cooperative callback scheduling and timers, node lifecycle and cleanup,
-atomic parameter updates, typed message contracts, request/response services,
-cooperative cancellable actions, a versioned world-state store, injectable
-clocks, node graph snapshots, and bounded diagnostics. Remote discovery, cross-process
-transport, and hardware actuation integration remain deferred.
+sequence-aware freshness checks, cooperative callback scheduling and timers,
+node lifecycle and cleanup, atomic parameter updates, typed message contracts,
+request/response services, cooperative cancellable actions, a bounded
+versioned world-state store, injectable clocks, node graph snapshots, and
+bounded diagnostics (including metric-series cardinality). Remote discovery,
+cross-process transport, and hardware actuation integration remain deferred.
 
 ### Topic naming
 
@@ -82,10 +83,19 @@ transport, and hardware actuation integration remain deferred.
 - `/hardware/telemetry`
 - `/safety/status`
 
-Messages carry monotonic timestamps, sequence numbers, source identity, and
-validity. Actuator commands additionally carry an expiry deadline. Image
-payloads remain references in-process. Cross-process images need an explicit
-shared-memory ownership and sequence protocol.
+Messages carry monotonic timestamps, sequence numbers, source identity,
+source epoch, and validity. Sequence-aware QoS rejects duplicates and
+out-of-order samples per (source, frame, epoch); a producer restart must issue
+a new source epoch before its sequence counter resets. Actuator commands
+additionally carry an exclusive expiry deadline.
+
+Image payloads remain references in-process; the frozen dataclass does not
+make a NumPy array immutable. A publisher must not mutate or recycle a frame
+buffer while any subscriber may still hold it. The current bus has no buffer
+lease/acknowledgement protocol, so a camera adapter must use owned immutable
+buffers or introduce a separately tested lease-based transport before reusing
+capture buffers. Cross-process images need an explicit shared-memory ownership
+and sequence protocol.
 
 ## QoS and scheduling rules
 
@@ -95,15 +105,21 @@ shared-memory ownership and sequence protocol.
 - State queues are bounded. Service calls validate request/response types.
   Synchronous service handlers cannot be forcibly interrupted; deadline
   overruns are reported after the handler returns.
-- Actions are cooperative generators advanced by the runtime. They support
-  feedback, cancellation, deadlines, bounded active goals, and bounded history.
-  A handler must yield regularly; a blocking handler still blocks its executor.
+- Actions require generator-function handlers and are advanced fairly by the
+  runtime. They support feedback, cancellation, deadlines, bounded active
+  goals, and bounded history. Cancellation and deadlines are checked between
+  generator steps; Python cannot preempt a handler that blocks before yielding.
 - Callback failures are isolated per subscription, counted, and can trip a
-  configurable consecutive-failure breaker. This is fault containment, not
-  process-level isolation.
+  configurable consecutive-failure breaker. When tripped, the subscription is
+  disabled and its pending queue is discarded and counted. This is fault
+  containment, not process-level isolation.
+- The executor rotates from the task after the last dispatched callback. A
+  continuously busy early subscription must not starve later subscriptions.
+  The executor is cooperatively single-threaded; callbacks must not block.
 - A node shutdown unregisters its subscriptions and clears queued messages.
-  Topic type contracts remain registered so surviving publishers retain their
-  type invariant.
+  Topic type contracts remain registered while any publisher or subscriber
+  remains; after the final endpoint closes, the topic contract is released.
+  Publishing through a closed publisher always fails as a lifecycle error.
 - Periodic timers use monotonic deadlines and coalesce missed periods into one
   callback with an explicit missed-period count; they never generate a burst
   of stale catch-up callbacks.
