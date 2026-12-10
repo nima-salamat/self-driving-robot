@@ -157,7 +157,16 @@ class ObjectDetectionObservation:
         object.__setattr__(self, "component", component)
 
     def to_component(self):
-        return thaw_metadata(self.component) if self.component is not None else None
+        if self.component is None:
+            return None
+        component = thaw_metadata(self.component)
+        # The legacy Race planner updates these ROI-local coordinates in place
+        # when translating them into full-frame pixel space.
+        for key in ("bbox_px", "centroid_px"):
+            value = component.get(key)
+            if isinstance(value, tuple):
+                component[key] = list(value)
+        return component
 
 
 @dataclass(frozen=True)
