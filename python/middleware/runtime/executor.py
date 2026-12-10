@@ -84,9 +84,23 @@ class Executor:
             raise ValueError("max_duration_ns must be a non-negative integer")
         # Health checks run on the deterministic executor thread; no hidden
         # watchdog thread can race lifecycle transitions or touch hardware.
+        missed_publishers = self.bus.check_deadlines()
         lost_publishers = self.bus.check_liveliness()
         journal = getattr(self.bus, "journal", None)
         if journal is not None:
+            for event in missed_publishers:
+                try:
+                    journal.record(
+                        "publisher_deadline_missed",
+                        timestamp_ns=event["timestamp_ns"],
+                        topic=event["topic"],
+                        details={
+                            "missed_intervals": event["missed_intervals"],
+                            "total_misses": event["count"],
+                        },
+                    )
+                except Exception:
+                    pass
             for event in lost_publishers:
                 try:
                     journal.record(
