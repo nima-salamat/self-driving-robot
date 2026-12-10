@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 from middleware.adapters import PhysicalPerceptionPipeline
+from middleware.messages.detectors import _UNSUPPORTED, freeze_metadata
 
 
 class FakeLane:
@@ -147,6 +148,59 @@ class FakeSignWorker:
 
     def close(self):
         self.closed = True
+
+
+class DetectorMetadataBoundsTests(unittest.TestCase):
+    def test_freeze_metadata_preserves_small_nested_geometry(self):
+        value = {
+            "id": 17,
+            "coordinate": [[1, 2], [5, 9]],
+            "corners": np.asarray(
+                [[1.0, 2.0], [3.0, 9.0], [5.0, 8.0], [2.0, 4.0]],
+                dtype=np.float32,
+            ),
+        }
+
+        frozen = freeze_metadata(value)
+
+        self.assertIsNot(frozen, _UNSUPPORTED)
+        self.assertEqual(frozen["id"], 17)
+        self.assertEqual(frozen["coordinate"], ((1, 2), (5, 9)))
+        self.assertEqual(len(frozen["corners"]), 4)
+        with self.assertRaises(TypeError):
+            frozen["id"] = 99
+
+    def test_freeze_metadata_rejects_oversized_containers_and_strings(self):
+        self.assertIs(freeze_metadata(list(range(4097))), _UNSUPPORTED)
+        self.assertIs(freeze_metadata("x" * 4097), _UNSUPPORTED)
+        self.assertIs(
+            freeze_metadata(np.zeros((4097,), dtype=np.uint8)),
+            _UNSUPPORTED,
+        )
+        self.assertIs(freeze_metadata({"x" * 257: 1}), _UNSUPPORTED)
+
+    def test_freeze_metadata_rejects_excessive_depth_and_total_nodes(self):
+        nested = 1
+        for _ in range(18):
+            nested = [nested]
+        self.assertIs(freeze_metadata(nested), _UNSUPPORTED)
+
+        broad = [list(range(4096)) for _ in range(5)]
+        self.assertIs(freeze_metadata(broad), _UNSUPPORTED)
+
+    def test_freeze_metadata_rejects_large_integer_and_non_finite_float(self):
+        self.assertIs(freeze_metadata(1 << 300), _UNSUPPORTED)
+        self.assertIs(freeze_metadata(float("inf")), _UNSUPPORTED)
+        self.assertIs(freeze_metadata(float("nan")), _UNSUPPORTED)
+
+    def test_freeze_metadata_omits_unsupported_values_inside_mappings(self):
+        frozen = freeze_metadata({
+            "valid": 17,
+            "debug": np.zeros((4097,), dtype=np.uint8),
+            "long_text": "x" * 4097,
+        })
+
+        self.assertEqual(dict(frozen), {"valid": 17})
 
 
 class DetectorAdapterTests(unittest.TestCase):

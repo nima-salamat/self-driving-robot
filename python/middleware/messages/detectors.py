@@ -8,47 +8,87 @@ from .common import MessageHeader
 
 
 _UNSUPPORTED = object()
+_BUDGET_EXHAUSTED = object()
+
+# Metadata travels through request/result topics, so bound both total work and
+# individual containers. Image arrays have their own stricter element-count cap.
+_MAX_METADATA_NODES = 16_384
+_MAX_METADATA_DEPTH = 16
+_MAX_METADATA_COLLECTION_ITEMS = 4_096
+_MAX_METADATA_STRING_LENGTH = 4_096
+_MAX_METADATA_KEY_LENGTH = 256
+_MAX_METADATA_INTEGER_BITS = 256
 
 
 def freeze_metadata(value):
-    """Freeze scalar/nested metadata and small geometry arrays; reject image payloads."""
-    if value is None or isinstance(value, (bool, int, str)):
+    """Freeze bounded metadata; reject image payloads and unbounded structures."""
+    frozen = _freeze_metadata(value, [_MAX_METADATA_NODES], depth=0)
+    return _UNSUPPORTED if frozen is _BUDGET_EXHAUSTED else frozen
+
+
+def _freeze_metadata(value, budget, *, depth):
+    if depth > _MAX_METADATA_DEPTH:
+        return _UNSUPPORTED
+    if budget[0] < 1:
+        return _BUDGET_EXHAUSTED
+    budget[0] -= 1
+
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return value if value.bit_length() <= _MAX_METADATA_INTEGER_BITS else _UNSUPPORTED
+    if isinstance(value, str):
+        return value if len(value) <= _MAX_METADATA_STRING_LENGTH else _UNSUPPORTED
     if isinstance(value, float):
         return value if math.isfinite(value) else _UNSUPPORTED
 
     size = getattr(value, "size", None)
     to_list = getattr(value, "tolist", None)
     if callable(to_list) and isinstance(size, int) and not isinstance(size, bool):
-        if size > 4096:
+        if size < 0 or size > _MAX_METADATA_COLLECTION_ITEMS:
             return _UNSUPPORTED
         try:
-            return freeze_metadata(to_list())
-        except (TypeError, ValueError):
+            return _freeze_metadata(to_list(), budget, depth=depth + 1)
+        except (TypeError, ValueError, OverflowError, RecursionError):
             return _UNSUPPORTED
 
     item = getattr(value, "item", None)
     if callable(item):
         try:
-            return freeze_metadata(item())
-        except (TypeError, ValueError):
+            return _freeze_metadata(item(), budget, depth=depth + 1)
+        except (TypeError, ValueError, OverflowError, RecursionError):
             return _UNSUPPORTED
 
     if isinstance(value, Mapping):
-        frozen = {}
-        for key, entry in value.items():
-            if isinstance(key, str):
-                candidate = freeze_metadata(entry)
+        try:
+            if len(value) > _MAX_METADATA_COLLECTION_ITEMS:
+                return _UNSUPPORTED
+            frozen = {}
+            for key, entry in value.items():
+                if not isinstance(key, str):
+                    continue
+                if len(key) > _MAX_METADATA_KEY_LENGTH:
+                    return _UNSUPPORTED
+                if budget[0] < 1:
+                    return _BUDGET_EXHAUSTED
+                budget[0] -= 1  # Mapping keys are part of the serialized contract.
+                candidate = _freeze_metadata(entry, budget, depth=depth + 1)
                 if candidate is _BUDGET_EXHAUSTED:
                     return _BUDGET_EXHAUSTED
                 if candidate is not _UNSUPPORTED:
+                    # Preserve the legacy contract: unsupported mapping values
+                    # (for example debug arrays) are omitted, not transported.
                     frozen[key] = candidate
-        return MappingProxyType(frozen)
+            return MappingProxyType(frozen)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            return _UNSUPPORTED
 
     if isinstance(value, (list, tuple)):
+        if len(value) > _MAX_METADATA_COLLECTION_ITEMS:
+            return _UNSUPPORTED
         result = []
         for entry in value:
-            candidate = freeze_metadata(entry)
+            candidate = _freeze_metadata(entry, budget, depth=depth + 1)
             if candidate is _UNSUPPORTED or candidate is _BUDGET_EXHAUSTED:
                 return candidate
             result.append(candidate)
