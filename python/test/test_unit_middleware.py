@@ -581,8 +581,8 @@ class MiddlewareTests(unittest.TestCase):
             holder["handle"].cancel()
             yield "must not publish"
             return goal
-        actions.register("/cancel-during-step", int, str, int, cancel_during_step)
-        holder["handle"] = actions.submit("/cancel-during-step", 1)
+        actions.register("/cancel_during_step", int, str, int, cancel_during_step)
+        holder["handle"] = actions.submit("/cancel_during_step", 1)
         actions.spin_once()
         self.assertEqual(holder["handle"].status, ActionStatus.CANCELED)
         self.assertEqual(holder["handle"].take_feedback(), ())
