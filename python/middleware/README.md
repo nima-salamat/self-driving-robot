@@ -8,7 +8,7 @@ hard real-time scheduling.
 
 ```text
 middleware/
-├── core/           # Node lifecycle, clocks, registry, parameters
+├── core/           # Runtime context, node lifecycle, clocks, registry, parameters
 ├── communication/  # Topics, QoS, services, actions
 ├── runtime/        # Cooperative executor and timers
 ├── messages/       # Typed sensor and actuator contracts
@@ -26,12 +26,14 @@ depend on the grouped package APIs, not the shims.
   and separate freshness policies.
 - Cooperative executor with callback error isolation, fairness and optional time budget.
 - Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts.
-- Node lifecycle with deterministic subscription cleanup.
+- Unified `MiddlewareContext` owning the shared bus, services, actions,
+  parameters, world state, diagnostics, node registry and executor.
+- Node-owned services/actions that follow configure/activate/deactivate/shutdown.
 - Injectable system/manual clocks for deterministic tests and simulation.
 - Validated, versioned parameters with atomic multi-key updates and observers.
 - Typed request/response services with post-call deadline reporting.
-- Cooperative generator-based actions with feedback, cancellation, deadlines,
-  and bounded active-goal/history retention.
+- Cooperative generator-based actions scheduled by the executor with feedback,
+  cancellation, deadlines, fair advancement, and bounded active-goal/history retention.
 - Versioned state store with optimistic concurrency control.
 - Node graph snapshots and bounded counters/latency samples with bounded
   metric-series cardinality.
@@ -63,7 +65,8 @@ assert received == [42]
 
 - The executor creates no worker threads; callbacks run on the thread calling
   `spin_once`.
-- Subscriber queues and action feedback/history are bounded.
+- Subscriber queues, action feedback/history, timer count, world-state keys
+  and diagnostic metric cardinality are bounded.
 - A callback exception is isolated from other subscriptions. Repeated failures
   may disable the failing subscription according to its QoS policy.
 - Deactivating a node clears pending input; shutting it down unregisters its
