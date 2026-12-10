@@ -28,6 +28,10 @@ The review covered the implementation paths below, not only API tutorials:
   context ownership and failure cleanup.
 - `rcl/src/rcl/publisher.c` and `subscription.c`: endpoint initialization,
   type-support registration, QoS hand-off to RMW and deterministic teardown.
+- `rclcpp_lifecycle/src/lifecycle_node_interface_impl.cpp`: lifecycle transition
+  validation, transition callbacks, state changes and error handling.
+- `rclcpp_action/include/rclcpp_action/server.hpp`: goal acceptance, cancellation,
+  feedback publication, result retention and action-server lifecycle.
 - ROS 2 design documents for intra-process communication, managed lifecycle,
   QoS, and deadline/liveliness/lifespan status events.
 - `ros2_tracing` design documentation for instrumentation points around
@@ -41,6 +45,8 @@ Primary source links:
 - [RCL node initialization](https://github.com/ros2/rcl/blob/rolling/rcl/src/rcl/node.c)
 - [RCL publisher](https://github.com/ros2/rcl/blob/rolling/rcl/src/rcl/publisher.c)
 - [RCL subscription](https://github.com/ros2/rcl/blob/rolling/rcl/src/rcl/subscription.c)
+- [Lifecycle node transition implementation](https://github.com/ros2/rclcpp/blob/rolling/rclcpp_lifecycle/src/lifecycle_node_interface_impl.cpp)
+- [ROS 2 action server implementation](https://github.com/ros2/rclcpp/blob/rolling/rclcpp_action/include/rclcpp_action/server.hpp)
 - [Intra-process communication design](https://design.ros2.org/articles/intraprocess_communications.html)
 - [Managed node lifecycle design](https://design.ros2.org/articles/node_lifecycle.html)
 - [QoS policy design](https://design.ros2.org/articles/qos.html)
