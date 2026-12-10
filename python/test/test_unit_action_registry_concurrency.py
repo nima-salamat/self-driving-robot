@@ -158,5 +158,83 @@ class ActionRegistryConcurrencyTests(unittest.TestCase):
         self.assertEqual(registry.active_goals(), ())
 
 
+    def test_disabling_action_waits_for_inflight_step_and_finally(self):
+        registry = ActionRegistry(clock=ManualClock(0))
+        step_started = threading.Event()
+        release_step = threading.Event()
+        finalized = threading.Event()
+        disabled = threading.Event()
+        errors = []
+
+        def action(goal, context):
+            try:
+                step_started.set()
+                release_step.wait(2.0)
+                yield "step-finished"
+                yield "must-not-run"
+            finally:
+                finalized.set()
+
+        registry.register("/test/action", int, str, int, action)
+        handle = registry.submit("/test/action", 1)
+
+        def spin():
+            try:
+                registry.spin_once()
+            except Exception as exc:
+                errors.append(exc)
+
+        spin_thread = threading.Thread(target=spin)
+        spin_thread.start()
+        self.assertTrue(step_started.wait(1.0))
+
+        def disable():
+            try:
+                registry._set_enabled("/test/action", False)
+                disabled.set()
+            except Exception as exc:
+                errors.append(exc)
+
+        disable_thread = threading.Thread(target=disable)
+        disable_thread.start()
+        self.assertTrue(handle.context._cancel_event.wait(1.0))
+        self.assertFalse(disabled.is_set())
+        self.assertFalse(finalized.is_set())
+
+        release_step.set()
+        spin_thread.join(1.0)
+        disable_thread.join(1.0)
+
+        self.assertFalse(spin_thread.is_alive())
+        self.assertFalse(disable_thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(disabled.is_set())
+        self.assertEqual(handle.status, ActionStatus.CANCELED)
+        self.assertTrue(finalized.is_set())
+        self.assertEqual(registry.active_goals(), ())
+
+    def test_unregister_finishes_running_action_cleanup_before_return(self):
+        registry = ActionRegistry(clock=ManualClock(0))
+        finalized = threading.Event()
+
+        def action(goal, context):
+            try:
+                yield "started"
+                yield "next"
+            finally:
+                finalized.set()
+
+        registry.register("/test/action", int, str, int, action)
+        handle = registry.submit("/test/action", 1)
+        self.assertEqual(registry.spin_once(), 1)
+        self.assertEqual(handle.status, ActionStatus.RUNNING)
+
+        registry.unregister("/test/action")
+
+        self.assertEqual(handle.status, ActionStatus.CANCELED)
+        self.assertTrue(finalized.is_set())
+        self.assertEqual(registry.active_goals(), ())
+        self.assertNotIn("/test/action", registry.describe())
+
 if __name__ == "__main__":
     unittest.main()

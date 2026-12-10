@@ -137,8 +137,7 @@ class ActionRegistry:
                 )
                 if not enabled else ()
             )
-        for handle in affected:
-            handle.cancel()
+        self._cancel_handles(affected)
 
     def unregister(self, name):
         with self._lock:
@@ -147,8 +146,17 @@ class ActionRegistry:
                 handle for handle in self._goals.values()
                 if handle.action_name == name and self._is_active(handle)
             )
-        for handle in affected:
-            handle.cancel()
+        self._cancel_handles(affected)
+
+    def _cancel_handles(self, handles):
+        """Cancel goals and finish their safe generator cleanup before returning."""
+        for handle in handles:
+            if handle.cancel():
+                # This serializes with next() and runs generator finally blocks
+                # before a Node proceeds to release resources from its lifecycle
+                # hooks. If the caller is the generator itself, the next safe
+                # dispatch boundary completes the deferred close.
+                self._terminate_if_requested(handle)
 
     @staticmethod
     def _is_active(handle):
