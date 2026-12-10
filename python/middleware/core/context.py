@@ -69,19 +69,6 @@ class MiddlewareContext:
         self.journal.record("runtime_stopped", details={"node_count": len(stopped)})
         return stopped
 
-    def _record_parameter_event(self, version, snapshot):
-        events = self.parameters.events
-        if not events:
-            return
-        event = events[-1]
-        try:
-            self.journal.record(
-                "parameters_changed",
-                details={"version": version, "changed_count": len(event.changed)},
-            )
-        except Exception:
-            pass
-
     def create_node(
         self,
         name,
