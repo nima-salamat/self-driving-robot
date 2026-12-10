@@ -1,8 +1,12 @@
 """Composition root for a complete in-process middleware runtime."""
 from ..communication import ActionRegistry, ServiceRegistry, TopicBus
 from ..diagnostics import Metrics
+from ..journal import EventJournal
 from ..runtime import Executor
+from ..schema import SchemaRegistry
 from ..state import StateStore
+from ..supervisor import RuntimeSupervisor
+from ..tf import TransformBuffer
 from .clock import SystemClock
 from .node import Node
 from .parameters import ParameterStore
@@ -23,22 +27,36 @@ class MiddlewareContext:
         self.nodes = NodeRegistry()
         self.metrics = Metrics()
         self.state = StateStore()
+        self.schemas = SchemaRegistry()
+        self.transforms = TransformBuffer()
+        self.journal = EventJournal(self.clock)
+        self.supervisor = RuntimeSupervisor(self.nodes, self.clock)
         self.executor = Executor(
             self.bus, action_registry=self.actions, max_timers=max_timers
         )
         self.closed = False
         self.shutdown_errors = []
 
-    def create_node(self, name, *, namespace="/", remappings=None):
+    def create_node(
+        self, name, *, dependencies=(), heartbeat_timeout_ns=None, critical=False,
+    ):
         if self.closed:
             raise RuntimeError("Middleware context is closed")
-        node = Node(name, self.bus, namespace=namespace, remappings=remappings)
+        node = Node(name, self.bus)
         node.attach_communication(services=self.services, actions=self.actions)
         node.context = self
         node.parameters = self.parameters
         node.state_store = self.state
         node.metrics = self.metrics
         self.nodes.add(node)
+        try:
+            self.supervisor.register(
+                node, dependencies=dependencies,
+                heartbeat_timeout_ns=heartbeat_timeout_ns, critical=critical,
+            )
+        except Exception:
+            self.nodes.remove(node)
+            raise
         return node
 
     def graph(self):
@@ -47,11 +65,21 @@ class MiddlewareContext:
             "topics": self.bus.describe(),
             "services": self.services.describe(),
             "actions": self.actions.describe(),
+            "schemas": self.schemas.describe(),
+            "frames": self.transforms.frames(),
+            "supervisor": self.supervisor.snapshot(),
         }
 
     def shutdown(self):
         if self.closed:
             return tuple(self.shutdown_errors)
+        if self.supervisor.snapshot()["started"]:
+            try:
+                self.supervisor.stop_all()
+            except Exception as exc:
+                self.shutdown_errors.append(
+                    f"supervisor: {type(exc).__name__}: {exc}"
+                )
         for node in reversed(self.nodes.nodes()):
             try:
                 node.shutdown()
