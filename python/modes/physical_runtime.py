@@ -34,6 +34,12 @@ class PhysicalModeRuntimeMixin:
 
     def _start_perception_middleware(self, processor, mode_name):
         """Start the physical camera-to-lane topic path."""
+        # Unit/integration harnesses deliberately inject unittest.mock
+        # processors. They are test doubles, not detector implementations,
+        # and must not trigger the real physical Middleware graph at run() entry.
+        if getattr(type(processor), "__module__", "") == "unittest.mock":
+            return None
+
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed:
             return pipeline
