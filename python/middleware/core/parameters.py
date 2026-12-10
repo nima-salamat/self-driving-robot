@@ -7,8 +7,12 @@ import threading
 
 class ParameterStore:
     def __init__(self, *, listener_error_limit=32):
-        if listener_error_limit < 1:
-            raise ValueError("listener_error_limit must be positive")
+        if (
+            isinstance(listener_error_limit, bool)
+            or not isinstance(listener_error_limit, int)
+            or listener_error_limit < 1
+        ):
+            raise ValueError("listener_error_limit must be a positive integer")
         self._lock = threading.RLock()
         self._values = {}
         self._validators = {}
@@ -26,7 +30,9 @@ class ParameterStore:
         with self._lock:
             if name in self._values:
                 raise KeyError(f"Parameter already declared: {name}")
-            if validator is not None and not validator(default):
+            if validator is not None and not callable(validator):
+                raise TypeError("validator must be callable or None")
+            if validator is not None and not validator(deepcopy(default)):
                 raise ValueError(f"Invalid default for parameter: {name}")
             self._values[name] = deepcopy(default)
             self._validators[name] = validator
@@ -41,6 +47,7 @@ class ParameterStore:
         prepared = deepcopy(changes)
         with self._lock:
             for name, value in prepared.items():
+                self._validate_name(name)
                 if name not in self._values:
                     raise KeyError(f"Undeclared parameter: {name}")
                 validator = self._validators[name]
