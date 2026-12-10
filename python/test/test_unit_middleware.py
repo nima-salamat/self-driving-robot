@@ -1008,5 +1008,69 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(errors, ["Executor.spin_once cannot be re-entered"])
         self.assertEqual(executor.callback_errors, 1)
 
+    def test_node_deactivation_waits_for_inflight_service_handler(self):
+        context = MiddlewareContext(clock=self.clock)
+        handler_started = threading.Event()
+        release_handler = threading.Event()
+        handler_finished = threading.Event()
+        resource_released = threading.Event()
+        observations = []
+
+        class ServiceNode(Node):
+            def on_deactivate(self):
+                resource_released.set()
+
+        node = context.create_node("service_drain", node_class=ServiceNode)
+        def handler(request):
+            handler_started.set()
+            release_handler.wait(2.0)
+            observations.append(resource_released.is_set())
+            handler_finished.set()
+            return request + 1
+
+        node.create_service("/service_drain/slow", int, int, handler)
+        node.configure()
+        node.activate()
+        call_results = []
+        call_errors = []
+        caller = threading.Thread(
+            target=lambda: self._capture_service_call(
+                context, "/service_drain/slow", call_results, call_errors
+            )
+        )
+        caller.start()
+        self.assertTrue(handler_started.wait(1.0))
+
+        deactivated = threading.Event()
+        deactivator = threading.Thread(
+            target=lambda: (node.deactivate(), deactivated.set())
+        )
+        deactivator.start()
+        self.assertFalse(deactivated.wait(0.05))
+        self.assertFalse(resource_released.is_set())
+        self.assertEqual(context.services.describe()["/service_drain/slow"]["active_calls"], 1)
+
+        release_handler.set()
+        caller.join(1.0)
+        deactivator.join(1.0)
+        self.assertFalse(caller.is_alive())
+        self.assertFalse(deactivator.is_alive())
+        self.assertTrue(handler_finished.is_set())
+        self.assertEqual(observations, [False])
+        self.assertEqual(call_errors, [])
+        self.assertEqual(call_results, [8])
+        self.assertTrue(resource_released.is_set())
+        self.assertEqual(node.state, LifecycleState.INACTIVE)
+        with self.assertRaises(LookupError):
+            context.services.call("/service_drain/slow", 7)
+        context.shutdown()
+
+    @staticmethod
+    def _capture_service_call(context, name, results, errors):
+        try:
+            results.append(context.services.call(name, 7, timeout_s=2.0))
+        except Exception as exc:
+            errors.append(exc)
+
 if __name__ == "__main__":
     unittest.main()

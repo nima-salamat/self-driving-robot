@@ -22,7 +22,10 @@ class ServiceRegistry:
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
         self._lock = threading.RLock()
+        self._condition = threading.Condition(self._lock)
+        self._lifecycle_lock = threading.RLock()
         self._handlers = {}
+        self._active_calls = {}
 
     def register(self, name, request_type, response_type, handler, *, enabled=True):
         validate_endpoint_name(name, kind="service")
@@ -32,75 +35,106 @@ class ServiceRegistry:
             raise TypeError("Service handler must be callable")
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
-        with self._lock:
-            if name in self._handlers:
-                raise ValueError(f"Service already registered: {name}")
-            self._handlers[name] = (request_type, response_type, handler, enabled)
+        with self._lifecycle_lock:
+            with self._condition:
+                if name in self._handlers:
+                    raise ValueError(f"Service already registered: {name}")
+                self._handlers[name] = (request_type, response_type, handler, enabled)
+                self._active_calls[name] = 0
 
     def _set_enabled(self, name, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
-        with self._lock:
-            try:
-                request_type, response_type, handler, _ = self._handlers[name]
-            except KeyError:
-                raise LookupError(f"Service unavailable: {name}") from None
-            self._handlers[name] = (request_type, response_type, handler, enabled)
+        # Serialize lifecycle transitions across the drain wait. The
+        # condition lock is released while handlers finish, but a concurrent
+        # activate/unregister cannot overtake the in-progress deactivation.
+        with self._lifecycle_lock:
+            with self._condition:
+                try:
+                    request_type, response_type, handler, _ = self._handlers[name]
+                except KeyError:
+                    raise LookupError(f"Service unavailable: {name}") from None
+                self._handlers[name] = (request_type, response_type, handler, enabled)
+                if not enabled:
+                    while self._active_calls.get(name, 0) > 0:
+                        self._condition.wait()
 
     def unregister(self, name):
-        with self._lock:
-            self._handlers.pop(name, None)
+        with self._lifecycle_lock:
+            with self._condition:
+                if name not in self._handlers:
+                    return
+                request_type, response_type, handler, _ = self._handlers[name]
+                self._handlers[name] = (request_type, response_type, handler, False)
+                while self._active_calls.get(name, 0) > 0:
+                    self._condition.wait()
+                self._handlers.pop(name, None)
+                self._active_calls.pop(name, None)
 
     def list_services(self):
         with self._lock:
             return tuple(sorted(self._handlers))
 
     def describe(self):
-        with self._lock:
+        with self._condition:
             return {
-                name: {"enabled": enabled}
+                name: {
+                    "enabled": enabled,
+                    "active_calls": self._active_calls.get(name, 0),
+                }
                 for name, (_, _, _, enabled) in sorted(self._handlers.items())
             }
 
     def call(self, name, request, *, timeout_s=1.0):
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("timeout_s must be a finite positive number")
-        with self._lock:
+        timeout_ns = max(1, int(timeout_s * 1_000_000_000))
+        with self._condition:
             try:
                 request_type, response_type, handler, enabled = self._handlers[name]
             except KeyError:
                 raise LookupError(f"Service unavailable: {name}") from None
             if not enabled:
                 raise LookupError(f"Service inactive: {name}")
-        if not isinstance(request, request_type):
-            raise TypeError(f"{name} expects {request_type.__name__}")
-        timeout_ns = max(1, int(timeout_s * 1_000_000_000))
-        deadline_ns = self.clock.now_ns() + timeout_ns
-        if self.clock.now_ns() >= deadline_ns:
-            raise ServiceTimeout(f"Deadline expired before calling {name}")
+            if not isinstance(request, request_type):
+                raise TypeError(f"{name} expects {request_type.__name__}")
+            deadline_ns = self.clock.now_ns() + timeout_ns
+            if self.clock.now_ns() >= deadline_ns:
+                raise ServiceTimeout(f"Deadline expired before calling {name}")
+            # Claim the handler before releasing the registry lock. Deactivation
+            # disables admission and waits for this count to return to zero.
+            self._active_calls[name] = self._active_calls.get(name, 0) + 1
+
         started_ns = time.monotonic_ns()
         if self.metrics is not None:
             self.metrics.try_increment("service.calls")
         try:
-            response = handler(request)
-        except Exception:
-            if self.metrics is not None:
-                self.metrics.try_increment("service.errors")
-            raise
-        finally:
-            if self.metrics is not None:
-                self.metrics.try_observe_ns(
-                    "service.handler_duration_ns", time.monotonic_ns() - started_ns
+            try:
+                response = handler(request)
+            except Exception:
+                if self.metrics is not None:
+                    self.metrics.try_increment("service.errors")
+                raise
+            finally:
+                if self.metrics is not None:
+                    self.metrics.try_observe_ns(
+                        "service.handler_duration_ns", time.monotonic_ns() - started_ns
+                    )
+            if self.clock.now_ns() > deadline_ns:
+                if self.metrics is not None:
+                    self.metrics.try_increment("service.deadline_exceeded")
+                    self.metrics.try_increment("service.errors")
+                raise ServiceTimeout(
+                    f"{name} handler exceeded its deadline; synchronous work was not preempted"
                 )
-        if self.clock.now_ns() > deadline_ns:
-            if self.metrics is not None:
-                self.metrics.try_increment("service.deadline_exceeded")
-                self.metrics.try_increment("service.errors")
-            raise ServiceTimeout(
-                f"{name} handler exceeded its deadline; synchronous work was not preempted"
-            )
-        if not isinstance(response, response_type):
-            if self.metrics is not None:
-                self.metrics.try_increment("service.errors")
-            raise TypeError(f"{name} handler returned {type(response).__name__}")
-        return response
+            if not isinstance(response, response_type):
+                if self.metrics is not None:
+                    self.metrics.try_increment("service.errors")
+                raise TypeError(f"{name} handler returned {type(response).__name__}")
+            return response
+        finally:
+            with self._condition:
+                self._active_calls[name] = max(
+                    0, self._active_calls.get(name, 1) - 1
+                )
+                self._condition.notify_all()
