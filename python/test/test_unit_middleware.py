@@ -123,6 +123,17 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual([item.header.sequence for item in received], [1, 3])
         self.assertEqual(sub.dropped, 3)
 
+    def test_sequence_policy_rejects_missing_source_epoch(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=1, enforce_sequence=True),
+            message_type=Stamped,
+        )
+        publisher.publish(Stamped(MessageHeader(1000, 1, source_node="camera")))
+        self.assertEqual(Executor(self.bus).spin_once(), 0)
+        self.assertEqual(received, [])
+        self.assertEqual(sub.dropped, 1)
+
     def test_sequence_epoch_allows_producer_restart(self):
         received = []
         _, _, publisher, sub = self._active_pair(
