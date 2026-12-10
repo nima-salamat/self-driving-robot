@@ -11,14 +11,24 @@ class TimerEvent:
 
 
 class Timer:
-    def __init__(self, period_ns, callback, clock, *, start_immediately=False):
+    def __init__(
+        self, period_ns, callback, clock, *,
+        start_immediately=False, max_consecutive_failures=None,
+    ):
         if isinstance(period_ns, bool) or not isinstance(period_ns, int) or period_ns < 1:
             raise ValueError("period_ns must be a positive integer")
         if not callable(callback):
             raise TypeError("timer callback must be callable")
+        if max_consecutive_failures is not None and (
+            isinstance(max_consecutive_failures, bool)
+            or not isinstance(max_consecutive_failures, int)
+            or max_consecutive_failures < 1
+        ):
+            raise ValueError("max_consecutive_failures must be a positive integer")
         self.period_ns = period_ns
         self.callback = callback
         self.clock = clock
+        self.max_consecutive_failures = max_consecutive_failures
         now = clock.now_ns()
         self.next_due_ns = now if start_immediately else now + period_ns
         self.enabled = True
@@ -26,6 +36,7 @@ class Timer:
         self.fired = 0
         self.missed_periods = 0
         self.callback_errors = 0
+        self.consecutive_failures = 0
         self.last_error = None
         self.last_duration_ns = 0
 
@@ -44,9 +55,16 @@ class Timer:
             self.callback(event)
         except Exception as exc:
             self.callback_errors += 1
+            self.consecutive_failures += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
+            if (
+                self.max_consecutive_failures is not None
+                and self.consecutive_failures >= self.max_consecutive_failures
+            ):
+                self.enabled = False
         else:
             self.fired += 1
+            self.consecutive_failures = 0
             self.last_error = None
         finally:
             self.missed_periods += int(missed)
