@@ -3,6 +3,7 @@
 The registry deliberately avoids guessing compatibility from Python annotations.
 A consumer must opt in to each producer schema version it accepts.
 """
+from collections.abc import Mapping
 from dataclasses import dataclass
 import re
 import threading
@@ -114,6 +115,16 @@ class SchemaRegistry:
                 f"{name}@{schema.version_string} expects {schema.message_type.__name__}, "
                 f"got {type(message).__name__}"
             )
+        if schema.fields:
+            if isinstance(message, Mapping):
+                missing = [field for field in schema.fields if field not in message]
+            else:
+                missing = [field for field in schema.fields if not hasattr(message, field)]
+            if missing:
+                raise TypeError(
+                    f"{name}@{schema.version_string} is missing required fields: "
+                    + ", ".join(missing)
+                )
         return message
 
     def describe(self):
