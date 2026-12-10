@@ -211,12 +211,22 @@ class TopicBus:
         with self._lock:
             return {
                 topic: {
-                    "message_type": self._topic_types[topic].__name__,
-                    "subscriptions": len(subs),
-                    "active_subscriptions": sum(sub.enabled and not sub.closed for sub in subs),
-                    "queued_messages": sum(len(sub._queue) for sub in subs),
-                    "dropped": sum(sub.dropped for sub in subs),
-                    "callback_errors": sum(sub.callback_errors for sub in subs),
+                    "message_type": message_type.__name__,
+                    "publishers": len(self._publishers.get(topic, ())),
+                    "active_publishers": sum(pub.enabled and not pub.closed for pub in self._publishers.get(topic, ())),
+                    "subscriptions": len(self._subscriptions.get(topic, ())),
+                    "active_subscriptions": sum(
+                        sub.enabled and not sub.closed for sub in self._subscriptions.get(topic, ())
+                    ),
+                    "queued_messages": sum(
+                        len(sub._queue) for sub in self._subscriptions.get(topic, ())
+                    ),
+                    "dropped": sum(
+                        sub.dropped for sub in self._subscriptions.get(topic, ())
+                    ),
+                    "callback_errors": sum(
+                        sub.callback_errors for sub in self._subscriptions.get(topic, ())
+                    ),
                 }
-                for topic, subs in self._subscriptions.items()
+                for topic, message_type in self._topic_types.items()
             }
