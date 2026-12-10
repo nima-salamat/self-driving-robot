@@ -13,10 +13,14 @@ class Executor:
         self.callbacks_dispatched = 0
         self.callback_errors = 0
 
-    def add_timer(self, period_ns, callback, *, start_immediately=False):
+    def add_timer(
+        self, period_ns, callback, *, start_immediately=False,
+        max_consecutive_failures=None,
+    ):
         timer = Timer(
             period_ns, callback, self.bus.clock,
             start_immediately=start_immediately,
+            max_consecutive_failures=max_consecutive_failures,
         )
         self._timers.append(timer)
         return timer
@@ -52,6 +56,11 @@ class Executor:
                     did_dispatch = task.dispatch_if_due()
                     if task.callback_errors > errors_before:
                         self.callback_errors += 1
+                        if self.error_handler is not None:
+                            try:
+                                self.error_handler(task, RuntimeError(task.last_error))
+                            except Exception:
+                                pass
                 else:
                     did_dispatch = task.dispatch_one()
             except Exception as exc:
