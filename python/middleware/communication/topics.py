@@ -56,7 +56,13 @@ class Subscription:
                     continue
                 header = getattr(message, "header", None)
                 source_ns = getattr(header, "timestamp_ns", None)
-                if self.qos.max_age_ns is not None and source_ns is not None:
+                if self.qos.max_age_ns is not None:
+                    if (
+                        isinstance(source_ns, bool)
+                        or not isinstance(source_ns, int)
+                    ):
+                        self.dropped += 1
+                        continue
                     age_ns = current - source_ns
                     if age_ns < 0 or age_ns > self.qos.max_age_ns:
                         self.dropped += 1
