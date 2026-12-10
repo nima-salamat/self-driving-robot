@@ -35,6 +35,7 @@ class MiddlewareContext:
         self.supervisor = RuntimeSupervisor(
             self.nodes, self.clock, fault_handler=self._record_runtime_fault
         )
+        self.supervisor.journal = self.journal
         self.parameters.add_listener(self._record_parameter_update)
         self.executor = Executor(
             self.bus, action_registry=self.actions, max_timers=max_timers,
