@@ -1,4 +1,4 @@
-"""Node lifecycle with deterministic cleanup and resource ownership."""
+"""Node lifecycle with deterministic rollback and resource ownership."""
 from enum import Enum
 
 
@@ -19,6 +19,8 @@ class Node:
         self.state = LifecycleState.UNCONFIGURED
         self._subscriptions = []
         self._publishers = []
+        self._shutdown_called = False
+        self.cleanup_errors = []
 
     @property
     def subscriptions(self):
@@ -47,9 +49,8 @@ class Node:
         try:
             self.on_configure()
             self.state = LifecycleState.INACTIVE
-        except Exception:
-            self.state = LifecycleState.ERROR
-            self._disable_entities(clear=True)
+        except Exception as exc:
+            self._fail_and_cleanup(exc)
             raise
 
     def activate(self):
@@ -61,9 +62,8 @@ class Node:
             for subscription in self._subscriptions:
                 subscription.enabled = True
             self.state = LifecycleState.ACTIVE
-        except Exception:
-            self.state = LifecycleState.ERROR
-            self._disable_entities(clear=True)
+        except Exception as exc:
+            self._fail_and_cleanup(exc)
             raise
 
     def deactivate(self):
@@ -75,9 +75,8 @@ class Node:
             # Publishers remain enabled during the hook so a node can publish
             # a final safe-state/status message after inbound work is stopped.
             self.on_deactivate()
-        except Exception:
-            self._disable_entities(clear=True)
-            self.state = LifecycleState.ERROR
+        except Exception as exc:
+            self._fail_and_cleanup(exc)
             raise
         self._disable_entities(clear=True)
         self.state = LifecycleState.INACTIVE
@@ -87,14 +86,11 @@ class Node:
             return
         self._disable_entities(clear=True)
         try:
-            self.on_shutdown()
+            if not self._shutdown_called:
+                self.on_shutdown()
+                self._shutdown_called = True
         finally:
-            for subscription in tuple(self._subscriptions):
-                self.bus.unsubscribe(subscription)
-            for publisher in tuple(self._publishers):
-                publisher.close()
-            self._subscriptions.clear()
-            self._publishers.clear()
+            self._close_entities()
             self.state = LifecycleState.FINALIZED
 
     def on_configure(self):
@@ -106,8 +102,36 @@ class Node:
     def on_deactivate(self):
         pass
 
+    def on_error(self, error):
+        """Optional hook for recording or escalating a lifecycle failure."""
+
     def on_shutdown(self):
         pass
+
+    def _fail_and_cleanup(self, error):
+        self.state = LifecycleState.ERROR
+        self._disable_entities(clear=True)
+        try:
+            self.on_error(error)
+        except Exception as exc:
+            self.cleanup_errors.append(f"on_error: {type(exc).__name__}: {exc}")
+        try:
+            if not self._shutdown_called:
+                self.on_shutdown()
+                self._shutdown_called = True
+        except Exception as exc:
+            self.cleanup_errors.append(f"on_shutdown: {type(exc).__name__}: {exc}")
+            self._shutdown_called = True
+        finally:
+            self._close_entities()
+
+    def _close_entities(self):
+        for subscription in tuple(self._subscriptions):
+            self.bus.unsubscribe(subscription)
+        for publisher in tuple(self._publishers):
+            publisher.close()
+        self._subscriptions.clear()
+        self._publishers.clear()
 
     def _disable_entities(self, *, clear):
         for publisher in self._publishers:
