@@ -5,9 +5,12 @@ from .timers import Timer
 
 
 class Executor:
-    def __init__(self, bus, *, error_handler=None):
+    def __init__(self, bus, *, error_handler=None, max_timers=128):
+        if isinstance(max_timers, bool) or not isinstance(max_timers, int) or max_timers < 1:
+            raise ValueError("max_timers must be a positive integer")
         self.bus = bus
         self.error_handler = error_handler
+        self.max_timers = max_timers
         self._cursor = 0
         self._timers = []
         self.callbacks_dispatched = 0
@@ -17,6 +20,9 @@ class Executor:
         self, period_ns, callback, *, start_immediately=False,
         max_consecutive_failures=None,
     ):
+        self._timers = [item for item in self._timers if not item.closed]
+        if len(self._timers) >= self.max_timers:
+            raise RuntimeError("Maximum number of executor timers reached")
         timer = Timer(
             period_ns, callback, self.bus.clock,
             start_immediately=start_immediately,
@@ -26,9 +32,11 @@ class Executor:
         return timer
 
     def remove_timer(self, timer):
-        if timer in self._timers:
-            self._timers.remove(timer)
+        if timer not in self._timers:
+            return False
+        self._timers.remove(timer)
         timer.close()
+        return True
 
     def spin_once(self, max_callbacks=64, *, max_duration_ns=None):
         if isinstance(max_callbacks, bool) or not isinstance(max_callbacks, int) or max_callbacks < 1:
