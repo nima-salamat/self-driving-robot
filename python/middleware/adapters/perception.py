@@ -1,0 +1,270 @@
+"""Middleware lane-perception node and synchronous physical-mode bridge."""
+from collections import OrderedDict
+import logging
+import threading
+import time
+import uuid
+
+import numpy as np
+
+from ..communication import PERCEPTION_LATEST, SENSOR_LATEST
+from ..core.node import Node
+from ..messages import ImageFrame, LanePerception, MessageHeader
+from .camera import CameraFramePublisher
+
+logger = logging.getLogger(__name__)
+
+
+class LanePerceptionNode(Node):
+    """Run one existing lane processor from the camera image topic."""
+
+    def __init__(
+        self,
+        name,
+        bus,
+        *,
+        processor,
+        config,
+        frame_topic="/sensors/camera/image_resized",
+        result_topic="/perception/lane",
+        source_epoch=None,
+        namespace="/",
+        remappings=None,
+    ):
+        super().__init__(name, bus, namespace=namespace, remappings=remappings)
+        if not callable(getattr(processor, "detect", None)):
+            raise TypeError("processor must provide detect(frame, debug_frame=None)")
+        if config is None:
+            raise ValueError("mode config is required")
+        if not isinstance(frame_topic, str) or not frame_topic:
+            raise ValueError("frame_topic must be a non-empty string")
+        if not isinstance(result_topic, str) or not result_topic:
+            raise ValueError("result_topic must be a non-empty string")
+        self.processor = processor
+        self.config = config
+        self.frame_topic = frame_topic
+        self.result_topic = result_topic
+        self.source_epoch = source_epoch or uuid.uuid4().hex
+        if not isinstance(self.source_epoch, str) or not self.source_epoch:
+            raise ValueError("source_epoch must be a non-empty string")
+        self.result_publisher = None
+        self._frame_subscription = None
+        self._debug_frames = OrderedDict()
+        self._debug_results = OrderedDict()
+        self.last_processed_sequence = None
+        self.last_error_sequence = None
+        self.last_error = None
+
+    def on_configure(self):
+        self.result_publisher = self.create_publisher(
+            self.result_topic, LanePerception, qos=PERCEPTION_LATEST
+        )
+        self._frame_subscription = self.create_subscription(
+            self.frame_topic, ImageFrame, self._on_frame, qos=SENSOR_LATEST
+        )
+
+    def set_debug_frame(self, sequence, debug_frame):
+        """Attach the exact legacy debug canvas to its matching captured frame."""
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
+            raise ValueError("sequence must be a non-negative integer")
+        if debug_frame is None:
+            return
+        self._debug_frames[sequence] = debug_frame
+        while len(self._debug_frames) > 4:
+            self._debug_frames.popitem(last=False)
+
+    def take_debug_result(self, sequence):
+        return self._debug_results.pop(sequence, None)
+
+    def _on_frame(self, image):
+        sequence = image.header.sequence
+        started_ns = time.monotonic_ns()
+        try:
+            # Give the stateful legacy processor a writable working array.
+            working_frame = np.array(image.data, copy=True, order="C")
+            debug_frame = self._debug_frames.pop(sequence, None)
+            if debug_frame is None and (
+                bool(getattr(self.config, "DEBUG", False))
+                or bool(getattr(self.config, "STREAM", False))
+            ):
+                debug_frame = np.array(image.data, copy=True, order="C")
+            result = self.processor.detect(working_frame, debug_frame)
+            message_header = MessageHeader(
+                timestamp_ns=image.header.timestamp_ns,
+                sequence=sequence,
+                frame_id=image.header.frame_id,
+                source_node=self.fully_qualified_name,
+                valid=True,
+                source_epoch=self.source_epoch,
+            )
+            observation = LanePerception.from_result(message_header, result)
+            matched = self.result_publisher.publish(observation)
+            if matched < 1:
+                raise RuntimeError(f"no active subscriber accepted {self.result_topic}")
+            self._debug_results[sequence] = result.get("debug")
+            while len(self._debug_results) > 4:
+                self._debug_results.popitem(last=False)
+            self.last_processed_sequence = sequence
+            self.last_error_sequence = None
+            self.last_error = None
+            if self.metrics is not None:
+                self.metrics.try_increment("perception.frames_processed")
+                self.metrics.try_increment(
+                    "perception.working_copy_bytes", int(working_frame.nbytes)
+                )
+                self.metrics.try_observe_ns(
+                    "perception.processing_duration_ns",
+                    time.monotonic_ns() - started_ns,
+                )
+                self.metrics.try_increment(
+                    "perception.valid_frames" if observation.perception_valid
+                    else "perception.invalid_frames"
+                )
+            self.heartbeat()
+        except Exception as exc:
+            self.last_error_sequence = sequence
+            self.last_error = exc
+            if self.metrics is not None:
+                self.metrics.try_increment("perception.processing_errors")
+                self.metrics.try_observe_ns(
+                    "perception.processing_duration_ns",
+                    time.monotonic_ns() - started_ns,
+                )
+            raise
+
+    def on_deactivate(self):
+        self._clear_pending()
+
+    def on_cleanup(self):
+        self._clear_pending()
+        self.result_publisher = None
+        self._frame_subscription = None
+
+    def on_error(self, error):
+        self.last_error = error
+        logger.error(
+            "LanePerceptionNode %s failed: %s: %s",
+            self.fully_qualified_name, type(error).__name__, error,
+        )
+
+    def _clear_pending(self):
+        self._debug_frames.clear()
+        self._debug_results.clear()
+
+
+class PhysicalPerceptionPipeline:
+    """Bridge the legacy physical capture loop through camera and lane topics.
+
+    It does not open the camera, create a capture thread, send motor commands,
+    or change the controller. A synchronous executor spin at each existing
+    lane-detection call ensures the result belongs to that control-cycle frame.
+    """
+
+    def __init__(self, processor, *, mode, config):
+        if mode not in {"city", "race"}:
+            raise ValueError("mode must be 'city' or 'race'")
+        if not callable(getattr(processor, "detect", None)):
+            raise TypeError("processor must provide detect(frame, debug_frame=None)")
+        if config is None:
+            raise ValueError("mode config is required")
+        from ..core.context import MiddlewareContext
+
+        self.mode = mode
+        self.config = config
+        self.context = MiddlewareContext()
+        self.closed = False
+        self._observations = OrderedDict()
+        self._lock = threading.RLock()
+        self.raw_topic = "/sensors/camera/image_raw"
+        self.resized_topic = "/sensors/camera/image_resized"
+        self.result_topic = f"/perception/{mode}/lane"
+
+        try:
+            self.camera_node = self.context.create_node(
+                "camera", namespace="/sensors"
+            )
+            self.camera_frames = CameraFramePublisher(
+                self.camera_node,
+                raw_topic="~/image_raw",
+                resized_topic="~/image_resized",
+                qos=SENSOR_LATEST,
+                copy_payload=True,
+            )
+            self.perception_node = self.context.create_node(
+                "lane_detector",
+                namespace=f"/perception/{mode}",
+                node_class=LanePerceptionNode,
+                node_options={
+                    "processor": processor,
+                    "config": config,
+                    "frame_topic": self.resized_topic,
+                    "result_topic": self.result_topic,
+                },
+                dependencies=(self.camera_node.fully_qualified_name,),
+            )
+            self.mode_node = self.context.create_node(
+                "runtime",
+                namespace=f"/modes/{mode}",
+                dependencies=(self.perception_node.fully_qualified_name,),
+            )
+            self.mode_node.create_subscription(
+                self.result_topic, LanePerception, self._receive_observation,
+                qos=PERCEPTION_LATEST,
+            )
+            self.context.start()
+        except Exception:
+            self.context.shutdown()
+            self.closed = True
+            raise
+
+    def publish_capture(self, raw_frame, resized_frame=None, *, timestamp_ns=None):
+        if self.closed:
+            raise RuntimeError("physical perception pipeline is closed")
+        return self.camera_frames.publish_capture(
+            raw_frame, resized_frame, timestamp_ns=timestamp_ns
+        )
+
+    def detect(self, receipt, *, debug_frame=None):
+        if self.closed:
+            raise RuntimeError("physical perception pipeline is closed")
+        if receipt is None or isinstance(getattr(receipt, "sequence", None), bool):
+            raise TypeError("a camera publish receipt is required")
+        if receipt.resized_subscribers < 1:
+            raise RuntimeError("no perception subscriber accepted the resized frame")
+        self.perception_node.set_debug_frame(receipt.sequence, debug_frame)
+        # Dispatch image processing and the matching result callback on this
+        # same executor thread, preserving the old synchronous control order.
+        self.context.executor.spin_once(max_callbacks=32)
+        with self._lock:
+            observation = self._observations.pop(receipt.sequence, None)
+        if observation is None:
+            if self.perception_node.last_error_sequence == receipt.sequence:
+                error = self.perception_node.last_error
+                raise RuntimeError(
+                    f"{self.mode} lane perception failed for frame "
+                    f"{receipt.sequence}: {type(error).__name__}: {error}"
+                ) from error
+            raise RuntimeError(
+                f"{self.mode} lane perception result for frame "
+                f"{receipt.sequence} was not delivered"
+            )
+        result = observation.to_dict()
+        result["debug"] = self.perception_node.take_debug_result(receipt.sequence)
+        return result
+
+    def _receive_observation(self, observation):
+        with self._lock:
+            self._observations[observation.header.sequence] = observation
+            while len(self._observations) > 8:
+                self._observations.popitem(last=False)
+
+    def graph(self):
+        return self.context.graph()
+
+    def shutdown(self):
+        if self.closed:
+            return ()
+        self.closed = True
+        with self._lock:
+            self._observations.clear()
+        return self.context.shutdown()

@@ -330,7 +330,7 @@ class Robot(PhysicalModeRuntimeMixin):
 
     def _run_inhibited_diagnostic_cycle(self, update_sign=True):
         """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+        frame, frame_resized = self._capture_camera_frame(with_resize=True)
         self.camera.last_frame = frame
         if (
             not getattr(self.camera, "last_capture_valid", False)
@@ -347,7 +347,7 @@ class Robot(PhysicalModeRuntimeMixin):
         debug_frame = frame_resized.copy() if (config_city.STREAM or config_city.DEBUG) else None
         perception_started = time.monotonic()
         lane_started = time.monotonic()
-        result = self.vision.detect(frame_resized, debug_frame)
+        result = self._detect_lane(frame_resized, debug_frame)
         publish_vision_debug(config_city, result)
         self.fps.update()
         if getattr(self, "metrics", None) is not None:
@@ -427,7 +427,7 @@ class Robot(PhysicalModeRuntimeMixin):
 
     def _run_stop_hold_cycle(self):
         """Check STOP on every camera frame while keeping Debug/Stream alive."""
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+        frame, frame_resized = self._capture_camera_frame(with_resize=True)
         if not self.camera.last_capture_valid or frame_resized is None:
             self._keep_stop_hold()
             self._pace_control_loop()
@@ -845,6 +845,7 @@ class Robot(PhysicalModeRuntimeMixin):
         logger.info("starting")
         self.fps.start()
         try:
+            self._start_perception_middleware(self.vision, "city")
             if self.health is not None:
                 from utils.health import HealthState
                 self.health.set_lifecycle(HealthState.RUNNING)
@@ -865,7 +866,7 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._set_mcu_stop_latched(True)
 
                     if config_city.STREAM or config_city.DEBUG:
-                        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                        frame, frame_resized = self._capture_camera_frame(with_resize=True)
                         if self.camera.last_capture_valid and frame_resized is not None:
                             # Match Vision output dimensions so frame text and guides keep a stable scale.
                             result = {
@@ -924,7 +925,7 @@ class Robot(PhysicalModeRuntimeMixin):
                 confidence = None
                 
                 if self.crosswalk_time_start == 0:
-                    frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                    frame, frame_resized = self._capture_camera_frame(with_resize=True)
                     self.camera.last_frame = frame
                     if not self.camera.last_capture_valid or frame_resized is None:
                         if getattr(self, "_physical_lane_policy", None) is not None:
@@ -950,7 +951,7 @@ class Robot(PhysicalModeRuntimeMixin):
                     
                     perception_started = time.monotonic()
                     lane_started = time.monotonic()
-                    result = self.vision.detect(frame_resized, debug_frame)
+                    result = self._detect_lane(frame_resized, debug_frame)
                     publish_vision_debug(config_city, result)
                     self.fps.update()
                     if getattr(self, "metrics", None) is not None:
@@ -1099,7 +1100,7 @@ class Robot(PhysicalModeRuntimeMixin):
                             "crosswalk_stop_command", False,
                             "Crosswalk STOP command recovered; holding at the crossing.",
                         )
-                    frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                    frame, frame_resized = self._capture_camera_frame(with_resize=True)
                     if not self.camera.last_capture_valid or frame_resized is None:
                         if hardcode_in_progress:
                             self._fail_crosswalk_hardcode(
@@ -1139,7 +1140,7 @@ class Robot(PhysicalModeRuntimeMixin):
                     if config_city.DEBUG or config_city.STREAM:
                         perception_started = time.monotonic()
                         lane_started = time.monotonic()
-                        result = self.vision.detect(frame_resized, debug_frame)
+                        result = self._detect_lane(frame_resized, debug_frame)
                         publish_vision_debug(config_city, result)
                         self.fps.update()
                         if getattr(self, "metrics", None) is not None:
@@ -1745,6 +1746,11 @@ class Robot(PhysicalModeRuntimeMixin):
                         logger.error(f"stop_recording failed: {e}")
 
     def close(self, keep_dashboard=False):
+        try:
+            self._shutdown_perception_middleware()
+        except Exception:
+            logger.exception("Cleanup failed: perception middleware")
+
         stream_stop = getattr(self, "_stream_render_stop", None)
         stream_worker = getattr(self, "_stream_render_thread", None)
         if stream_stop is not None:

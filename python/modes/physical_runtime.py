@@ -6,6 +6,7 @@ that both modes implement identically.
 """
 
 import logging
+import math
 import time
 
 from traffic_sign_detector.stop_hold import StopSignHold
@@ -28,6 +29,73 @@ class PhysicalModeRuntimeMixin:
     def runtime_processing_rate_factory(self):
         """Factory hook kept mode-overridable for settings and test injection."""
         return ProcessingRateController
+
+
+
+    def _start_perception_middleware(self, processor, mode_name):
+        """Start the physical camera-to-lane topic path."""
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed:
+            return pipeline
+        from middleware.adapters import PhysicalPerceptionPipeline
+        pipeline = PhysicalPerceptionPipeline(
+            processor, mode=mode_name, config=self.runtime_config
+        )
+        self._perception_middleware = pipeline
+        self._last_camera_publish_receipt = None
+        setattr(self.runtime_config, "middleware_context", pipeline.context)
+        return pipeline
+
+    def _capture_camera_frame(self, with_resize=True):
+        """Keep the legacy camera as sole capture owner and publish its frame."""
+        frame, resized = self.camera.capture_frame(with_resize=with_resize)
+        self._last_camera_publish_receipt = None
+        pipeline = getattr(self, "_perception_middleware", None)
+        if (
+            pipeline is not None
+            and not pipeline.closed
+            and bool(getattr(self.camera, "last_capture_valid", False))
+            and frame is not None
+        ):
+            capture_at = getattr(self.camera, "last_capture_at", None)
+            timestamp_ns = None
+            if (
+                isinstance(capture_at, (int, float))
+                and not isinstance(capture_at, bool)
+                and math.isfinite(float(capture_at))
+                and capture_at > 0
+            ):
+                timestamp_ns = int(float(capture_at) * 1_000_000_000)
+            self._last_camera_publish_receipt = pipeline.publish_capture(
+                frame, resized, timestamp_ns=timestamp_ns
+            )
+        return frame, resized
+
+    def _detect_lane(self, frame, debug_frame=None):
+        """Consume the result published for the latest camera capture."""
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is None or pipeline.closed:
+            return self.vision.detect(frame, debug_frame)
+        receipt = getattr(self, "_last_camera_publish_receipt", None)
+        if receipt is None:
+            raise RuntimeError(
+                "lane detection requested without a valid middleware camera frame"
+            )
+        return pipeline.detect(receipt, debug_frame=debug_frame)
+
+    def _shutdown_perception_middleware(self):
+        """Stop the local graph before releasing camera resources."""
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is None:
+            return ()
+        try:
+            return pipeline.shutdown()
+        finally:
+            config = self.runtime_config
+            if getattr(config, "middleware_context", None) is pipeline.context:
+                delattr(config, "middleware_context")
+            self._perception_middleware = None
+            self._last_camera_publish_receipt = None
 
     def _sleep_interruptible(self, seconds):
         event = getattr(self.runtime_config, "SHUTDOWN_EVENT", None)

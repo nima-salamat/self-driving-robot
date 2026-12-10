@@ -1,0 +1,122 @@
+"""Hardware-free tests for the physical camera-to-perception middleware path."""
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+
+from middleware.adapters import PhysicalPerceptionPipeline
+
+
+class FakeLaneProcessor:
+    def __init__(self, *, fail=False, valid=True):
+        self.fail = fail
+        self.valid = valid
+        self.calls = []
+
+    def detect(self, frame, debug_frame=None):
+        self.calls.append((frame.copy(), debug_frame))
+        if self.fail:
+            raise RuntimeError("synthetic detector failure")
+        return {
+            "steering_angle": 93.5,
+            "error": -3.0,
+            "lane_type": "both" if self.valid else "none",
+            "perception_valid": self.valid,
+            "crosswalk": False,
+            "kp": 0.72,
+            "perception_quality": 0.91,
+            "observed_lane_boundaries": 2 if self.valid else 0,
+            "line_tracking": {"state": "TRACKED", "track_id": 7},
+            "debug": {"combined": debug_frame},
+        }
+
+
+class PhysicalPerceptionPipelineTests(unittest.TestCase):
+    def make_pipeline(self, processor=None, *, mode="city", debug=True):
+        processor = processor or FakeLaneProcessor()
+        config = SimpleNamespace(DEBUG=debug, STREAM=False)
+        pipeline = PhysicalPerceptionPipeline(processor, mode=mode, config=config)
+        self.addCleanup(pipeline.shutdown)
+        return pipeline, processor
+
+    def test_camera_frame_flows_through_topics_and_returns_lane_observation(self):
+        pipeline, processor = self.make_pipeline()
+        raw = np.full((8, 10, 3), 17, dtype=np.uint8)
+        resized = np.full((4, 5, 3), 29, dtype=np.uint8)
+        debug_frame = raw.copy()
+        receipt = pipeline.publish_capture(raw, resized)
+        result = pipeline.detect(receipt, debug_frame=debug_frame)
+
+        self.assertEqual(len(processor.calls), 1)
+        processed, processed_debug = processor.calls[0]
+        np.testing.assert_array_equal(processed, resized)
+        self.assertTrue(processed.flags.writeable)
+        self.assertIs(processed_debug, debug_frame)
+        self.assertEqual(result["steering_angle"], 93.5)
+        self.assertEqual(result["error"], -3.0)
+        self.assertEqual(result["lane_type"], "both")
+        self.assertTrue(result["perception_valid"])
+        self.assertEqual(result["perception_quality"], 0.91)
+        self.assertEqual(result["line_tracking"], {"state": "TRACKED", "track_id": 7})
+        self.assertIs(result["debug"]["combined"], debug_frame)
+
+        graph = pipeline.graph()
+        node_names = {node["fully_qualified_name"] for node in graph["nodes"]}
+        self.assertIn("/sensors/camera", node_names)
+        self.assertIn("/perception/city/lane_detector", node_names)
+        self.assertIn("/modes/city/runtime", node_names)
+        self.assertIn(pipeline.raw_topic, graph["topics"])
+        self.assertIn(pipeline.resized_topic, graph["topics"])
+        self.assertIn(pipeline.result_topic, graph["topics"])
+        self.assertEqual(pipeline.perception_node.last_processed_sequence, receipt.sequence)
+
+    def test_invalid_lane_observation_is_still_delivered_as_a_valid_message(self):
+        pipeline, processor = self.make_pipeline(
+            FakeLaneProcessor(valid=False), mode="race", debug=False
+        )
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        result = pipeline.detect(receipt)
+        self.assertFalse(result["perception_valid"])
+        self.assertEqual(result["lane_type"], "none")
+        self.assertFalse(result["crosswalk"])
+        self.assertEqual(len(processor.calls), 1)
+
+    def test_latest_frame_queue_drops_obsolete_capture_before_perception(self):
+        pipeline, processor = self.make_pipeline(debug=False)
+        first = np.full((4, 6, 3), 1, dtype=np.uint8)
+        second = np.full((4, 6, 3), 2, dtype=np.uint8)
+        stale_receipt = pipeline.publish_capture(first, first.copy())
+        latest_receipt = pipeline.publish_capture(second, second.copy())
+        result = pipeline.detect(latest_receipt)
+        self.assertEqual(len(processor.calls), 1)
+        np.testing.assert_array_equal(processor.calls[0][0], second)
+        self.assertEqual(result["lane_type"], "both")
+        with self.assertRaisesRegex(RuntimeError, "was not delivered"):
+            pipeline.detect(stale_receipt)
+
+    def test_detector_failure_is_reported_to_the_physical_cycle(self):
+        pipeline, _ = self.make_pipeline(FakeLaneProcessor(fail=True), debug=False)
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        with self.assertRaisesRegex(RuntimeError, "synthetic detector failure"):
+            pipeline.detect(receipt)
+        self.assertEqual(pipeline.perception_node.last_error_sequence, receipt.sequence)
+        self.assertGreater(
+            pipeline.graph()["metrics"]["counters"].get(
+                "perception.processing_errors", 0
+            ),
+            0,
+        )
+
+    def test_shutdown_is_idempotent_and_does_not_own_camera_hardware(self):
+        pipeline, _ = self.make_pipeline()
+        self.assertEqual(pipeline.shutdown(), ())
+        self.assertEqual(pipeline.shutdown(), ())
+        self.assertTrue(pipeline.closed)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            pipeline.publish_capture(np.zeros((2, 2, 3), dtype=np.uint8))
+
+
+if __name__ == "__main__":
+    unittest.main()
