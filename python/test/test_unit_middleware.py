@@ -148,8 +148,9 @@ class MiddlewareTests(unittest.TestCase):
         consumer.activate()
         publisher.publish(1)
         publisher.publish(2)
-        with self.assertRaises(RuntimeError):
-            Executor(self.bus).spin_once()
+        executor = Executor(self.bus)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(executor.callback_errors, 1)
         self.assertFalse(sub.enabled)
         self.assertEqual(sub.dropped, 1)
         self.assertEqual(len(sub._queue), 0)
