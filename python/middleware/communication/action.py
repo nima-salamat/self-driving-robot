@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 import inspect
+import threading
 
 from ..core.clock import SystemClock
 from ..core.names import validate_endpoint_name
@@ -23,20 +24,25 @@ class ActionContext:
     clock: object
     deadline_ns: int | None
     feedback_type: type
-    _cancel_requested: bool = False
+    _cancel_event: object = field(default_factory=threading.Event, repr=False)
     _feedback: object = field(default_factory=lambda: deque(maxlen=32))
+    _feedback_lock: object = field(default_factory=threading.Lock, repr=False)
     feedback_dropped: int = 0
 
     @property
     def cancel_requested(self):
-        return self._cancel_requested
+        return self._cancel_event.is_set()
+
+    def request_cancel(self):
+        self._cancel_event.set()
 
     def publish_feedback(self, feedback):
         if not isinstance(feedback, self.feedback_type):
             raise TypeError(f"Action feedback must be {self.feedback_type.__name__}")
-        if len(self._feedback) == self._feedback.maxlen:
-            self.feedback_dropped += 1
-        self._feedback.append(feedback)
+        with self._feedback_lock:
+            if len(self._feedback) == self._feedback.maxlen:
+                self.feedback_dropped += 1
+            self._feedback.append(feedback)
 
     def is_expired(self):
         return self.deadline_ns is not None and self.clock.now_ns() >= self.deadline_ns
@@ -54,14 +60,15 @@ class ActionHandle:
 
     def cancel(self):
         if self.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
-            self.context._cancel_requested = True
+            self.context.request_cancel()
             return True
         return False
 
     def take_feedback(self):
-        items = tuple(self.context._feedback)
-        self.context._feedback.clear()
-        return items
+        with self.context._feedback_lock:
+            items = tuple(self.context._feedback)
+            self.context._feedback.clear()
+            return items
 
 
 class ActionRegistry:
