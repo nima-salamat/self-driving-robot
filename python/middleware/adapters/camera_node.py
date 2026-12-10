@@ -76,6 +76,7 @@ class CameraNode(Node):
             "copy_payload": copy_payload,
         }
         self.frame_publisher = None
+        self._last_camera_sequence = None
         self._capture_stop = threading.Event()
         self._capture_lock = threading.Lock()
         self._capture_thread = None
@@ -94,6 +95,7 @@ class CameraNode(Node):
             raise RuntimeError("camera is not initialized")
         # Endpoints are created during configure so cleanup -> configure can
         # rebuild them after Node has deterministically released old resources.
+        self._last_camera_sequence = None
         self.frame_publisher = CameraFramePublisher(self, **self._publisher_options)
 
     def on_activate(self):
@@ -166,6 +168,12 @@ class CameraNode(Node):
             if raw is None:
                 self.frames_skipped += 1
                 return None
+            source_sequence = getattr(self.camera, "frame_sequence", None)
+            if source_sequence is not None:
+                if source_sequence == self._last_camera_sequence:
+                    self.frames_skipped += 1
+                    return None
+                self._last_camera_sequence = source_sequence
             timestamp_ns = self.bus.clock.now_ns()
             receipt = self.frame_publisher.publish_capture(
                 raw, resized, timestamp_ns=timestamp_ns
