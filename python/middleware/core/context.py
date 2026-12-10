@@ -91,6 +91,7 @@ class MiddlewareContext:
         )
         node.attach_communication(services=self.services, actions=self.actions)
         node.context = self
+        node.executor = self.executor
         node.parameters = self.parameters
         node.state_store = self.state
         node.metrics = self.metrics
