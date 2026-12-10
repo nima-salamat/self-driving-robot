@@ -123,6 +123,17 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(bad_sub.callback_errors, 1)
         self.assertFalse(bad_sub.enabled)
 
+    def test_topic_type_lives_until_last_publisher_and_subscription_close(self):
+        node = Node("owner", self.bus)
+        publisher = node.create_publisher("/ephemeral/topic", int)
+        node.configure()
+        node.activate()
+        self.assertIn("/ephemeral/topic", self.bus._topic_types)
+        node.shutdown()
+        self.assertNotIn("/ephemeral/topic", self.bus._topic_types)
+        with self.assertRaises(RuntimeError):
+            publisher.publish(1)
+
     def test_node_shutdown_unregisters_subscriptions(self):
         received = []
         producer, consumer, publisher, sub = self._active_pair(received.append)
@@ -174,6 +185,16 @@ class MiddlewareTests(unittest.TestCase):
         _, snapshot = store.snapshot()
         snapshot["camera/gain"] = 100
         self.assertEqual(store.get("camera/gain"), 2)
+
+    def test_parameter_observers_receive_isolated_snapshots(self):
+        store = ParameterStore()
+        store.declare("vision/settings", {"gain": 1})
+        observed = []
+        store.add_listener(lambda _version, snapshot: snapshot["vision/settings"].update(gain=99))
+        store.add_listener(lambda _version, snapshot: observed.append(snapshot["vision/settings"]["gain"]))
+        store.set("vision/settings", {"gain": 2})
+        self.assertEqual(observed, [2])
+        self.assertEqual(store.get("vision/settings")["gain"], 2)
 
     def test_parameter_listener_failure_does_not_rollback_commit(self):
         store = ParameterStore()
