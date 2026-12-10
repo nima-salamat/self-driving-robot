@@ -1,6 +1,9 @@
 """Node lifecycle with deterministic rollback and resource ownership."""
+from collections import deque
+from dataclasses import dataclass
 from enum import Enum
 import re
+import time
 
 
 class LifecycleState(str, Enum):
@@ -9,6 +12,17 @@ class LifecycleState(str, Enum):
     ACTIVE = "active"
     FINALIZED = "finalized"
     ERROR = "error"
+
+
+@dataclass(frozen=True)
+class LifecycleEvent:
+    sequence: int
+    transition: str
+    previous_state: LifecycleState
+    current_state: LifecycleState
+    success: bool
+    timestamp_ns: int
+    error: str | None = None
 
 
 class Node:
@@ -30,6 +44,27 @@ class Node:
         self._action_names = []
         self._shutdown_called = False
         self.cleanup_errors = []
+        self._transition_sequence = 0
+        self._transition_history = deque(maxlen=64)
+
+    @property
+    def transition_history(self):
+        return tuple(self._transition_history)
+
+    def _record_transition(self, transition, previous_state, success, error=None):
+        self._transition_sequence += 1
+        clock = getattr(self.context, "clock", None)
+        timestamp_ns = clock.now_ns() if clock is not None else time.monotonic_ns()
+        message = None if error is None else type(error).__name__ + ": " + str(error)
+        self._transition_history.append(LifecycleEvent(
+            sequence=self._transition_sequence,
+            transition=transition,
+            previous_state=previous_state,
+            current_state=self.state,
+            success=bool(success),
+            timestamp_ns=timestamp_ns,
+            error=message,
+        ))
 
     @property
     def subscriptions(self):
@@ -129,15 +164,19 @@ class Node:
         return name
 
     def configure(self):
+        previous = self.state
         self._require(LifecycleState.UNCONFIGURED)
         try:
             self.on_configure()
             self.state = LifecycleState.INACTIVE
         except Exception as exc:
             self._fail_and_cleanup(exc)
+            self._record_transition("configure", previous, False, exc)
             raise
+        self._record_transition("configure", previous, True)
 
     def activate(self):
+        previous = self.state
         self._require(LifecycleState.INACTIVE)
         try:
             self.on_activate()
@@ -152,35 +191,61 @@ class Node:
             self.state = LifecycleState.ACTIVE
         except Exception as exc:
             self._fail_and_cleanup(exc)
+            self._record_transition("activate", previous, False, exc)
             raise
+        self._record_transition("activate", previous, True)
 
     def deactivate(self):
+        previous = self.state
         self._require(LifecycleState.ACTIVE)
         for subscription in self._subscriptions:
             subscription._set_enabled(False)
             subscription.clear()
         self._set_communication_enabled(False)
         try:
-            # Publishers remain enabled during the hook so a node can publish
-            # a final safe-state/status message after inbound work is stopped.
             self.on_deactivate()
         except Exception as exc:
             self._fail_and_cleanup(exc)
+            self._record_transition("deactivate", previous, False, exc)
             raise
         self._disable_entities(clear=True)
         self.state = LifecycleState.INACTIVE
+        self._record_transition("deactivate", previous, True)
+
+    def cleanup(self):
+        """Release configured resources and return an inactive node to unconfigured."""
+        previous = self.state
+        self._require(LifecycleState.INACTIVE)
+        self._disable_entities(clear=True)
+        try:
+            self.on_cleanup()
+        except Exception as exc:
+            self._fail_and_cleanup(exc)
+            self._record_transition("cleanup", previous, False, exc)
+            raise
+        self._close_entities()
+        self.state = LifecycleState.UNCONFIGURED
+        self._record_transition("cleanup", previous, True)
 
     def shutdown(self):
         if self.state == LifecycleState.FINALIZED:
             return
+        previous = self.state
         self._disable_entities(clear=True)
+        error = None
         try:
             if not self._shutdown_called:
-                self.on_shutdown()
                 self._shutdown_called = True
+                self.on_shutdown()
+        except Exception as exc:
+            error = exc
+            self.cleanup_errors.append("on_shutdown: " + type(exc).__name__ + ": " + str(exc))
         finally:
             self._close_entities()
             self.state = LifecycleState.FINALIZED
+            self._record_transition("shutdown", previous, error is None, error)
+        if error is not None:
+            raise error
 
     def on_configure(self):
         pass
@@ -189,6 +254,9 @@ class Node:
         pass
 
     def on_deactivate(self):
+        pass
+
+    def on_cleanup(self):
         pass
 
     def on_error(self, error):
