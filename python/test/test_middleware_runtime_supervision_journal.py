@@ -24,7 +24,7 @@ class RuntimeSupervisionTests(unittest.TestCase):
         planner = context.create_node("planner", dependencies=("camera",))
         camera = context.create_node("camera")
         started = context.start()
-        self.assertEqual(started, ("camera", "planner"))
+        self.assertEqual(started, ("/camera", "/planner"))
         self.assertEqual(camera.state, LifecycleState.ACTIVE)
         self.assertEqual(planner.state, LifecycleState.ACTIVE)
         context.shutdown()
