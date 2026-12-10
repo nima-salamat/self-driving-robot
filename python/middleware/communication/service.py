@@ -8,6 +8,8 @@ import math
 import threading
 import time
 
+from ..core.names import validate_endpoint_name
+
 
 class ServiceTimeout(TimeoutError):
     pass
@@ -19,8 +21,7 @@ class ServiceRegistry:
         self._handlers = {}
 
     def register(self, name, request_type, response_type, handler):
-        if not isinstance(name, str) or not name.startswith("/") or "//" in name:
-            raise ValueError("Service names must be absolute normalized paths")
+        validate_endpoint_name(name, kind="service")
         if not isinstance(request_type, type) or not isinstance(response_type, type):
             raise TypeError("Service request and response contracts must be types")
         if not callable(handler):
