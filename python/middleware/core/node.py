@@ -144,11 +144,11 @@ class Node:
             for publisher in self._publishers:
                 publisher._set_enabled(True)
             for subscription in self._subscriptions:
-                subscription.set_enabled(True)
+                subscription._set_enabled(True)
             for name in self._service_names:
-                self.services.set_enabled(name, True)
+                self.services._set_enabled(name, True)
             for name in self._action_names:
-                self.actions.set_enabled(name, True)
+                self.actions._set_enabled(name, True)
             self.state = LifecycleState.ACTIVE
         except Exception as exc:
             self._fail_and_cleanup(exc)
@@ -157,7 +157,7 @@ class Node:
     def deactivate(self):
         self._require(LifecycleState.ACTIVE)
         for subscription in self._subscriptions:
-            subscription.set_enabled(False)
+            subscription._set_enabled(False)
             subscription.clear()
         self._set_communication_enabled(False)
         try:
@@ -258,7 +258,7 @@ class Node:
                 )
         for subscription in self._subscriptions:
             try:
-                subscription.set_enabled(False)
+                subscription._set_enabled(False)
                 if clear:
                     subscription.clear()
             except Exception as exc:
@@ -271,7 +271,7 @@ class Node:
         if self.services is not None:
             for name in self._service_names:
                 try:
-                    self.services.set_enabled(name, enabled)
+                    self.services._set_enabled(name, enabled)
                 except Exception as exc:
                     self.cleanup_errors.append(
                         f"set service {name} enabled={enabled}: {type(exc).__name__}: {exc}"
@@ -279,7 +279,7 @@ class Node:
         if self.actions is not None:
             for name in self._action_names:
                 try:
-                    self.actions.set_enabled(name, enabled)
+                    self.actions._set_enabled(name, enabled)
                 except Exception as exc:
                     self.cleanup_errors.append(
                         f"set action {name} enabled={enabled}: {type(exc).__name__}: {exc}"
