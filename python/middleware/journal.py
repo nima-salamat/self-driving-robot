@@ -4,6 +4,7 @@ Payload blobs (especially camera frames) are intentionally not retained here.
 """
 from collections import deque
 from dataclasses import dataclass
+import math
 import re
 import threading
 
@@ -91,6 +92,8 @@ class EventJournal:
             if not isinstance(item, tuple) or len(item) != 2 or not isinstance(item[0], str):
                 raise TypeError("details must contain (string, value) pairs")
             value = item[1]
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("event detail floats must be finite")
             if not isinstance(value, (str, int, float, bool, type(None))):
                 raise TypeError("event details must be scalar metadata; payloads are forbidden")
             safe_details.append((item[0], value))
