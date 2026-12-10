@@ -28,7 +28,7 @@ depend on the grouped package APIs, not the shims.
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.
 - ROS 2-inspired offered/requested QoS matching for reliability, durability,
-  deadline and liveliness.
+  deadline, liveliness and lifespan.
 - Reliable fan-out uses bounded admission: a full reliable subscriber queue
   rejects the publication atomically instead of silently dropping it.
 - Transient-local publishers retain bounded in-memory history and replay it to
@@ -125,7 +125,7 @@ before publication. It does not infer field types, units, or conversions.
 Successful publications are indexed in
 the bounded event journal as metadata only, never with the message payload.
 
-Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Deadline counters and manual liveliness leases are evaluated when the executor runs; they cannot detect a stopped executor from inside the same process. Schema compatibility is checked at topic endpoint registration whenever either endpoint declares a schema; both sides must declare compatible contracts. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
+Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Publisher/subscriber deadline counters, manual liveliness leases and sample lifespan are evaluated by the local executor/queue path; they cannot detect a stopped executor from inside the same process. Lifespan also expires transient-local history before replay. Schema compatibility is checked at topic endpoint registration whenever either endpoint declares a schema; both sides must declare compatible contracts. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
 same executor as topic callbacks and timers.
 
 
