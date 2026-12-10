@@ -12,7 +12,8 @@ middleware/
 ├── communication/  # Topics, QoS, services, actions
 ├── runtime/        # Cooperative executor and lifecycle-owned timers
 ├── adapters/       # CameraFramePublisher and lifecycle-managed CameraNode
-├── messages/       # Typed sensor and actuator contracts
+├── safety/         # Fail-closed motion-command validation (not an actuator)
+├── messages/       # Typed sensor/actuator contracts and reference-counted frame leases
 ├── state/          # Versioned world state
 ├── diagnostics/    # Bounded metrics
 ├── schema.py       # Explicit message schema/version registry
@@ -53,8 +54,17 @@ depend on the grouped package APIs, not the shims.
 - Cooperative generator-based actions scheduled by the executor with feedback,
   cancellation, deadlines, fair advancement, and bounded active-goal/history retention.
 - Versioned state store with optimistic concurrency control.
-- Node graph snapshots and bounded counters/latency samples with bounded
-  metric-series cardinality.
+- Node graph snapshots and automatically integrated, bounded metrics:
+  counters, gauges, latency sample windows, and p50/p95/p99 summaries.
+- Camera and topic instrumentation for frame/byte counts, queue drops,
+  backpressure, callback duration, capture age and copy volume.
+- A fail-closed `MotionCommandValidator` with hardware-profile limits,
+  source allowlists/epochs, freshness, sequence replay protection, runtime-mode
+  matching, actuator readiness, motion inhibit and explicit safe-STOP validation.
+  It is a pre-actuation gate only and is not connected to Arduino.
+- Optional reference-counted frame leases for explicit zero-copy publication.
+  Queue, transient-local history and callback delivery each own a reference;
+  a consumer can retain a buffer beyond its callback and release it afterwards.
 - Typed image and expiring motion command contracts.
 - Explicit message schema names, versions, units, frame semantics and compatibility,
   enforced when publishers and subscribers are created; required fields are
@@ -193,13 +203,19 @@ approval before it can safely be reactivated.
   Arduino transport, firmware watchdog, and physical emergency-stop path remain
   authoritative.
 - The bus is process-local; no remote transport, DDS discovery, or serialization
-  is implemented. Image payloads are passed by reference in-process; producers
-  must not mutate or recycle a frame buffer while subscribers may still hold it.
-  There is no buffer lease/acknowledgement protocol in this version. The
-CameraFramePublisher defaults to copying payloads into owned, read-only arrays;
-zero-copy publication requires the caller to guarantee that the source buffer
-will remain alive and unchanged until every consumer has finished.
+  is implemented. Copy-mode image payloads are owned, read-only arrays. Optional
+  `copy_payload=False` requires an `on_buffer_released` callback and uses
+  reference-counted leases across subscriber queues, callbacks and transient-local
+  publisher history. A callback that needs to keep pixels after returning must
+  call `frame.retain()` and later `release()` the returned handle. The producer
+  must not mutate or recycle the original buffer until the release callback is
+  invoked. That callback runs synchronously on final release and must be fast,
+  non-blocking, and must not re-enter middleware APIs; use it only to return the
+  buffer/token to a thread-safe pool. This in-process lease does not define
+  cross-process shared-memory ownership.
 
 See [Robot Middleware Architecture](../../docs/ROBOT_MIDDLEWARE.md) for the
-migration plan and invariants, and [ROS 2 Source Review and Design Decisions](../../docs/ROS2_RESEARCH_AND_DESIGN_DECISIONS.md)
+migration plan and invariants, [Middleware Implementation Notes](../../docs/MIDDLEWARE_IMPLEMENTATION_NOTES.md)
+for the new metrics, command-validation and frame-lease designs, and
+[ROS 2 Source Review and Design Decisions](../../docs/ROS2_RESEARCH_AND_DESIGN_DECISIONS.md)
 for the source-level mapping, research references and deliberate omissions.

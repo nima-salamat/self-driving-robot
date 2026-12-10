@@ -5,11 +5,15 @@ from .timers import Timer
 
 
 class Executor:
-    def __init__(self, bus, *, error_handler=None, max_timers=128, action_registry=None, supervisor=None):
+    def __init__(
+        self, bus, *, error_handler=None, max_timers=128,
+        action_registry=None, supervisor=None, metrics=None,
+    ):
         if isinstance(max_timers, bool) or not isinstance(max_timers, int) or max_timers < 1:
             raise ValueError("max_timers must be a positive integer")
         self.bus = bus
         self.error_handler = error_handler
+        self.metrics = metrics if metrics is not None else getattr(bus, "metrics", None)
         self.supervisor = supervisor
         if supervisor is not None and not callable(getattr(supervisor, "check_health", None)):
             raise TypeError("supervisor must provide check_health()")
@@ -60,6 +64,7 @@ class Executor:
             period_ns, callback, self.bus.clock,
             start_immediately=start_immediately,
             max_consecutive_failures=max_consecutive_failures,
+            metrics=self.metrics,
         )
         self._timers.append(timer)
         return timer
@@ -72,6 +77,20 @@ class Executor:
         return True
 
     def spin_once(self, max_callbacks=64, *, max_duration_ns=None):
+        started_ns = monotonic_ns()
+        if self.metrics is not None:
+            self.metrics.try_increment("executor.spin_calls")
+        try:
+            return self._spin_once_impl(
+                max_callbacks=max_callbacks, max_duration_ns=max_duration_ns
+            )
+        finally:
+            if self.metrics is not None:
+                self.metrics.try_observe_ns(
+                    "executor.spin_duration_ns", monotonic_ns() - started_ns
+                )
+
+    def _spin_once_impl(self, max_callbacks=64, *, max_duration_ns=None):
         if self.closed:
             raise RuntimeError("Executor is closed")
         if isinstance(max_callbacks, bool) or not isinstance(max_callbacks, int) or max_callbacks < 1:
@@ -168,6 +187,8 @@ class Executor:
                     self._report_error(task, exc)
                     dispatched += 1
                     self.callbacks_dispatched += 1
+                    if self.metrics is not None:
+                        self.metrics.try_increment("executor.callbacks_dispatched")
                     idle_tasks = 0
                     continue
                 if one_shot:
@@ -176,6 +197,8 @@ class Executor:
             if did_dispatch:
                 dispatched += 1
                 self.callbacks_dispatched += 1
+                if self.metrics is not None:
+                    self.metrics.try_increment("executor.callbacks_dispatched")
                 idle_tasks = 0
             else:
                 idle_tasks += 1
@@ -185,6 +208,8 @@ class Executor:
 
     def _report_error(self, task, error):
         self.callback_errors += 1
+        if self.metrics is not None:
+            self.metrics.try_increment("executor.callback_errors")
         if self.error_handler is not None:
             try:
                 self.error_handler(task, error)

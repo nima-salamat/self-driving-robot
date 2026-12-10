@@ -71,8 +71,11 @@ and stops capture before releasing owned resources. It can wrap an existing
 Camera instance (not owned by default) or a factory-created camera (owned by
 default). It does not duplicate Picamera2 setup or change calibration,
 dimensions, FPS or controls. It is not yet wired into the City/Race startup
-paths. Default copy mode avoids unsafe reuse of mutable capture buffers;
-zero-copy remains an explicit caller-owned lifetime contract.
+paths. Default copy mode avoids unsafe reuse of mutable capture buffers.
+Optional zero-copy mode requires an explicit buffer-return callback and uses
+reference-counted leases across queue, transient-local history and callback
+delivery. A consumer that retains pixels beyond its callback must call
+`ImageFrame.retain()` and release the returned handle.
 
 The current foundation implements a unified MiddlewareContext that owns the
 in-process bus, service/action registries, parameters, state, diagnostics,
@@ -122,13 +125,17 @@ replaces the previous epoch for a source/frame when a producer restarts; a
 producer restart must issue a new source epoch before its sequence counter resets. Actuator commands
 additionally carry an exclusive expiry deadline.
 
-Image payloads remain references in-process; the frozen dataclass does not
-make a NumPy array immutable. A publisher must not mutate or recycle a frame
-buffer while any subscriber may still hold it. The current bus has no buffer
-lease/acknowledgement protocol, so a camera adapter must use owned immutable
-buffers or introduce a separately tested lease-based transport before reusing
-capture buffers. Cross-process images need an explicit shared-memory ownership
-and sequence protocol.
+Copy-mode image payloads are owned, read-only arrays. Optional zero-copy
+frames carry an in-process reference-counted `FrameLease`: each matching
+subscriber queue and transient-local history takes its own reference; normal
+callback dispatch releases the delivery reference automatically; a callback
+that needs longer ownership calls `ImageFrame.retain()` and releases the
+returned handle. On final release, `CameraFramePublisher` invokes the caller's
+`on_buffer_released` callback with the original input buffer object. Until
+that callback, the producer must not mutate or recycle the buffer. This callback
+runs synchronously on final release and must be fast, non-blocking, and must
+not call back into middleware APIs. Cross-process shared-memory still needs
+its own inter-process ownership and sequence protocol.
 
 ## QoS and scheduling rules
 
@@ -197,9 +204,12 @@ and sequence protocol.
 
 1. Middleware is not an authority to actuate motors by itself.
 2. Existing controller/Arduino transport remains the only physical command
-   path until a dedicated validator and hardware adapter are reviewed.
-3. Invalid, stale, out-of-range, or out-of-order commands must be rejected at
-   the future control boundary.
+   path. `MotionCommandValidator` is implemented as a pre-actuation contract,
+   but this branch does not route any validator result to the controller or
+   serial transport.
+3. Invalid, stale, out-of-range, or out-of-order commands must be rejected by
+   the future control adapter. The validator requires explicit hardware-derived
+   limits and a trusted source epoch; it does not clamp values.
 4. Arduino firmware watchdog and motion-release handshake remain mandatory.
 5. Simulation commands must never reach physical serial transport.
 6. A node startup failure must leave physical runtime in a safe state.
@@ -318,6 +328,57 @@ planned labels:
   leases are monitored by the executor. Publisher/subscriber lifespan expiry,
   source-age and queue-residence limits are separate policies. These are local
   process contracts, not DDS status events or network watchdog guarantees.
+
+## New implementation update: metrics, command gate and buffer leases
+
+The following additions are now implemented and covered by dedicated tests:
+
+- **Runtime metrics:** the same bounded Metrics instance is injected into the
+  topic bus, executor, timers, service/action registries and camera adapter.
+  Snapshots expose counters, gauges, bounded timing samples and nearest-rank
+  p50/p95/p99 summaries. Fixed metric names avoid unbounded label cardinality;
+  failed measurements are counted and never interrupt message delivery.
+- **Motion command validation:** `MotionCommandValidator` checks configured
+  steering/speed/brake limits, source allowlist and registered producer epoch,
+  strict sequence progression, timestamp age, command TTL, runtime mode,
+  actuator readiness, armed/inhibit/E-stop state, and an explicit STOP marker.
+  A STOP command is accepted through motion inhibit only when it has the
+  configured zero-speed target and minimum brake. No values are silently
+  clamped. This validator is not connected to `RobotController` or Arduino;
+  those remain the sole physical actuation path.
+- **Zero-copy frame ownership:** `FrameLease` starts with a producer reference.
+  Each subscriber queue and transient-local history owns its own reference;
+  dispatch releases the queue reference automatically; `ImageFrame.retain()`
+  gives a consumer an explicit handle for longer retention. The producer's
+  `on_buffer_released` callback runs only after every owner releases. Copy mode
+  remains the default. The release callback must be fast, non-blocking and must
+  not re-enter middleware APIs.
+
+Research-to-implementation mapping:
+
+- [ros2_control joint limiting](https://github.com/ros-controls/ros2_control/blob/master/hardware_interface/doc/joint_limiting.rst):
+  physical command bounds are configured per hardware interface and enforced
+  at the actuator boundary. The Python equivalent uses mandatory explicit
+  `MotionCommandLimits`; it intentionally does not guess servo or motor ranges.
+- [iceoryx shared-memory communication](https://github.com/eclipse-iceoryx/iceoryx/blob/main/doc/shared-memory-communication.md)
+  and [rclcpp loaned messages](https://github.com/ros2/rclcpp/blob/rolling/rclcpp/include/rclcpp/publisher.hpp):
+  consumers must finish or explicitly retain a loan before the buffer returns
+  to its owner. The Python `FrameLease` mirrors that lifetime contract without
+  claiming DDS loaning or inter-process support.
+- [OpenTelemetry metrics cardinality](https://opentelemetry.io/docs/concepts/signals/metrics/):
+  dynamic attributes can grow time-series cardinality and memory. The local
+  metrics collector instead uses a fixed set of names, a configurable series
+  ceiling and bounded sample windows.
+- [ROS diagnostic_updater](https://github.com/ros/diagnostics):
+  periodic diagnostic updates informed the use of snapshots and metrics; this
+  branch does not yet expose an exporter, aggregator or Prometheus endpoint.
+
+Tests:
+`test_middleware_command_safety.py`, `test_middleware_frame_lease.py`,
+`test_middleware_camera_adapter.py` and the extended
+`test_unit_middleware.py` cover limits, epochs, replay, inhibit/STOP,
+producer/consumer ownership, queue overflow, transient-local history,
+automatic instrumentation and bounded summaries.
 
 ## ROS 2 source and research references
 

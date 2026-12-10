@@ -42,6 +42,21 @@ class Subscription:
         with self._lock:
             return self._enabled
 
+    @staticmethod
+    def _release_lease(handle):
+        if handle is not None:
+            handle.release()
+
+    def _record_metric(self, name, amount=1):
+        metrics = getattr(self._bus, "metrics", None)
+        record = getattr(metrics, "try_increment", None)
+        if callable(record):
+            try:
+                record(name, amount)
+            except Exception:
+                # Observability must never affect queue ownership or delivery.
+                pass
+
     def _set_enabled(self, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("subscription enabled state must be bool")
@@ -68,7 +83,7 @@ class Subscription:
             return 0
         kept = deque()
         dropped = 0
-        for enqueued_ns, message, expires_at_ns in self._queue:
+        for enqueued_ns, message, expires_at_ns, lease_handle in self._queue:
             stale = (
                 (expires_at_ns is not None and now_ns >= expires_at_ns)
                 or now_ns < enqueued_ns
@@ -89,12 +104,14 @@ class Subscription:
                 )
             if stale:
                 dropped += 1
+                self._release_lease(lease_handle)
             else:
-                kept.append((enqueued_ns, message, expires_at_ns))
+                kept.append((enqueued_ns, message, expires_at_ns, lease_handle))
         if dropped:
             self._queue.clear()
             self._queue.extend(kept)
             self.dropped += dropped
+            self._record_metric("topic.samples_dropped", dropped)
         return dropped
 
     def enqueue(self, message, *, now_ns=None, expires_at_ns=None):
@@ -114,20 +131,33 @@ class Subscription:
         with self._lock:
             if expires_at_ns is not None and stamp >= expires_at_ns:
                 self.dropped += 1
+                self._record_metric("topic.samples_dropped")
                 return False
             if not self._enabled or self.closed:
                 return False
             if len(self._queue) >= self.qos.depth:
                 self.dropped += 1
+                self._record_metric("topic.samples_dropped")
                 if self.qos.overflow == OverflowPolicy.DROP_NEWEST:
                     return False
-                self._queue.popleft()
+                _, _, _, dropped_lease = self._queue.popleft()
+                self._release_lease(dropped_lease)
             if self.qos.deadline_ns is not None:
                 if self._next_deadline_ns is not None and stamp >= self._next_deadline_ns:
                     missed = (stamp - self._next_deadline_ns) // self.qos.deadline_ns + 1
                     self.deadline_misses += int(missed)
+                    self._record_metric("topic.subscription_deadline_misses", int(missed))
                 self._next_deadline_ns = stamp + self.qos.deadline_ns
-            self._queue.append((stamp, message, expires_at_ns))
+            acquire = getattr(message, "_acquire_queue_lease", None)
+            lease_handle = acquire() if callable(acquire) else None
+            self._queue.append((stamp, message, expires_at_ns, lease_handle))
+            metrics = getattr(self._bus, "metrics", None)
+            gauge = getattr(metrics, "try_set_gauge_max", None)
+            if callable(gauge):
+                try:
+                    gauge("topic.queue_depth_high_water", len(self._queue))
+                except Exception:
+                    pass
             return True
 
     def take(self, *, now_ns=None):
@@ -141,24 +171,31 @@ class Subscription:
                 if current >= self._next_deadline_ns:
                     missed = (current - self._next_deadline_ns) // self.qos.deadline_ns + 1
                     self.deadline_misses += int(missed)
+                    self._record_metric("topic.subscription_deadline_misses", int(missed))
                     self._next_deadline_ns += int(missed) * self.qos.deadline_ns
             while self._queue:
-                enqueued_ns, message, expires_at_ns = self._queue.popleft()
-                if expires_at_ns is not None and current >= expires_at_ns:
+                enqueued_ns, message, expires_at_ns, lease_handle = self._queue.popleft()
+
+                def drop_current():
                     self.dropped += 1
+                    self._record_metric("topic.samples_dropped")
+                    self._release_lease(lease_handle)
+
+                if expires_at_ns is not None and current >= expires_at_ns:
+                    drop_current()
                     continue
                 queue_age = current - enqueued_ns
                 if queue_age < 0:
-                    self.dropped += 1
+                    drop_current()
                     continue
                 if self.qos.max_queue_age_ns is not None and queue_age > self.qos.max_queue_age_ns:
-                    self.dropped += 1
+                    drop_current()
                     continue
 
                 header = getattr(message, "header", None)
                 if header is not None:
                     if getattr(header, "valid", True) is not True:
-                        self.dropped += 1
+                        drop_current()
                         continue
                     if self.qos.max_age_ns is not None:
                         source_ns = getattr(header, "timestamp_ns", None)
@@ -167,11 +204,11 @@ class Subscription:
                             or not isinstance(source_ns, int)
                             or source_ns < 0
                         ):
-                            self.dropped += 1
+                            drop_current()
                             continue
                         source_age = current - source_ns
                         if source_age < 0 or source_age > self.qos.max_age_ns:
-                            self.dropped += 1
+                            drop_current()
                             continue
                     if self.qos.enforce_sequence:
                         sequence = getattr(header, "sequence", None)
@@ -188,13 +225,13 @@ class Subscription:
                             or not isinstance(epoch, str)
                             or not epoch
                         ):
-                            self.dropped += 1
+                            drop_current()
                             continue
                         base_key = (source, frame)
                         previous_epoch = self._sequence_epochs.get(base_key)
                         if previous_epoch != epoch:
                             if previous_epoch is None and len(self._sequence_epochs) >= self.qos.max_sequence_sources:
-                                self.dropped += 1
+                                drop_current()
                                 continue
                             if previous_epoch is not None:
                                 self._last_sequences.pop((source, frame, previous_epoch), None)
@@ -202,12 +239,22 @@ class Subscription:
                         key = (source, frame, epoch)
                         previous = self._last_sequences.get(key)
                         if previous is not None and sequence <= previous:
-                            self.dropped += 1
+                            drop_current()
                             continue
                         self._last_sequences[key] = sequence
                 elif self.qos.max_age_ns is not None or self.qos.enforce_sequence:
-                    self.dropped += 1
+                    drop_current()
                     continue
+
+                if lease_handle is not None:
+                    attach = getattr(message, "_with_delivery_lease", None)
+                    if callable(attach):
+                        try:
+                            return attach(lease_handle)
+                        except Exception:
+                            self._release_lease(lease_handle)
+                            raise
+                    self._release_lease(lease_handle)
                 return message
         return None
 
@@ -222,6 +269,7 @@ class Subscription:
             with self._lock:
                 self.callback_errors += 1
                 self.consecutive_failures += 1
+                self._record_metric("topic.callback_errors")
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 trip_breaker = (
                     self.qos.max_consecutive_failures is not None
@@ -237,16 +285,30 @@ class Subscription:
                 self.delivered += 1
                 self.consecutive_failures = 0
                 self.last_error = None
+            self._record_metric("topic.samples_delivered")
         finally:
+            release = getattr(message, "release", None)
+            if callable(release):
+                release()
             with self._lock:
                 self.last_callback_duration_ns = time.monotonic_ns() - started
+            metrics = getattr(self._bus, "metrics", None)
+            observe = getattr(metrics, "try_observe_ns", None)
+            if callable(observe):
+                try:
+                    observe("topic.callback_duration_ns", self.last_callback_duration_ns)
+                except Exception:
+                    pass
         return True
 
     def clear(self):
         with self._lock:
             count = len(self._queue)
-            self._queue.clear()
+            while self._queue:
+                _, _, _, lease_handle = self._queue.popleft()
+                self._release_lease(lease_handle)
             self.dropped += count
+            self._record_metric("topic.samples_dropped", count)
             return count
 
     def _close(self):
@@ -254,7 +316,10 @@ class Subscription:
             self._enabled = False
             self.closed = True
             self.dropped += len(self._queue)
-            self._queue.clear()
+            self._record_metric("topic.samples_dropped", len(self._queue))
+            while self._queue:
+                _, _, _, lease_handle = self._queue.popleft()
+                self._release_lease(lease_handle)
             self._last_sequences.clear()
             self._sequence_epochs.clear()
 
@@ -272,7 +337,7 @@ class Publisher:
         self._enabled = False
         self._closed = False
         self._history = (
-            deque(maxlen=qos.depth)
+            deque()
             if qos.durability == DurabilityPolicy.TRANSIENT_LOCAL else None
         )
         self._last_assert_ns = None
@@ -280,6 +345,24 @@ class Publisher:
         self.liveliness_lost_count = 0
         self._next_deadline_ns = None
         self.deadline_misses = 0
+
+    def _append_history(self, timestamp_ns, message, expires_at_ns):
+        if self._history is None:
+            return
+        if len(self._history) >= self.qos.depth:
+            _, _, _, old_handle = self._history.popleft()
+            if old_handle is not None:
+                old_handle.release()
+        acquire = getattr(message, "_acquire_queue_lease", None)
+        history_handle = acquire() if callable(acquire) else None
+        self._history.append((timestamp_ns, message, expires_at_ns, history_handle))
+
+    def _clear_history(self):
+        if self._history is not None:
+            while self._history:
+                _, _, _, handle = self._history.popleft()
+                if handle is not None:
+                    handle.release()
 
     @property
     def enabled(self):
@@ -334,11 +417,12 @@ class Publisher:
 class TopicBus:
     """Callbacks are dispatched by an Executor, never from publish()."""
 
-    def __init__(self, clock=None, *, schema_registry=None):
+    def __init__(self, clock=None, *, schema_registry=None, metrics=None):
         self._lock = threading.RLock()
         self.clock = clock if clock is not None else SystemClock()
         self.schema_registry = schema_registry
         self.journal = None
+        self.metrics = metrics
         if schema_registry is not None and not callable(getattr(schema_registry, "accepts", None)):
             raise TypeError("schema_registry must provide accepts()")
         if not callable(getattr(self.clock, "now_ns", None)):
@@ -496,7 +580,7 @@ class TopicBus:
                         self._check_compatible(
                             subscription.topic, publisher.qos, subscription.qos
                         )
-                        for published_ns, message, publisher_expiry_ns in tuple(
+                        for published_ns, message, publisher_expiry_ns, _history_handle in tuple(
                             publisher._history or ()
                         ):
                             subscriber_expiry_ns = (
@@ -597,6 +681,8 @@ class TopicBus:
                 for sub_id, needed in required_slots.items():
                     sub = subscriptions_by_id[sub_id]
                     if len(sub._queue) + needed > sub.qos.depth:
+                        if self.metrics is not None:
+                            self.metrics.try_increment("topic.backpressure_rejections")
                         raise BackpressureError(
                             f"Reliable publication on {sub.topic} rejected: "
                             "a reliable subscriber queue has insufficient capacity"
@@ -618,7 +704,7 @@ class TopicBus:
                         if publisher.qos.lifespan_ns is not None else None
                     )
                     if publisher._history is not None:
-                        publisher._history.append((now_ns, message, publisher_expiry_ns))
+                        publisher._append_history(now_ns, message, publisher_expiry_ns)
 
                     accepted = 0
                     for sub in subscribers:
@@ -635,10 +721,16 @@ class TopicBus:
                             message, now_ns=now_ns, expires_at_ns=expires_at_ns
                         ))
                     accepted_counts.append(accepted)
+                    if self.metrics is not None:
+                        self.metrics.try_increment("topic.messages_published")
+                        self.metrics.try_increment("topic.samples_matched", len(subscribers))
+                        self.metrics.try_increment("topic.samples_accepted", accepted)
             finally:
                 for sub in reversed(locked):
                     sub._lock.release()
 
+        if self.metrics is not None and len(prepared) > 1:
+            self.metrics.try_increment("topic.publish_batches")
         journal = getattr(self, "journal", None)
         if journal is not None:
             for (publisher, message, subscribers), accepted in zip(prepared, accepted_counts):
@@ -695,7 +787,7 @@ class TopicBus:
             publisher._enabled = False
             publisher._closed = True
             if publisher._history is not None:
-                publisher._history.clear()
+                publisher._clear_history()
             if not group:
                 self._publishers.pop(publisher.topic, None)
             self._cleanup_topic(publisher.topic)
@@ -731,6 +823,9 @@ class TopicBus:
                 if publisher._liveliness_alive and now - publisher._last_assert_ns >= lease:
                     publisher._liveliness_alive = False
                     publisher.liveliness_lost_count += 1
+                    metrics = getattr(self, "metrics", None)
+                    if metrics is not None:
+                        metrics.try_increment("topic.publisher_liveliness_lost")
                     lost.append({
                         "topic": publisher.topic,
                         "publisher": publisher,
@@ -758,6 +853,9 @@ class TopicBus:
                     continue
                 missed = (now - due_ns) // deadline + 1
                 publisher.deadline_misses += int(missed)
+                metrics = getattr(self, "metrics", None)
+                if metrics is not None:
+                    metrics.try_increment("topic.publisher_deadline_misses", int(missed))
                 publisher._next_deadline_ns = due_ns + int(missed) * deadline
                 missed_events.append({
                     "topic": publisher.topic,

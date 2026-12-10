@@ -42,6 +42,7 @@ class CameraNode(Node):
         frame_id="camera_optical_frame",
         encoding=None,
         copy_payload=True,
+        on_buffer_released=None,
         owns_camera=None,
         join_timeout_s=5.0,
         namespace="/",
@@ -79,6 +80,7 @@ class CameraNode(Node):
             "frame_id": frame_id,
             "encoding": encoding,
             "copy_payload": copy_payload,
+            "on_buffer_released": on_buffer_released,
         }
         self.frame_publisher = None
         self._last_camera_sequence = None
@@ -151,6 +153,8 @@ class CameraNode(Node):
                     self._capture_stop.wait(0.005)
             except Exception as exc:
                 self.capture_errors += 1
+                if self.metrics is not None:
+                    self.metrics.try_increment("camera.capture_errors")
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 now = time.monotonic()
                 if now - self._last_error_log_at >= 1.0:
@@ -172,9 +176,13 @@ class CameraNode(Node):
             raw, resized = self.camera.capture_frame(with_resize=True)
             if hasattr(self.camera, "last_capture_valid") and not self.camera.last_capture_valid:
                 self.frames_skipped += 1
+                if self.metrics is not None:
+                    self.metrics.try_increment("camera.frames_skipped")
                 return None
             if raw is None:
                 self.frames_skipped += 1
+                if self.metrics is not None:
+                    self.metrics.try_increment("camera.frames_skipped")
                 return None
             source_sequence = getattr(self.camera, "frame_sequence", None)
             if source_sequence is not None:

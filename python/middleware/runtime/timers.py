@@ -13,7 +13,7 @@ class TimerEvent:
 class Timer:
     def __init__(
         self, period_ns, callback, clock, *,
-        start_immediately=False, max_consecutive_failures=None,
+        start_immediately=False, max_consecutive_failures=None, metrics=None,
     ):
         if isinstance(period_ns, bool) or not isinstance(period_ns, int) or period_ns < 1:
             raise ValueError("period_ns must be a positive integer")
@@ -32,6 +32,7 @@ class Timer:
         self.period_ns = period_ns
         self.callback = callback
         self.clock = clock
+        self.metrics = metrics
         self.max_consecutive_failures = max_consecutive_failures
         now = clock.now_ns()
         self._start_immediately = bool(start_immediately)
@@ -72,6 +73,7 @@ class Timer:
         self.next_due_ns = scheduled + (missed + 1) * self.period_ns
         event = TimerEvent(scheduled, now, int(missed))
         started = time.monotonic_ns()
+        succeeded = False
         try:
             self.callback(event)
         except Exception as exc:
@@ -84,12 +86,21 @@ class Timer:
             ):
                 self._enabled = False
         else:
+            succeeded = True
             self.fired += 1
             self.consecutive_failures = 0
             self.last_error = None
         finally:
             self.missed_periods += int(missed)
             self.last_duration_ns = time.monotonic_ns() - started
+            if self.metrics is not None:
+                self.metrics.try_observe_ns("timer.callback_duration_ns", self.last_duration_ns)
+                if missed:
+                    self.metrics.try_increment("timer.missed_periods", int(missed))
+                if not succeeded:
+                    self.metrics.try_increment("timer.callback_errors")
+                else:
+                    self.metrics.try_increment("timer.callbacks_fired")
         return True
 
     def close(self):

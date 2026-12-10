@@ -4,8 +4,8 @@ import unittest
 import numpy as np
 
 from middleware import (
-    BackpressureError, ImageFrame, ManualClock, MessageHeader, MiddlewareContext,
-    QoSProfile, ReliabilityPolicy, SENSOR_LATEST,
+    BackpressureError, DurabilityPolicy, ImageFrame, ManualClock, MessageHeader,
+    MiddlewareContext, QoSProfile, ReliabilityPolicy, SENSOR_LATEST,
 )
 from middleware.adapters import CameraFramePublisher
 
@@ -190,6 +190,163 @@ class CameraFramePublisherTests(unittest.TestCase):
             CameraFramePublisher(camera)
         self.assertNotIn("/camera/image_raw", context.bus.describe())
         self.assertEqual(len(camera.publishers), 1)
+        context.shutdown()
+
+    def test_no_copy_requires_a_release_callback(self):
+        context = MiddlewareContext(clock=ManualClock(10))
+        camera = context.create_node("camera")
+        with self.assertRaisesRegex(ValueError, "requires on_buffer_released"):
+            CameraFramePublisher(camera, copy_payload=False)
+        context.shutdown()
+
+    def test_zero_copy_buffer_is_released_only_after_every_consumer_finishes(self):
+        context = MiddlewareContext(clock=ManualClock(100))
+        camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
+        released = []
+        retained = []
+        received_resized = []
+
+        adapter = CameraFramePublisher(
+            camera, copy_payload=False, on_buffer_released=released.append
+        )
+
+        def hold_raw(frame):
+            retained.append(frame.retain())
+            self.assertFalse(frame.data.flags.writeable)
+
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, hold_raw, qos=SENSOR_LATEST
+        )
+        consumer.create_subscription(
+            "/camera/image_resized", ImageFrame, received_resized.append,
+            qos=SENSOR_LATEST,
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+
+        raw = np.full((8, 10, 3), 255, dtype=np.uint8)
+        resized = np.full((4, 5, 3), 127, dtype=np.uint8)
+        adapter.publish_capture(raw, resized)
+        self.assertEqual(released, [])
+        self.assertEqual(context.executor.spin_once(max_callbacks=8), 2)
+        self.assertEqual(len(received_resized), 1)
+        self.assertEqual(len(released), 1)
+        self.assertTrue(np.all(retained[0].data == 255))
+
+        retained[0].release()
+        self.assertEqual(len(released), 2)
+        self.assertTrue(any(item is raw for item in released))
+        self.assertTrue(any(item is resized for item in released))
+        self.assertIsNone(received_resized[0].data)
+        context.shutdown()
+
+    def test_zero_copy_overflow_returns_replaced_buffer_to_producer(self):
+        context = MiddlewareContext(clock=ManualClock(100))
+        camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
+        released = []
+        adapter = CameraFramePublisher(
+            camera, copy_payload=False, on_buffer_released=released.append
+        )
+        received = []
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+
+        first = np.zeros((2, 2, 3), dtype=np.uint8)
+        second = np.ones((2, 2, 3), dtype=np.uint8)
+        adapter.publish_capture(first)
+        self.assertEqual(released, [])
+        adapter.publish_capture(second)
+        self.assertTrue(any(item is first for item in released))
+        self.assertFalse(any(item is second for item in released))
+        context.executor.spin_once()
+        self.assertTrue(any(item is second for item in released))
+        self.assertEqual(len(received), 1)
+        self.assertIsNone(received[0].data)
+        context.shutdown()
+
+    def test_zero_copy_buffer_is_held_by_transient_local_history_until_close(self):
+        context = MiddlewareContext(clock=ManualClock(100))
+        camera = context.create_node("camera")
+        consumer = context.create_node("late_consumer")
+        released = []
+        qos = QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL
+        )
+        adapter = CameraFramePublisher(
+            camera, qos=qos, copy_payload=False,
+            on_buffer_released=released.append,
+        )
+        camera.configure()
+        camera.activate()
+        raw = np.full((2, 2, 3), 9, dtype=np.uint8)
+        adapter.publish_capture(raw)
+        self.assertEqual(released, [])
+
+        received = []
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, received.append, qos=qos
+        )
+        consumer.configure()
+        consumer.activate()
+        context.executor.spin_once()
+        self.assertEqual(len(received), 1)
+        self.assertEqual(released, [])
+        camera.shutdown()
+        self.assertTrue(any(item is raw for item in released))
+        context.shutdown()
+
+    def test_zero_copy_expired_queue_entry_returns_buffer_to_producer(self):
+        context = MiddlewareContext(clock=ManualClock(100))
+        camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
+        released = []
+        qos = QoSProfile(lifespan_ns=5)
+        adapter = CameraFramePublisher(
+            camera, qos=qos, copy_payload=False,
+            on_buffer_released=released.append,
+        )
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, lambda _frame: None, qos=qos
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+
+        frame = np.ones((2, 2, 3), dtype=np.uint8)
+        adapter.publish_capture(frame)
+        self.assertEqual(released, [])
+        context.clock.advance_ns(5)
+        context.executor.spin_once()
+        self.assertTrue(any(item is frame for item in released))
+        context.shutdown()
+
+    def test_copy_owned_image_does_not_require_manual_retain_or_release(self):
+        context = MiddlewareContext(clock=ManualClock(10))
+        camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
+        received = []
+        adapter = CameraFramePublisher(camera)
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+        adapter.publish_capture(np.zeros((2, 2, 3), dtype=np.uint8))
+        context.executor.spin_once()
+        with self.assertRaisesRegex(RuntimeError, "copy-owned"):
+            received[0].retain()
         context.shutdown()
 
     def test_publisher_obeys_node_lifecycle(self):

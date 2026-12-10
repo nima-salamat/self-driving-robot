@@ -1,8 +1,9 @@
 """Image contract; payloads are passed by reference in-process."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .common import MessageHeader
+from .lease import FrameLease, FrameLeaseHandle
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,8 @@ class ImageFrame:
     channels: int
     encoding: str
     data: Any
+    lease: FrameLease | None = field(default=None, repr=False, compare=False)
+    _delivery_lease: FrameLeaseHandle | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         for name in ("width", "height", "channels"):
@@ -25,6 +28,13 @@ class ImageFrame:
             raise ValueError("encoding must be a non-empty string")
         if self.data is None:
             raise ValueError("ImageFrame data cannot be None")
+        if self.lease is not None:
+            if not isinstance(self.lease, FrameLease):
+                raise TypeError("lease must be a FrameLease or None")
+            if self.lease.data is not self.data:
+                raise ValueError("leased payload must be the exact buffer owned by its FrameLease")
+        if self._delivery_lease is not None and not isinstance(self._delivery_lease, FrameLeaseHandle):
+            raise TypeError("_delivery_lease must be a FrameLeaseHandle or None")
         expected_channels = {
             "mono8": 1, "bgr8": 3, "rgb8": 3,
             "bgra8": 4, "rgba8": 4,
@@ -55,3 +65,33 @@ class ImageFrame:
                 raise ValueError(
                     f"ImageFrame byte payload must contain {expected_size} bytes"
                 )
+
+    def retain(self):
+        """Retain the underlying buffer while this delivery reference is active."""
+        if self.lease is None:
+            raise RuntimeError("this ImageFrame is copy-owned and has no external lease")
+        if self._delivery_lease is not None and self._delivery_lease.released:
+            raise RuntimeError("this ImageFrame delivery has already been released")
+        return self.lease.acquire()
+
+    def release(self):
+        """Release a queue/delivery reference and invalidate this delivery view.
+
+        dispatch_one() calls this automatically after callbacks. Code using
+        Subscription.take() directly must release the returned frame itself.
+        """
+        handle = self._delivery_lease
+        if handle is None:
+            return False
+        released = handle.release()
+        if released:
+            # Do not let a retained Python ImageFrame object expose a buffer
+            # after its middleware-delivery ownership has ended.
+            object.__setattr__(self, "data", None)
+        return released
+
+    def _acquire_queue_lease(self):
+        return self.lease.acquire() if self.lease is not None else None
+
+    def _with_delivery_lease(self, handle):
+        return replace(self, _delivery_lease=handle)

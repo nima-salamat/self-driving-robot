@@ -23,13 +23,15 @@ class MiddlewareContext:
 
         self.journal = EventJournal(self.clock)
         self.schemas = SchemaRegistry()
-        self.bus = TopicBus(clock=self.clock, schema_registry=self.schemas)
+        self.metrics = Metrics()
+        self.bus = TopicBus(
+            clock=self.clock, schema_registry=self.schemas, metrics=self.metrics
+        )
         self.bus.journal = self.journal
-        self.services = ServiceRegistry(clock=self.clock)
-        self.actions = ActionRegistry(clock=self.clock)
+        self.services = ServiceRegistry(clock=self.clock, metrics=self.metrics)
+        self.actions = ActionRegistry(clock=self.clock, metrics=self.metrics)
         self.parameters = ParameterStore()
         self.nodes = NodeRegistry()
-        self.metrics = Metrics()
         self.state = StateStore()
         self.transforms = TransformBuffer()
         self.supervisor = RuntimeSupervisor(
@@ -43,6 +45,7 @@ class MiddlewareContext:
         self.executor = Executor(
             self.bus, action_registry=self.actions, max_timers=max_timers,
             supervisor=self.supervisor,
+            metrics=self.metrics,
         )
         self.closed = False
         self.shutdown_errors = []

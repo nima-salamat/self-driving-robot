@@ -13,6 +13,7 @@ class MotionCommand:
     brake: float
     reason: str
     valid_until_ns: int
+    is_stop: bool = False
 
     def __post_init__(self):
         if not isinstance(self.header, MessageHeader):
@@ -23,6 +24,8 @@ class MotionCommand:
                 raise ValueError(f"{name} must be a finite number")
         if not isinstance(self.reason, str):
             raise TypeError("reason must be a string")
+        if not isinstance(self.is_stop, bool):
+            raise TypeError("is_stop must be bool")
         if isinstance(self.valid_until_ns, bool) or not isinstance(self.valid_until_ns, int):
             raise ValueError("valid_until_ns must be an integer")
         if self.valid_until_ns < 0:

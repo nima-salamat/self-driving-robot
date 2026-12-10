@@ -873,6 +873,45 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(timer.callback_errors, 2)
         self.assertEqual(len(errors), 2)
 
+    def test_context_automatically_instruments_runtime_services_topics_actions_and_timers(self):
+        context = MiddlewareContext(clock=self.clock)
+        producer = context.create_node("metrics_producer")
+        consumer = context.create_node("metrics_consumer")
+        received = []
+        publisher = producer.create_publisher("/metrics/data", int)
+        consumer.create_subscription("/metrics/data", int, received.append)
+        producer.create_service("/metrics/add", int, int, lambda value: value + 1)
+
+        def action(goal, action_context):
+            yield "started"
+            return goal + 1
+
+        producer.create_action("/metrics/action", int, str, int, action)
+        producer.create_timer(5, lambda _event: None)
+        context.start()
+
+        publisher.publish(5)
+        self.assertEqual(context.services.call("/metrics/add", 10), 11)
+        handle = context.actions.submit("/metrics/action", 20)
+        self.clock.advance_ns(5)
+        context.executor.spin_once(max_callbacks=8)
+        context.executor.spin_once(max_callbacks=8)
+
+        metrics = context.graph()["metrics"]
+        self.assertEqual(received, [5])
+        self.assertEqual(handle.status, ActionStatus.SUCCEEDED)
+        self.assertEqual(metrics["counters"]["topic.messages_published"], 1)
+        self.assertEqual(metrics["counters"]["topic.samples_delivered"], 1)
+        self.assertEqual(metrics["counters"]["service.calls"], 1)
+        self.assertEqual(metrics["counters"]["action.goals_submitted"], 1)
+        self.assertEqual(metrics["counters"]["action.steps"], 2)
+        self.assertEqual(metrics["counters"]["action.goals_succeeded"], 1)
+        self.assertEqual(metrics["counters"]["timer.callbacks_fired"], 1)
+        self.assertGreaterEqual(metrics["counters"]["executor.spin_calls"], 2)
+        self.assertIn("executor.spin_duration_ns", metrics["summaries_ns"])
+        self.assertEqual(metrics["gauges"]["action.active_goals"], 0)
+        context.shutdown()
+
     def test_node_registry_and_metrics(self):
         registry = NodeRegistry()
         node = Node("camera", self.bus)
@@ -895,6 +934,11 @@ class MiddlewareTests(unittest.TestCase):
         snap = metrics.snapshot()
         self.assertEqual(snap["counters"]["frames"], 1)
         self.assertEqual(snap["samples_ns"]["latency"], (20, 30))
+        self.assertEqual(snap["summaries_ns"]["latency"]["p50_ns"], 20)
+        self.assertEqual(snap["summaries_ns"]["latency"]["p95_ns"], 30)
+
+        self.assertFalse(metrics.try_increment("dynamic_metric"))
+        self.assertEqual(metrics.snapshot()["dropped_measurements"], 1)
 
 
 if __name__ == "__main__":

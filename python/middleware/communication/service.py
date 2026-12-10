@@ -6,6 +6,7 @@ belongs in an Action or worker process.
 """
 import math
 import threading
+import time
 from ..core.clock import SystemClock
 from ..core.names import validate_endpoint_name
 
@@ -15,8 +16,9 @@ class ServiceTimeout(TimeoutError):
 
 
 class ServiceRegistry:
-    def __init__(self, clock=None):
+    def __init__(self, clock=None, *, metrics=None):
         self.clock = clock if clock is not None else SystemClock()
+        self.metrics = metrics
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
         self._lock = threading.RLock()
@@ -76,11 +78,29 @@ class ServiceRegistry:
         deadline_ns = self.clock.now_ns() + timeout_ns
         if self.clock.now_ns() >= deadline_ns:
             raise ServiceTimeout(f"Deadline expired before calling {name}")
-        response = handler(request)
+        started_ns = time.monotonic_ns()
+        if self.metrics is not None:
+            self.metrics.try_increment("service.calls")
+        try:
+            response = handler(request)
+        except Exception:
+            if self.metrics is not None:
+                self.metrics.try_increment("service.errors")
+            raise
+        finally:
+            if self.metrics is not None:
+                self.metrics.try_observe_ns(
+                    "service.handler_duration_ns", time.monotonic_ns() - started_ns
+                )
         if self.clock.now_ns() > deadline_ns:
+            if self.metrics is not None:
+                self.metrics.try_increment("service.deadline_exceeded")
+                self.metrics.try_increment("service.errors")
             raise ServiceTimeout(
                 f"{name} handler exceeded its deadline; synchronous work was not preempted"
             )
         if not isinstance(response, response_type):
+            if self.metrics is not None:
+                self.metrics.try_increment("service.errors")
             raise TypeError(f"{name} handler returned {type(response).__name__}")
         return response

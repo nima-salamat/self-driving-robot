@@ -14,17 +14,22 @@ from .core import (
 )
 from .diagnostics import Metrics
 from .journal import EventJournal, JournalEvent
-from .messages import ImageFrame, MessageHeader, MotionCommand
+from .messages import FrameLease, FrameLeaseHandle, ImageFrame, MessageHeader, MotionCommand
 from .runtime import Executor, Timer, TimerEvent
 from .schema import MessageSchema, SchemaRegistry
 from .state import StateConflict, StateStore
 from .supervisor import NodePolicy, RuntimeSupervisor
 from .tf import Transform3D, TransformBuffer, TransformStamped
+from .safety import (
+    CommandSafetyState, CommandValidationResult, MotionCommandLimits,
+    MotionCommandValidator,
+)
 
 __all__ = [
     "ActionRegistry", "ActionStatus", "BackpressureError", "Clock", "DurabilityPolicy", "EventJournal",
     "Executor", "ImageFrame", "JournalEvent", "LifecycleEvent", "LifecycleState", "ManualClock",
     "MessageHeader", "MessageSchema", "Metrics", "MiddlewareContext", "MotionCommand",
+    "FrameLease", "FrameLeaseHandle",
     "LivelinessPolicy", "Node", "NodePolicy", "NodeRegistry", "OverflowPolicy", "PERCEPTION_LATEST",
     "ParameterDescriptor", "ParameterEvent", "ParameterStore", "Publisher",
     "QoSIncompatibleError", "QoSProfile", "ReliabilityPolicy",
@@ -32,4 +37,6 @@ __all__ = [
     "ServiceRegistry", "ServiceTimeout", "StateConflict", "StateStore", "Subscription",
     "SystemClock", "Timer", "TimerEvent", "TopicBus", "Transform3D",
     "TransformBuffer", "TransformStamped", "qos_compatibility",
+    "CommandSafetyState", "CommandValidationResult", "MotionCommandLimits",
+    "MotionCommandValidator",
 ]

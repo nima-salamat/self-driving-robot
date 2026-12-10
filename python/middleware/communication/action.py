@@ -76,7 +76,9 @@ class ActionHandle:
 class ActionRegistry:
     """Action handlers are generators advanced by spin_once; no implicit threads."""
 
-    def __init__(self, clock=None, *, max_active_goals=32, history_limit=256):
+    def __init__(
+        self, clock=None, *, max_active_goals=32, history_limit=256, metrics=None
+    ):
         for name, value in (
             ("max_active_goals", max_active_goals),
             ("history_limit", history_limit),
@@ -84,6 +86,7 @@ class ActionRegistry:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
         self.clock = clock if clock is not None else SystemClock()
+        self.metrics = metrics
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
         self.max_active_goals = max_active_goals
@@ -147,6 +150,9 @@ class ActionRegistry:
         handle = ActionHandle(goal_id, ActionStatus.PENDING, context, action_name=name)
         handle._runner = (handler, goal, feedback_type, result_type)
         self._goals[goal_id] = handle
+        if self.metrics is not None:
+            self.metrics.try_increment("action.goals_submitted")
+            self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
         return handle
 
     def spin_once(self, max_steps=16):
@@ -169,6 +175,7 @@ class ActionRegistry:
                 advanced += 1
                 next_cursor = (index + 1) % len(handles)
                 continue
+            previous_status = handle.status
             try:
                 if handle.status == ActionStatus.PENDING:
                     handler, goal, feedback_type, result_type = handle._runner
@@ -196,8 +203,21 @@ class ActionRegistry:
                             handle.error = f"{type(exc).__name__}: {exc}"
                     self._close_runner(handle)
             advanced += 1
+            if self.metrics is not None:
+                self.metrics.try_increment("action.steps")
+                if handle.status != previous_status:
+                    status_metric = {
+                        ActionStatus.SUCCEEDED: "action.goals_succeeded",
+                        ActionStatus.FAILED: "action.goals_failed",
+                        ActionStatus.CANCELED: "action.goals_canceled",
+                        ActionStatus.EXPIRED: "action.goals_expired",
+                    }.get(handle.status)
+                    if status_metric is not None:
+                        self.metrics.try_increment(status_metric)
             next_cursor = (index + 1) % len(handles)
         self._cursor = next_cursor
+        if self.metrics is not None:
+            self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
         return advanced
 
     def _terminate_if_requested(self, handle):
@@ -286,6 +306,9 @@ class ActionRegistry:
                 handle.status = ActionStatus.CANCELED
             self._close_runner(handle)
             canceled += 1
+        if self.metrics is not None:
+            self.metrics.try_increment("action.goals_canceled", canceled)
+            self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))
         return canceled
 
     def get(self, goal_id):

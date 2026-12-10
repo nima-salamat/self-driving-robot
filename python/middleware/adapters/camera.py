@@ -11,7 +11,7 @@ import numpy as np
 
 from ..communication import SENSOR_LATEST, QoSProfile
 from ..core.node import LifecycleState
-from ..messages import ImageFrame, MessageHeader
+from ..messages import FrameLease, ImageFrame, MessageHeader
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,7 @@ class CameraFramePublisher:
         frame_id="camera_optical_frame",
         encoding=None,
         copy_payload=True,
+        on_buffer_released=None,
         source_epoch=None,
         max_frame_bytes=32 * 1024 * 1024,
     ):
@@ -64,6 +65,13 @@ class CameraFramePublisher:
             raise TypeError("encoding must be a string or None")
         if not isinstance(copy_payload, bool):
             raise TypeError("copy_payload must be bool")
+        if not copy_payload and not callable(on_buffer_released):
+            raise ValueError(
+                "copy_payload=False requires on_buffer_released so the producer "
+                "can safely reuse the buffer after all subscribers release it"
+            )
+        if on_buffer_released is not None and not callable(on_buffer_released):
+            raise TypeError("on_buffer_released must be callable or None")
         if (
             isinstance(max_frame_bytes, bool)
             or not isinstance(max_frame_bytes, int)
@@ -82,6 +90,7 @@ class CameraFramePublisher:
         self.frame_id = frame_id
         self.encoding = encoding
         self.copy_payload = copy_payload
+        self.on_buffer_released = on_buffer_released
         self.max_frame_bytes = max_frame_bytes
         self.source_epoch = source_epoch
         self._sequence = 0
@@ -118,6 +127,17 @@ class CameraFramePublisher:
             raise RuntimeError("Camera publisher endpoints are in an inconsistent lifecycle state")
         self._create_publishers()
         return True
+
+    def _on_buffer_lease_released(self, data):
+        metrics = getattr(self.node, "metrics", None)
+        try:
+            self.on_buffer_released(data)
+        except Exception:
+            if metrics is not None:
+                metrics.try_increment("camera.buffer_release_errors")
+        else:
+            if metrics is not None:
+                metrics.try_increment("camera.buffer_leases_released")
 
     def _prepare_payload(self, frame):
         if frame is None:
@@ -188,38 +208,76 @@ class CameraFramePublisher:
             resized_data = None
 
         sequence = self._sequence + 1
-        header = MessageHeader(
-            timestamp_ns=timestamp_ns,
-            sequence=sequence,
-            frame_id=self.frame_id,
-            source_node=self.node.fully_qualified_name,
-            valid=True,
-            source_epoch=self.source_epoch,
-        )
-        raw_message = ImageFrame(
-            header, raw_width, raw_height, raw_channels, raw_encoding, raw_data
-        )
-        resized_message = None
-        if resized_data is not None:
-            resized_message = ImageFrame(
-                header,
-                resized_width,
-                resized_height,
-                resized_channels,
-                resized_encoding,
-                resized_data,
-            )
-            raw_count, resized_count = self.node.bus.publish_batch((
-                (self.raw_publisher, raw_message),
-                (self.resized_publisher, resized_message),
-            ))
-        else:
-            raw_count = self.raw_publisher.publish(raw_message)
-            resized_count = 0
+        raw_lease = None
+        resized_lease = None
+        try:
+            if not self.copy_payload:
+                raw_lease = FrameLease(
+                    raw_data, self._on_buffer_lease_released,
+                    release_value=raw_frame,
+                )
+                if resized_data is raw_data:
+                    resized_lease = raw_lease
+                elif resized_data is not None:
+                    resized_lease = FrameLease(
+                        resized_data, self._on_buffer_lease_released,
+                        release_value=resized_frame,
+                    )
 
-        # Do not consume a sequence number or timestamp when a batch is rejected.
-        self._sequence = sequence
-        self._last_timestamp_ns = timestamp_ns
-        return CameraPublishReceipt(
-            sequence, timestamp_ns, raw_count, resized_count
-        )
+            header = MessageHeader(
+                timestamp_ns=timestamp_ns,
+                sequence=sequence,
+                frame_id=self.frame_id,
+                source_node=self.node.fully_qualified_name,
+                valid=True,
+                source_epoch=self.source_epoch,
+            )
+            raw_message = ImageFrame(
+                header, raw_width, raw_height, raw_channels, raw_encoding,
+                raw_data, lease=raw_lease,
+            )
+            resized_message = None
+            if resized_data is not None:
+                resized_message = ImageFrame(
+                    header,
+                    resized_width,
+                    resized_height,
+                    resized_channels,
+                    resized_encoding,
+                    resized_data,
+                    lease=resized_lease,
+                )
+                raw_count, resized_count = self.node.bus.publish_batch((
+                    (self.raw_publisher, raw_message),
+                    (self.resized_publisher, resized_message),
+                ))
+            else:
+                raw_count = self.raw_publisher.publish(raw_message)
+                resized_count = 0
+
+            # Do not consume a sequence number or timestamp when a batch is rejected.
+            self._sequence = sequence
+            self._last_timestamp_ns = timestamp_ns
+            metrics = getattr(self.node, "metrics", None)
+            if metrics is not None:
+                raw_bytes = int(getattr(raw_data, "nbytes", len(raw_data)))
+                resized_bytes = (
+                    int(getattr(resized_data, "nbytes", len(resized_data)))
+                    if resized_data is not None else 0
+                )
+                metrics.try_increment("camera.frames_published")
+                metrics.try_increment("camera.bytes_published", raw_bytes + resized_bytes)
+                metrics.try_observe_ns(
+                    "camera.capture_age_ns",
+                    self.node.bus.clock.now_ns() - timestamp_ns,
+                )
+                if self.copy_payload:
+                    metrics.try_increment("camera.copy_bytes", raw_bytes + resized_bytes)
+            return CameraPublishReceipt(
+                sequence, timestamp_ns, raw_count, resized_count
+            )
+        finally:
+            if resized_lease is not None and resized_lease is not raw_lease:
+                resized_lease.release_owner()
+            if raw_lease is not None:
+                raw_lease.release_owner()
