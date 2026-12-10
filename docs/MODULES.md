@@ -21,9 +21,9 @@ This is a navigation guide to the implementation. It groups files by responsibil
 
 | Path | Responsibility |
 |---|---|
-| `python/middleware/core/` | Node lifecycle, validated parameters, injectable clocks and node registry. |
+| `python/middleware/core/` | Unified runtime context, Node lifecycle, validated parameters, injectable clocks and node registry. |
 | `python/middleware/communication/` | Typed topics, QoS profiles, request/response services and cancellable actions. |
-| `python/middleware/runtime/` | Cooperative executor and drift-aware periodic timers. |
+| `python/middleware/runtime/` | Cooperative executor, action scheduling and drift-aware periodic timers. |
 | `python/middleware/state/` | Versioned world-state snapshots with optimistic concurrency. |
 | `python/middleware/diagnostics/` | Bounded counters and latency samples. |
 | `python/middleware/messages/` | Timestamped image and expiring motion message contracts. |
