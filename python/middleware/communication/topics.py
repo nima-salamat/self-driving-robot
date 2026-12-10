@@ -173,7 +173,7 @@ class Subscription:
             self.dropped += count
             return count
 
-    def close(self):
+    def _close(self):
         with self._lock:
             self._enabled = False
             self.closed = True
@@ -290,7 +290,7 @@ class TopicBus:
             group.remove(subscription)
             if not group:
                 self._subscriptions.pop(subscription.topic, None)
-            subscription.close()
+            subscription._close()
             self._cleanup_topic(subscription.topic)
             return True
 
