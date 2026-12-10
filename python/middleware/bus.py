@@ -1,10 +1,13 @@
-"""Thread-safe in-process topic bus with bounded subscriber queues."""
+"""Typed in-process pub/sub with bounded queues and explicit ownership."""
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import re
 import threading
+import time
 
-from .clock import monotonic_time_ns
 from .qos import OverflowPolicy, QoSProfile
+
+_TOPIC_RE = re.compile(r"^/(?:[A-Za-z_][A-Za-z0-9_]*)(?:/[A-Za-z_][A-Za-z0-9_]*)*$")
 
 
 @dataclass
@@ -14,37 +17,46 @@ class Subscription:
     message_type: type
     qos: QoSProfile
     enabled: bool = False
+    _queue: object = field(default_factory=deque, init=False, repr=False)
+    _lock: object = field(default_factory=threading.Lock, init=False, repr=False)
+    dropped: int = 0
+    delivered: int = 0
+    callback_errors: int = 0
+    consecutive_failures: int = 0
+    last_error: str | None = None
+    last_callback_duration_ns: int = 0
+    closed: bool = False
 
-    def __post_init__(self):
-        self._queue = deque()
-        self._lock = threading.Lock()
-        self.dropped = 0
-        self.delivered = 0
-
-    def enqueue(self, message):
+    def enqueue(self, message, *, now_ns=None):
         if not isinstance(message, self.message_type):
             raise TypeError(f"{self.topic} expects {self.message_type.__name__}")
-        if not self.enabled:
-            return False
         with self._lock:
+            if not self.enabled or self.closed:
+                return False
             if len(self._queue) >= self.qos.depth:
                 self.dropped += 1
                 if self.qos.overflow == OverflowPolicy.DROP_NEWEST:
                     return False
                 self._queue.popleft()
-            self._queue.append((monotonic_time_ns(), message))
+            self._queue.append((time.monotonic_ns() if now_ns is None else now_ns, message))
             return True
 
-    def take(self):
-        if not self.enabled:
-            return None
+    def take(self, *, now_ns=None):
+        current = time.monotonic_ns() if now_ns is None else now_ns
         with self._lock:
+            if not self.enabled or self.closed:
+                return None
             while self._queue:
-                enqueued_at, message = self._queue.popleft()
-                max_age = self.qos.max_age_ns
-                if max_age is not None and monotonic_time_ns() - enqueued_at > max_age:
+                enqueued_ns, message = self._queue.popleft()
+                if self.qos.max_queue_age_ns is not None and current - enqueued_ns > self.qos.max_queue_age_ns:
                     self.dropped += 1
                     continue
+                header = getattr(message, "header", None)
+                source_ns = getattr(header, "timestamp_ns", None)
+                if self.qos.max_age_ns is not None and source_ns is not None:
+                    if current - source_ns > self.qos.max_age_ns:
+                        self.dropped += 1
+                        continue
                 return message
         return None
 
@@ -52,9 +64,39 @@ class Subscription:
         message = self.take()
         if message is None:
             return False
-        self.callback(message)
-        self.delivered += 1
+        started = time.monotonic_ns()
+        try:
+            self.callback(message)
+        except Exception as exc:
+            self.callback_errors += 1
+            self.consecutive_failures += 1
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            if (
+                self.qos.max_consecutive_failures is not None
+                and self.consecutive_failures >= self.qos.max_consecutive_failures
+            ):
+                self.enabled = False
+            raise
+        else:
+            self.delivered += 1
+            self.consecutive_failures = 0
+            self.last_error = None
+        finally:
+            self.last_callback_duration_ns = time.monotonic_ns() - started
         return True
+
+    def clear(self):
+        with self._lock:
+            count = len(self._queue)
+            self._queue.clear()
+            self.dropped += count
+            return count
+
+    def close(self):
+        with self._lock:
+            self.enabled = False
+            self.closed = True
+            self._queue.clear()
 
 
 class Publisher:
@@ -69,48 +111,26 @@ class Publisher:
             raise RuntimeError(f"Publisher for {self.topic} is not active")
         if not isinstance(message, self.message_type):
             raise TypeError(
-                f"{self.topic} expects {self.message_type.__name__}, "
-                f"got {type(message).__name__}"
+                f"{self.topic} expects {self.message_type.__name__}, got {type(message).__name__}"
             )
         return self._bus.publish(self.topic, message)
 
 
 class TopicBus:
-    """Callbacks run only when an Executor dispatches their subscriptions."""
+    """Callbacks are dispatched by an Executor, never from publish()."""
 
     def __init__(self):
         self._lock = threading.RLock()
         self._subscriptions = {}
         self._topic_types = {}
 
-    def create_publisher(self, topic, message_type):
-        self._register_type(topic, message_type)
-        return Publisher(self, topic, message_type)
-
-    def subscribe(self, topic, message_type, callback, qos=None):
-        if not callable(callback):
-            raise TypeError("Subscription callback must be callable")
-        self._register_type(topic, message_type)
-        subscription = Subscription(topic, callback, message_type, qos or QoSProfile())
-        with self._lock:
-            self._subscriptions.setdefault(topic, []).append(subscription)
-        return subscription
-
-    def publish(self, topic, message):
-        with self._lock:
-            subscriptions = tuple(self._subscriptions.get(topic, ()))
-        accepted = 0
-        for subscription in subscriptions:
-            accepted += bool(subscription.enqueue(message))
-        return accepted
-
-    def subscriptions(self):
-        with self._lock:
-            return tuple(sub for group in self._subscriptions.values() for sub in group)
+    @staticmethod
+    def _validate_topic(topic):
+        if not isinstance(topic, str) or not _TOPIC_RE.fullmatch(topic):
+            raise ValueError("Topic must be an absolute normalized path (e.g. /sensors/camera)")
 
     def _register_type(self, topic, message_type):
-        if not topic or not topic.startswith("/") or "//" in topic:
-            raise ValueError("Topic names must be absolute normalized paths")
+        self._validate_topic(topic)
         if not isinstance(message_type, type):
             raise TypeError("message_type must be a type")
         with self._lock:
@@ -118,3 +138,60 @@ class TopicBus:
             if existing is not None and existing is not message_type:
                 raise TypeError(f"Topic {topic} already uses {existing.__name__}")
             self._topic_types[topic] = message_type
+
+    def create_publisher(self, topic, message_type):
+        self._register_type(topic, message_type)
+        return Publisher(self, topic, message_type)
+
+    def subscribe(self, topic, message_type, callback, qos=None):
+        self._register_type(topic, message_type)
+        if not callable(callback):
+            raise TypeError("Subscription callback must be callable")
+        if qos is None:
+            qos = QoSProfile()
+        if not isinstance(qos, QoSProfile):
+            raise TypeError("qos must be a QoSProfile")
+        sub = Subscription(topic, callback, message_type, qos)
+        with self._lock:
+            self._subscriptions.setdefault(topic, []).append(sub)
+        return sub
+
+    def publish(self, topic, message):
+        with self._lock:
+            expected = self._topic_types.get(topic)
+            if expected is None:
+                raise LookupError(f"Topic has no registered type: {topic}")
+            if not isinstance(message, expected):
+                raise TypeError(f"{topic} expects {expected.__name__}")
+            subscriptions = tuple(self._subscriptions.get(topic, ()))
+        return sum(bool(sub.enqueue(message)) for sub in subscriptions)
+
+    def unsubscribe(self, subscription):
+        with self._lock:
+            group = self._subscriptions.get(subscription.topic, [])
+            if subscription in group:
+                group.remove(subscription)
+            if not group:
+                self._subscriptions.pop(subscription.topic, None)
+                if subscription.topic not in self._subscriptions:
+                    self._topic_types.pop(subscription.topic, None)
+        subscription.close()
+
+    def subscriptions(self):
+        with self._lock:
+            return tuple(sub for group in self._subscriptions.values() for sub in group)
+
+    def describe(self):
+        with self._lock:
+            return {
+                topic: {
+                    "message_type": self._topic_types[topic].__name__,
+                    "publishers_registered": True,
+                    "subscriptions": len(subs),
+                    "active_subscriptions": sum(sub.enabled and not sub.closed for sub in subs),
+                    "queued_messages": sum(len(sub._queue) for sub in subs),
+                    "dropped": sum(sub.dropped for sub in subs),
+                    "callback_errors": sum(sub.callback_errors for sub in subs),
+                }
+                for topic, subs in self._subscriptions.items()
+            }
