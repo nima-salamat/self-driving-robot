@@ -287,26 +287,32 @@ class ActionRegistry:
             self.metrics.try_set_gauge("action.active_goals", active_count)
         return advanced
 
-    def _terminate_if_requested(self, handle):
+    def _terminate_if_requested(self, handle, *, report_transition=False):
         with handle._runner_lock:
-            terminalized = False
+            transitioned = False
             should_close = False
             with handle._lock:
                 if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                    terminalized = True
                     should_close = handle.status in (
                         ActionStatus.CANCELED, ActionStatus.EXPIRED, ActionStatus.FAILED
                     )
-                    terminalized = True
                 elif handle.context.cancel_requested:
                     handle.status = ActionStatus.CANCELED
                     terminalized = True
+                    transitioned = True
                     should_close = True
                 elif handle.context.is_expired():
                     handle.status = ActionStatus.EXPIRED
                     terminalized = True
+                    transitioned = True
                     should_close = True
+                else:
+                    terminalized = False
             if should_close:
                 self._close_runner(handle)
+            if report_transition:
+                return terminalized, transitioned
             return terminalized
 
     @staticmethod
@@ -392,9 +398,12 @@ class ActionRegistry:
             if handle.cancel():
                 # This waits for an in-flight next() call to reach its yield
                 # boundary, then runs the generator's finally block safely.
-                self._terminate_if_requested(handle)
-                with handle._lock:
-                    canceled += handle.status == ActionStatus.CANCELED
+                _terminalized, transitioned = self._terminate_if_requested(
+                    handle, report_transition=True
+                )
+                if transitioned:
+                    with handle._lock:
+                        canceled += handle.status == ActionStatus.CANCELED
         if self.metrics is not None:
             self.metrics.try_increment("action.goals_canceled", canceled)
             self.metrics.try_set_gauge("action.active_goals", len(self.active_goals()))

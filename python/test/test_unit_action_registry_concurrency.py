@@ -60,11 +60,6 @@ class ActionRegistryConcurrencyTests(unittest.TestCase):
         registry = ActionRegistry(
             clock=ManualClock(0), max_active_goals=128, history_limit=256
         )
-        registry.register(
-            "/test/quick", int, int, int,
-            lambda goal, context: iter(())  # replaced below with a generator
-        ) if False else None
-
         def quick_action(goal, context):
             yield goal
             return goal
