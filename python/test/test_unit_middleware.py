@@ -118,7 +118,7 @@ class MiddlewareTests(unittest.TestCase):
             node.configure()
             node.activate()
         publisher.publish(1)
-        self.assertEqual(Executor(self.bus).spin_once(), 1)
+        self.assertEqual(Executor(self.bus).spin_once(), 2)
         self.assertEqual(received, [1])
         self.assertEqual(bad_sub.callback_errors, 1)
         self.assertFalse(bad_sub.enabled)
@@ -266,6 +266,28 @@ class MiddlewareTests(unittest.TestCase):
             MotionCommand(MessageHeader(10, 1), math.nan, 0, 0, "bad", 20)
         with self.assertRaises(ValueError):
             MotionCommand(MessageHeader(10, 1), 0, 0, 0, "expired", 9)
+
+    def test_timer_coalesces_missed_ticks_without_catch_up_burst(self):
+        received = []
+        executor = Executor(self.bus)
+        timer = executor.add_timer(10, received.append)
+        self.assertEqual(executor.spin_once(), 0)
+        self.clock.advance_ns(10)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(received[0].missed_periods, 0)
+        self.clock.advance_ns(35)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(received[1].missed_periods, 2)
+        self.assertEqual(timer.missed_periods, 2)
+        self.assertEqual(timer.next_due_ns, 1050)
+
+    def test_timer_callback_error_is_contained(self):
+        executor = Executor(self.bus)
+        timer = executor.add_timer(1, lambda _: (_ for _ in ()).throw(RuntimeError("timer")))
+        self.clock.advance_ns(1)
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(timer.callback_errors, 1)
+        self.assertEqual(executor.callback_errors, 1)
 
     def test_node_registry_and_metrics(self):
         registry = NodeRegistry()
