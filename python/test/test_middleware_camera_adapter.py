@@ -74,6 +74,37 @@ class CameraFramePublisherTests(unittest.TestCase):
         self.assertIs(received_raw[0].data, received_resized[0].data)
         context.shutdown()
 
+    def test_rebind_recreates_publishers_after_node_cleanup(self):
+        context = MiddlewareContext(clock=ManualClock(10))
+        camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
+        adapter = CameraFramePublisher(camera)
+        received = []
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+        frame = np.ones((2, 2, 3), dtype=np.uint8)
+        adapter.publish_capture(frame)
+        context.executor.spin_once()
+        old_publisher = adapter.raw_publisher
+
+        camera.deactivate()
+        camera.cleanup()
+        self.assertTrue(old_publisher.closed)
+        self.assertTrue(adapter.rebind())
+        camera.configure()
+        camera.activate()
+        adapter.publish_capture(frame)
+        context.executor.spin_once()
+
+        self.assertEqual([item.header.sequence for item in received], [1, 2])
+        self.assertIsNot(adapter.raw_publisher, old_publisher)
+        context.shutdown()
+
     def test_rejects_invalid_frames_and_non_monotonic_timestamps(self):
         context = MiddlewareContext(clock=ManualClock(100))
         camera = context.create_node("camera")
