@@ -21,16 +21,13 @@ This is a navigation guide to the implementation. It groups files by responsibil
 
 | Path | Responsibility |
 |---|---|
-| `python/middleware/bus.py` | Typed in-process pub/sub, bounded queues, freshness policies, subscription cleanup and graph data. |
-| `python/middleware/qos.py` | Queue depth, overflow, source-age, queue-age and callback-failure policies. |
-| `python/middleware/core/` | Injectable system/manual clocks and node registry. |
+| `python/middleware/core/` | Node lifecycle, validated parameters, injectable clocks and node registry. |
+| `python/middleware/communication/` | Typed topics, QoS profiles, request/response services and cancellable actions. |
 | `python/middleware/runtime/` | Cooperative executor and drift-aware periodic timers. |
-| `python/middleware/communication/` | Typed request/response services and cancellable cooperative actions. |
 | `python/middleware/state/` | Versioned world-state snapshots with optimistic concurrency. |
 | `python/middleware/diagnostics/` | Bounded counters and latency samples. |
-| `python/middleware/node.py` | Node lifecycle and deterministic resource cleanup. |
-| `python/middleware/parameters.py` | Atomic multi-parameter updates, validation and observers. |
 | `python/middleware/messages/` | Timestamped image and expiring motion message contracts. |
+| `python/middleware/{bus,node,qos,parameters,executor,clock}.py` | Backward-compatible import shims; new code should import from the grouped packages. |
 | `docs/ROBOT_MIDDLEWARE.md` | Architecture, safety invariants, migration sequence and performance criteria.
 
 ## Camera and perception
