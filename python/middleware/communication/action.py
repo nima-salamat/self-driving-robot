@@ -5,6 +5,7 @@ from enum import Enum
 import inspect
 
 from ..core.clock import SystemClock
+from ..core.names import validate_endpoint_name
 
 
 class ActionStatus(str, Enum):
@@ -78,10 +79,10 @@ class ActionRegistry:
         self._servers = {}
         self._goals = {}
         self._next_goal_id = 1
+        self._cursor = 0
 
     def register(self, name, goal_type, feedback_type, result_type, handler):
-        if not isinstance(name, str) or not name.startswith("/") or "//" in name:
-            raise ValueError("Action names must be absolute paths")
+        validate_endpoint_name(name, kind="action")
         if name in self._servers:
             raise ValueError(f"Action already registered: {name}")
         if not all(isinstance(t, type) for t in (goal_type, feedback_type, result_type)):
@@ -119,10 +120,17 @@ class ActionRegistry:
     def spin_once(self, max_steps=16):
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
+        handles = tuple(self._goals.values())
+        if not handles:
+            return 0
         advanced = 0
-        for handle in tuple(self._goals.values()):
+        start = self._cursor % len(handles)
+        next_cursor = start
+        for offset in range(len(handles)):
             if advanced >= max_steps:
                 break
+            index = (start + offset) % len(handles)
+            handle = handles[index]
             if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
                 continue
             if handle.context.cancel_requested:
@@ -163,6 +171,8 @@ class ActionRegistry:
                 handle.status = ActionStatus.FAILED
                 handle.error = f"{type(exc).__name__}: {exc}"
             advanced += 1
+            next_cursor = (index + 1) % len(handles)
+        self._cursor = next_cursor
         return advanced
 
     @staticmethod
