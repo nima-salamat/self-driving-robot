@@ -37,4 +37,6 @@ class NodeRegistry:
                 "state": node.state.value,
                 "publishers": tuple(pub.topic for pub in node.publishers),
                 "subscriptions": tuple(sub.topic for sub in node.subscriptions),
+                "services": tuple(getattr(node, "service_names", ())),
+                "actions": tuple(getattr(node, "action_names", ())),
             } for node in self._nodes.values())
