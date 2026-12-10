@@ -98,9 +98,6 @@ class Executor:
                     pass
         if self.supervisor is not None:
             self.supervisor.check_health()
-        check_liveliness = getattr(self.bus, "check_liveliness", None)
-        if callable(check_liveliness):
-            check_liveliness()
         subscriptions = self.bus.subscriptions()
         self._timers = [timer for timer in self._timers if not timer.closed]
         tasks = [*self._timers, *subscriptions, *self._action_registries]
