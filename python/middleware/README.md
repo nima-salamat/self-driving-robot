@@ -22,7 +22,8 @@ depend on the grouped package APIs, not the shims.
 ## Included capabilities
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.
-- Source-age and queue-residence limits, separate freshness policies.
+- Source-age and queue-residence limits, sequence ordering per producer epoch,
+  and separate freshness policies.
 - Cooperative executor with callback error isolation, fairness and optional time budget.
 - Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts.
 - Node lifecycle with deterministic subscription cleanup.
@@ -32,7 +33,8 @@ depend on the grouped package APIs, not the shims.
 - Cooperative generator-based actions with feedback, cancellation, deadlines,
   and bounded active-goal/history retention.
 - Versioned state store with optimistic concurrency control.
-- Node graph snapshots and bounded counters/latency samples.
+- Node graph snapshots and bounded counters/latency samples with bounded
+  metric-series cardinality.
 - Typed image and expiring motion command contracts.
 
 ## Minimal topic example
@@ -68,13 +70,16 @@ assert received == [42]
   subscriptions.
 - Service handlers are synchronous. Their timeout is detected after return,
   not used to preempt Python code.
-- Action handlers should be generators that yield progress frequently. A
-  blocking handler blocks the cooperative executor.
+- Action handlers must be generator functions and yield progress frequently.
+  Cancellation and deadlines are checked between yields; a blocking step still
+  blocks the cooperative executor.
 - The middleware does not directly control motors. Existing controller,
   Arduino transport, firmware watchdog, and physical emergency-stop path remain
   authoritative.
 - The bus is process-local; no remote transport, DDS discovery, or serialization
-  is implemented. Image payloads are passed by reference in-process.
+  is implemented. Image payloads are passed by reference in-process; producers
+  must not mutate or recycle a frame buffer while subscribers may still hold it.
+  There is no buffer lease/acknowledgement protocol in this version.
 
 See [Robot Middleware Architecture](../../docs/ROBOT_MIDDLEWARE.md) for the
 migration plan and invariants.
