@@ -107,7 +107,8 @@ class Node:
         return f"{prefix}/{self.name}"
 
     def resolve_name(self, name):
-        return resolve_name(name, self.name, self.namespace)
+        """Resolve a name including this node's remapping rules."""
+        return self._resolve_endpoint_name(name)
 
     def heartbeat(self):
         if self.context is None:
