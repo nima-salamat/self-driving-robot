@@ -47,6 +47,7 @@ class QoSProfile:
     reliability: ReliabilityPolicy = ReliabilityPolicy.RELIABLE
     durability: DurabilityPolicy = DurabilityPolicy.VOLATILE
     deadline_ns: int | None = None
+    lifespan_ns: int | None = None
     liveliness: LivelinessPolicy = LivelinessPolicy.AUTOMATIC
     liveliness_lease_duration_ns: int | None = None
 
@@ -71,7 +72,7 @@ class QoSProfile:
                 isinstance(value, bool) or not isinstance(value, int) or value < 0
             ):
                 raise ValueError(f"{name} must be a non-negative integer or None")
-        for name in ("deadline_ns", "liveliness_lease_duration_ns"):
+        for name in ("deadline_ns", "lifespan_ns", "liveliness_lease_duration_ns"):
             value = getattr(self, name)
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value < 1
