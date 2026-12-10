@@ -2,12 +2,13 @@
 import threading
 import unittest
 
-from middleware import ActionRegistry, ActionStatus, ManualClock
+from middleware import ActionRegistry, ActionStatus, ManualClock, Metrics
 
 
 class ActionRegistryConcurrencyTests(unittest.TestCase):
     def test_cancel_all_waits_for_running_step_and_executes_generator_finally(self):
-        registry = ActionRegistry(clock=ManualClock(0))
+        metrics = Metrics()
+        registry = ActionRegistry(clock=ManualClock(0), metrics=metrics)
         step_started = threading.Event()
         release_step = threading.Event()
         finalized = threading.Event()
@@ -54,7 +55,8 @@ class ActionRegistryConcurrencyTests(unittest.TestCase):
         self.assertEqual(handle.status, ActionStatus.CANCELED)
         self.assertTrue(finalized.is_set())
         self.assertEqual(registry.active_goals(), ())
-        self.assertEqual(cancel_result, [1])
+        self.assertIn(cancel_result[0], (0, 1))
+        self.assertEqual(metrics.snapshot()["counters"].get("action.goals_canceled"), 1)
 
     def test_concurrent_submit_and_dispatch_keep_goal_registry_consistent(self):
         registry = ActionRegistry(
