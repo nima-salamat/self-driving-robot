@@ -175,6 +175,7 @@ class MiddlewareTests(unittest.TestCase):
         store = ParameterStore()
         store.declare("camera/gain", 1, validator=lambda value: isinstance(value, int))
         store.declare("camera/exposure", 10, validator=lambda value: value > 0)
+        store.declare("camera/controls", {"gain": 1}, validator=lambda value: isinstance(value, dict))
         before = store.version
         with self.assertRaises(ValueError):
             store.set_many({"camera/gain": 2, "camera/exposure": -1})
@@ -183,8 +184,9 @@ class MiddlewareTests(unittest.TestCase):
         version = store.set_many({"camera/gain": 2, "camera/exposure": 20})
         self.assertEqual(version, before + 1)
         _, snapshot = store.snapshot()
-        snapshot["camera/gain"] = 100
+        snapshot["camera/controls"]["gain"] = 100
         self.assertEqual(store.get("camera/gain"), 2)
+        self.assertEqual(store.get("camera/controls")["gain"], 1)
 
     def test_parameter_observers_receive_isolated_snapshots(self):
         store = ParameterStore()
