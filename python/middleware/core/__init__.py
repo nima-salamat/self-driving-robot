@@ -1,12 +1,12 @@
 """Core runtime primitives with lazy context export."""
 from .clock import Clock, ManualClock, SystemClock
-from .node import LifecycleState, Node
-from .parameters import ParameterStore
+from .node import LifecycleEvent, LifecycleState, Node
+from .parameters import ParameterDescriptor, ParameterEvent, ParameterStore
 from .registry import NodeRegistry
 
 __all__ = [
-    "Clock", "LifecycleState", "ManualClock", "MiddlewareContext", "Node",
-    "NodeRegistry", "ParameterStore", "SystemClock",
+    "Clock", "LifecycleEvent", "LifecycleState", "ManualClock", "MiddlewareContext", "Node",
+    "NodeRegistry", "ParameterDescriptor", "ParameterEvent", "ParameterStore", "SystemClock",
 ]
 
 
