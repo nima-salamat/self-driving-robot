@@ -1,0 +1,186 @@
+"""Lifecycle-managed publisher node for the existing camera capture pipeline.
+
+This node wraps an already configured camera object or a zero-argument factory.
+It does not duplicate Picamera2/OpenCV setup. Capture runs on one dedicated
+I/O thread; subscribers and all other middleware callbacks remain executor
+owned. Frame payloads are copied by CameraFramePublisher by default so the
+legacy shared-memory latest-frame slot cannot be overwritten under readers.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+
+from ..core.node import Node
+from .camera import CameraFramePublisher
+
+logger = logging.getLogger(__name__)
+
+
+class CameraNode(Node):
+    """Publish raw and resized frames while preserving the existing camera API.
+
+    Pass the application's existing `Camera` instance to avoid changing its
+    calibration, dimensions, FPS, controls or fallback behavior. Alternatively
+    pass a zero-argument `camera_factory` to let configure/cleanup own it.
+    """
+
+    def __init__(
+        self,
+        name,
+        bus,
+        *,
+        camera=None,
+        camera_factory=None,
+        raw_topic="~/image_raw",
+        resized_topic="~/image_resized",
+        qos=None,
+        frame_id="camera_optical_frame",
+        encoding=None,
+        copy_payload=True,
+        owns_camera=None,
+        join_timeout_s=5.0,
+        namespace="/",
+        remappings=None,
+    ):
+        super().__init__(name, bus, namespace=namespace, remappings=remappings)
+        if camera is not None and camera_factory is not None:
+            raise ValueError("provide camera or camera_factory, not both")
+        if camera is None and camera_factory is None:
+            raise ValueError("an existing camera or camera_factory is required")
+        if camera_factory is not None and not callable(camera_factory):
+            raise TypeError("camera_factory must be callable")
+        if isinstance(join_timeout_s, bool) or not isinstance(join_timeout_s, (int, float)) or join_timeout_s <= 0:
+            raise ValueError("join_timeout_s must be positive")
+        if owns_camera is None:
+            owns_camera = camera_factory is not None
+        if not isinstance(owns_camera, bool):
+            raise TypeError("owns_camera must be bool")
+        if camera_factory is not None and not owns_camera:
+            raise ValueError("camera_factory resources must be owned by CameraNode")
+
+        self.camera = camera
+        self.camera_factory = camera_factory
+        self.owns_camera = owns_camera
+        self.join_timeout_s = float(join_timeout_s)
+        self._capture_stop = threading.Event()
+        self._capture_thread = None
+        self.frames_published = 0
+        self.frames_skipped = 0
+        self.capture_errors = 0
+        self.last_error = None
+        self.frame_publisher = CameraFramePublisher(
+            self,
+            raw_topic=raw_topic,
+            resized_topic=resized_topic,
+            qos=qos if qos is not None else __import__(
+                "middleware.communication", fromlist=["SENSOR_LATEST"]
+            ).SENSOR_LATEST,
+            frame_id=frame_id,
+            encoding=encoding,
+            copy_payload=copy_payload,
+        )
+
+    def on_configure(self):
+        if self.camera is None:
+            self.camera = self.camera_factory()
+        if self.camera is None or not callable(getattr(self.camera, "capture_frame", None)):
+            raise TypeError("camera must provide capture_frame(with_resize=True)")
+        if hasattr(self.camera, "camera_initialized") and not self.camera.camera_initialized:
+            raise RuntimeError("camera is not initialized")
+
+    def on_activate(self):
+        if self.camera is None:
+            raise RuntimeError("camera is not configured")
+        if self._capture_thread is not None and self._capture_thread.is_alive():
+            raise RuntimeError("camera capture thread is already running")
+        self._capture_stop.clear()
+        self._capture_thread = threading.Thread(
+            target=self._capture_loop,
+            name=f"{self.name}-camera-capture",
+            daemon=True,
+        )
+        self._capture_thread.start()
+
+    def on_deactivate(self):
+        self._stop_capture_thread()
+
+    def on_cleanup(self):
+        self._stop_capture_thread()
+        if self.owns_camera:
+            self._release_camera()
+
+    def on_shutdown(self):
+        self._stop_capture_thread()
+        if self.owns_camera:
+            self._release_camera()
+
+    def on_error(self, error):
+        self.last_error = f"{type(error).__name__}: {error}"
+        logger.error("CameraNode %s entered error state: %s", self.name, self.last_error)
+
+    def _capture_loop(self):
+        # Node.activate() enables publishers after on_activate() returns.
+        while not self._capture_stop.is_set() and not self.frame_publisher.raw_publisher.enabled:
+            self._capture_stop.wait(0.001)
+
+        while not self._capture_stop.is_set():
+            try:
+                self.capture_once()
+            except Exception as exc:
+                self.capture_errors += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                logger.exception("CameraNode %s failed to publish a frame", self.name)
+                self._capture_stop.wait(0.02)
+
+    def capture_once(self):
+        """Capture and publish one frame pair; useful for deterministic tests."""
+        if self.camera is None:
+            raise RuntimeError("camera is not configured")
+        if not self.frame_publisher.raw_publisher.enabled:
+            raise RuntimeError("camera publishers are not active")
+        raw, resized = self.camera.capture_frame(with_resize=True)
+        if raw is None:
+            self.frames_skipped += 1
+            return None
+        timestamp_ns = self.bus.clock.now_ns()
+        receipt = self.frame_publisher.publish_capture(
+            raw, resized, timestamp_ns=timestamp_ns
+        )
+        self.frames_published += 1
+        self.last_error = None
+        return receipt
+
+    def _stop_capture_thread(self):
+        self._capture_stop.set()
+        thread = self._capture_thread
+        if thread is not None and thread.is_alive():
+            thread.join(self.join_timeout_s)
+            if thread.is_alive():
+                raise RuntimeError(
+                    f"camera capture thread did not stop within {self.join_timeout_s:.2f}s; "
+                    "the camera is deliberately not released while capture may still be running"
+                )
+        self._capture_thread = None
+
+    def _release_camera(self):
+        camera = self.camera
+        self.camera = None
+        if camera is not None:
+            release = getattr(camera, "release", None)
+            if callable(release):
+                release()
+
+    def diagnostics(self):
+        thread = self._capture_thread
+        return {
+            "active": self.state.value == "active",
+            "camera_initialized": bool(
+                getattr(self.camera, "camera_initialized", self.camera is not None)
+            ) if self.camera is not None else False,
+            "capture_thread_alive": bool(thread and thread.is_alive()),
+            "frames_published": self.frames_published,
+            "frames_skipped": self.frames_skipped,
+            "capture_errors": self.capture_errors,
+            "last_error": self.last_error,
+        }
