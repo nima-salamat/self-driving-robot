@@ -170,6 +170,7 @@ class MotionCommandValidator:
         if isinstance(now_ns, bool) or not isinstance(now_ns, int) or now_ns < 0:
             raise ValueError("now_ns must be a non-negative integer")
 
+        limits = self.limits
         if state.timestamp_ns > now_ns:
             return self._reject("safety_state_from_future", command)
         if now_ns >= state.valid_until_ns:
@@ -178,7 +179,6 @@ class MotionCommandValidator:
             return self._reject("safety_state_stale", command)
 
         header = command.header
-        limits = self.limits
         if header.valid is not True:
             return self._reject("invalid_header", command)
         if header.timestamp_ns > now_ns:
