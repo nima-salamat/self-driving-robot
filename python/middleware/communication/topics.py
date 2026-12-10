@@ -39,6 +39,9 @@ class Subscription:
         with self._lock:
             if self.closed and enabled:
                 raise RuntimeError("A closed subscription cannot be reactivated")
+            if enabled and not self._enabled:
+                self.consecutive_failures = 0
+                self.last_error = None
             self._enabled = enabled
 
     def enqueue(self, message, *, now_ns=None):
