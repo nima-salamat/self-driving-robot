@@ -1,4 +1,4 @@
-"""Node lifecycle and ownership of publishers/subscriptions."""
+"""Node lifecycle with deterministic cleanup and resource ownership."""
 from enum import Enum
 
 
@@ -12,20 +12,32 @@ class LifecycleState(str, Enum):
 
 class Node:
     def __init__(self, name, bus):
-        if not name:
-            raise ValueError("Node name cannot be empty")
+        if not isinstance(name, str) or not name.strip() or "/" in name:
+            raise ValueError("Node name must be a non-empty simple identifier")
         self.name = name
         self.bus = bus
         self.state = LifecycleState.UNCONFIGURED
         self._subscriptions = []
         self._publishers = []
 
+    @property
+    def subscriptions(self):
+        return tuple(self._subscriptions)
+
+    @property
+    def publishers(self):
+        return tuple(self._publishers)
+
     def create_publisher(self, topic, message_type):
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Publishers can only be created before node activation")
         publisher = self.bus.create_publisher(topic, message_type)
         self._publishers.append(publisher)
         return publisher
 
     def create_subscription(self, topic, message_type, callback, qos=None):
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Subscriptions can only be created before node activation")
         subscription = self.bus.subscribe(topic, message_type, callback, qos)
         self._subscriptions.append(subscription)
         return subscription
@@ -37,6 +49,7 @@ class Node:
             self.state = LifecycleState.INACTIVE
         except Exception:
             self.state = LifecycleState.ERROR
+            self._disable_entities(clear=True)
             raise
 
     def activate(self):
@@ -50,31 +63,36 @@ class Node:
             self.state = LifecycleState.ACTIVE
         except Exception:
             self.state = LifecycleState.ERROR
+            self._disable_entities(clear=True)
             raise
 
     def deactivate(self):
         self._require(LifecycleState.ACTIVE)
-        for publisher in self._publishers:
-            publisher.enabled = False
         for subscription in self._subscriptions:
             subscription.enabled = False
+            subscription.clear()
         try:
+            # Publishers remain enabled during the hook so a node can publish
+            # a final safe-state/status message after inbound work is stopped.
             self.on_deactivate()
-            self.state = LifecycleState.INACTIVE
         except Exception:
+            self._disable_entities(clear=True)
             self.state = LifecycleState.ERROR
             raise
+        self._disable_entities(clear=True)
+        self.state = LifecycleState.INACTIVE
 
     def shutdown(self):
         if self.state == LifecycleState.FINALIZED:
             return
-        for publisher in self._publishers:
-            publisher.enabled = False
-        for subscription in self._subscriptions:
-            subscription.enabled = False
+        self._disable_entities(clear=True)
         try:
             self.on_shutdown()
         finally:
+            for subscription in tuple(self._subscriptions):
+                self.bus.unsubscribe(subscription)
+            self._subscriptions.clear()
+            self._publishers.clear()
             self.state = LifecycleState.FINALIZED
 
     def on_configure(self):
@@ -88,6 +106,14 @@ class Node:
 
     def on_shutdown(self):
         pass
+
+    def _disable_entities(self, *, clear):
+        for publisher in self._publishers:
+            publisher.enabled = False
+        for subscription in self._subscriptions:
+            subscription.enabled = False
+            if clear:
+                subscription.clear()
 
     def _require(self, expected):
         if self.state != expected:
