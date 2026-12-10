@@ -136,6 +136,10 @@ class Executor:
         next_cursor = self._cursor % count
         dispatched = 0
         idle_tasks = 0
+        one_shot_done = set()
+        # Subscriptions may drain multiple queued samples in one spin. Timers
+        # and action registries remain one-step-per-spin to preserve cooperative
+        # cancellation and bounded action advancement.
         # Visit tasks round-robin until every task is observed idle in a full
         # pass or the caller's callback/time budget is exhausted. A subscription
         # can therefore drain multiple queued samples in one spin without
@@ -146,20 +150,28 @@ class Executor:
             task_index = next_cursor
             next_cursor = (task_index + 1) % count
             task = tasks[task_index]
-            try:
-                if isinstance(task, Timer):
-                    errors_before = task.callback_errors
-                    did_dispatch = task.dispatch_if_due()
-                    if task.callback_errors > errors_before:
-                        self._report_error(task, RuntimeError(task.last_error))
-                else:
-                    did_dispatch = task.dispatch_one()
-            except Exception as exc:
-                self._report_error(task, exc)
-                dispatched += 1
-                self.callbacks_dispatched += 1
-                idle_tasks = 0
-                continue
+            one_shot = isinstance(task, Timer) or task in self._action_registries
+            if one_shot and task_index in one_shot_done:
+                did_dispatch = False
+            else:
+                try:
+                    if isinstance(task, Timer):
+                        errors_before = task.callback_errors
+                        did_dispatch = task.dispatch_if_due()
+                        if task.callback_errors > errors_before:
+                            self._report_error(task, RuntimeError(task.last_error))
+                    else:
+                        did_dispatch = task.dispatch_one()
+                except Exception as exc:
+                    if one_shot:
+                        one_shot_done.add(task_index)
+                    self._report_error(task, exc)
+                    dispatched += 1
+                    self.callbacks_dispatched += 1
+                    idle_tasks = 0
+                    continue
+                if one_shot:
+                    one_shot_done.add(task_index)
 
             if did_dispatch:
                 dispatched += 1

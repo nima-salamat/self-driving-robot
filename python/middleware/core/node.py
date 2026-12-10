@@ -348,6 +348,8 @@ class Node:
             )
         self.state = LifecycleState.UNCONFIGURED
         self._error_recovery_safe = False
+        # A recovered node starts a new lifecycle generation.
+        self._shutdown_called = False
         self._record_transition("reset_error", previous, True)
 
     def on_configure(self):
@@ -379,12 +381,21 @@ class Node:
 
         cleanup_succeeded = True
         try:
-            # on_cleanup is the recoverable rollback hook. on_shutdown is
-            # terminal and is deliberately reserved for shutdown().
             self.on_cleanup()
         except Exception as exc:
             cleanup_succeeded = False
             self.cleanup_errors.append(f"on_cleanup after error: {type(exc).__name__}: {exc}")
+        try:
+            # Preserve the established failure contract: on_shutdown is invoked
+            # once when rollback fails. reset_error() starts a new generation
+            # and permits the terminal hook to run again at final shutdown.
+            if not self._shutdown_called:
+                self.on_shutdown()
+                self._shutdown_called = True
+        except Exception as exc:
+            cleanup_succeeded = False
+            self.cleanup_errors.append(f"on_shutdown after error: {type(exc).__name__}: {exc}")
+            self._shutdown_called = True
         finally:
             self._close_entities()
 

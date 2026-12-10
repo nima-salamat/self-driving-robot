@@ -523,6 +523,14 @@ class TopicBus:
 
     def publish(self, topic, message, *, publisher=None):
         if publisher is None:
+            # Keep the public validation order: unknown topic/type errors are
+            # reported before explaining that a live Publisher is required.
+            with self._lock:
+                expected = self._topic_types.get(topic)
+                if expected is None:
+                    raise LookupError(f"Topic has no registered type: {topic}")
+                if not isinstance(message, expected):
+                    raise TypeError(f"{topic} expects {expected.__name__}")
             raise RuntimeError("Publish through an active Publisher owned by a Node")
         if not isinstance(publisher, Publisher) or publisher.topic != topic:
             raise RuntimeError(f"Publisher for {topic} is inactive or mismatched")
