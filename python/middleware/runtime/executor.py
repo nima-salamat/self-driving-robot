@@ -33,8 +33,12 @@ class Executor:
     def spin_once(self, max_callbacks=64, *, max_duration_ns=None):
         if isinstance(max_callbacks, bool) or not isinstance(max_callbacks, int) or max_callbacks < 1:
             raise ValueError("max_callbacks must be a positive integer")
-        if max_duration_ns is not None and max_duration_ns < 0:
-            raise ValueError("max_duration_ns cannot be negative")
+        if max_duration_ns is not None and (
+            isinstance(max_duration_ns, bool)
+            or not isinstance(max_duration_ns, int)
+            or max_duration_ns < 0
+        ):
+            raise ValueError("max_duration_ns must be a non-negative integer")
         subscriptions = self.bus.subscriptions()
         self._timers = [timer for timer in self._timers if not timer.closed]
         tasks = [*self._timers, *subscriptions]
