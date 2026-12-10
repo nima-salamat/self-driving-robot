@@ -5,6 +5,7 @@ import re
 import threading
 import time
 
+from .core.clock import SystemClock
 from .qos import OverflowPolicy, QoSProfile
 
 _TOPIC_RE = re.compile(r"^/(?:[A-Za-z_][A-Za-z0-9_]*)(?:/[A-Za-z_][A-Za-z0-9_]*)*$")
@@ -16,6 +17,7 @@ class Subscription:
     callback: object
     message_type: type
     qos: QoSProfile
+    clock: object = field(default_factory=SystemClock, repr=False)
     enabled: bool = False
     _queue: object = field(default_factory=deque, init=False, repr=False)
     _lock: object = field(default_factory=threading.Lock, init=False, repr=False)
@@ -38,11 +40,12 @@ class Subscription:
                 if self.qos.overflow == OverflowPolicy.DROP_NEWEST:
                     return False
                 self._queue.popleft()
-            self._queue.append((time.monotonic_ns() if now_ns is None else now_ns, message))
+            stamp = self.clock.now_ns() if now_ns is None else now_ns
+            self._queue.append((stamp, message))
             return True
 
     def take(self, *, now_ns=None):
-        current = time.monotonic_ns() if now_ns is None else now_ns
+        current = self.clock.now_ns() if now_ns is None else now_ns
         with self._lock:
             if not self.enabled or self.closed:
                 return None
@@ -71,10 +74,7 @@ class Subscription:
             self.callback_errors += 1
             self.consecutive_failures += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
-            if (
-                self.qos.max_consecutive_failures is not None
-                and self.consecutive_failures >= self.qos.max_consecutive_failures
-            ):
+            if self.qos.max_consecutive_failures is not None and self.consecutive_failures >= self.qos.max_consecutive_failures:
                 self.enabled = False
             raise
         else:
@@ -110,17 +110,16 @@ class Publisher:
         if not self.enabled:
             raise RuntimeError(f"Publisher for {self.topic} is not active")
         if not isinstance(message, self.message_type):
-            raise TypeError(
-                f"{self.topic} expects {self.message_type.__name__}, got {type(message).__name__}"
-            )
+            raise TypeError(f"{self.topic} expects {self.message_type.__name__}, got {type(message).__name__}")
         return self._bus.publish(self.topic, message)
 
 
 class TopicBus:
     """Callbacks are dispatched by an Executor, never from publish()."""
 
-    def __init__(self):
+    def __init__(self, clock=None):
         self._lock = threading.RLock()
+        self.clock = clock or SystemClock()
         self._subscriptions = {}
         self._topic_types = {}
 
@@ -151,7 +150,7 @@ class TopicBus:
             qos = QoSProfile()
         if not isinstance(qos, QoSProfile):
             raise TypeError("qos must be a QoSProfile")
-        sub = Subscription(topic, callback, message_type, qos)
+        sub = Subscription(topic, callback, message_type, qos, clock=self.clock)
         with self._lock:
             self._subscriptions.setdefault(topic, []).append(sub)
         return sub
@@ -173,8 +172,7 @@ class TopicBus:
                 group.remove(subscription)
             if not group:
                 self._subscriptions.pop(subscription.topic, None)
-                if subscription.topic not in self._subscriptions:
-                    self._topic_types.pop(subscription.topic, None)
+            # Keep the topic type registered: publishers may outlive subscribers.
         subscription.close()
 
     def subscriptions(self):
@@ -186,7 +184,6 @@ class TopicBus:
             return {
                 topic: {
                     "message_type": self._topic_types[topic].__name__,
-                    "publishers_registered": True,
                     "subscriptions": len(subs),
                     "active_subscriptions": sum(sub.enabled and not sub.closed for sub in subs),
                     "queued_messages": sum(len(sub._queue) for sub in subs),
