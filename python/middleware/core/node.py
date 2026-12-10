@@ -83,13 +83,13 @@ class Node:
         if journal is not None:
             try:
                 journal.record(
-                    "node_lifecycle",
+                    "lifecycle_transition",
                     timestamp_ns=timestamp_ns,
                     node=self.fully_qualified_name,
                     details={
                         "transition": transition,
-                        "previous_state": previous_state.value,
-                        "current_state": self.state.value,
+                        "from": previous_state.value,
+                        "to": self.state.value,
                         "success": bool(success),
                         "error": message or "",
                     },
