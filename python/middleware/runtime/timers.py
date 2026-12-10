@@ -1,0 +1,58 @@
+"""Drift-aware cooperative timers with missed-tick coalescing."""
+from dataclasses import dataclass
+import time
+
+
+@dataclass(frozen=True)
+class TimerEvent:
+    scheduled_ns: int
+    actual_ns: int
+    missed_periods: int
+
+
+class Timer:
+    def __init__(self, period_ns, callback, clock, *, start_immediately=False):
+        if isinstance(period_ns, bool) or not isinstance(period_ns, int) or period_ns < 1:
+            raise ValueError("period_ns must be a positive integer")
+        if not callable(callback):
+            raise TypeError("timer callback must be callable")
+        self.period_ns = period_ns
+        self.callback = callback
+        self.clock = clock
+        now = clock.now_ns()
+        self.next_due_ns = now if start_immediately else now + period_ns
+        self.enabled = True
+        self.closed = False
+        self.fired = 0
+        self.missed_periods = 0
+        self.callback_errors = 0
+        self.last_error = None
+        self.last_duration_ns = 0
+
+    def dispatch_if_due(self):
+        if not self.enabled or self.closed:
+            return False
+        now = self.clock.now_ns()
+        if now < self.next_due_ns:
+            return False
+        scheduled = self.next_due_ns
+        missed = (now - scheduled) // self.period_ns
+        self.next_due_ns = scheduled + (missed + 1) * self.period_ns
+        event = TimerEvent(scheduled, now, int(missed))
+        started = time.monotonic_ns()
+        try:
+            self.callback(event)
+        except Exception as exc:
+            self.callback_errors += 1
+            self.last_error = f"{type(exc).__name__}: {exc}"
+        else:
+            self.fired += 1
+            self.last_error = None
+        finally:
+            self.missed_periods += int(missed)
+            self.last_duration_ns = time.monotonic_ns() - started
+        return True
+
+    def close(self):
+        self.enabled = False
+        self.closed = True
