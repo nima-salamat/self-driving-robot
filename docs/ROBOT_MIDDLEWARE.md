@@ -340,7 +340,8 @@ The following additions are now implemented and covered by dedicated tests:
   failed measurements are counted and never interrupt message delivery.
 - **Motion command validation:** `MotionCommandValidator` checks configured
   steering/speed/brake limits, source allowlist and registered producer epoch,
-  strict sequence progression, timestamp age, command TTL, runtime mode,
+  strict sequence progression, command and safety-snapshot freshness, command TTL,
+  runtime mode,
   actuator readiness, armed/inhibit/E-stop state, and an explicit STOP marker.
   A STOP command is accepted through motion inhibit only when it has the
   configured zero-speed target and minimum brake. No values are silently

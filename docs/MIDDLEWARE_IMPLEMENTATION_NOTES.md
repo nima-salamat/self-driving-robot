@@ -46,10 +46,15 @@ This is an in-process snapshot API. A Prometheus/OpenTelemetry exporter, histogr
 Construction requires:
 - hardware-profile steering, target-speed and brake ranges;
 - the configured stop speed and minimum braking value;
-- maximum command validity and source-age windows;
+- maximum command validity, command source-age and safety-snapshot-age windows;
 - an allowlist of command-producing node identities and an explicit runtime mode.
 
-Before accepting motion, validation checks the message header, producer timestamp, expiry window, source allowlist, registered producer epoch, strictly increasing per-source sequence, runtime mode, actuator readiness, configured physical ranges, and the armed/motion-inhibit/E-stop state. It rejects out-of-range values; it never clamps a command.
+Before accepting motion, validation checks the safety snapshot's own timestamp
+and expiry first, then the message header, producer timestamp, command expiry,
+source allowlist, registered producer epoch, strictly increasing per-source
+sequence, runtime mode, actuator readiness, configured physical ranges, and the
+armed/motion-inhibit/E-stop state. A stale or future safety snapshot is rejected.
+Out-of-range commands are rejected; they are never clamped.
 
 A STOP can pass through motion inhibit only when the caller explicitly marks `is_stop=True`, target speed equals the configured stop target, and brake meets the configured minimum. Actuator readiness is still mandatory. The validator does not unlock an MCU latch, clear an E-stop, arm the robot, or send a command.
 
@@ -67,6 +72,7 @@ limits = MotionCommandLimits(
     minimum_stop_brake=profile.stop_brake,
     max_validity_ns=profile.command_ttl_ns,
     max_source_age_ns=profile.max_command_age_ns,
+    max_safety_state_age_ns=profile.max_safety_state_age_ns,
 )
 validator = MotionCommandValidator(
     limits,
@@ -77,6 +83,8 @@ validator.register_source_epoch("/city/controller", handshake.source_epoch)
 
 safety_state = CommandSafetyState(
     mode="physical",
+    timestamp_ns=context.clock.now_ns(),
+    valid_until_ns=context.clock.now_ns() + profile.max_safety_state_age_ns,
     armed=controller.is_armed(),
     motion_inhibited=controller.motion_inhibited,
     emergency_stop_latched=controller.emergency_stop_latched,

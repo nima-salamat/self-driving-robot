@@ -21,6 +21,7 @@ LIMITS = MotionCommandLimits(
     minimum_stop_brake=0.8,
     max_validity_ns=100,
     max_source_age_ns=50,
+    max_safety_state_age_ns=50,
 )
 
 
@@ -53,6 +54,8 @@ def command(
 def state(**kwargs):
     values = {
         "mode": "physical",
+        "timestamp_ns": 100,
+        "valid_until_ns": 200,
         "armed": True,
         "motion_inhibited": False,
         "emergency_stop_latched": False,
@@ -110,6 +113,27 @@ class MotionCommandSafetyTests(unittest.TestCase):
                 )
                 self.assertFalse(result.accepted)
                 self.assertEqual(result.reason, reason)
+
+    def test_stale_future_and_expired_safety_snapshots_are_rejected(self):
+        validator = self.make_validator()
+        self.assertEqual(
+            validator.validate(
+                command(), state(timestamp_ns=60), now_ns=120
+            ).reason,
+            "safety_state_stale",
+        )
+        self.assertEqual(
+            validator.validate(
+                command(), state(timestamp_ns=121, valid_until_ns=200), now_ns=120
+            ).reason,
+            "safety_state_from_future",
+        )
+        self.assertEqual(
+            validator.validate(
+                command(), state(valid_until_ns=120), now_ns=120
+            ).reason,
+            "safety_state_expired",
+        )
 
     def test_invalid_header_is_rejected(self):
         result = self.make_validator().validate(
@@ -241,6 +265,7 @@ class MotionCommandSafetyTests(unittest.TestCase):
                 brake_min=0, brake_max=1,
                 stop_target_speed=0, minimum_stop_brake=0.5,
                 max_validity_ns=10, max_source_age_ns=10,
+                max_safety_state_age_ns=10,
             )
         with self.assertRaises(ValueError):
             MotionCommandLimits(
@@ -249,6 +274,7 @@ class MotionCommandSafetyTests(unittest.TestCase):
                 brake_min=0, brake_max=1,
                 stop_target_speed=0, minimum_stop_brake=0.5,
                 max_validity_ns=10, max_source_age_ns=10,
+                max_safety_state_age_ns=10,
             )
 
     def test_message_stop_marker_must_be_boolean(self):

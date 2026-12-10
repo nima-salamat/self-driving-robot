@@ -35,6 +35,7 @@ class MotionCommandLimits:
     minimum_stop_brake: float
     max_validity_ns: int
     max_source_age_ns: int
+    max_safety_state_age_ns: int
 
     def __post_init__(self):
         for name in (
@@ -55,7 +56,9 @@ class MotionCommandLimits:
             raise ValueError("stop_target_speed must be within target speed limits")
         if not self.brake_min <= self.minimum_stop_brake <= self.brake_max:
             raise ValueError("minimum_stop_brake must be within brake limits")
-        for name in ("max_validity_ns", "max_source_age_ns"):
+        for name in (
+            "max_validity_ns", "max_source_age_ns", "max_safety_state_age_ns"
+        ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
@@ -66,6 +69,8 @@ class CommandSafetyState:
     """Snapshot of the safety interlocks at the command acceptance boundary."""
 
     mode: str
+    timestamp_ns: int
+    valid_until_ns: int
     armed: bool
     motion_inhibited: bool = False
     emergency_stop_latched: bool = False
@@ -74,6 +79,12 @@ class CommandSafetyState:
     def __post_init__(self):
         if self.mode not in ("physical", "simulation"):
             raise ValueError("mode must be 'physical' or 'simulation'")
+        for name in ("timestamp_ns", "valid_until_ns"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if self.valid_until_ns <= self.timestamp_ns:
+            raise ValueError("valid_until_ns must be later than timestamp_ns")
         for name in (
             "armed", "motion_inhibited", "emergency_stop_latched", "actuator_ready"
         ):
@@ -158,6 +169,13 @@ class MotionCommandValidator:
             raise TypeError("state must be a CommandSafetyState")
         if isinstance(now_ns, bool) or not isinstance(now_ns, int) or now_ns < 0:
             raise ValueError("now_ns must be a non-negative integer")
+
+        if state.timestamp_ns > now_ns:
+            return self._reject("safety_state_from_future", command)
+        if now_ns >= state.valid_until_ns:
+            return self._reject("safety_state_expired", command)
+        if now_ns - state.timestamp_ns > limits.max_safety_state_age_ns:
+            return self._reject("safety_state_stale", command)
 
         header = command.header
         limits = self.limits
