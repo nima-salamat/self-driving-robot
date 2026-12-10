@@ -29,9 +29,10 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/middleware/adapters/perception.py` | Physical City/Race camera-to-lane Topic pipeline and LanePerceptionNode. |
 | `python/middleware/adapters/detectors.py` | Independent AprilTag, traffic-light, object and sign-worker Nodes/clients. |
 | `python/middleware/adapters/arduino_telemetry.py` | Best-effort publisher over the existing ArduinoConnection telemetry buffer; it owns no serial I/O. |
+| `python/middleware/adapters/runtime_state.py` | Read-only publisher of mode-owned odometry and controller/connection safety snapshots. |
 | `python/middleware/messages/perception.py` | Typed lane geometry and control-relevant lane observations. |
 | `python/middleware/messages/detectors.py` | Typed detector requests and AprilTag/light/object/sign observations. |
-| `python/middleware/messages/` | Timestamped image, perception and expiring motion message contracts. |
+| `python/middleware/messages/` | Timestamped image, perception, hardware telemetry, odometry, safety and expiring motion contracts. |
 | `python/middleware/{bus,node,qos,parameters,executor,clock}.py` | Backward-compatible import shims; new code should import from the grouped packages. |
 | `docs/ROBOT_MIDDLEWARE.md` | Architecture, safety invariants, migration sequence and performance criteria.
 

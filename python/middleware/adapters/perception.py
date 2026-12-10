@@ -166,7 +166,7 @@ class PhysicalPerceptionPipeline:
     def __init__(
         self, processor, *, mode, config, sign_worker=None,
         apriltag_detector=None, traffic_light_detector=None, object_detector=None,
-        arduino_connection=None, telemetry_parser=None,
+        arduino_connection=None, telemetry_parser=None, controller=None, odometry=None,
     ):
         if mode not in {"city", "race"}:
             raise ValueError("mode must be 'city' or 'race'")
@@ -332,6 +332,16 @@ class PhysicalPerceptionPipeline:
                     self.mode_node, "/hardware/arduino/telemetry",
                     ArduinoTelemetry, self._receive_hardware_telemetry,
                     qos=HARDWARE_TELEMETRY_QOS,
+                )
+            self.runtime_state_node = None
+            if controller is not None:
+                from .runtime_state import RuntimeStateSnapshotNode
+                self.runtime_state_node = self.context.create_node(
+                    "state_snapshot",
+                    namespace=f"/runtime/{mode}",
+                    node_class=RuntimeStateSnapshotNode,
+                    node_options={"controller": controller, "odometry": odometry},
+                    dependencies=(self.mode_node.fully_qualified_name,),
                 )
             self.context.start()
         except Exception:

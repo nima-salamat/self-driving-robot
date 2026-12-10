@@ -6,10 +6,13 @@ from .detectors import (
 from .image import ImageFrame
 from .hardware import ArduinoTelemetry
 from .perception import LanePerception
+from .state import OdometrySnapshot, SafetyStatus
 
 
 _SCHEMA_DEFINITIONS = (
     ("hardware.arduino_telemetry", ArduinoTelemetry, ("header", "received_at_ns", "line", "parsed_status"), "monotonic timestamps in ns; ultrasonic distances in cm; encoder counts in pulses; servo is a firmware command", "serial status has no common sensor frame; individual sensor frames are unspecified"),
+    ("state.odometry", OdometrySnapshot, ("header", "valid", "reason", "trajectory_available", "signed_pulses", "travel_cm", "signed_distance_cm", "x_cm", "y_cm", "heading_rad", "sample_age_s"), "distance in cm; heading in radians; sample age in seconds; encoder counts in pulses", "origin-relative estimated pose; not ground-truth localization"),
+    ("safety.status", SafetyStatus, ("header", "arduino_enabled", "arduino_connected", "actuator_ready", "firmware_faults", "motion_inhibited", "inhibit_reason", "stop_acknowledged", "connection_generation"), "monotonic header timestamp; connection generation is a serial-session counter", "not spatial data"),
     ("sensor.image_frame", ImageFrame, ("header", "width", "height", "channels", "encoding", "data"), "pixels; width and height in px", "camera_optical_frame image pixels"),
     ("perception.lane", LanePerception, ("header", "steering_angle", "error", "lane_type", "perception_valid", "crosswalk", "kp", "details"), "steering_angle in servo degrees; error in image pixels", "camera_optical_frame image geometry"),
     ("detector.image_request", ImageDetectionRequest, ("header", "detector", "frame"), "image pixels", "camera_optical_frame"),

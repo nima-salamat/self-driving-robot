@@ -54,6 +54,8 @@ class PhysicalModeRuntimeMixin:
             object_detector=getattr(self, "object_detector", None),
             arduino_connection=getattr(getattr(self, "control", None), "connection", None),
             telemetry_parser=getattr(getattr(self, "control", None), "parse_status_line", None),
+            controller=getattr(self, "control", None),
+            odometry=getattr(self, "odometry", None),
         )
         self._perception_middleware = pipeline
         self._last_camera_publish_receipt = None

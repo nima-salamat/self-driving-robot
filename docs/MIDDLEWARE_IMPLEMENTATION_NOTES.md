@@ -210,10 +210,13 @@ mode-specific mixins. Controller steering, actuation, safety and status parsing
 are separated into mixins behind the existing RobotController facade.
 
 The physical graph publishes typed Arduino telemetry by sampling the existing
-connection buffer; it does not add a serial reader/writer or feed odometry or
-control. The Stream API exposes `/api/middleware/graph` under the existing
+connection buffer; it does not add a serial reader/writer or feed control. A
+read-only runtime-state adapter publishes typed odometry snapshots from the
+mode-owned `EncoderOdometry.snapshot()` and safety snapshots from the existing
+controller/connection state. It never ingests encoder records or changes the
+motion inhibit, STOP acknowledgement, or firmware state. The Stream API exposes `/api/middleware/graph` under the existing
 authentication guard. It returns a bounded, read-only view and journal counters
 rather than journal event payloads, and includes the latest parsed hardware
-status without image/tensor data. Odometry, safety status, and physical
-motion-command integration remain outside middleware pending a contract and
-timing review.
+status without image/tensor data. Motion-command integration remains outside
+middleware because the command contract has no safe exact mapping to the
+firmware grammar.

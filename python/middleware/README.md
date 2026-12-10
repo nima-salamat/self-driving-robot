@@ -80,7 +80,8 @@ depend on the grouped package APIs, not the shims.
   CameraNode for optional lifecycle-managed capture. Physical City/Race now use
   CameraFramePublisher at their existing capture handoff and a
   PhysicalPerceptionPipeline for typed lane, AprilTag, traffic-light, object,
-  sign-worker, and read-only buffered Arduino telemetry topics. CameraNode is not started alongside
+  sign-worker, read-only buffered Arduino telemetry, and read-only runtime
+  odometry/safety snapshot topics. CameraNode is not started alongside
   the legacy City/Race camera loop.
 - Lifecycle transition history, parameter descriptors and runtime graph introspection.
 
