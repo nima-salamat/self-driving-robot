@@ -2,6 +2,7 @@
 from ..communication import ActionRegistry, ServiceRegistry, TopicBus
 from ..diagnostics import Metrics
 from ..journal import EventJournal
+from ..messages.schemas import register_message_schemas
 from ..runtime import Executor
 from ..schema import SchemaRegistry
 from ..state import StateStore
@@ -23,6 +24,7 @@ class MiddlewareContext:
 
         self.journal = EventJournal(self.clock)
         self.schemas = SchemaRegistry()
+        register_message_schemas(self.schemas)
         self.metrics = Metrics()
         self.bus = TopicBus(
             clock=self.clock, schema_registry=self.schemas, metrics=self.metrics

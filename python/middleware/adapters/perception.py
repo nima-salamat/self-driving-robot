@@ -10,6 +10,7 @@ import numpy as np
 from ..communication import PERCEPTION_LATEST, SENSOR_LATEST
 from ..core.node import Node
 from ..messages import ImageFrame, LanePerception, MessageHeader
+from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from .camera import CameraFramePublisher
 
 logger = logging.getLogger(__name__)
@@ -56,11 +57,11 @@ class LanePerceptionNode(Node):
         self.last_error = None
 
     def on_configure(self):
-        self.result_publisher = self.create_publisher(
-            self.result_topic, LanePerception, qos=PERCEPTION_LATEST
+        self.result_publisher = create_schema_publisher(
+            self, self.result_topic, LanePerception, qos=PERCEPTION_LATEST
         )
-        self._frame_subscription = self.create_subscription(
-            self.frame_topic, ImageFrame, self._on_frame, qos=SENSOR_LATEST
+        self._frame_subscription = create_schema_subscription(
+            self, self.frame_topic, ImageFrame, self._on_frame, qos=SENSOR_LATEST
         )
 
     def set_debug_frame(self, sequence, debug_frame):
@@ -276,9 +277,9 @@ class PhysicalPerceptionPipeline:
                 namespace=f"/modes/{mode}",
                 dependencies=dependencies,
             )
-            self.mode_node.create_subscription(
-                self.result_topic, LanePerception, self._receive_observation,
-                qos=PERCEPTION_LATEST,
+            create_schema_subscription(
+                self.mode_node, self.result_topic, LanePerception,
+                self._receive_observation, qos=PERCEPTION_LATEST,
             )
 
             self.sign_client = SignDetectionClient(

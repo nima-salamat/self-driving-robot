@@ -14,6 +14,7 @@ import uuid
 from ..communication import PERCEPTION_LATEST, SENSOR_LATEST, STATE_BOUNDED
 from ..core.node import Node
 from ..messages import MessageHeader
+from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from ..messages.detectors import (
     AprilTagObservation,
     ImageDetectionRequest,
@@ -63,11 +64,11 @@ class _SynchronousDetectorNode(Node):
         self.last_error = None
 
     def on_configure(self):
-        self.result_publisher = self.create_publisher(
-            self.result_topic, self.result_message_type, qos=STATE_BOUNDED
+        self.result_publisher = create_schema_publisher(
+            self, self.result_topic, self.result_message_type, qos=STATE_BOUNDED
         )
-        self._request_subscription = self.create_subscription(
-            self.request_topic, ImageDetectionRequest,
+        self._request_subscription = create_schema_subscription(
+            self, self.request_topic, ImageDetectionRequest,
             self._on_request, qos=STATE_BOUNDED,
         )
 
@@ -183,11 +184,11 @@ class _SynchronousDetectorClient:
         self._epoch = uuid.uuid4().hex
         self._lock = threading.RLock()
         self._results = OrderedDict()
-        self._request_publisher = mode_node.create_publisher(
-            request_topic, ImageDetectionRequest, qos=STATE_BOUNDED
+        self._request_publisher = create_schema_publisher(
+            mode_node, request_topic, ImageDetectionRequest, qos=STATE_BOUNDED
         )
-        self._result_subscription = mode_node.create_subscription(
-            self.result_topic, self.result_message_type,
+        self._result_subscription = create_schema_subscription(
+            mode_node, self.result_topic, self.result_message_type,
             self._receive, qos=STATE_BOUNDED,
         )
 
@@ -305,11 +306,11 @@ class SignDetectionNode(Node):
             self._debug_results.clear()
 
     def on_configure(self):
-        self.result_publisher = self.create_publisher(
-            self.result_topic, SignDetectionObservation, qos=STATE_BOUNDED
+        self.result_publisher = create_schema_publisher(
+            self, self.result_topic, SignDetectionObservation, qos=STATE_BOUNDED
         )
-        self._command_subscription = self.create_subscription(
-            self.request_topic, SignDetectionCommand,
+        self._command_subscription = create_schema_subscription(
+            self, self.request_topic, SignDetectionCommand,
             self._on_command, qos=SENSOR_LATEST,
         )
 
@@ -423,11 +424,11 @@ class SignDetectionClient:
         self._sequence = 0
         self._lock = threading.RLock()
         self._latest = None
-        self._request_publisher = mode_node.create_publisher(
-            request_topic, SignDetectionCommand, qos=SENSOR_LATEST
+        self._request_publisher = create_schema_publisher(
+            mode_node, request_topic, SignDetectionCommand, qos=SENSOR_LATEST
         )
-        self._result_subscription = mode_node.create_subscription(
-            detector_node.result_topic, SignDetectionObservation,
+        self._result_subscription = create_schema_subscription(
+            mode_node, detector_node.result_topic, SignDetectionObservation,
             self._receive, qos=STATE_BOUNDED,
         )
         self._closed = False

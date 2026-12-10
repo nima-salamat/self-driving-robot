@@ -98,12 +98,12 @@ class CameraFramePublisher:
         self._create_publishers()
 
     def _create_publishers(self):
-        raw_publisher = self.node.create_publisher(
-            self.raw_topic, ImageFrame, qos=self.qos
+        raw_publisher = create_schema_publisher(
+            self.node, self.raw_topic, ImageFrame, qos=self.qos
         )
         try:
-            resized_publisher = self.node.create_publisher(
-                self.resized_topic, ImageFrame, qos=self.qos
+            resized_publisher = create_schema_publisher(
+                self.node, self.resized_topic, ImageFrame, qos=self.qos
             )
         except Exception:
             # Endpoint creation is transactional: do not leave a raw publisher
