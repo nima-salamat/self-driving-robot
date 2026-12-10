@@ -230,6 +230,18 @@ class ActionRegistry:
         for key in terminal[:excess]:
             self._goals.pop(key, None)
 
+    def describe(self):
+        active_by_action = {}
+        for handle in self.active_goals():
+            active_by_action[handle.action_name] = active_by_action.get(handle.action_name, 0) + 1
+        return {
+            name: {
+                "enabled": enabled,
+                "active_goals": active_by_action.get(name, 0),
+            }
+            for name, (_, _, _, _, enabled) in sorted(self._servers.items())
+        }
+
     def dispatch_one(self):
         return self.spin_once(max_steps=1) > 0
 
