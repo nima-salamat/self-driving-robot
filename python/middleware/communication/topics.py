@@ -63,13 +63,24 @@ class Subscription:
         with self._lock:
             return self.closed or not self._enabled or len(self._queue) < self.qos.depth
 
-    def enqueue(self, message, *, now_ns=None):
+    def enqueue(self, message, *, now_ns=None, expires_at_ns=None):
         if not isinstance(message, self.message_type):
             raise TypeError(f"{self.topic} expects {self.message_type.__name__}")
         stamp = self.clock.now_ns() if now_ns is None else now_ns
         if isinstance(stamp, bool) or not isinstance(stamp, int) or stamp < 0:
             raise ValueError("enqueue timestamp must be a non-negative integer")
+        if expires_at_ns is None and self.qos.lifespan_ns is not None:
+            expires_at_ns = stamp + self.qos.lifespan_ns
+        if expires_at_ns is not None and (
+            isinstance(expires_at_ns, bool)
+            or not isinstance(expires_at_ns, int)
+            or expires_at_ns < 0
+        ):
+            raise ValueError("expires_at_ns must be a non-negative integer or None")
         with self._lock:
+            if expires_at_ns is not None and stamp >= expires_at_ns:
+                self.dropped += 1
+                return False
             if not self._enabled or self.closed:
                 return False
             if len(self._queue) >= self.qos.depth:
@@ -82,7 +93,7 @@ class Subscription:
                     missed = (stamp - self._next_deadline_ns) // self.qos.deadline_ns + 1
                     self.deadline_misses += int(missed)
                 self._next_deadline_ns = stamp + self.qos.deadline_ns
-            self._queue.append((stamp, message))
+            self._queue.append((stamp, message, expires_at_ns))
             return True
 
     def take(self, *, now_ns=None):
@@ -98,7 +109,10 @@ class Subscription:
                     self.deadline_misses += int(missed)
                     self._next_deadline_ns += int(missed) * self.qos.deadline_ns
             while self._queue:
-                enqueued_ns, message = self._queue.popleft()
+                enqueued_ns, message, expires_at_ns = self._queue.popleft()
+                if expires_at_ns is not None and current >= expires_at_ns:
+                    self.dropped += 1
+                    continue
                 queue_age = current - enqueued_ns
                 if queue_age < 0:
                     self.dropped += 1
@@ -425,10 +439,22 @@ class TopicBus:
                     self._check_compatible(
                         subscription.topic, publisher.qos, subscription.qos
                     )
-                    retained.extend(tuple(publisher._history or ()))
+                    for published_ns, message, publisher_expiry_ns in tuple(publisher._history or ()):
+                        subscriber_expiry_ns = (
+                            published_ns + subscription.qos.lifespan_ns
+                            if subscription.qos.lifespan_ns is not None else None
+                        )
+                        expiries = [
+                            value for value in (publisher_expiry_ns, subscriber_expiry_ns)
+                            if value is not None
+                        ]
+                        retained.append((message, min(expiries) if expiries else None))
         accepted = 0
-        for message in retained:
-            accepted += bool(subscription.enqueue(message))
+        replay_now_ns = self.clock.now_ns()
+        for message, expires_at_ns in retained:
+            accepted += bool(subscription.enqueue(
+                message, now_ns=replay_now_ns, expires_at_ns=expires_at_ns
+            ))
         return accepted
 
     def publish(self, topic, message, *, publisher=None):
@@ -478,12 +504,26 @@ class TopicBus:
                         missed = (now_ns - due_ns) // publisher.qos.deadline_ns + 1
                         publisher.deadline_misses += int(missed)
                     publisher._next_deadline_ns = now_ns + publisher.qos.deadline_ns
-                if publisher._history is not None:
-                    publisher._history.append(message)
-                accepted = sum(
-                    bool(sub.enqueue(message, now_ns=now_ns))
-                    for sub in subscriptions
+                publisher_expiry_ns = (
+                    now_ns + publisher.qos.lifespan_ns
+                    if publisher.qos.lifespan_ns is not None else None
                 )
+                if publisher._history is not None:
+                    publisher._history.append((now_ns, message, publisher_expiry_ns))
+                accepted = 0
+                for sub in subscriptions:
+                    subscriber_expiry_ns = (
+                        now_ns + sub.qos.lifespan_ns
+                        if sub.qos.lifespan_ns is not None else None
+                    )
+                    expiries = [
+                        value for value in (publisher_expiry_ns, subscriber_expiry_ns)
+                        if value is not None
+                    ]
+                    expires_at_ns = min(expiries) if expiries else None
+                    accepted += bool(sub.enqueue(
+                        message, now_ns=now_ns, expires_at_ns=expires_at_ns
+                    ))
             finally:
                 for sub in reversed(locked):
                     sub._lock.release()
@@ -667,6 +707,7 @@ class TopicBus:
                             "schema_name": pub.schema_name,
                             "schema_version": pub.schema_version,
                             "deadline_ns": pub.qos.deadline_ns,
+                            "lifespan_ns": pub.qos.lifespan_ns,
                             "deadline_misses": pub.deadline_misses,
                             "liveliness": pub.qos.liveliness.value,
                             "liveliness_lease_duration_ns": pub.qos.liveliness_lease_duration_ns,
@@ -677,6 +718,7 @@ class TopicBus:
                             "reliability": sub.qos.reliability.value,
                             "durability": sub.qos.durability.value,
                             "depth": sub.qos.depth,
+                            "lifespan_ns": sub.qos.lifespan_ns,
                             "schema_name": sub.schema_name,
                             "schema_version": sub.schema_version,
                         } for sub in self._subscriptions.get(topic, ())),
