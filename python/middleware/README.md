@@ -61,6 +61,33 @@ Executor(bus).spin_once()
 assert received == [42]
 ```
 
+## Unified runtime example
+
+```python
+from middleware import MiddlewareContext
+
+runtime = MiddlewareContext()
+camera = runtime.create_node("camera_node")
+planner = runtime.create_node("planner_node")
+
+camera.declare_parameter("fps", 60, validator=lambda value: value > 0)
+camera.create_publisher("/sensors/camera/status", str)
+planner.create_subscription("/sensors/camera/status", str, print)
+
+camera.configure()
+planner.configure()
+camera.activate()
+planner.activate()
+
+camera.publishers[0].publish("camera ready")
+runtime.executor.spin_once()
+runtime.shutdown()
+```
+
+Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned
+endpoints. Action handlers must be generator functions and are advanced by the
+same executor as topic callbacks and timers.
+
 ## Execution and safety model
 
 - The executor creates no worker threads; callbacks run on the thread calling
