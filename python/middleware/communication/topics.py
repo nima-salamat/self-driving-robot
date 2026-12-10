@@ -652,6 +652,9 @@ class TopicBus:
                         self._subscription_stats(sub)["deadline_misses"]
                         for sub in self._subscriptions.get(topic, ())
                     ),
+                    "publisher_deadline_misses": sum(
+                        pub.deadline_misses for pub in self._publishers.get(topic, ())
+                    ),
                     "schemas": tuple({
                         "name": pub.schema_name,
                         "version": pub.schema_version,
