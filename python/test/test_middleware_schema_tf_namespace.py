@@ -250,10 +250,13 @@ class MiddlewareExtensionTests(unittest.TestCase):
         bus = TopicBus(clock=clock)
         writer = Node("writer", bus)
         reader = Node("reader", bus)
-        publisher = writer.create_publisher("/deadline/data", int)
+        deadline_qos = QoSProfile(deadline_ns=50)
+        publisher = writer.create_publisher(
+            "/deadline/data", int, qos=deadline_qos
+        )
         subscription = reader.create_subscription(
             "/deadline/data", int, lambda value: None,
-            qos=QoSProfile(deadline_ns=50),
+            qos=deadline_qos,
         )
         writer.configure()
         reader.configure()
