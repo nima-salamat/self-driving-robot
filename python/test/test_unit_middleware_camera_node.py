@@ -30,6 +30,16 @@ class FakeCamera:
         self.camera_initialized = False
 
 
+class InvalidFrameCamera(FakeCamera):
+    def capture_frame(self, with_resize=True):
+        self.calls += 1
+        self.captured.set()
+        self.last_capture_valid = False
+        # The legacy Camera can return an intermediate array after a failed
+        # undistortion/capture path; it must not be published as a fresh frame.
+        return self.frame, self.resized if with_resize else None
+
+
 class CameraNodeTests(unittest.TestCase):
     def test_context_camera_node_publishes_copied_raw_and_resized_frames(self):
         runtime = MiddlewareContext()
@@ -100,6 +110,34 @@ class CameraNodeTests(unittest.TestCase):
         camera_node.activate()
         self.assertTrue(cameras[1].captured.wait(1.0))
         camera_node.deactivate()
+        runtime.shutdown()
+
+    def test_invalid_non_none_camera_frame_is_never_published(self):
+        runtime = MiddlewareContext()
+        received = []
+        consumer = runtime.create_node("consumer")
+        consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
+        )
+        consumer.configure()
+        consumer.activate()
+
+        camera = InvalidFrameCamera()
+        node = runtime.create_node(
+            "camera",
+            node_class=CameraNode,
+            node_options={"camera": camera, "owns_camera": False},
+        )
+        node.configure()
+        node.activate()
+        self.assertTrue(camera.captured.wait(1.0))
+        node.deactivate()
+        runtime.executor.spin_once(max_callbacks=8)
+
+        self.assertEqual(node.frames_published, 0)
+        self.assertGreaterEqual(node.frames_skipped, 1)
+        self.assertEqual(received, [])
+        node.cleanup()
         runtime.shutdown()
 
     def test_external_camera_is_not_released_without_ownership(self):
