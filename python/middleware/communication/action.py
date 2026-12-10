@@ -74,7 +74,9 @@ class ActionRegistry:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
-        self.clock = clock or SystemClock()
+        self.clock = clock if clock is not None else SystemClock()
+        if not callable(getattr(self.clock, "now_ns", None)):
+            raise TypeError("clock must provide now_ns()")
         self.max_active_goals = max_active_goals
         self.history_limit = history_limit
         self._servers = {}
