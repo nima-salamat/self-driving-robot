@@ -13,18 +13,24 @@ class NodeRegistry:
         if not hasattr(node, "state") or not hasattr(node, "publishers") or not hasattr(node, "subscriptions"):
             raise TypeError("node does not implement the lifecycle resource contract")
         with self._lock:
-            if node.name in self._nodes and self._nodes[node.name] is not node:
-                raise ValueError(f"Duplicate node name: {node.name}")
-            self._nodes[node.name] = node
+            key = getattr(node, "fully_qualified_name", node.name)
+            if key in self._nodes and self._nodes[key] is not node:
+                raise ValueError(f"Duplicate node name: {key}")
+            self._nodes[key] = node
 
     def remove(self, node):
         with self._lock:
-            if self._nodes.get(node.name) is node:
-                del self._nodes[node.name]
+            key = getattr(node, "fully_qualified_name", node.name)
+            if self._nodes.get(key) is node:
+                del self._nodes[key]
 
     def get(self, name):
         with self._lock:
-            return self._nodes.get(name)
+            exact = self._nodes.get(name)
+            if exact is not None:
+                return exact
+            matches = [node for node in self._nodes.values() if node.name == name]
+            return matches[0] if len(matches) == 1 else None
 
     def nodes(self):
         with self._lock:
@@ -34,6 +40,8 @@ class NodeRegistry:
         with self._lock:
             return tuple({
                 "name": node.name,
+                "namespace": getattr(node, "namespace", "/"),
+                "fully_qualified_name": getattr(node, "fully_qualified_name", node.name),
                 "state": node.state.value,
                 "publishers": tuple(pub.topic for pub in node.publishers),
                 "subscriptions": tuple(sub.topic for sub in node.subscriptions),
