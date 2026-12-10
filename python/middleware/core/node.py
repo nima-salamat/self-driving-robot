@@ -121,13 +121,13 @@ class Node:
         if actions is not None:
             self.actions = actions
 
-    def declare_parameter(self, name, default, validator=None):
+    def declare_parameter(self, name, default, validator=None, *, descriptor=None):
         if self.parameters is None:
             raise RuntimeError("No ParameterStore is attached to this node")
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Parameters can only be declared before node activation")
         key = self._parameter_key(name)
-        self.parameters.declare(key, default, validator)
+        self.parameters.declare(key, default, validator, descriptor=descriptor)
         return key
 
     def get_parameter(self, name):
