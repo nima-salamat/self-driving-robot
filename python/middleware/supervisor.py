@@ -95,8 +95,8 @@ class RuntimeSupervisor:
         return policy
 
     def _display_name(self, key):
-        node = self._policies[key][0]
-        return key if getattr(node, "namespace", "/") != "/" else node.name
+        # Always expose an unambiguous identity, including root-namespace nodes.
+        return key
 
     def _ordered_names(self):
         names = set(self._policies)
@@ -228,6 +228,13 @@ class RuntimeSupervisor:
             except Exception as exc:
                 self._faults.append((self.clock.now_ns(), "deactivation_failed", f"{name}: {exc}"))
         self._faults.append((self.clock.now_ns(), node_name, reason))
+        self._record(
+            "supervisor_fault",
+            node_name,
+            reason=reason,
+            affected_nodes=len(affected),
+            critical=critical,
+        )
         if critical:
             # The complete runtime has been stopped; a later explicit start_all()
             # is the only supported way to bring the dependency graph back.
