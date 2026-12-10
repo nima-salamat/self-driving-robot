@@ -183,3 +183,16 @@ RaceStartGate, RaceFinishState, adaptive obstacle planning, PID, Arduino and
 firmware remain outside the detector Nodes. The synchronous Nodes do not
 create parallel inference workers, and hardware performance still needs to
 be measured on the target Raspberry Pi.
+
+
+### Crosswalk extraction boundary
+
+The `LanePerception` message carries City crosswalk classification, color
+and geometry metadata. The line-extraction algorithm itself remains in the
+City lane processor because it consumes the same perspective-transformed
+frame and configured crosswalk ROI used by that processor and contributes
+geometry to the existing debug overlay. A second independent image subscriber
+would need a sequence-matched transformed-frame handoff to avoid duplicating
+or drifting that geometry. Green confirmation, dwell timing and crossing
+permission remain City behavior policy. A separate Crosswalk Node is the next
+safe extraction after that handoff is designed and tested.

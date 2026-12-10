@@ -188,6 +188,17 @@ through typed topics. The original worker still owns its bounded queue/shared
 memory and remains responsible for model execution. The robot runtime retains
 worker shutdown ownership.
 
+City's crosswalk *classification* is currently a typed part of the
+`LanePerception` result (`crosswalk`, `crosswalk_color`,
+`crosswalk_geometry`), not a separate Node yet. The existing algorithm shares
+the lane processor's perspective-transformed frame and configured `CW_*` ROI,
+and its Hough/LSD line geometry is also used by the legacy debug overlay.
+Duplicating that preprocessing in a second subscriber would risk different
+frame geometry and mismatched observations. A standalone Crosswalk Node is
+therefore deliberately deferred until the shared transformed-frame handoff and
+debug geometry can be split without changing detector behavior. Green-window
+confirmation, dwell timing and crossing/maneuver permission remain City policy.
+
 Traffic-light green-window confirmation, STOP-hold state, AprilTag/sign
 interpretation, City crosswalk maneuver policy, Race start/finish gates,
 adaptive-obstacle planning, stream rendering, PID/controller, Arduino serial
