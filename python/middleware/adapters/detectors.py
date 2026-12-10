@@ -535,8 +535,12 @@ class SignDetectionClient:
 
     def close(self):
         if self._closed:
-            return
+            return True
         self._closed = True
         worker = self.detector_node.worker
-        if worker is not None:
-            worker.close()
+        if worker is None:
+            return True
+        close = getattr(worker, "close", None)
+        if callable(close):
+            return close()
+        return True

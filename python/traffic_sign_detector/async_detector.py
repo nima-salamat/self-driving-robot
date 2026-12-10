@@ -237,8 +237,32 @@ class AsyncSignDetector:
                 "last_latency_ms": self._last_latency_ms,
                 "last_error": self._last_error,
             }
-    def close(self):
+    def close(self, timeout_s=1.0):
+        """Stop the worker and report whether its thread actually terminated.
+
+        Inference cannot be safely interrupted inside a Python thread. A timeout
+        therefore leaves the daemon worker to finish its current call and makes
+        the incomplete shutdown visible to the caller.
+        """
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or not math.isfinite(timeout_s)
+            or timeout_s < 0
+        ):
+            raise ValueError("timeout_s must be a finite non-negative number")
+
         self.pause()
         self._stop.set()
-        if self._worker.is_alive() and self._worker is not threading.current_thread():
-            self._worker.join(timeout=1.0)
+        if self._worker is threading.current_thread():
+            return False
+        if self._worker.is_alive():
+            self._worker.join(timeout=float(timeout_s))
+        stopped = not self._worker.is_alive()
+        if not stopped:
+            logging.getLogger(__name__).error(
+                "Async sign detector thread did not stop within %.3f seconds; "
+                "it will exit after the current inference returns",
+                float(timeout_s),
+            )
+        return stopped
