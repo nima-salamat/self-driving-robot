@@ -8,6 +8,10 @@ class NodeRegistry:
         self._nodes = {}
 
     def add(self, node):
+        if not isinstance(getattr(node, "name", None), str) or not node.name:
+            raise TypeError("node must expose a non-empty string name")
+        if not hasattr(node, "state") or not hasattr(node, "publishers") or not hasattr(node, "subscriptions"):
+            raise TypeError("node does not implement the lifecycle resource contract")
         with self._lock:
             if node.name in self._nodes and self._nodes[node.name] is not node:
                 raise ValueError(f"Duplicate node name: {node.name}")
