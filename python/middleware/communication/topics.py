@@ -282,6 +282,7 @@ class TopicBus:
         self._lock = threading.RLock()
         self.clock = clock if clock is not None else SystemClock()
         self.schema_registry = schema_registry
+        self.journal = None
         if schema_registry is not None and not callable(getattr(schema_registry, "accepts", None)):
             raise TypeError("schema_registry must provide accepts()")
         if not callable(getattr(self.clock, "now_ns", None)):
@@ -345,8 +346,8 @@ class TopicBus:
         qos = QoSProfile() if qos is None else qos
         if not isinstance(qos, QoSProfile):
             raise TypeError("qos must be a QoSProfile")
-        self._register_type(topic, message_type)
         schema = self._schema_contract(message_type, schema_name, schema_version)
+        self._register_type(topic, message_type)
         with self._lock:
             existing = self._topic_types.get(topic)
             if existing is not None and existing is not message_type:
@@ -604,6 +605,10 @@ class TopicBus:
                         self._subscription_stats(sub)["deadline_misses"]
                         for sub in self._subscriptions.get(topic, ())
                     ),
+                    "schemas": tuple({
+                        "name": pub.schema_name,
+                        "version": pub.schema_version,
+                    } for pub in self._publishers.get(topic, ())),
                     "qos": {
                         "publishers": tuple({
                             "reliability": pub.qos.reliability.value,
