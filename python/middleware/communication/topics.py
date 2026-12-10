@@ -6,7 +6,7 @@ import time
 
 from ..core.clock import SystemClock
 from ..core.names import validate_endpoint_name
-from .qos import OverflowPolicy, QoSProfile
+from .qos import DurabilityPolicy, OverflowPolicy, QoSProfile, qos_compatibility
 
 
 @dataclass
@@ -16,6 +16,7 @@ class Subscription:
     message_type: type
     qos: QoSProfile
     clock: object = field(default_factory=SystemClock, repr=False)
+    _bus: object = field(default=None, repr=False)
     _enabled: bool = field(default=False, init=False, repr=False)
     _queue: object = field(default_factory=deque, init=False, repr=False)
     _lock: object = field(default_factory=threading.RLock, init=False, repr=False)
@@ -37,13 +38,17 @@ class Subscription:
     def _set_enabled(self, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("subscription enabled state must be bool")
+        replay = False
         with self._lock:
             if self.closed and enabled:
                 raise RuntimeError("A closed subscription cannot be reactivated")
             if enabled and not self._enabled:
                 self.consecutive_failures = 0
                 self.last_error = None
+                replay = self.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
             self._enabled = enabled
+        if replay and self._bus is not None:
+            self._bus._replay_retained(self)
 
     def enqueue(self, message, *, now_ns=None):
         if not isinstance(message, self.message_type):
@@ -186,12 +191,17 @@ class Subscription:
 class Publisher:
     """Publisher state changes and publish admission are serialized by its bus."""
 
-    def __init__(self, bus, topic, message_type):
+    def __init__(self, bus, topic, message_type, qos):
         self._bus = bus
         self.topic = topic
         self.message_type = message_type
+        self.qos = qos
         self._enabled = False
         self._closed = False
+        self._history = (
+            deque(maxlen=qos.depth)
+            if qos.durability == DurabilityPolicy.TRANSIENT_LOCAL else None
+        )
 
     @property
     def enabled(self):
@@ -240,10 +250,21 @@ class TopicBus:
                 raise TypeError(f"Topic {topic} already uses {existing.__name__}")
             self._topic_types[topic] = message_type
 
-    def create_publisher(self, topic, message_type):
+    @staticmethod
+    def _check_compatible(topic, offered, requested):
+        compatible, reason = qos_compatibility(offered, requested)
+        if not compatible:
+            raise ValueError(f"Incompatible QoS for {topic}: {reason}")
+
+    def create_publisher(self, topic, message_type, qos=None):
+        qos = QoSProfile() if qos is None else qos
+        if not isinstance(qos, QoSProfile):
+            raise TypeError("qos must be a QoSProfile")
         self._register_type(topic, message_type)
-        publisher = Publisher(self, topic, message_type)
         with self._lock:
+            for sub in self._subscriptions.get(topic, ()):
+                self._check_compatible(topic, qos, sub.qos)
+            publisher = Publisher(self, topic, message_type, qos)
             self._publishers.setdefault(topic, []).append(publisher)
         return publisher
 
@@ -255,10 +276,34 @@ class TopicBus:
         if not isinstance(qos, QoSProfile):
             raise TypeError("qos must be a QoSProfile")
         self._register_type(topic, message_type)
-        sub = Subscription(topic, callback, message_type, qos, clock=self.clock)
         with self._lock:
+            for publisher in self._publishers.get(topic, ()):
+                self._check_compatible(topic, publisher.qos, qos)
+            sub = Subscription(topic, callback, message_type, qos, clock=self.clock, _bus=self)
             self._subscriptions.setdefault(topic, []).append(sub)
         return sub
+
+    def _replay_retained(self, subscription):
+        # Only a transient-local reader requests historical samples. Each
+        # publisher retains its own bounded history, as DDS writers do.
+        with self._lock:
+            if subscription.closed or not subscription.enabled:
+                return 0
+            publishers = tuple(self._publishers.get(subscription.topic, ()))
+            retained = []
+            for publisher in publishers:
+                if (
+                    not publisher.closed
+                    and publisher.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+                ):
+                    self._check_compatible(
+                        subscription.topic, publisher.qos, subscription.qos
+                    )
+                    retained.extend(tuple(publisher._history or ()))
+        accepted = 0
+        for message in retained:
+            accepted += bool(subscription.enqueue(message))
+        return accepted
 
     def publish(self, topic, message, *, publisher=None):
         with self._lock:
@@ -277,6 +322,8 @@ class TopicBus:
                 raise TypeError(f"{topic} expects {expected.__name__}")
             if publisher is None:
                 raise RuntimeError("Publish through an active Publisher owned by a Node")
+            if publisher._history is not None:
+                publisher._history.append(message)
             subscriptions = tuple(self._subscriptions.get(topic, ()))
         return sum(bool(sub.enqueue(message)) for sub in subscriptions)
 
@@ -303,6 +350,8 @@ class TopicBus:
                 group.remove(publisher)
             publisher._enabled = False
             publisher._closed = True
+            if publisher._history is not None:
+                publisher._history.clear()
             if not group:
                 self._publishers.pop(publisher.topic, None)
             self._cleanup_topic(publisher.topic)
@@ -347,6 +396,18 @@ class TopicBus:
                         self._subscription_stats(sub)["callback_errors"]
                         for sub in self._subscriptions.get(topic, ())
                     ),
+                    "qos": {
+                        "publishers": tuple({
+                            "reliability": pub.qos.reliability.value,
+                            "durability": pub.qos.durability.value,
+                            "depth": pub.qos.depth,
+                        } for pub in self._publishers.get(topic, ())),
+                        "subscriptions": tuple({
+                            "reliability": sub.qos.reliability.value,
+                            "durability": sub.qos.durability.value,
+                            "depth": sub.qos.depth,
+                        } for sub in self._subscriptions.get(topic, ())),
+                    },
                 }
                 for topic, message_type in self._topic_types.items()
             }
