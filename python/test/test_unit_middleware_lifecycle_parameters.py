@@ -53,6 +53,9 @@ class LifecycleAndParameterTests(unittest.TestCase):
             list(range(1, len(transitions) + 1)),
         )
         self.assertTrue(all(event.timestamp_ns == clock.now_ns() for event in transitions))
+        event_types = {event.event_type for event in runtime.journal.snapshot()}
+        self.assertIn("topic_publish", event_types)
+        self.assertIn("lifecycle_transition", event_types)
         runtime.shutdown()
 
     def test_cleanup_failure_is_recorded_and_node_enters_error(self):
@@ -118,6 +121,34 @@ class LifecycleAndParameterTests(unittest.TestCase):
             node.set_parameter("device", "/dev/video1")
         node.set_parameter("fps", 45)
         self.assertEqual(runtime.parameters.get_descriptor("camera/device").description, "Physical camera path")
+        self.assertIn(
+            "parameters_changed",
+            {event.event_type for event in runtime.journal.snapshot()},
+        )
+        runtime.shutdown()
+
+
+    def test_supervisor_orders_startup_and_deactivates_dependents(self):
+        runtime = MiddlewareContext(clock=ManualClock(100))
+        planner = runtime.create_node("planner", dependencies=("sensor",))
+        sensor = runtime.create_node("sensor")
+        started = runtime.supervisor.start_all()
+        self.assertEqual(started, ("/sensor", "/planner"))
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+
+        runtime.supervisor.report_fault("sensor", "sensor stream lost")
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+
+        runtime.supervisor.recover("sensor")
+        runtime.supervisor.recover("planner")
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        event_types = {event.event_type for event in runtime.journal.snapshot()}
+        self.assertIn("supervisor_started", event_types)
+        self.assertIn("supervisor_fault", event_types)
+        self.assertIn("supervisor_node_recovered", event_types)
         runtime.shutdown()
 
 
