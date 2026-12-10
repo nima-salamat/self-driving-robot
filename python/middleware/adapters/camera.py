@@ -52,6 +52,7 @@ class CameraFramePublisher:
         encoding=None,
         copy_payload=True,
         source_epoch=None,
+        max_frame_bytes=32 * 1024 * 1024,
     ):
         if not callable(getattr(node, "create_publisher", None)):
             raise TypeError("node must provide create_publisher()")
@@ -63,6 +64,12 @@ class CameraFramePublisher:
             raise TypeError("encoding must be a string or None")
         if not isinstance(copy_payload, bool):
             raise TypeError("copy_payload must be bool")
+        if (
+            isinstance(max_frame_bytes, bool)
+            or not isinstance(max_frame_bytes, int)
+            or max_frame_bytes < 1
+        ):
+            raise ValueError("max_frame_bytes must be a positive integer")
         if source_epoch is None:
             source_epoch = uuid.uuid4().hex
         if not isinstance(source_epoch, str) or not source_epoch:
@@ -75,6 +82,7 @@ class CameraFramePublisher:
         self.frame_id = frame_id
         self.encoding = encoding
         self.copy_payload = copy_payload
+        self.max_frame_bytes = max_frame_bytes
         self.source_epoch = source_epoch
         self._sequence = 0
         self._last_timestamp_ns = -1
@@ -126,6 +134,10 @@ class CameraFramePublisher:
         height, width = array.shape[:2]
         if height < 1 or width < 1:
             raise ValueError("camera frame dimensions must be non-zero")
+        if array.nbytes > self.max_frame_bytes:
+            raise ValueError(
+                f"camera frame exceeds max_frame_bytes ({array.nbytes} > {self.max_frame_bytes})"
+            )
 
         encoding = self.encoding or self._DEFAULT_ENCODING[channels]
         if encoding not in self._VALID_ENCODINGS[channels]:
@@ -154,6 +166,8 @@ class CameraFramePublisher:
             raise ValueError("timestamp_ns must be a non-negative integer")
         if timestamp_ns < self._last_timestamp_ns:
             raise ValueError("camera timestamps must be monotonic")
+        if timestamp_ns > self.node.bus.clock.now_ns():
+            raise ValueError("camera timestamp cannot be in the future of the middleware clock")
 
         raw_data, raw_width, raw_height, raw_channels, raw_encoding = (
             self._prepare_payload(raw_frame)
