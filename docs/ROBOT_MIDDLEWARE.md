@@ -130,6 +130,12 @@ and sequence protocol.
   of stale catch-up callbacks.
 - The executor dispatches callbacks only when asked. Callbacks must be short;
   expensive inference belongs in a measured worker.
+- The executor, ActionRegistry scheduling/registration, and Node lifecycle are
+  single-owner-thread APIs. Keep configure/activate/deactivate/shutdown and
+  action submission on the runtime thread. ActionHandle cancellation is
+  cross-thread safe; topic publication, service lookup, parameter/state stores,
+  metrics, node registry snapshots and the manual clock are synchronized.
+  In-flight synchronous service handlers are not preempted by deactivation.
 - The control loop owns its cadence and rejects stale/expired commands.
   A callback must not perform PID updates or bypass the controller.
 - Python/Linux scheduling is not hard real-time. Firmware watchdogs and an
