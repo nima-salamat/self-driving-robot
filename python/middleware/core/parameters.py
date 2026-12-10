@@ -4,30 +4,59 @@ from copy import deepcopy
 from types import MappingProxyType
 import re
 import threading
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ParameterDescriptor:
+    description: str = ""
+    read_only: bool = False
+    additional_constraints: str = ""
+
+    def __post_init__(self):
+        for name in ("description", "additional_constraints"):
+            if not isinstance(getattr(self, name), str):
+                raise TypeError(name + " must be a string")
+        if not isinstance(self.read_only, bool):
+            raise TypeError("read_only must be bool")
+
+
+@dataclass(frozen=True)
+class ParameterEvent:
+    version: int
+    changed: object
 
 
 class ParameterStore:
-    def __init__(self, *, listener_error_limit=32):
+    def __init__(self, *, listener_error_limit=32, event_history_limit=128):
         if (
             isinstance(listener_error_limit, bool)
             or not isinstance(listener_error_limit, int)
             or listener_error_limit < 1
         ):
             raise ValueError("listener_error_limit must be a positive integer")
+        if isinstance(event_history_limit, bool) or not isinstance(event_history_limit, int) or event_history_limit < 1:
+            raise ValueError("event_history_limit must be a positive integer")
         self._lock = threading.RLock()
         self._values = {}
         self._validators = {}
+        self._descriptors = {}
         self._listeners = []
         self._version = 0
         self.listener_errors = deque(maxlen=listener_error_limit)
+        self._events = deque(maxlen=event_history_limit)
 
     @property
     def version(self):
         with self._lock:
             return self._version
 
-    def declare(self, name, default, validator=None):
+    def declare(self, name, default, validator=None, *, descriptor=None):
         self._validate_name(name)
+        if descriptor is None:
+            descriptor = ParameterDescriptor()
+        if not isinstance(descriptor, ParameterDescriptor):
+            raise TypeError("descriptor must be a ParameterDescriptor")
         with self._lock:
             if name in self._values:
                 raise KeyError(f"Parameter already declared: {name}")
@@ -37,6 +66,7 @@ class ParameterStore:
                 raise ValueError(f"Invalid default for parameter: {name}")
             self._values[name] = deepcopy(default)
             self._validators[name] = validator
+            self._descriptors[name] = descriptor
             self._version += 1
 
     def set(self, name, value):
@@ -51,6 +81,8 @@ class ParameterStore:
                 self._validate_name(name)
                 if name not in self._values:
                     raise KeyError(f"Undeclared parameter: {name}")
+                if self._descriptors[name].read_only:
+                    raise PermissionError(f"Parameter is read-only: {name}")
                 validator = self._validators[name]
                 if validator is not None and not validator(deepcopy(value)):
                     raise ValueError(f"Invalid value for parameter: {name}")
@@ -58,6 +90,8 @@ class ParameterStore:
             self._version += 1
             version = self._version
             snapshot = MappingProxyType(deepcopy(self._values))
+            event = ParameterEvent(version, MappingProxyType(deepcopy(prepared)))
+            self._events.append(event)
             listeners = tuple(self._listeners)
         for listener in listeners:
             try:
@@ -66,6 +100,22 @@ class ParameterStore:
                 with self._lock:
                     self.listener_errors.append(f"{type(exc).__name__}: {exc}")
         return version
+
+    @property
+    def events(self):
+        with self._lock:
+            return tuple(self._events)
+
+    def get_descriptor(self, name):
+        with self._lock:
+            try:
+                return self._descriptors[name]
+            except KeyError:
+                raise KeyError(f"Undeclared parameter: {name}") from None
+
+    def describe(self):
+        with self._lock:
+            return MappingProxyType(dict(self._descriptors))
 
     def add_listener(self, callback):
         if not callable(callback):
