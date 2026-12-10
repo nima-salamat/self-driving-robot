@@ -27,8 +27,6 @@ from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
     apply_physical_lane_policy,
-    clear_camera_obscured_state,
-    maintain_camera_obscured_state,
     stop_for_actuator_failure,
 )
 from modes.city.config_city import (
