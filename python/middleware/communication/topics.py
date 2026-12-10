@@ -6,7 +6,10 @@ import time
 
 from ..core.clock import SystemClock
 from ..core.names import validate_endpoint_name
-from .qos import DurabilityPolicy, OverflowPolicy, QoSProfile, qos_compatibility
+from .qos import (
+    BackpressureError, DurabilityPolicy, OverflowPolicy, QoSIncompatibleError,
+    QoSProfile, ReliabilityPolicy, qos_compatibility,
+)
 
 
 @dataclass
@@ -22,12 +25,14 @@ class Subscription:
     _lock: object = field(default_factory=threading.RLock, init=False, repr=False)
     _last_sequences: dict = field(default_factory=dict, init=False, repr=False)
     _sequence_epochs: dict = field(default_factory=dict, init=False, repr=False)
+    _next_deadline_ns: int | None = field(default=None, init=False, repr=False)
     dropped: int = 0
     delivered: int = 0
     callback_errors: int = 0
     consecutive_failures: int = 0
     last_error: str | None = None
     last_callback_duration_ns: int = 0
+    deadline_misses: int = 0
     closed: bool = False
 
     @property
@@ -46,9 +51,15 @@ class Subscription:
                 self.consecutive_failures = 0
                 self.last_error = None
                 replay = self.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+                if self.qos.deadline_ns is not None:
+                    self._next_deadline_ns = self.clock.now_ns() + self.qos.deadline_ns
             self._enabled = enabled
         if replay and self._bus is not None:
             self._bus._replay_retained(self)
+
+    def _can_accept_reliably(self):
+        with self._lock:
+            return self.closed or not self._enabled or len(self._queue) < self.qos.depth
 
     def enqueue(self, message, *, now_ns=None):
         if not isinstance(message, self.message_type):
@@ -59,6 +70,11 @@ class Subscription:
         with self._lock:
             if not self._enabled or self.closed:
                 return False
+            if self.qos.deadline_ns is not None:
+                if self._next_deadline_ns is None:
+                    self._next_deadline_ns = stamp + self.qos.deadline_ns
+                else:
+                    self._next_deadline_ns = stamp + self.qos.deadline_ns
             if len(self._queue) >= self.qos.depth:
                 self.dropped += 1
                 if self.qos.overflow == OverflowPolicy.DROP_NEWEST:
@@ -74,6 +90,11 @@ class Subscription:
         with self._lock:
             if not self.enabled or self.closed:
                 return None
+            if self.qos.deadline_ns is not None and self._next_deadline_ns is not None:
+                if current >= self._next_deadline_ns:
+                    missed = (current - self._next_deadline_ns) // self.qos.deadline_ns + 1
+                    self.deadline_misses += int(missed)
+                    self._next_deadline_ns += int(missed) * self.qos.deadline_ns
             while self._queue:
                 enqueued_ns, message = self._queue.popleft()
                 queue_age = current - enqueued_ns
@@ -254,7 +275,7 @@ class TopicBus:
     def _check_compatible(topic, offered, requested):
         compatible, reason = qos_compatibility(offered, requested)
         if not compatible:
-            raise ValueError(f"Incompatible QoS for {topic}: {reason}")
+            raise QoSIncompatibleError(f"Incompatible QoS for {topic}: {reason}")
 
     def create_publisher(self, topic, message_type, qos=None):
         qos = QoSProfile() if qos is None else qos
@@ -322,10 +343,21 @@ class TopicBus:
                 raise TypeError(f"{topic} expects {expected.__name__}")
             if publisher is None:
                 raise RuntimeError("Publish through an active Publisher owned by a Node")
+            subscriptions = tuple(self._subscriptions.get(topic, ()))
+            if publisher.qos.reliability == ReliabilityPolicy.RELIABLE:
+                blocked = any(
+                    sub.qos.reliability == ReliabilityPolicy.RELIABLE
+                    and not sub._can_accept_reliably()
+                    for sub in subscriptions
+                )
+                if blocked:
+                    raise BackpressureError(
+                        f"Reliable publication on {topic} rejected: a reliable subscriber queue is full"
+                    )
             if publisher._history is not None:
                 publisher._history.append(message)
-            subscriptions = tuple(self._subscriptions.get(topic, ()))
-        return sum(bool(sub.enqueue(message)) for sub in subscriptions)
+            now_ns = self.clock.now_ns()
+        return sum(bool(sub.enqueue(message, now_ns=now_ns)) for sub in subscriptions)
 
     def unsubscribe(self, subscription):
         if not isinstance(subscription, Subscription):
@@ -371,6 +403,7 @@ class TopicBus:
                 "queued_messages": len(subscription._queue),
                 "dropped": subscription.dropped,
                 "callback_errors": subscription.callback_errors,
+                "deadline_misses": subscription.deadline_misses,
             }
 
     def describe(self):
@@ -394,6 +427,10 @@ class TopicBus:
                     ),
                     "callback_errors": sum(
                         self._subscription_stats(sub)["callback_errors"]
+                        for sub in self._subscriptions.get(topic, ())
+                    ),
+                    "deadline_misses": sum(
+                        self._subscription_stats(sub)["deadline_misses"]
                         for sub in self._subscriptions.get(topic, ())
                     ),
                     "qos": {
