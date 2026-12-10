@@ -79,15 +79,28 @@ class MiddlewareContext:
         dependencies=(),
         heartbeat_timeout_ns=None,
         critical=False,
+        node_class=Node,
+        node_options=None,
     ):
         if self.closed:
             raise RuntimeError("Middleware context is closed")
 
-        node = Node(
+        if not isinstance(node_class, type) or not issubclass(node_class, Node):
+            raise TypeError("node_class must be a Node subclass")
+        if node_options is None:
+            node_options = {}
+        if not isinstance(node_options, dict):
+            raise TypeError("node_options must be a dictionary")
+        reserved = {"namespace", "remappings"}
+        if reserved.intersection(node_options):
+            raise ValueError("node_options cannot override namespace or remappings")
+
+        node = node_class(
             name,
             self.bus,
             namespace=namespace,
             remappings=remappings,
+            **node_options,
         )
         node.attach_communication(services=self.services, actions=self.actions)
         node.context = self
