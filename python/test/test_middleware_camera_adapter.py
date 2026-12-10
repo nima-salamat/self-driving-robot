@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from middleware import ImageFrame, ManualClock, MiddlewareContext, SENSOR_LATEST
+from middleware import ImageFrame, ManualClock, MessageHeader, MiddlewareContext, SENSOR_LATEST
 from middleware.adapters import CameraFramePublisher
 
 
@@ -104,6 +104,26 @@ class CameraFramePublisherTests(unittest.TestCase):
         self.assertEqual([item.header.sequence for item in received], [1, 2])
         self.assertIsNot(adapter.raw_publisher, old_publisher)
         context.shutdown()
+
+    def test_image_frame_validates_array_shape_encoding_and_byte_length(self):
+        header = MessageHeader(timestamp_ns=1, sequence=0)
+        with self.assertRaisesRegex(ValueError, "data shape"):
+            ImageFrame(
+                header, 4, 3, 3, "bgr8",
+                np.zeros((3, 5, 3), dtype=np.uint8),
+            )
+        with self.assertRaisesRegex(TypeError, "uint8"):
+            ImageFrame(
+                header, 4, 3, 3, "bgr8",
+                np.zeros((3, 4, 3), dtype=np.float32),
+            )
+        with self.assertRaisesRegex(ValueError, "requires 3 channel"):
+            ImageFrame(
+                header, 4, 3, 1, "bgr8",
+                np.zeros((3, 4), dtype=np.uint8),
+            )
+        with self.assertRaisesRegex(ValueError, "must contain"):
+            ImageFrame(header, 4, 3, 3, "bgr8", bytes(5))
 
     def test_rejects_invalid_frames_and_non_monotonic_timestamps(self):
         context = MiddlewareContext(clock=ManualClock(100))
