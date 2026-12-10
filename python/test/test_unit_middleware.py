@@ -4,7 +4,7 @@ import unittest
 
 from middleware import (
     ActionRegistry, ActionStatus, Executor, LifecycleState, ManualClock, Metrics,
-    MiddlewareContext, Node, NodeRegistry, ParameterStore, QoSProfile, ServiceRegistry, ServiceTimeout,
+    MiddlewareContext, Node, NodeRegistry, ParameterStore, QoSProfile, ReliabilityPolicy, ServiceRegistry, ServiceTimeout,
     StateConflict, StateStore, TopicBus,
 )
 from middleware.messages import ImageFrame, MessageHeader, MotionCommand
@@ -23,7 +23,7 @@ class MiddlewareTests(unittest.TestCase):
     def _active_pair(self, callback, *, qos=None, message_type=int):
         producer = Node("producer", self.bus)
         consumer = Node("consumer", self.bus)
-        publisher = producer.create_publisher("/test/value", message_type)
+        publisher = producer.create_publisher("/test/value", message_type, qos=qos)
         subscription = consumer.create_subscription(
             "/test/value", message_type, callback, qos=qos
         )
@@ -170,7 +170,7 @@ class MiddlewareTests(unittest.TestCase):
 
     def test_latest_queue_drops_oldest(self):
         received = []
-        _, _, publisher, sub = self._active_pair(received.append, qos=QoSProfile(depth=1))
+        _, _, publisher, sub = self._active_pair(received.append, qos=QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         publisher.publish(10)
         publisher.publish(20)
         self.assertEqual(sub.dropped, 1)
@@ -180,7 +180,7 @@ class MiddlewareTests(unittest.TestCase):
     def test_drop_newest_policy(self):
         received = []
         _, _, publisher, sub = self._active_pair(
-            received.append, qos=QoSProfile(depth=1, overflow="drop_newest")
+            received.append, qos=QoSProfile(depth=1, overflow="drop_newest", reliability=ReliabilityPolicy.BEST_EFFORT)
         )
         publisher.publish(10)
         publisher.publish(20)
