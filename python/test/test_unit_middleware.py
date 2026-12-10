@@ -298,6 +298,36 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(sub.dropped, 1)
         self.assertEqual(len(sub._queue), 0)
 
+    def test_node_reactivation_resets_subscription_breaker(self):
+        attempts, received = [], []
+        producer = Node("producer", self.bus)
+        consumer = Node("consumer", self.bus)
+        publisher = producer.create_publisher("/reactivate/value", int)
+        def callback(value):
+            attempts.append(value)
+            if len(attempts) == 1:
+                raise RuntimeError("first attempt fails")
+            received.append(value)
+        sub = consumer.create_subscription(
+            "/reactivate/value", int, callback,
+            QoSProfile(max_consecutive_failures=1),
+        )
+        for node in (producer, consumer):
+            node.configure()
+            node.activate()
+        publisher.publish(1)
+        Executor(self.bus).spin_once()
+        self.assertFalse(sub.enabled)
+        consumer.deactivate()
+        consumer.activate()
+        self.assertTrue(sub.enabled)
+        self.assertEqual(sub.consecutive_failures, 0)
+        publisher.publish(2)
+        Executor(self.bus).spin_once()
+        self.assertEqual(received, [2])
+        producer.shutdown()
+        consumer.shutdown()
+
     def test_callback_failure_does_not_starve_other_subscribers(self):
         received = []
         producer = Node("producer", self.bus)
