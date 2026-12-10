@@ -121,12 +121,15 @@ class TransformBuffer:
     def __init__(
         self, *, cache_time_ns=10_000_000_000, max_samples_per_edge=256,
         max_interpolation_gap_ns=500_000_000, max_extrapolation_ns=0,
+        max_frames=128, max_edges=128,
     ):
         for name, value, minimum in (
             ("cache_time_ns", cache_time_ns, 1),
             ("max_samples_per_edge", max_samples_per_edge, 2),
             ("max_interpolation_gap_ns", max_interpolation_gap_ns, 0),
             ("max_extrapolation_ns", max_extrapolation_ns, 0),
+            ("max_frames", max_frames, 2),
+            ("max_edges", max_edges, 1),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
@@ -134,6 +137,8 @@ class TransformBuffer:
         self.max_samples_per_edge = max_samples_per_edge
         self.max_interpolation_gap_ns = max_interpolation_gap_ns
         self.max_extrapolation_ns = max_extrapolation_ns
+        self.max_frames = max_frames
+        self.max_edges = max_edges
         self._lock = threading.RLock()
         self._static = {}
         self._dynamic = {}
@@ -174,7 +179,15 @@ class TransformBuffer:
         key = (parent, child)
         with self._lock:
             if key not in self._static and key not in self._dynamic:
-                if any(existing_child == child for _, existing_child in (*self._static.keys(), *self._dynamic.keys())):
+                existing_edges = (*self._static.keys(), *self._dynamic.keys())
+                existing_frames = {
+                    frame for edge in existing_edges for frame in edge
+                }
+                if len(existing_edges) >= self.max_edges:
+                    raise RuntimeError("transform edge capacity exceeded")
+                if len(existing_frames | {parent, child}) > self.max_frames:
+                    raise RuntimeError("transform frame capacity exceeded")
+                if any(existing_child == child for _, existing_child in existing_edges):
                     raise ValueError(f"frame {child!r} already has a parent")
                 if self._connected_locked(parent, child):
                     raise ValueError("transform would create a frame-graph cycle")
@@ -315,6 +328,11 @@ class TransformBuffer:
             )
             return {
                 "frames": self.frames(),
+                "limits": {
+                    "max_frames": self.max_frames,
+                    "max_edges": self.max_edges,
+                    "max_samples_per_edge": self.max_samples_per_edge,
+                },
                 "static_edges": static_edges,
                 "dynamic_edges": dynamic_edges,
                 "cache_time_ns": self.cache_time_ns,
