@@ -59,8 +59,9 @@ class MiddlewareTests(unittest.TestCase):
             context.actions.submit("/runtime/action", 10)
         node.activate()
         node.shutdown()
-        self.assertEqual(context.nodes.nodes(), ())
+        self.assertIs(context.nodes.get("runtime_node"), node)
         self.assertEqual(context.shutdown(), ())
+        self.assertEqual(context.nodes.nodes(), ())
         with self.assertRaises(RuntimeError):
             context.create_node("after_shutdown")
 
