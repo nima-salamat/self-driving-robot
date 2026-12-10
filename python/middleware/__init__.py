@@ -1,6 +1,7 @@
 """Lightweight robot middleware; process-local and not DDS/ROS 2."""
 from .communication import (
-    ActionRegistry, ActionStatus, DurabilityPolicy, OverflowPolicy,
+    ActionRegistry, ActionStatus, BackpressureError, DurabilityPolicy, OverflowPolicy,
+    QoSIncompatibleError,
     PERCEPTION_LATEST, Publisher, QoSProfile, ReliabilityPolicy, SENSOR_LATEST,
     STATE_BOUNDED, ServiceRegistry, ServiceTimeout, Subscription, TopicBus,
     qos_compatibility,
