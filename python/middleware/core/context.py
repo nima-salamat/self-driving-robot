@@ -16,7 +16,7 @@ from .registry import NodeRegistry
 class MiddlewareContext:
     """Owns shared middleware services and their deterministic shutdown order."""
 
-    def __init__(self, clock=None, *, max_timers=128):
+    def __init__(self, clock=None, *, max_timers=128, fault_history_limit=256):
         self.clock = clock if clock is not None else SystemClock()
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
@@ -25,7 +25,7 @@ class MiddlewareContext:
         self.schemas = SchemaRegistry()
         self.bus = TopicBus(clock=self.clock, schema_registry=self.schemas)
         self.bus.journal = self.journal
-        self.services = ServiceRegistry()
+        self.services = ServiceRegistry(clock=self.clock)
         self.actions = ActionRegistry(clock=self.clock)
         self.parameters = ParameterStore()
         self.nodes = NodeRegistry()
@@ -33,7 +33,10 @@ class MiddlewareContext:
         self.state = StateStore()
         self.transforms = TransformBuffer()
         self.supervisor = RuntimeSupervisor(
-            self.nodes, self.clock, fault_handler=self._record_runtime_fault
+            self.nodes,
+            self.clock,
+            fault_handler=self._record_runtime_fault,
+            fault_history_limit=fault_history_limit,
         )
         self.supervisor.journal = self.journal
         self.parameters.add_listener(self._record_parameter_update)

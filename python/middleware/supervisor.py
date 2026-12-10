@@ -3,6 +3,7 @@
 This supervisor intentionally does not auto-restart nodes. Hardware owners may
 require an explicit firmware handshake or operator action before reactivation.
 """
+from collections import deque
 from dataclasses import dataclass
 import threading
 
@@ -35,20 +36,31 @@ class NodePolicy:
 class RuntimeSupervisor:
     """Orders node startup, checks leases, and deactivates dependent components."""
 
-    def __init__(self, node_registry, clock, *, fault_handler=None):
+    def __init__(
+        self, node_registry, clock, *, fault_handler=None, fault_history_limit=256
+    ):
         if not callable(getattr(node_registry, "nodes", None)):
             raise TypeError("node_registry must provide nodes()")
         if not callable(getattr(clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
         if fault_handler is not None and not callable(fault_handler):
             raise TypeError("fault_handler must be callable or None")
+        if (
+            isinstance(fault_history_limit, bool)
+            or not isinstance(fault_history_limit, int)
+            or fault_history_limit < 1
+        ):
+            raise ValueError("fault_history_limit must be a positive integer")
         self.nodes = node_registry
         self.clock = clock
         self.fault_handler = fault_handler
         self._lock = threading.RLock()
+        self._transition_lock = threading.RLock()
         self._policies = {}
         self._heartbeats = {}
-        self._faults = []
+        self._faults = deque(maxlen=fault_history_limit)
+        self._faults_dropped = 0
+        self._faulting = set()
         self._started = False
         self.journal = None
 
@@ -63,6 +75,11 @@ class RuntimeSupervisor:
             )
         except Exception:
             pass
+
+    def _append_fault_locked(self, event):
+        if len(self._faults) == self._faults.maxlen:
+            self._faults_dropped += 1
+        self._faults.append(event)
 
     def register(self, node, *, dependencies=(), heartbeat_timeout_ns=None, critical=False):
         if not hasattr(node, "name") or not hasattr(node, "state"):
@@ -85,13 +102,14 @@ class RuntimeSupervisor:
         if node_key in dependency_names:
             raise ValueError("a node cannot depend on itself")
         policy = NodePolicy(dependency_names, heartbeat_timeout_ns, critical)
-        with self._lock:
-            if self._started:
-                raise RuntimeError("cannot register supervision policy after startup")
-            if node_key in self._policies:
-                raise ValueError(f"node already supervised: {node_key}")
-            self._policies[node_key] = (node, policy)
-            self._heartbeats[node_key] = self.clock.now_ns()
+        with self._transition_lock:
+            with self._lock:
+                if self._started:
+                    raise RuntimeError("cannot register supervision policy after startup")
+                if node_key in self._policies:
+                    raise ValueError(f"node already supervised: {node_key}")
+                self._policies[node_key] = (node, policy)
+                self._heartbeats[node_key] = self.clock.now_ns()
         return policy
 
     def _display_name(self, key):
@@ -123,38 +141,54 @@ class RuntimeSupervisor:
         return tuple(ordered)
 
     def start_all(self):
-        with self._lock:
-            if self._started:
-                raise RuntimeError("supervisor is already started")
-            order = self._ordered_names()
+        with self._transition_lock:
+            with self._lock:
+                if self._started:
+                    raise RuntimeError("supervisor is already started")
+                order = self._ordered_names()
+                policies = {name: self._policies[name] for name in order}
+
             started = []
             try:
                 for name in order:
-                    node = self._policies[name][0]
-                    for dependency in self._policies[name][1].dependencies:
-                        if self._policies[dependency][0].state != LifecycleState.ACTIVE:
-                            raise RuntimeError(f"dependency {dependency} is not active for {name}")
+                    node, policy = policies[name]
+                    with self._lock:
+                        inactive_dependencies = [
+                            dependency for dependency in policy.dependencies
+                            if policies[dependency][0].state != LifecycleState.ACTIVE
+                        ]
+                    if inactive_dependencies:
+                        raise RuntimeError(
+                            f"dependencies {inactive_dependencies} are not active for {name}"
+                        )
                     if node.state == LifecycleState.UNCONFIGURED:
                         node.configure()
                     if node.state == LifecycleState.INACTIVE:
                         node.activate()
                     if node.state != LifecycleState.ACTIVE:
                         raise RuntimeError(f"node {name} did not become active")
-                    self._heartbeats[name] = self.clock.now_ns()
+                    with self._lock:
+                        self._heartbeats[name] = self.clock.now_ns()
                     started.append(name)
                     self._record("supervisor_node_started", name)
-                self._started = True
+
+                with self._lock:
+                    self._started = True
                 self._record("supervisor_started", details_count=len(started))
                 return tuple(self._display_name(name) for name in started)
             except Exception as exc:
                 for name in reversed(started):
-                    node = self._policies[name][0]
+                    node = policies[name][0]
                     try:
                         if node.state == LifecycleState.ACTIVE:
                             node.deactivate()
                     except Exception:
                         pass
-                self._faults.append((self.clock.now_ns(), "startup_failed", str(exc)))
+                with self._lock:
+                    self._started = False
+                    self._append_fault_locked(
+                        (self.clock.now_ns(), "startup_failed", str(exc))
+                    )
                 self._record("supervisor_startup_failed", reason=str(exc))
                 raise
 
@@ -177,87 +211,232 @@ class RuntimeSupervisor:
         with self._lock:
             key = self._resolve_key(node_name)
             node = self._policies[key][0]
+            if key in self._faulting:
+                raise RuntimeError(f"node is undergoing fault handling: {key}")
             if node.state != LifecycleState.ACTIVE:
                 raise RuntimeError(f"cannot heartbeat inactive node: {key}")
             self._heartbeats[key] = self.clock.now_ns()
 
+    def _prepare_fault_locked(self, node_name, reason, *, heartbeat_cutoff_ns=None):
+        if node_name in self._faulting:
+            return None
+        node, policy = self._policies[node_name]
+        if heartbeat_cutoff_ns is not None:
+            if node.state != LifecycleState.ACTIVE:
+                return None
+            if self._heartbeats[node_name] > heartbeat_cutoff_ns:
+                return None
+
+        # A critical component failure invalidates the whole runtime. A
+        # non-critical failure invalidates only its dependency subtree.
+        critical = policy.critical
+        affected = set(self._policies) if critical else {node_name}
+        changed = True
+        while changed:
+            changed = False
+            for name, (_, candidate_policy) in self._policies.items():
+                if (
+                    name not in affected
+                    and affected.intersection(candidate_policy.dependencies)
+                ):
+                    affected.add(name)
+                    changed = True
+        order = self._ordered_names()
+        self._faulting.update(affected)
+        return node_name, reason, critical, affected, order
+
+    def _apply_fault_plan(self, plan):
+        node_name, reason, critical, affected, order = plan
+        affected_order = tuple(name for name in reversed(order) if name in affected)
+        try:
+            for name in affected_order:
+                node = self._policies[name][0]
+                try:
+                    if node.state == LifecycleState.ACTIVE:
+                        # User lifecycle hooks and thread joins must never run
+                        # while the supervisor registry lock is held.
+                        node.deactivate()
+                except Exception as exc:
+                    with self._lock:
+                        self._append_fault_locked(
+                            (self.clock.now_ns(), "deactivation_failed", f"{name}: {exc}")
+                        )
+        finally:
+            with self._lock:
+                self._append_fault_locked((self.clock.now_ns(), node_name, reason))
+                if critical:
+                    self._started = False
+                self._faulting.difference_update(affected)
+            self._record(
+                "supervisor_fault",
+                node_name,
+                reason=reason,
+                affected_nodes=len(affected),
+                critical=critical,
+            )
+
+        if self.fault_handler is not None:
+            try:
+                self.fault_handler(node_name, reason, affected_order)
+            except Exception as exc:
+                with self._lock:
+                    self._append_fault_locked(
+                        (self.clock.now_ns(), "fault_handler_failed", str(exc))
+                    )
+
     def check_health(self):
-        now = self.clock.now_ns()
-        with self._lock:
-            expired = [
-                name for name, (node, policy) in self._policies.items()
-                if policy.heartbeat_timeout_ns is not None
-                and node.state == LifecycleState.ACTIVE
-                and now - self._heartbeats[name] >= policy.heartbeat_timeout_ns
-            ]
+        with self._transition_lock:
+            now = self.clock.now_ns()
+            with self._lock:
+                candidates = tuple(
+                    (name, policy.heartbeat_timeout_ns)
+                    for name, (node, policy) in self._policies.items()
+                    if policy.heartbeat_timeout_ns is not None
+                    and node.state == LifecycleState.ACTIVE
+                    and now - self._heartbeats[name] >= policy.heartbeat_timeout_ns
+                )
+
             results = []
-            for name in expired:
-                if self._policies[name][0].state == LifecycleState.ACTIVE:
-                    self._handle_fault_locked(name, "heartbeat_timeout")
+            for name, timeout_ns in candidates:
+                with self._lock:
+                    plan = self._prepare_fault_locked(
+                        name,
+                        "heartbeat_timeout",
+                        heartbeat_cutoff_ns=now - timeout_ns,
+                    )
+                if plan is not None:
+                    self._apply_fault_plan(plan)
                     results.append(self._display_name(name))
             return tuple(results)
 
     def report_fault(self, node_name, reason):
         if not isinstance(reason, str) or not reason:
             raise ValueError("reason must be a non-empty string")
-        with self._lock:
-            key = self._resolve_key(node_name)
-            self._handle_fault_locked(key, reason)
-
-    def _handle_fault_locked(self, node_name, reason):
-        # A critical component failure invalidates the whole runtime, not only
-        # its dependency subtree. Deactivate every node in reverse dependency
-        # order so command-producing nodes stop before their dependencies.
-        critical = self._policies[node_name][1].critical
-        affected = set(self._policies) if critical else {node_name}
-        changed = True
-        while changed:
-            changed = False
-            for name, (_, policy) in self._policies.items():
-                if name not in affected and affected.intersection(policy.dependencies):
-                    affected.add(name)
-                    changed = True
-        order = self._ordered_names()
-        for name in reversed(order):
-            if name not in affected:
-                continue
-            node = self._policies[name][0]
-            try:
-                if node.state == LifecycleState.ACTIVE:
-                    node.deactivate()
-            except Exception as exc:
-                self._faults.append((self.clock.now_ns(), "deactivation_failed", f"{name}: {exc}"))
-        self._faults.append((self.clock.now_ns(), node_name, reason))
-        self._record(
-            "supervisor_fault",
-            node_name,
-            reason=reason,
-            affected_nodes=len(affected),
-            critical=critical,
-        )
-        if critical:
-            # The complete runtime has been stopped; a later explicit start_all()
-            # is the only supported way to bring the dependency graph back.
-            self._started = False
-        if self.fault_handler is not None:
-            try:
-                self.fault_handler(node_name, reason, tuple(name for name in reversed(order) if name in affected))
-            except Exception as exc:
-                self._faults.append((self.clock.now_ns(), "fault_handler_failed", str(exc)))
+        with self._transition_lock:
+            with self._lock:
+                key = self._resolve_key(node_name)
+                plan = self._prepare_fault_locked(key, reason)
+            if plan is None:
+                return False
+            self._apply_fault_plan(plan)
+            return True
 
     def recover(self, node_name):
-        with self._lock:
-            node_key = self._resolve_key(node_name)
-            node, policy = self._policies[node_key]
-            if node.state != LifecycleState.INACTIVE:
-                raise RuntimeError("only an inactive node can be manually reactivated")
-            for dependency in policy.dependencies:
-                if self._policies[dependency][0].state != LifecycleState.ACTIVE:
-                    raise RuntimeError(f"dependency {dependency} is not active")
+        with self._transition_lock:
+            with self._lock:
+                node_key = self._resolve_key(node_name)
+                node, policy = self._policies[node_key]
+                if node_key in self._faulting:
+                    raise RuntimeError("node fault handling has not completed")
+                for dependency in policy.dependencies:
+                    if self._policies[dependency][0].state != LifecycleState.ACTIVE:
+                        raise RuntimeError(f"dependency {dependency} is not active")
+
+            if node.state == LifecycleState.ERROR:
+                node.reset_error()
+                node.configure()
+            elif node.state == LifecycleState.UNCONFIGURED:
+                node.configure()
+            elif node.state != LifecycleState.INACTIVE:
+                raise RuntimeError(
+                    "only inactive, unconfigured, or safely-resettable error nodes can recover"
+                )
+
+            with self._lock:
+                self._faulting.discard(node_key)
             node.activate()
-            self._heartbeats[node_key] = self.clock.now_ns()
+            with self._lock:
+                self._heartbeats[node_key] = self.clock.now_ns()
+                self._started = all(
+                    candidate.state == LifecycleState.ACTIVE
+                    for candidate, _ in self._policies.values()
+                )
             self._record("supervisor_node_recovered", node_key)
             return node.state
+
+    def recover_subtree(self, node_name):
+        """Explicitly reconfigure and reactivate a failed node and its dependents."""
+        with self._transition_lock:
+            with self._lock:
+                root = self._resolve_key(node_name)
+                affected = {root}
+                changed = True
+                while changed:
+                    changed = False
+                    for name, (_, policy) in self._policies.items():
+                        if name not in affected and affected.intersection(policy.dependencies):
+                            affected.add(name)
+                            changed = True
+                order = self._ordered_names()
+                policies = {name: self._policies[name] for name in order}
+                external_dependencies = {
+                    dependency
+                    for name in affected
+                    for dependency in policies[name][1].dependencies
+                    if dependency not in affected
+                }
+                inactive_dependencies = [
+                    name for name in external_dependencies
+                    if policies[name][0].state != LifecycleState.ACTIVE
+                ]
+                if inactive_dependencies:
+                    raise RuntimeError(
+                        f"dependencies outside the recovery subtree are inactive: "
+                        f"{sorted(inactive_dependencies)}"
+                    )
+
+            newly_active = []
+            try:
+                for name in order:
+                    if name not in affected:
+                        continue
+                    node = policies[name][0]
+                    if node.state == LifecycleState.ERROR:
+                        node.reset_error()
+                    if node.state == LifecycleState.UNCONFIGURED:
+                        node.configure()
+                    if node.state == LifecycleState.INACTIVE:
+                        with self._lock:
+                            self._faulting.discard(name)
+                        node.activate()
+                        newly_active.append(name)
+                    elif node.state == LifecycleState.ACTIVE:
+                        with self._lock:
+                            self._faulting.discard(name)
+                    else:
+                        raise RuntimeError(
+                            f"node {name} cannot be recovered from {node.state.value}"
+                        )
+                    with self._lock:
+                        self._heartbeats[name] = self.clock.now_ns()
+
+                with self._lock:
+                    self._faulting.difference_update(affected)
+                    self._started = all(
+                        candidate.state == LifecycleState.ACTIVE
+                        for candidate, _ in self._policies.values()
+                    )
+                self._record(
+                    "supervisor_subtree_recovered",
+                    root,
+                    recovered_nodes=len(affected),
+                )
+                return tuple(self._display_name(name) for name in order if name in affected)
+            except Exception as exc:
+                for name in reversed(newly_active):
+                    node = policies[name][0]
+                    try:
+                        if node.state == LifecycleState.ACTIVE:
+                            node.deactivate()
+                    except Exception:
+                        pass
+                with self._lock:
+                    self._faulting.update(affected)
+                    self._append_fault_locked(
+                        (self.clock.now_ns(), "recovery_failed", f"{root}: {exc}")
+                    )
+                    self._started = False
+                raise
 
     def stop_all(self):
         """Deactivate all managed nodes in reverse dependency order.
@@ -265,19 +444,27 @@ class RuntimeSupervisor:
         Nodes remain INACTIVE so an operator can deliberately call start_all()
         again. Final resource destruction belongs to MiddlewareContext.shutdown().
         """
-        with self._lock:
-            order = self._ordered_names()
+        with self._transition_lock:
+            with self._lock:
+                order = self._ordered_names()
+                policies = {name: self._policies[name] for name in order}
+                self._faulting.update(order)
             stopped = []
             for name in reversed(order):
-                node = self._policies[name][0]
+                node = policies[name][0]
                 try:
                     if node.state == LifecycleState.ACTIVE:
                         node.deactivate()
                     if node.state == LifecycleState.INACTIVE:
                         stopped.append(name)
                 except Exception as exc:
-                    self._faults.append((self.clock.now_ns(), "shutdown_failed", f"{name}: {exc}"))
-            self._started = False
+                    with self._lock:
+                        self._append_fault_locked(
+                            (self.clock.now_ns(), "shutdown_failed", f"{name}: {exc}")
+                        )
+            with self._lock:
+                self._started = False
+                self._faulting.clear()
             self._record("supervisor_stopped", details_count=len(stopped))
             return tuple(self._display_name(name) for name in stopped)
 
@@ -296,4 +483,5 @@ class RuntimeSupervisor:
                     for name, (node, policy) in self._policies.items()
                 },
                 "faults": tuple(self._faults),
+                "faults_dropped": self._faults_dropped,
             }

@@ -82,10 +82,19 @@ class Executor:
             or max_duration_ns < 0
         ):
             raise ValueError("max_duration_ns must be a non-negative integer")
-        # Health checks run on the deterministic executor thread; no hidden
-        # watchdog thread can race lifecycle transitions or touch hardware.
-        missed_publishers = self.bus.check_deadlines()
-        lost_publishers = self.bus.check_liveliness()
+        # Health checks run on the deterministic executor thread; isolate each
+        # source so one faulty diagnostics hook cannot stop callback dispatch.
+        missed_publishers = ()
+        lost_publishers = ()
+        try:
+            missed_publishers = self.bus.check_deadlines()
+        except Exception as exc:
+            self._report_error(self.bus, exc)
+        try:
+            lost_publishers = self.bus.check_liveliness()
+        except Exception as exc:
+            self._report_error(self.bus, exc)
+
         journal = getattr(self.bus, "journal", None)
         if journal is not None:
             for event in missed_publishers:
@@ -111,54 +120,62 @@ class Executor:
                 except Exception:
                     pass
         if self.supervisor is not None:
-            self.supervisor.check_health()
+            try:
+                self.supervisor.check_health()
+            except Exception as exc:
+                self._report_error(self.supervisor, exc)
+
         subscriptions = self.bus.subscriptions()
         self._timers = [timer for timer in self._timers if not timer.closed]
         tasks = [*self._timers, *subscriptions, *self._action_registries]
         if not tasks:
             return 0
+
         started = monotonic_ns()
         count = len(tasks)
-        start = self._cursor % count
+        next_cursor = self._cursor % count
         dispatched = 0
-        next_cursor = (start + 1) % count
-        for offset in range(count):
-            if dispatched >= max_callbacks:
-                break
+        idle_tasks = 0
+        # Visit tasks round-robin until every task is observed idle in a full
+        # pass or the caller's callback/time budget is exhausted. A subscription
+        # can therefore drain multiple queued samples in one spin without
+        # starving timers, other subscriptions, or action registries.
+        while dispatched < max_callbacks and idle_tasks < count:
             if max_duration_ns is not None and monotonic_ns() - started >= max_duration_ns:
                 break
-            task_index = (start + offset) % count
+            task_index = next_cursor
+            next_cursor = (task_index + 1) % count
             task = tasks[task_index]
             try:
                 if isinstance(task, Timer):
                     errors_before = task.callback_errors
                     did_dispatch = task.dispatch_if_due()
                     if task.callback_errors > errors_before:
-                        self.callback_errors += 1
-                        if self.error_handler is not None:
-                            try:
-                                self.error_handler(task, RuntimeError(task.last_error))
-                            except Exception:
-                                pass
-                elif task in self._action_registries:
-                    did_dispatch = task.dispatch_one()
+                        self._report_error(task, RuntimeError(task.last_error))
                 else:
                     did_dispatch = task.dispatch_one()
             except Exception as exc:
-                self.callback_errors += 1
+                self._report_error(task, exc)
                 dispatched += 1
                 self.callbacks_dispatched += 1
-                next_cursor = (task_index + 1) % count
-                if self.error_handler is not None:
-                    try:
-                        self.error_handler(task, exc)
-                    except Exception:
-                        # Diagnostics must never take down the dispatcher.
-                        pass
+                idle_tasks = 0
                 continue
+
             if did_dispatch:
                 dispatched += 1
                 self.callbacks_dispatched += 1
-                next_cursor = (task_index + 1) % count
+                idle_tasks = 0
+            else:
+                idle_tasks += 1
+
         self._cursor = next_cursor
         return dispatched
+
+    def _report_error(self, task, error):
+        self.callback_errors += 1
+        if self.error_handler is not None:
+            try:
+                self.error_handler(task, error)
+            except Exception:
+                # Diagnostics must never take down the dispatcher.
+                pass

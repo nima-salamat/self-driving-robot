@@ -78,6 +78,44 @@ class LifecycleAndParameterTests(unittest.TestCase):
         self.assertIn("cannot release device", event.error)
         runtime.shutdown()
 
+    def test_failed_configure_can_be_retried_after_successful_error_cleanup(self):
+        runtime = MiddlewareContext(clock=ManualClock(0))
+        node = runtime.create_node("retryable_camera")
+        configure_attempts = []
+        cleanup_attempts = []
+
+        def configure():
+            configure_attempts.append(len(configure_attempts) + 1)
+            if len(configure_attempts) == 1:
+                raise RuntimeError("camera device is temporarily busy")
+
+        node.on_configure = configure
+        node.on_cleanup = lambda: cleanup_attempts.append("released")
+
+        with self.assertRaisesRegex(RuntimeError, "temporarily busy"):
+            node.configure()
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertTrue(node._error_recovery_safe)
+
+        self.assertEqual(runtime.supervisor.recover("retryable_camera"), LifecycleState.ACTIVE)
+        self.assertIs(runtime.nodes.get("retryable_camera"), node)
+        self.assertEqual(configure_attempts, [1, 2])
+        self.assertEqual(cleanup_attempts, ["released"])
+        runtime.shutdown()
+
+    def test_error_node_is_not_recoverable_when_cleanup_fails(self):
+        runtime = MiddlewareContext(clock=ManualClock(0))
+        node = runtime.create_node("unsafe_retry")
+        node.on_configure = lambda: (_ for _ in ()).throw(RuntimeError("configure failed"))
+        node.on_cleanup = lambda: (_ for _ in ()).throw(RuntimeError("resource still busy"))
+        with self.assertRaisesRegex(RuntimeError, "configure failed"):
+            node.configure()
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertFalse(node._error_recovery_safe)
+        with self.assertRaisesRegex(RuntimeError, "cleanup was not confirmed"):
+            runtime.supervisor.recover("unsafe_retry")
+        runtime.shutdown()
+
     def test_parameter_descriptors_read_only_and_change_journal(self):
         store = ParameterStore(event_history_limit=2)
         store.declare(

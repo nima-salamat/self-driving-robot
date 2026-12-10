@@ -33,6 +33,100 @@ class MiddlewareTests(unittest.TestCase):
         consumer.activate()
         return producer, consumer, publisher, subscription
 
+    def test_executor_drains_backlog_fairly_within_callback_budget(self):
+        profile = QoSProfile(depth=4)
+        writer_a = Node("writer_a", self.bus)
+        writer_b = Node("writer_b", self.bus)
+        reader_a = Node("reader_a", self.bus)
+        reader_b = Node("reader_b", self.bus)
+        pub_a = writer_a.create_publisher("/queue/a", int, qos=profile)
+        pub_b = writer_b.create_publisher("/queue/b", int, qos=profile)
+        events = []
+        reader_a.create_subscription(
+            "/queue/a", int, lambda value: events.append(("a", value)), qos=profile
+        )
+        reader_b.create_subscription(
+            "/queue/b", int, lambda value: events.append(("b", value)), qos=profile
+        )
+        for node in (writer_a, writer_b, reader_a, reader_b):
+            node.configure()
+            node.activate()
+        for value in (1, 2, 3):
+            pub_a.publish(value)
+            pub_b.publish(value)
+
+        executor = Executor(self.bus)
+        self.assertEqual(executor.spin_once(max_callbacks=6), 6)
+        self.assertEqual(events, [
+            ("a", 1), ("b", 1), ("a", 2),
+            ("b", 2), ("a", 3), ("b", 3),
+        ])
+
+    def test_service_timeout_uses_the_context_injected_clock(self):
+        context = MiddlewareContext(clock=self.clock)
+        node = context.create_node("clocked_service")
+
+        def slow_handler(value):
+            self.clock.advance_ns(11)
+            return value
+
+        node.create_service("/clocked/slow", int, int, slow_handler)
+        node.configure()
+        node.activate()
+        with self.assertRaises(ServiceTimeout):
+            context.services.call("/clocked/slow", 7, timeout_s=1e-8)
+        context.shutdown()
+
+    def test_executor_isolates_health_check_failures(self):
+        received = []
+        _, _, publisher, _ = self._active_pair(received.append)
+        publisher.publish(17)
+
+        def fail_deadlines():
+            raise RuntimeError("deadline checker failed")
+
+        def fail_liveliness():
+            raise RuntimeError("liveliness checker failed")
+
+        self.bus.check_deadlines = fail_deadlines
+        self.bus.check_liveliness = fail_liveliness
+
+        class BrokenSupervisor:
+            def check_health(self):
+                raise RuntimeError("supervisor failed")
+
+        errors = []
+        executor = Executor(
+            self.bus,
+            supervisor=BrokenSupervisor(),
+            error_handler=lambda task, error: errors.append(str(error)),
+        )
+        self.assertEqual(executor.spin_once(), 1)
+        self.assertEqual(received, [17])
+        self.assertEqual(
+            errors,
+            ["deadline checker failed", "liveliness checker failed", "supervisor failed"],
+        )
+
+    def test_reliable_publish_prunes_expired_queue_entries_before_backpressure(self):
+        profile = QoSProfile(depth=1, lifespan_ns=10)
+        writer = Node("expiry_writer", self.bus)
+        reader = Node("expiry_reader", self.bus)
+        publisher = writer.create_publisher("/expiry/data", int, qos=profile)
+        subscription = reader.create_subscription(
+            "/expiry/data", int, lambda _: None, qos=profile
+        )
+        writer.configure()
+        reader.configure()
+        writer.activate()
+        reader.activate()
+
+        self.assertEqual(publisher.publish(1), 1)
+        self.clock.advance_ns(10)
+        self.assertEqual(publisher.publish(2), 1)
+        self.assertEqual(subscription.take(), 2)
+        self.assertEqual(subscription.dropped, 1)
+
     def test_clock_dependencies_are_validated_at_construction(self):
         with self.assertRaises(TypeError):
             TopicBus(clock=object())

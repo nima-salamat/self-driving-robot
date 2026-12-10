@@ -45,23 +45,57 @@ class Subscription:
     def _set_enabled(self, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("subscription enabled state must be bool")
-        replay = False
+        if self._bus is not None:
+            self._bus._set_subscription_enabled(self, enabled)
+            return
         with self._lock:
             if self.closed and enabled:
                 raise RuntimeError("A closed subscription cannot be reactivated")
             if enabled and not self._enabled:
                 self.consecutive_failures = 0
                 self.last_error = None
-                replay = self.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
                 if self.qos.deadline_ns is not None:
                     self._next_deadline_ns = self.clock.now_ns() + self.qos.deadline_ns
             self._enabled = enabled
-        if replay and self._bus is not None:
-            self._bus._replay_retained(self)
 
     def _can_accept_reliably(self):
         with self._lock:
             return self.closed or not self._enabled or len(self._queue) < self.qos.depth
+
+    def _prune_stale_locked(self, now_ns):
+        """Remove expired or over-age queued samples before capacity checks."""
+        if not self._queue:
+            return 0
+        kept = deque()
+        dropped = 0
+        for enqueued_ns, message, expires_at_ns in self._queue:
+            stale = (
+                (expires_at_ns is not None and now_ns >= expires_at_ns)
+                or now_ns < enqueued_ns
+                or (
+                    self.qos.max_queue_age_ns is not None
+                    and now_ns - enqueued_ns > self.qos.max_queue_age_ns
+                )
+            )
+            if not stale and self.qos.max_age_ns is not None:
+                header = getattr(message, "header", None)
+                source_ns = getattr(header, "timestamp_ns", None) if header is not None else None
+                stale = (
+                    isinstance(source_ns, bool)
+                    or not isinstance(source_ns, int)
+                    or source_ns < 0
+                    or now_ns < source_ns
+                    or now_ns - source_ns > self.qos.max_age_ns
+                )
+            if stale:
+                dropped += 1
+            else:
+                kept.append((enqueued_ns, message, expires_at_ns))
+        if dropped:
+            self._queue.clear()
+            self._queue.extend(kept)
+            self.dropped += dropped
+        return dropped
 
     def enqueue(self, message, *, now_ns=None, expires_at_ns=None):
         if not isinstance(message, self.message_type):
@@ -423,140 +457,211 @@ class TopicBus:
             self._subscriptions.setdefault(topic, []).append(sub)
         return sub
 
-    def _replay_retained(self, subscription):
-        # Only a transient-local reader requests historical samples. Each
-        # publisher retains its own bounded history, as DDS writers do.
+    def _set_subscription_enabled(self, subscription, enabled):
+        # Use the same bus -> subscription lock order as publish(). A retained
+        # snapshot and activation therefore form one atomic admission boundary.
         with self._lock:
-            if subscription.closed or not subscription.enabled:
-                return 0
-            publishers = tuple(self._publishers.get(subscription.topic, ()))
-            retained = []
-            for publisher in publishers:
+            with subscription._lock:
+                if subscription.closed and enabled:
+                    raise RuntimeError("A closed subscription cannot be reactivated")
+                replay = enabled and not subscription._enabled and (
+                    subscription.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+                )
+                if enabled and not subscription._enabled:
+                    subscription.consecutive_failures = 0
+                    subscription.last_error = None
+                    if subscription.qos.deadline_ns is not None:
+                        subscription._next_deadline_ns = (
+                            self.clock.now_ns() + subscription.qos.deadline_ns
+                        )
+                subscription._enabled = enabled
+            if replay:
+                self._replay_retained(subscription)
+
+    def _replay_retained(self, subscription):
+        # Keep the bus lock until every historical sample has been admitted.
+        # A concurrent publisher can only publish after replay finishes, so a
+        # sample cannot be delivered once live and once from retained history.
+        with self._lock:
+            with subscription._lock:
+                if subscription.closed or not subscription._enabled:
+                    return 0
+                publishers = tuple(self._publishers.get(subscription.topic, ()))
+                retained = []
+                for publisher in publishers:
+                    if (
+                        not publisher.closed
+                        and publisher.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+                    ):
+                        self._check_compatible(
+                            subscription.topic, publisher.qos, subscription.qos
+                        )
+                        for published_ns, message, publisher_expiry_ns in tuple(
+                            publisher._history or ()
+                        ):
+                            subscriber_expiry_ns = (
+                                published_ns + subscription.qos.lifespan_ns
+                                if subscription.qos.lifespan_ns is not None else None
+                            )
+                            expiries = [
+                                value for value in (publisher_expiry_ns, subscriber_expiry_ns)
+                                if value is not None
+                            ]
+                            retained.append((
+                                published_ns,
+                                message,
+                                min(expiries) if expiries else None,
+                            ))
+                retained.sort(key=lambda item: item[0])
+                accepted = 0
+                replay_now_ns = self.clock.now_ns()
+                for _, message, expires_at_ns in retained:
+                    accepted += bool(subscription.enqueue(
+                        message, now_ns=replay_now_ns, expires_at_ns=expires_at_ns
+                    ))
+                return accepted
+
+    def publish(self, topic, message, *, publisher=None):
+        if publisher is None:
+            raise RuntimeError("Publish through an active Publisher owned by a Node")
+        if not isinstance(publisher, Publisher) or publisher.topic != topic:
+            raise RuntimeError(f"Publisher for {topic} is inactive or mismatched")
+        return self.publish_batch(((publisher, message),))[0]
+
+    def publish_batch(self, publications):
+        """Atomically admit a group of topic samples or publish none of them."""
+        try:
+            items = tuple(publications)
+        except TypeError:
+            raise TypeError("publications must be an iterable of (Publisher, message) pairs") from None
+        if not items:
+            raise ValueError("publications must not be empty")
+
+        with self._lock:
+            prepared = []
+            subscriptions_by_id = {}
+            for item in items:
+                if not isinstance(item, (tuple, list)) or len(item) != 2:
+                    raise TypeError("each publication must be a (Publisher, message) pair")
+                publisher, message = item
+                if not isinstance(publisher, Publisher):
+                    raise TypeError("publication publisher must be a Publisher")
+                topic = publisher.topic
                 if (
-                    not publisher.closed
-                    and publisher.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+                    publisher._bus is not self
+                    or publisher._closed
+                    or not publisher._enabled
+                    or publisher not in self._publishers.get(topic, ())
                 ):
-                    self._check_compatible(
-                        subscription.topic, publisher.qos, subscription.qos
+                    raise RuntimeError(f"Publisher for {topic} is inactive or closed")
+                expected = self._topic_types.get(topic)
+                if expected is None:
+                    raise LookupError(f"Topic has no registered type: {topic}")
+                if not isinstance(message, expected):
+                    raise TypeError(f"{topic} expects {expected.__name__}")
+                if publisher.schema_name is not None:
+                    self.schema_registry.validate(
+                        publisher.schema_name, publisher.schema_version, message
                     )
-                    for published_ns, message, publisher_expiry_ns in tuple(publisher._history or ()):
+                subscribers = tuple(self._subscriptions.get(topic, ()))
+                prepared.append((publisher, message, subscribers))
+                for sub in subscribers:
+                    subscriptions_by_id[id(sub)] = sub
+
+            locked = sorted(subscriptions_by_id.values(), key=id)
+            for sub in locked:
+                sub._lock.acquire()
+            try:
+                now_ns = self.clock.now_ns()
+                for sub in locked:
+                    sub._prune_stale_locked(now_ns)
+
+                required_slots = {}
+                for publisher, _, subscribers in prepared:
+                    if publisher.qos.reliability == ReliabilityPolicy.RELIABLE:
+                        for sub in subscribers:
+                            if (
+                                sub.qos.reliability == ReliabilityPolicy.RELIABLE
+                                and sub.enabled
+                                and not sub.closed
+                            ):
+                                required_slots[id(sub)] = required_slots.get(id(sub), 0) + 1
+                for sub_id, needed in required_slots.items():
+                    sub = subscriptions_by_id[sub_id]
+                    if len(sub._queue) + needed > sub.qos.depth:
+                        raise BackpressureError(
+                            f"Reliable publication on {sub.topic} rejected: "
+                            "a reliable subscriber queue has insufficient capacity"
+                        )
+
+                accepted_counts = []
+                for publisher, message, subscribers in prepared:
+                    publisher._last_assert_ns = now_ns
+                    publisher._liveliness_alive = True
+                    if publisher.qos.deadline_ns is not None:
+                        due_ns = publisher._next_deadline_ns
+                        if due_ns is not None and now_ns >= due_ns:
+                            missed = (now_ns - due_ns) // publisher.qos.deadline_ns + 1
+                            publisher.deadline_misses += int(missed)
+                        publisher._next_deadline_ns = now_ns + publisher.qos.deadline_ns
+
+                    publisher_expiry_ns = (
+                        now_ns + publisher.qos.lifespan_ns
+                        if publisher.qos.lifespan_ns is not None else None
+                    )
+                    if publisher._history is not None:
+                        publisher._history.append((now_ns, message, publisher_expiry_ns))
+
+                    accepted = 0
+                    for sub in subscribers:
                         subscriber_expiry_ns = (
-                            published_ns + subscription.qos.lifespan_ns
-                            if subscription.qos.lifespan_ns is not None else None
+                            now_ns + sub.qos.lifespan_ns
+                            if sub.qos.lifespan_ns is not None else None
                         )
                         expiries = [
                             value for value in (publisher_expiry_ns, subscriber_expiry_ns)
                             if value is not None
                         ]
-                        retained.append((message, min(expiries) if expiries else None))
-        accepted = 0
-        replay_now_ns = self.clock.now_ns()
-        for message, expires_at_ns in retained:
-            accepted += bool(subscription.enqueue(
-                message, now_ns=replay_now_ns, expires_at_ns=expires_at_ns
-            ))
-        return accepted
-
-    def publish(self, topic, message, *, publisher=None):
-        with self._lock:
-            if publisher is not None and (
-                publisher._bus is not self
-                or publisher.topic != topic
-                or publisher._closed
-                or not publisher._enabled
-                or publisher not in self._publishers.get(topic, ())
-            ):
-                raise RuntimeError(f"Publisher for {topic} is inactive or closed")
-            expected = self._topic_types.get(topic)
-            if expected is None:
-                raise LookupError(f"Topic has no registered type: {topic}")
-            if not isinstance(message, expected):
-                raise TypeError(f"{topic} expects {expected.__name__}")
-            if publisher is not None and publisher.schema_name is not None:
-                self.schema_registry.validate(
-                    publisher.schema_name, publisher.schema_version, message
-                )
-            if publisher is None:
-                raise RuntimeError("Publish through an active Publisher owned by a Node")
-
-            subscriptions = tuple(self._subscriptions.get(topic, ()))
-            locked = sorted(subscriptions, key=id)
-            for sub in locked:
-                sub._lock.acquire()
-            try:
-                if publisher.qos.reliability == ReliabilityPolicy.RELIABLE:
-                    blocked = any(
-                        sub.qos.reliability == ReliabilityPolicy.RELIABLE
-                        and sub.enabled and not sub.closed
-                        and len(sub._queue) >= sub.qos.depth
-                        for sub in subscriptions
-                    )
-                    if blocked:
-                        raise BackpressureError(
-                            f"Reliable publication on {topic} rejected: a reliable subscriber queue is full"
-                        )
-                now_ns = self.clock.now_ns()
-                publisher._last_assert_ns = now_ns
-                publisher._liveliness_alive = True
-                if publisher.qos.deadline_ns is not None:
-                    due_ns = publisher._next_deadline_ns
-                    if due_ns is not None and now_ns >= due_ns:
-                        missed = (now_ns - due_ns) // publisher.qos.deadline_ns + 1
-                        publisher.deadline_misses += int(missed)
-                    publisher._next_deadline_ns = now_ns + publisher.qos.deadline_ns
-                publisher_expiry_ns = (
-                    now_ns + publisher.qos.lifespan_ns
-                    if publisher.qos.lifespan_ns is not None else None
-                )
-                if publisher._history is not None:
-                    publisher._history.append((now_ns, message, publisher_expiry_ns))
-                accepted = 0
-                for sub in subscriptions:
-                    subscriber_expiry_ns = (
-                        now_ns + sub.qos.lifespan_ns
-                        if sub.qos.lifespan_ns is not None else None
-                    )
-                    expiries = [
-                        value for value in (publisher_expiry_ns, subscriber_expiry_ns)
-                        if value is not None
-                    ]
-                    expires_at_ns = min(expiries) if expiries else None
-                    accepted += bool(sub.enqueue(
-                        message, now_ns=now_ns, expires_at_ns=expires_at_ns
-                    ))
+                        expires_at_ns = min(expiries) if expiries else None
+                        accepted += bool(sub.enqueue(
+                            message, now_ns=now_ns, expires_at_ns=expires_at_ns
+                        ))
+                    accepted_counts.append(accepted)
             finally:
                 for sub in reversed(locked):
                     sub._lock.release()
 
         journal = getattr(self, "journal", None)
         if journal is not None:
-            header = getattr(message, "header", None)
-            source_sequence = getattr(header, "sequence", None)
-            source_node = getattr(header, "source_node", "")
-            try:
-                journal.record(
-                    "topic_publish",
-                    timestamp_ns=now_ns,
-                    node=source_node if isinstance(source_node, str) else "",
-                    topic=topic,
-                    schema=publisher.schema_name or "",
-                    schema_version=publisher.schema_version or "",
-                    source_sequence=(
-                        source_sequence
-                        if isinstance(source_sequence, int)
-                        and not isinstance(source_sequence, bool)
-                        and source_sequence >= 0 else None
-                    ),
-                    details={
-                        "accepted_subscribers": accepted,
-                        "matched_subscribers": len(subscriptions),
-                        "reliability": publisher.qos.reliability.value,
-                    },
-                )
-            except Exception:
-                # Diagnostics must never alter data-plane delivery semantics.
-                pass
-        return accepted
+            for (publisher, message, subscribers), accepted in zip(prepared, accepted_counts):
+                header = getattr(message, "header", None)
+                source_sequence = getattr(header, "sequence", None)
+                source_node = getattr(header, "source_node", "")
+                try:
+                    journal.record(
+                        "topic_publish",
+                        timestamp_ns=now_ns,
+                        node=source_node if isinstance(source_node, str) else "",
+                        topic=publisher.topic,
+                        schema=publisher.schema_name or "",
+                        schema_version=publisher.schema_version or "",
+                        source_sequence=(
+                            source_sequence
+                            if isinstance(source_sequence, int)
+                            and not isinstance(source_sequence, bool)
+                            and source_sequence >= 0 else None
+                        ),
+                        details={
+                            "accepted_subscribers": accepted,
+                            "matched_subscribers": len(subscribers),
+                            "reliability": publisher.qos.reliability.value,
+                            "batch_size": len(prepared),
+                        },
+                    )
+                except Exception:
+                    # Diagnostics must never alter data-plane delivery semantics.
+                    pass
+        return tuple(accepted_counts)
 
     def unsubscribe(self, subscription):
         if not isinstance(subscription, Subscription):

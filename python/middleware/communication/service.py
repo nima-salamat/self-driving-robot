@@ -6,8 +6,7 @@ belongs in an Action or worker process.
 """
 import math
 import threading
-import time
-
+from ..core.clock import SystemClock
 from ..core.names import validate_endpoint_name
 
 
@@ -16,7 +15,10 @@ class ServiceTimeout(TimeoutError):
 
 
 class ServiceRegistry:
-    def __init__(self):
+    def __init__(self, clock=None):
+        self.clock = clock if clock is not None else SystemClock()
+        if not callable(getattr(self.clock, "now_ns", None)):
+            raise TypeError("clock must provide now_ns()")
         self._lock = threading.RLock()
         self._handlers = {}
 
@@ -70,11 +72,12 @@ class ServiceRegistry:
                 raise LookupError(f"Service inactive: {name}")
         if not isinstance(request, request_type):
             raise TypeError(f"{name} expects {request_type.__name__}")
-        deadline = time.monotonic() + timeout_s
-        if time.monotonic() >= deadline:
+        timeout_ns = max(1, int(timeout_s * 1_000_000_000))
+        deadline_ns = self.clock.now_ns() + timeout_ns
+        if self.clock.now_ns() >= deadline_ns:
             raise ServiceTimeout(f"Deadline expired before calling {name}")
         response = handler(request)
-        if time.monotonic() > deadline:
+        if self.clock.now_ns() > deadline_ns:
             raise ServiceTimeout(
                 f"{name} handler exceeded its deadline; synchronous work was not preempted"
             )

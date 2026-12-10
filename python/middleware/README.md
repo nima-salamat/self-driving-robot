@@ -37,7 +37,9 @@ depend on the grouped package APIs, not the shims.
   liveliness is renewed while the executor is making progress.
 - Source-age and queue-residence limits, sequence ordering per producer epoch,
   and separate freshness policies.
-- Cooperative executor with callback error isolation, fairness and optional time budget.
+- Cooperative executor with callback error isolation, round-robin queue draining,
+  fairness and optional time budget. Each spin continues until all tasks are idle
+  for a full pass or the callback/time budget is exhausted.
 - Drift-aware periodic timers that coalesce missed ticks instead of creating catch-up bursts; Node-owned timers run only while their Node is ACTIVE and are removed on cleanup.
 - Unified `MiddlewareContext` owning the shared bus, services, actions,
   parameters, world state, diagnostics, node registry and executor.
@@ -125,9 +127,7 @@ before publication. It does not infer field types, units, or conversions.
 Successful publications are indexed in
 the bounded event journal as metadata only, never with the message payload.
 
-Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Publisher/subscriber deadline counters, manual liveliness leases and sample lifespan are evaluated by the local executor/queue path; they cannot detect a stopped executor from inside the same process. Lifespan also expires transient-local history before replay. Schema compatibility is checked at topic endpoint registration whenever either endpoint declares a schema; both sides must declare compatible contracts. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
-same executor as topic callbacks and timers.
-
+Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed atomically with subscriber activation; concurrent live publications cannot overtake the retained snapshot. This is an in-process approximation, not DDS durability or a persistence guarantee. A finite subscription deadline is a requested offered/requested QoS contract and therefore requires a publisher that offers a compatible deadline (equal or faster); it is not a consumer-only timeout switch. Publisher/subscriber deadline counters, manual liveliness leases and sample lifespan are evaluated by the local executor/queue path; they cannot detect a stopped executor from inside the same process. Lifespan also expires transient-local history before replay. Schema compatibility is checked at topic endpoint registration whenever either endpoint declares a schema; both sides must declare compatible contracts. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the same executor as topic callbacks and timers. A camera raw/resized pair can be submitted through `TopicBus.publish_batch()` so reliable admission is all-or-nothing.
 
 ## Supervised runtime and frame transforms
 
@@ -176,9 +176,13 @@ approval before it can safely be reactivated.
   its subscriptions.
 - `RuntimeSupervisor.start_all()` can order startup by declared dependencies.
   Heartbeat faults deactivate dependent nodes; automatic restart is deliberately
-  disabled for hardware owners.
-- Service handlers are synchronous. Their timeout is detected after return,
-  not used to preempt Python code.
+  disabled for hardware owners. Fault history is bounded. Lifecycle callbacks and
+  capture-thread joins run outside the supervisor registry lock. After an ERROR,
+  `recover()` is allowed only when the node's `on_cleanup()` rollback completed
+  successfully; it then explicitly resets to UNCONFIGURED, configures and
+  activates. `recover_subtree()` performs this recovery in dependency order.
+- Service handlers are synchronous. Their timeout uses the runtime's injected
+  clock and is detected after return, not used to preempt Python code.
 - Action handlers must be generator functions and yield progress frequently.
   Cancellation and deadlines are checked between yields; a blocking step still
   blocks the cooperative executor.

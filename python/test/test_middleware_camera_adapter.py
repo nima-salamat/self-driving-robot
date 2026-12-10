@@ -3,7 +3,10 @@ import unittest
 
 import numpy as np
 
-from middleware import ImageFrame, ManualClock, MessageHeader, MiddlewareContext, SENSOR_LATEST
+from middleware import (
+    BackpressureError, ImageFrame, ManualClock, MessageHeader, MiddlewareContext,
+    QoSProfile, ReliabilityPolicy, SENSOR_LATEST,
+)
 from middleware.adapters import CameraFramePublisher
 
 
@@ -62,8 +65,8 @@ class CameraFramePublisherTests(unittest.TestCase):
         adapter = CameraFramePublisher(camera)
         received_raw = []
         received_resized = []
-        consumer.create_subscription("image_raw", ImageFrame, received_raw.append, qos=SENSOR_LATEST)
-        consumer.create_subscription("image_resized", ImageFrame, received_resized.append, qos=SENSOR_LATEST)
+        consumer.create_subscription("/camera/image_raw", ImageFrame, received_raw.append, qos=SENSOR_LATEST)
+        consumer.create_subscription("/camera/image_resized", ImageFrame, received_resized.append, qos=SENSOR_LATEST)
         camera.configure()
         consumer.configure()
         camera.activate()
@@ -103,6 +106,34 @@ class CameraFramePublisherTests(unittest.TestCase):
 
         self.assertEqual([item.header.sequence for item in received], [1, 2])
         self.assertIsNot(adapter.raw_publisher, old_publisher)
+        context.shutdown()
+
+    def test_raw_and_resized_pair_is_rejected_atomically_on_backpressure(self):
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
+        context = MiddlewareContext(clock=ManualClock(100))
+        camera = context.create_node("camera")
+        consumer = context.create_node("consumer")
+        adapter = CameraFramePublisher(camera, qos=qos)
+        raw_subscription = consumer.create_subscription(
+            "/camera/image_raw", ImageFrame, lambda _: None, qos=qos
+        )
+        resized_subscription = consumer.create_subscription(
+            "/camera/image_resized", ImageFrame, lambda _: None, qos=qos
+        )
+        camera.configure()
+        consumer.configure()
+        camera.activate()
+        consumer.activate()
+
+        frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        adapter.publish_capture(frame, frame)
+        self.assertIsNotNone(raw_subscription.take())
+        # Leave the resized queue full. A second pair must not enqueue raw only.
+        with self.assertRaises(BackpressureError):
+            adapter.publish_capture(frame, frame)
+        self.assertIsNone(raw_subscription.take())
+        self.assertEqual(adapter._sequence, 1)
+        self.assertEqual(resized_subscription.delivered, 0)
         context.shutdown()
 
     def test_image_frame_validates_array_shape_encoding_and_byte_length(self):

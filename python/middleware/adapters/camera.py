@@ -187,11 +187,10 @@ class CameraFramePublisher:
         else:
             resized_data = None
 
-        self._sequence += 1
-        self._last_timestamp_ns = timestamp_ns
+        sequence = self._sequence + 1
         header = MessageHeader(
             timestamp_ns=timestamp_ns,
-            sequence=self._sequence,
+            sequence=sequence,
             frame_id=self.frame_id,
             source_node=self.node.fully_qualified_name,
             valid=True,
@@ -200,9 +199,7 @@ class CameraFramePublisher:
         raw_message = ImageFrame(
             header, raw_width, raw_height, raw_channels, raw_encoding, raw_data
         )
-        raw_count = self.raw_publisher.publish(raw_message)
-
-        resized_count = 0
+        resized_message = None
         if resized_data is not None:
             resized_message = ImageFrame(
                 header,
@@ -212,8 +209,17 @@ class CameraFramePublisher:
                 resized_encoding,
                 resized_data,
             )
-            resized_count = self.resized_publisher.publish(resized_message)
+            raw_count, resized_count = self.node.bus.publish_batch((
+                (self.raw_publisher, raw_message),
+                (self.resized_publisher, resized_message),
+            ))
+        else:
+            raw_count = self.raw_publisher.publish(raw_message)
+            resized_count = 0
 
+        # Do not consume a sequence number or timestamp when a batch is rejected.
+        self._sequence = sequence
+        self._last_timestamp_ns = timestamp_ns
         return CameraPublishReceipt(
-            self._sequence, timestamp_ns, raw_count, resized_count
+            sequence, timestamp_ns, raw_count, resized_count
         )

@@ -469,7 +469,11 @@ unet_depthwise_small
 Run the hardware-free unit suite from the repository root:
 
 ~~~bash
+# Hardware-free application and unit suites
 PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_*.py' -v
+
+# Middleware component, adapter, QoS and supervision regression suites
+PYTHONPATH=python python -m unittest discover -s python/test -p 'test_middleware_*.py' -v
 ~~~
 
 The GitHub Actions Arduino build compiles the single supported firmware sketch at `arduino/main/main.ino` for the Mega 2560.

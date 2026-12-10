@@ -1,10 +1,23 @@
 """Runtime supervision, journaling, remapping, and lifecycle regression tests."""
+import threading
 import unittest
 
 from middleware import (
     LifecycleState, ManualClock, MiddlewareContext, Node, ParameterDescriptor,
     QoSProfile, LivelinessPolicy, TopicBus,
 )
+
+
+class SnapshotProbeNode(Node):
+    def on_deactivate(self):
+        completed = []
+        worker = threading.Thread(
+            target=lambda: (self.context.supervisor.snapshot(), completed.append(True)),
+            daemon=True,
+        )
+        worker.start()
+        worker.join(0.25)
+        self.snapshot_completed_during_deactivate = bool(completed)
 
 
 class RuntimeSupervisionTests(unittest.TestCase):
@@ -46,6 +59,39 @@ class RuntimeSupervisionTests(unittest.TestCase):
         faults = context.supervisor.snapshot()["faults"]
         self.assertTrue(any(item[1] == "/camera" for item in faults))
         self.assertTrue(any(event.event_type == "supervisor_fault" for event in context.journal.snapshot()))
+        context.shutdown()
+
+    def test_supervisor_does_not_hold_registry_lock_during_lifecycle_hooks(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node("lock_probe", node_class=SnapshotProbeNode)
+        context.start()
+        context.supervisor.report_fault("lock_probe", "lock regression")
+        self.assertTrue(node.snapshot_completed_during_deactivate)
+        context.shutdown()
+
+    def test_supervisor_recovers_a_failed_dependency_subtree_in_order(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        planner = context.create_node("planner", dependencies=("sensor",))
+        sensor = context.create_node("sensor")
+        context.start()
+        context.supervisor.report_fault("sensor", "sensor stream lost")
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+
+        recovered = context.supervisor.recover_subtree("sensor")
+        self.assertEqual(recovered, ("/sensor", "/planner"))
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        context.shutdown()
+
+    def test_supervisor_fault_history_is_bounded_and_reports_dropped_events(self):
+        context = MiddlewareContext(clock=ManualClock(0), fault_history_limit=2)
+        context.create_node("diagnostics")
+        for index in range(5):
+            context.supervisor.report_fault("diagnostics", f"fault-{index}")
+        snapshot = context.supervisor.snapshot()
+        self.assertEqual(len(snapshot["faults"]), 2)
+        self.assertEqual(snapshot["faults_dropped"], 3)
         context.shutdown()
 
     def test_critical_heartbeat_failure_stops_all_nodes(self):

@@ -59,6 +59,7 @@ class Node:
         self._service_names = []
         self._action_names = []
         self._shutdown_called = False
+        self._error_recovery_safe = False
         self.cleanup_errors = []
         self._transition_sequence = 0
         self._transition_history = deque(maxlen=64)
@@ -337,6 +338,18 @@ class Node:
         if error is not None:
             raise error
 
+    def reset_error(self):
+        """Return a safely-cleaned error node to UNCONFIGURED for explicit retry."""
+        previous = self.state
+        self._require(LifecycleState.ERROR)
+        if not self._error_recovery_safe:
+            raise RuntimeError(
+                f"Node {self.name} cannot be reset: error cleanup was not confirmed"
+            )
+        self.state = LifecycleState.UNCONFIGURED
+        self._error_recovery_safe = False
+        self._record_transition("reset_error", previous, True)
+
     def on_configure(self):
         pass
 
@@ -357,20 +370,27 @@ class Node:
 
     def _fail_and_cleanup(self, error):
         self.state = LifecycleState.ERROR
+        cleanup_error_count = len(self.cleanup_errors)
         self._disable_entities(clear=True)
         try:
             self.on_error(error)
         except Exception as exc:
             self.cleanup_errors.append(f"on_error: {type(exc).__name__}: {exc}")
+
+        cleanup_succeeded = True
         try:
-            if not self._shutdown_called:
-                self.on_shutdown()
-                self._shutdown_called = True
+            # on_cleanup is the recoverable rollback hook. on_shutdown is
+            # terminal and is deliberately reserved for shutdown().
+            self.on_cleanup()
         except Exception as exc:
-            self.cleanup_errors.append(f"on_shutdown: {type(exc).__name__}: {exc}")
-            self._shutdown_called = True
+            cleanup_succeeded = False
+            self.cleanup_errors.append(f"on_cleanup after error: {type(exc).__name__}: {exc}")
         finally:
             self._close_entities()
+
+        self._error_recovery_safe = (
+            cleanup_succeeded and len(self.cleanup_errors) == cleanup_error_count
+        )
 
     def _close_entities(self):
         for timer in tuple(self._timers):

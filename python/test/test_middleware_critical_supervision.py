@@ -10,7 +10,7 @@ class CriticalSupervisionTests(unittest.TestCase):
         safety = context.create_node("safety", critical=True)
         telemetry = context.create_node("telemetry")
 
-        self.assertEqual(context.start(), ("safety", "telemetry"))
+        self.assertEqual(context.start(), ("/safety", "/telemetry"))
         self.assertEqual(safety.state, LifecycleState.ACTIVE)
         self.assertEqual(telemetry.state, LifecycleState.ACTIVE)
 
@@ -20,7 +20,7 @@ class CriticalSupervisionTests(unittest.TestCase):
         self.assertFalse(context.supervisor.snapshot()["started"])
 
         # Recovery is explicit at the whole-runtime level after a critical fault.
-        self.assertEqual(context.start(), ("safety", "telemetry"))
+        self.assertEqual(context.start(), ("/safety", "/telemetry"))
         self.assertEqual(safety.state, LifecycleState.ACTIVE)
         self.assertEqual(telemetry.state, LifecycleState.ACTIVE)
         context.shutdown()
