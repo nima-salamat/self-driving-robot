@@ -1,0 +1,32 @@
+"""Runtime node registry and graph snapshots."""
+import threading
+
+
+class NodeRegistry:
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._nodes = {}
+
+    def add(self, node):
+        with self._lock:
+            if node.name in self._nodes and self._nodes[node.name] is not node:
+                raise ValueError(f"Duplicate node name: {node.name}")
+            self._nodes[node.name] = node
+
+    def remove(self, node):
+        with self._lock:
+            if self._nodes.get(node.name) is node:
+                del self._nodes[node.name]
+
+    def get(self, name):
+        with self._lock:
+            return self._nodes.get(name)
+
+    def snapshot(self):
+        with self._lock:
+            return tuple({
+                "name": node.name,
+                "state": node.state.value,
+                "publishers": tuple(pub.topic for pub in node.publishers),
+                "subscriptions": tuple(sub.topic for sub in node.subscriptions),
+            } for node in self._nodes.values())
