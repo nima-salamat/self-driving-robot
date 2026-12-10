@@ -21,8 +21,8 @@ class Timer:
             raise TypeError("timer callback must be callable")
         if not isinstance(start_immediately, bool):
             raise TypeError("start_immediately must be bool")
-        if not isinstance(start_immediately, bool):
-            raise TypeError("start_immediately must be bool")
+        if not callable(getattr(clock, "now_ns", None)):
+            raise TypeError("clock must provide now_ns()")
         if max_consecutive_failures is not None and (
             isinstance(max_consecutive_failures, bool)
             or not isinstance(max_consecutive_failures, int)
