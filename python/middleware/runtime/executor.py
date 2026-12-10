@@ -1,5 +1,7 @@
-"""Fair cooperative callback executor with bounded work per spin."""
+"""Fair cooperative dispatcher for topic callbacks and periodic timers."""
 from time import monotonic_ns
+
+from .timers import Timer
 
 
 class Executor:
@@ -7,34 +9,61 @@ class Executor:
         self.bus = bus
         self.error_handler = error_handler
         self._cursor = 0
+        self._timers = []
         self.callbacks_dispatched = 0
         self.callback_errors = 0
 
+    def add_timer(self, period_ns, callback, *, start_immediately=False):
+        timer = Timer(
+            period_ns, callback, self.bus.clock,
+            start_immediately=start_immediately,
+        )
+        self._timers.append(timer)
+        return timer
+
+    def remove_timer(self, timer):
+        if timer in self._timers:
+            self._timers.remove(timer)
+        timer.close()
+
     def spin_once(self, max_callbacks=64, *, max_duration_ns=None):
-        if max_callbacks < 1:
-            return 0
+        if isinstance(max_callbacks, bool) or not isinstance(max_callbacks, int) or max_callbacks < 1:
+            raise ValueError("max_callbacks must be a positive integer")
         if max_duration_ns is not None and max_duration_ns < 0:
             raise ValueError("max_duration_ns cannot be negative")
         subscriptions = self.bus.subscriptions()
-        if not subscriptions:
+        self._timers = [timer for timer in self._timers if not timer.closed]
+        tasks = [*self._timers, *subscriptions]
+        if not tasks:
             return 0
-        start_time = monotonic_ns()
-        count = len(subscriptions)
+        started = monotonic_ns()
+        count = len(tasks)
         start = self._cursor % count
         dispatched = 0
         for offset in range(count):
             if dispatched >= max_callbacks:
                 break
-            if max_duration_ns is not None and monotonic_ns() - start_time >= max_duration_ns:
+            if max_duration_ns is not None and monotonic_ns() - started >= max_duration_ns:
                 break
-            sub = subscriptions[(start + offset) % count]
+            task = tasks[(start + offset) % count]
             try:
-                if sub.dispatch_one():
-                    dispatched += 1
-                    self.callbacks_dispatched += 1
+                if isinstance(task, Timer):
+                    did_dispatch = task.dispatch_if_due()
+                    if task.callback_errors:
+                        self.callback_errors += 1
+                else:
+                    did_dispatch = task.dispatch_one()
             except Exception as exc:
                 self.callback_errors += 1
                 if self.error_handler is not None:
-                    self.error_handler(sub, exc)
+                    try:
+                        self.error_handler(task, exc)
+                    except Exception:
+                        # Diagnostics must never take down the dispatcher.
+                        pass
+                continue
+            if did_dispatch:
+                dispatched += 1
+                self.callbacks_dispatched += 1
         self._cursor = (start + 1) % count
         return dispatched
