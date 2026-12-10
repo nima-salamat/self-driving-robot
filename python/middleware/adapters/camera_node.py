@@ -158,10 +158,6 @@ class CameraNode(Node):
             if not self.frame_publisher.raw_publisher.enabled:
                 raise RuntimeError("camera publishers are not active")
             raw, resized = self.camera.capture_frame(with_resize=True)
-            # A live capture loop is also the camera node's health heartbeat.
-            # Data freshness is monitored separately through topic QoS.
-            if self.context is not None:
-                self.heartbeat()
             if hasattr(self.camera, "last_capture_valid") and not self.camera.last_capture_valid:
                 self.frames_skipped += 1
                 return None
@@ -175,11 +171,24 @@ class CameraNode(Node):
                     return None
                 self._last_camera_sequence = source_sequence
             timestamp_ns = self.bus.clock.now_ns()
+            capture_at = getattr(self.camera, "last_capture_at", None)
+            if (
+                isinstance(self.bus.clock, SystemClock)
+                and isinstance(capture_at, (int, float))
+                and not isinstance(capture_at, bool)
+                and math.isfinite(capture_at)
+                and capture_at > 0
+            ):
+                timestamp_ns = int(capture_at * 1_000_000_000)
             receipt = self.frame_publisher.publish_capture(
                 raw, resized, timestamp_ns=timestamp_ns
             )
             self.frames_published += 1
             self.last_error = None
+            # A heartbeat means a fresh frame was actually published, not just
+            # that the capture thread is spinning through failed reads.
+            if self.context is not None:
+                self.heartbeat()
             return receipt
 
     def _stop_capture_thread(self):
