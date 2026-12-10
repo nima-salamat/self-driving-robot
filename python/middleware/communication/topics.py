@@ -454,7 +454,7 @@ class TopicBus:
                 lease = publisher.qos.liveliness_lease_duration_ns
                 if lease is None or publisher._last_assert_ns is None:
                     continue
-                if publisher._liveliness_alive and now - publisher._last_assert_ns > lease:
+                if publisher._liveliness_alive and now - publisher._last_assert_ns >= lease:
                     publisher._liveliness_alive = False
                     publisher.liveliness_lost_count += 1
                     lost.append({
