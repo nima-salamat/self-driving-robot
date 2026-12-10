@@ -65,6 +65,24 @@ class MiddlewareTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             context.create_node("after_shutdown")
 
+    def test_node_deactivation_cancels_owned_action_goals(self):
+        context = MiddlewareContext(clock=self.clock)
+        node = context.create_node("action_lifecycle")
+        def action(goal, action_context):
+            yield "running"
+            yield "next"
+            return goal
+        node.create_action("/lifecycle/action", int, str, int, action)
+        node.configure()
+        node.activate()
+        handle = context.actions.submit("/lifecycle/action", 7)
+        context.executor.spin_once()
+        node.deactivate()
+        context.executor.spin_once()
+        self.assertEqual(handle.status, ActionStatus.CANCELED)
+        node.shutdown()
+        context.shutdown()
+
     def test_node_shutdown_cancels_owned_action_goals(self):
         context = MiddlewareContext(clock=self.clock)
         node = context.create_node("action_owner")
