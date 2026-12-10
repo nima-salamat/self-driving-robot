@@ -59,7 +59,8 @@ depend on the grouped package APIs, not the shims.
 - Explicit schema/version registry, bounded timestamped transform graph,
   metadata-only event journal and dependency-aware runtime supervisor.
 - Typed image and expiring motion command contracts.
-- Explicit message schema names, versions, units, frame semantics and compatibility.
+- Explicit message schema names, versions, units, frame semantics and compatibility,
+  enforced when publishers and subscribers are created.
 - Timestamped 3-D transforms with bounded history, interpolation, quaternion SLERP,
   latest-common-time lookup and no extrapolation by default.
 - Bounded metadata event journal; image/tensor payloads are never retained.
@@ -112,6 +113,13 @@ publisher.publish("camera ready")
 runtime.executor.spin_once()
 runtime.shutdown()
 ```
+
+For versioned message contracts, register the schema before creating endpoints,
+  then pass schema_name and schema_version to both create_publisher() and
+  create_subscription(). A subscriber schema explicitly lists producer versions
+  it accepts; an endpoint without a schema cannot silently connect to a
+  schema-declared endpoint. Successful publications are indexed in the bounded
+  event journal as metadata only, never with the message payload.
 
 Publisher and subscription QoS are configured independently. A reliable publisher can satisfy a best-effort or reliable subscriber; a best-effort publisher cannot satisfy a reliable subscriber. A transient-local publisher can satisfy volatile or transient-local subscribers, while a volatile publisher cannot satisfy a transient-local subscriber. Transient-local history is bounded by publisher depth and replayed only when a transient-local subscriber activates. This is an in-process approximation, not DDS durability or a persistence guarantee. Deadline counters and manual liveliness leases are evaluated when the executor runs; they cannot detect a stopped executor from inside the same process. The schema registry is currently an explicit contract registry and is not automatically negotiated by every topic endpoint. The event journal stores scalar metadata only, not camera frames or a complete replayable rosbag. Use `Node.create_service()` and `Node.create_action()` for lifecycle-owned endpoints. Action handlers must be generator functions and are advanced by the
 same executor as topic callbacks and timers.
