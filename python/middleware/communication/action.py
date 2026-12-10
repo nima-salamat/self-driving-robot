@@ -87,8 +87,8 @@ class ActionRegistry:
             raise ValueError(f"Action already registered: {name}")
         if not all(isinstance(t, type) for t in (goal_type, feedback_type, result_type)):
             raise TypeError("Action goal, feedback and result contracts must be types")
-        if not callable(handler):
-            raise TypeError("Action handler must be callable")
+        if not callable(handler) or not inspect.isgeneratorfunction(handler):
+            raise TypeError("Action handler must be a generator function; blocking handlers are not supported")
         self._servers[name] = (goal_type, feedback_type, result_type, handler)
 
     def unregister(self, name):
