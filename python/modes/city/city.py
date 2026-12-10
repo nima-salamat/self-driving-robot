@@ -293,7 +293,12 @@ class Robot(PhysicalModeRuntimeMixin):
     def _ensure_sign_detector(self):
         worker = getattr(self, "_sign_worker", None)
         current = getattr(self, "sign_detector", None)
-        if worker is None and current is not None and not hasattr(current, "detector_node"):
+        is_middleware_client = (
+            current is not None
+            and type(current).__name__ == "SignDetectionClient"
+            and type(current).__module__ == "middleware.adapters.detectors"
+        )
+        if worker is None and current is not None and not is_middleware_client:
             worker = current
         if worker is None:
             if bool(getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)):
