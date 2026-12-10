@@ -47,10 +47,10 @@ class Node:
     def action_names(self):
         return tuple(self._action_names)
 
-    def create_publisher(self, topic, message_type):
+    def create_publisher(self, topic, message_type, qos=None):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
             raise RuntimeError("Publishers can only be created before node activation")
-        publisher = self.bus.create_publisher(topic, message_type)
+        publisher = self.bus.create_publisher(topic, message_type, qos=qos)
         self._publishers.append(publisher)
         return publisher
 
