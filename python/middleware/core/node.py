@@ -22,6 +22,10 @@ class Node:
         self._publishers = []
         self.services = None
         self.actions = None
+        self.context = None
+        self.parameters = None
+        self.state_store = None
+        self.metrics = None
         self._service_names = []
         self._action_names = []
         self._shutdown_called = False
@@ -56,6 +60,45 @@ class Node:
             self.services = services
         if actions is not None:
             self.actions = actions
+
+    def declare_parameter(self, name, default, validator=None):
+        if self.parameters is None:
+            raise RuntimeError("No ParameterStore is attached to this node")
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Parameters can only be declared before node activation")
+        key = self._parameter_key(name)
+        self.parameters.declare(key, default, validator)
+        return key
+
+    def get_parameter(self, name):
+        if self.parameters is None:
+            raise RuntimeError("No ParameterStore is attached to this node")
+        return self.parameters.get(self._parameter_key(name))
+
+    def set_parameter(self, name, value):
+        if self.parameters is None:
+            raise RuntimeError("No ParameterStore is attached to this node")
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Runtime parameter changes are disabled while node is active")
+        return self.parameters.set(self._parameter_key(name), value)
+
+    def set_parameters(self, changes):
+        if self.parameters is None:
+            raise RuntimeError("No ParameterStore is attached to this node")
+        if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
+            raise RuntimeError("Runtime parameter changes are disabled while node is active")
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("changes must be a non-empty dictionary")
+        namespaced = {self._parameter_key(name): value for name, value in changes.items()}
+        return self.parameters.set_many(namespaced)
+
+    def _parameter_key(self, name):
+        if not isinstance(name, str) or not name:
+            raise ValueError("parameter name must be a non-empty string")
+        prefix = f"{self.name}/"
+        if name.startswith(prefix):
+            return name
+        return f"{prefix}{name}"
 
     def create_service(self, name, request_type, response_type, handler):
         if self.state not in (LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE):
