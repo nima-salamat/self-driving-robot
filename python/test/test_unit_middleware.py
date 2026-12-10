@@ -10,17 +10,22 @@ from middleware import (
 from middleware.messages import ImageFrame, MessageHeader, MotionCommand
 
 
+class Stamped:
+    def __init__(self, header):
+        self.header = header
+
+
 class MiddlewareTests(unittest.TestCase):
     def setUp(self):
         self.clock = ManualClock(1_000)
         self.bus = TopicBus(clock=self.clock)
 
-    def _active_pair(self, callback, *, qos=None):
+    def _active_pair(self, callback, *, qos=None, message_type=int):
         producer = Node("producer", self.bus)
         consumer = Node("consumer", self.bus)
-        publisher = producer.create_publisher("/test/value", int)
+        publisher = producer.create_publisher("/test/value", message_type)
         subscription = consumer.create_subscription(
-            "/test/value", int, callback, qos=qos
+            "/test/value", message_type, callback, qos=qos
         )
         producer.configure()
         consumer.configure()
@@ -72,16 +77,20 @@ class MiddlewareTests(unittest.TestCase):
     def test_message_age_is_measured_from_source_timestamp(self):
         received = []
         _, _, publisher, sub = self._active_pair(
-            received.append, qos=QoSProfile(depth=2, max_age_ns=50)
+            received.append, qos=QoSProfile(depth=2, max_age_ns=50), message_type=Stamped
         )
-        header = MessageHeader(timestamp_ns=900, sequence=1)
-        # Enqueue time is 1000; source age is already 100ns.
-        publisher.message_type = object
-        sub.message_type = object
-        publisher._bus._topic_types["/test/value"] = object
-        publisher.publish(type("Stamped", (), {"header": header})())
+        publisher.publish(Stamped(MessageHeader(timestamp_ns=900, sequence=1)))
         self.assertEqual(Executor(self.bus).spin_once(), 0)
         self.assertEqual(received, [])
+        self.assertEqual(sub.dropped, 1)
+
+    def test_future_timestamp_is_rejected_by_age_policy(self):
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=2, max_age_ns=50), message_type=Stamped
+        )
+        publisher.publish(Stamped(MessageHeader(timestamp_ns=1100, sequence=1)))
+        self.assertEqual(Executor(self.bus).spin_once(), 0)
         self.assertEqual(sub.dropped, 1)
 
     def test_queue_age_is_separate_from_source_age(self):
@@ -228,11 +237,25 @@ class MiddlewareTests(unittest.TestCase):
 
     def test_action_invalid_feedback_fails_goal(self):
         actions = ActionRegistry(clock=self.clock)
-        actions.register("/bad", int, str, int, lambda *_: iter((123,)))
+        def invalid_feedback(*_):
+            yield 123
+            return 1
+        actions.register("/bad", int, str, int, invalid_feedback)
         handle = actions.submit("/bad", 1)
         actions.spin_once()
         self.assertEqual(handle.status, ActionStatus.FAILED)
         self.assertIn("TypeError", handle.error)
+
+    def test_action_goal_count_is_bounded(self):
+        actions = ActionRegistry(clock=self.clock, max_active_goals=1)
+        def long_action(*_):
+            yield "working"
+            yield "still working"
+            return 1
+        actions.register("/bounded", int, str, int, long_action)
+        actions.submit("/bounded", 1)
+        with self.assertRaises(RuntimeError):
+            actions.submit("/bounded", 2)
 
     def test_message_contracts_reject_invalid_values(self):
         with self.assertRaises(ValueError):
