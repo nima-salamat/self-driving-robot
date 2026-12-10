@@ -21,13 +21,17 @@ This is a navigation guide to the implementation. It groups files by responsibil
 
 | Path | Responsibility |
 |---|---|
-| `python/middleware/bus.py` | Typed in-process publishers, subscriptions and bounded topic queues. |
-| `python/middleware/qos.py` | Queue depth, overflow and optional message-age policies. |
-| `python/middleware/executor.py` | Deterministic callback dispatch without worker threads. |
-| `python/middleware/node.py` | Node lifecycle and publisher/subscriber ownership. |
-| `python/middleware/parameters.py` | Thread-safe, validated, versioned parameters and snapshots. |
+| `python/middleware/bus.py` | Typed in-process pub/sub, bounded queues, freshness policies, subscription cleanup and graph data. |
+| `python/middleware/qos.py` | Queue depth, overflow, source-age, queue-age and callback-failure policies. |
+| `python/middleware/core/` | Injectable system/manual clocks and node registry. |
+| `python/middleware/runtime/` | Cooperative executor and drift-aware periodic timers. |
+| `python/middleware/communication/` | Typed request/response services and cancellable cooperative actions. |
+| `python/middleware/state/` | Versioned world-state snapshots with optimistic concurrency. |
+| `python/middleware/diagnostics/` | Bounded counters and latency samples. |
+| `python/middleware/node.py` | Node lifecycle and deterministic resource cleanup. |
+| `python/middleware/parameters.py` | Atomic multi-parameter updates, validation and observers. |
 | `python/middleware/messages/` | Timestamped image and expiring motion message contracts. |
-| `docs/ROBOT_MIDDLEWARE.md` | Target architecture, invariants, migration sequence and performance criteria. |
+| `docs/ROBOT_MIDDLEWARE.md` | Architecture, safety invariants, migration sequence and performance criteria.
 
 ## Camera and perception
 
