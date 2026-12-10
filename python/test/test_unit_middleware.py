@@ -33,6 +33,14 @@ class MiddlewareTests(unittest.TestCase):
         consumer.activate()
         return producer, consumer, publisher, subscription
 
+    def test_clock_dependencies_are_validated_at_construction(self):
+        with self.assertRaises(TypeError):
+            TopicBus(clock=object())
+        with self.assertRaises(TypeError):
+            ActionRegistry(clock=object())
+        with self.assertRaises(TypeError):
+            MiddlewareContext(clock=object())
+
     def test_context_integrates_node_services_actions_and_executor(self):
         context = MiddlewareContext(clock=self.clock)
         node = context.create_node("runtime_node")
@@ -81,6 +89,17 @@ class MiddlewareTests(unittest.TestCase):
         context.executor.spin_once()
         self.assertEqual(handle.status, ActionStatus.CANCELED)
         node.shutdown()
+        context.shutdown()
+
+    def test_node_cleanup_survives_externally_removed_endpoint(self):
+        context = MiddlewareContext(clock=self.clock)
+        node = context.create_node("endpoint_owner")
+        node.create_service("/owner/status", int, int, lambda value: value)
+        node.configure()
+        context.services.unregister("/owner/status")
+        node.shutdown()
+        self.assertEqual(node.state, LifecycleState.FINALIZED)
+        self.assertTrue(any("set service" in item for item in node.cleanup_errors))
         context.shutdown()
 
     def test_node_shutdown_cancels_owned_action_goals(self):
