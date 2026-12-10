@@ -82,8 +82,9 @@ endpoints, configure/activate/deactivate/cleanup/shutdown transitions, bounded
 transition history and failure rollback. The executor advances action
 generators, topic callbacks and timers; it also checks publisher liveliness and
 supervisor heartbeats. The runtime provides bounded QoS queues, offered/requested
-reliability/durability/deadline/liveliness matching, reliable fan-out
-backpressure, transient-local history, sequence-aware freshness checks, atomic
+reliability/durability/deadline/liveliness matching, publisher/subscriber
+lifespan expiry, reliable fan-out backpressure, transient-local history,
+sequence-aware freshness checks, atomic
 parameter updates, descriptors/read-only constraints and bounded change events,
 typed message contracts, a bounded versioned world-state store, injectable
 clocks, node graph snapshots and bounded diagnostics. The schema registry is explicit and versioned; TopicBus checks declared
@@ -140,6 +141,9 @@ and sequence protocol.
   subscriptions when those subscriptions activate. History is process-local and
   disappears when the publisher is destroyed.
 - Perception queues stay shallow and stale results are dropped.
+- Publisher and subscriber lifespan contracts expire samples before delivery
+  or transient-local replay when their expiry has elapsed. This is local
+  process behavior; it is not a distributed DDS lifespan guarantee.
 - Optional deadline contracts count missed expected message intervals. The
   counter is evaluated on executor/take activity and late arrivals; it is not a
   DDS status-event implementation.
@@ -311,9 +315,9 @@ planned labels:
 - **Runtime graph:** nodes, endpoint/QoS state, parameter descriptors, schemas,
   transform edges, supervisor state, metrics and retained journal metadata.
 - **QoS health contracts:** deadline misses and manual publisher-liveliness
-  leases are monitored by the executor. Source-age and queue-residence limits
-  remain distinct. These are local process contracts, not DDS status events or
-  network watchdog guarantees.
+  leases are monitored by the executor. Publisher/subscriber lifespan expiry,
+  source-age and queue-residence limits are separate policies. These are local
+  process contracts, not DDS status events or network watchdog guarantees.
 
 ## ROS 2 source and research references
 
