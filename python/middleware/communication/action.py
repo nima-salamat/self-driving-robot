@@ -57,12 +57,14 @@ class ActionHandle:
     result: object = None
     error: str | None = None
     _runner: object = None
+    _lock: object = field(default_factory=threading.RLock, repr=False)
 
     def cancel(self):
-        if self.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
-            self.context.request_cancel()
-            return True
-        return False
+        with self._lock:
+            if self.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                self.context.request_cancel()
+                return True
+            return False
 
     def take_feedback(self):
         with self.context._feedback_lock:
@@ -163,47 +165,55 @@ class ActionRegistry:
             handle = handles[index]
             if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
                 continue
-            if handle.context.cancel_requested:
-                self._close_runner(handle)
-                handle.status = ActionStatus.CANCELED
+            if self._terminate_if_requested(handle):
                 advanced += 1
-                continue
-            if handle.context.is_expired():
-                self._close_runner(handle)
-                handle.status = ActionStatus.EXPIRED
-                advanced += 1
+                next_cursor = (index + 1) % len(handles)
                 continue
             try:
                 if handle.status == ActionStatus.PENDING:
                     handler, goal, feedback_type, result_type = handle._runner
-                    produced = handler(goal, handle.context)
-                    if inspect.isgenerator(produced):
-                        handle._runner = (produced, feedback_type, result_type)
-                        handle.status = ActionStatus.RUNNING
-                        try:
-                            feedback = next(produced)
-                        except StopIteration as done:
-                            self._finish(handle, done.value, result_type)
-                        else:
-                            self._feedback(handle, feedback, feedback_type)
-                    else:
-                        self._finish(handle, produced, result_type)
+                    runner = handler(goal, handle.context)
+                    if not inspect.isgenerator(runner):
+                        raise TypeError("Action handler must return a generator")
+                    handle._runner = (runner, feedback_type, result_type)
+                    handle.status = ActionStatus.RUNNING
                 else:
                     runner, feedback_type, result_type = handle._runner
-                    try:
-                        feedback = next(runner)
-                    except StopIteration as done:
+
+                try:
+                    feedback = next(runner)
+                except StopIteration as done:
+                    if not self._terminate_if_requested(handle):
                         self._finish(handle, done.value, result_type)
-                    else:
+                else:
+                    if not self._terminate_if_requested(handle):
                         self._feedback(handle, feedback, feedback_type)
             except Exception as exc:
-                self._close_runner(handle)
-                handle.status = ActionStatus.FAILED
-                handle.error = f"{type(exc).__name__}: {exc}"
+                if not self._terminate_if_requested(handle):
+                    with handle._lock:
+                        if handle.status in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                            handle.status = ActionStatus.FAILED
+                            handle.error = f"{type(exc).__name__}: {exc}"
+                    self._close_runner(handle)
             advanced += 1
             next_cursor = (index + 1) % len(handles)
         self._cursor = next_cursor
         return advanced
+
+    def _terminate_if_requested(self, handle):
+        terminalized = False
+        with handle._lock:
+            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                return True
+            if handle.context.cancel_requested:
+                handle.status = ActionStatus.CANCELED
+                terminalized = True
+            elif handle.context.is_expired():
+                handle.status = ActionStatus.EXPIRED
+                terminalized = True
+        if terminalized:
+            self._close_runner(handle)
+        return terminalized
 
     @staticmethod
     def _feedback(handle, feedback, feedback_type):
@@ -215,8 +225,23 @@ class ActionRegistry:
     def _finish(handle, result, result_type):
         if not isinstance(result, result_type):
             raise TypeError(f"Action result must be {result_type.__name__}")
-        handle.result = result
-        handle.status = ActionStatus.SUCCEEDED
+        terminalized = False
+        with handle._lock:
+            if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                return False
+            if handle.context.cancel_requested:
+                handle.status = ActionStatus.CANCELED
+                terminalized = True
+            elif handle.context.is_expired():
+                handle.status = ActionStatus.EXPIRED
+                terminalized = True
+            else:
+                handle.result = result
+                handle.status = ActionStatus.SUCCEEDED
+                return True
+        if terminalized:
+            ActionRegistry._close_runner(handle)
+        return False
 
     @staticmethod
     def _close_runner(handle):
@@ -255,8 +280,11 @@ class ActionRegistry:
     def cancel_all(self):
         canceled = 0
         for handle in self.active_goals():
+            with handle._lock:
+                if handle.status not in (ActionStatus.PENDING, ActionStatus.RUNNING):
+                    continue
+                handle.status = ActionStatus.CANCELED
             self._close_runner(handle)
-            handle.status = ActionStatus.CANCELED
             canceled += 1
         return canceled
 
