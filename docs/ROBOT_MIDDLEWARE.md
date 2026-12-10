@@ -59,7 +59,7 @@ worker processes only when profiling demonstrates a benefit.
 | Service | Bounded request/response such as status or calibration selection |
 | Action | Long-running maneuvers with progress, cancellation and terminal result |
 | Parameter | Namespaced, validated, versioned configuration |
-| Lifecycle | Explicit configure/activate/deactivate/shutdown transitions |
+| Lifecycle | Configure/activate/deactivate/cleanup/shutdown transitions with bounded transition events |
 
 The topic layer now supports ROS 2-style offered/requested reliability and durability compatibility checks. Publisher and subscriber QoS are independently configured; incompatible endpoints fail at creation rather than silently forming a dead topic. Transient-local publishers retain a bounded per-publisher history and replay it to late-joining transient-local subscriptions on activation. This is deliberately a local approximation: there is no DDS transport, persistence across publisher destruction, or network reliability protocol.
 
@@ -75,9 +75,9 @@ reliability/durability/deadline/liveliness matching, reliable fan-out
 backpressure, transient-local history, sequence-aware freshness checks, atomic
 parameter updates, descriptors/read-only constraints and bounded change events,
 typed message contracts, a bounded versioned world-state store, injectable
-clocks, node graph snapshots and bounded diagnostics. The schema registry is
-explicit and versioned but is not yet negotiated automatically by every topic
-endpoint. The transform buffer is a local timestamped 3-D frame graph, not a
+clocks, node graph snapshots and bounded diagnostics. The schema registry is explicit and versioned; TopicBus checks declared
+publisher/subscriber schema identity and producer-version compatibility during
+endpoint registration. Both endpoints must declare a schema when either does. The transform buffer is a local timestamped 3-D frame graph, not a
 tf2-compatible transport. The event journal stores bounded scalar metadata,
 not image blobs or a complete replayable bag. Node parameter helpers namespace
 keys by fully qualified node name and permit writes only before activation or
@@ -129,6 +129,14 @@ and sequence protocol.
   subscriptions when those subscriptions activate. History is process-local and
   disappears when the publisher is destroyed.
 - Perception queues stay shallow and stale results are dropped.
+- Optional deadline contracts count missed expected message intervals. The
+  counter is evaluated on executor/take activity and late arrivals; it is not a
+  DDS status-event implementation.
+- Manual-by-topic liveliness leases are checked during executor spins. A
+  publisher can explicitly assert liveliness; normal publication also renews
+  it. Automatic liveliness is renewed while the executor is making progress.
+  These checks are local and cannot supervise a process after the executor has
+  stopped.
 - State queues are bounded. Service calls validate request/response types.
   Synchronous service handlers cannot be forcibly interrupted; deadline
   overruns are reported after the handler returns.
