@@ -204,12 +204,15 @@ class CameraNode(Node):
         self._capture_thread = None
 
     def _release_camera(self):
-        camera = self.camera
-        if camera is not None:
-            release = getattr(camera, "release", None)
-            if callable(release):
-                release()
-            self.camera = None
+        # Wait for an explicitly requested capture_once() to finish before
+        # releasing the device, even when no background capture thread exists.
+        with self._capture_lock:
+            camera = self.camera
+            if camera is not None:
+                release = getattr(camera, "release", None)
+                if callable(release):
+                    release()
+                self.camera = None
 
     def diagnostics(self):
         thread = self._capture_thread
