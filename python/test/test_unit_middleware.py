@@ -93,6 +93,18 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(Executor(self.bus).spin_once(), 0)
         self.assertEqual(sub.dropped, 1)
 
+    def test_freshness_policy_rejects_missing_or_malformed_header_timestamp(self):
+        class BadStamped:
+            header = type("Header", (), {"timestamp_ns": "not-an-int"})()
+        received = []
+        _, _, publisher, sub = self._active_pair(
+            received.append, qos=QoSProfile(depth=1, max_age_ns=50), message_type=BadStamped
+        )
+        publisher.publish(BadStamped())
+        self.assertEqual(Executor(self.bus).spin_once(), 0)
+        self.assertEqual(received, [])
+        self.assertEqual(sub.dropped, 1)
+
     def test_queue_age_is_separate_from_source_age(self):
         received = []
         _, _, publisher, sub = self._active_pair(
@@ -133,6 +145,29 @@ class MiddlewareTests(unittest.TestCase):
         self.assertNotIn("/ephemeral/topic", self.bus._topic_types)
         with self.assertRaises(RuntimeError):
             publisher.publish(1)
+
+    def test_activation_failure_rolls_back_node_resources_once(self):
+        class FailingNode(Node):
+            def __init__(self, name, bus):
+                super().__init__(name, bus)
+                self.shutdown_calls = 0
+            def on_shutdown(self):
+                self.shutdown_calls += 1
+            def on_activate(self):
+                raise RuntimeError("partial startup")
+        node = FailingNode("partial", self.bus)
+        node.create_publisher("/partial/output", int)
+        node.create_subscription("/partial/input", int, lambda _: None)
+        node.configure()
+        with self.assertRaises(RuntimeError):
+            node.activate()
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertEqual(node.shutdown_calls, 1)
+        self.assertEqual(node.publishers, ())
+        self.assertEqual(node.subscriptions, ())
+        self.assertEqual(self.bus.subscriptions(), ())
+        node.shutdown()
+        self.assertEqual(node.shutdown_calls, 1)
 
     def test_node_shutdown_unregisters_subscriptions(self):
         received = []
@@ -312,6 +347,21 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(timer.callback_errors, 1)
         self.assertEqual(executor.callback_errors, 1)
 
+    def test_timer_failure_breaker_and_error_handler(self):
+        errors = []
+        executor = Executor(self.bus, error_handler=lambda task, error: errors.append(str(error)))
+        timer = executor.add_timer(
+            1, lambda _: (_ for _ in ()).throw(RuntimeError("periodic failure")),
+            max_consecutive_failures=2,
+        )
+        self.clock.advance_ns(1)
+        executor.spin_once()
+        self.clock.advance_ns(1)
+        executor.spin_once()
+        self.assertFalse(timer.enabled)
+        self.assertEqual(timer.callback_errors, 2)
+        self.assertEqual(len(errors), 2)
+
     def test_node_registry_and_metrics(self):
         registry = NodeRegistry()
         node = Node("camera", self.bus)
@@ -325,6 +375,10 @@ class MiddlewareTests(unittest.TestCase):
         metrics.observe_ns("latency", 10)
         metrics.observe_ns("latency", 20)
         metrics.observe_ns("latency", 30)
+        with self.assertRaises(ValueError):
+            metrics.observe_ns("latency", float("nan"))
+        with self.assertRaises(ValueError):
+            metrics.increment("frames", -1)
         snap = metrics.snapshot()
         self.assertEqual(snap["counters"]["frames"], 1)
         self.assertEqual(snap["samples_ns"]["latency"], (20, 30))
