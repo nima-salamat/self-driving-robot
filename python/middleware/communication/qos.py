@@ -22,6 +22,11 @@ class DurabilityPolicy(str, Enum):
     TRANSIENT_LOCAL = "transient_local"
 
 
+class LivelinessPolicy(str, Enum):
+    AUTOMATIC = "automatic"
+    MANUAL_BY_TOPIC = "manual_by_topic"
+
+
 class QoSIncompatibleError(ValueError):
     """Raised when offered and requested endpoint policies cannot connect."""
 
@@ -42,6 +47,8 @@ class QoSProfile:
     reliability: ReliabilityPolicy = ReliabilityPolicy.RELIABLE
     durability: DurabilityPolicy = DurabilityPolicy.VOLATILE
     deadline_ns: int | None = None
+    liveliness: LivelinessPolicy = LivelinessPolicy.AUTOMATIC
+    liveliness_lease_duration_ns: int | None = None
 
     def __post_init__(self):
         if isinstance(self.depth, bool) or not isinstance(self.depth, int) or self.depth < 1:
@@ -64,12 +71,12 @@ class QoSProfile:
                 isinstance(value, bool) or not isinstance(value, int) or value < 0
             ):
                 raise ValueError(f"{name} must be a non-negative integer or None")
-        if self.deadline_ns is not None and (
-            isinstance(self.deadline_ns, bool)
-            or not isinstance(self.deadline_ns, int)
-            or self.deadline_ns < 1
-        ):
-            raise ValueError("deadline_ns must be a positive integer or None")
+        for name in ("deadline_ns", "liveliness_lease_duration_ns"):
+            value = getattr(self, name)
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 1
+            ):
+                raise ValueError(f"{name} must be a positive integer or None")
         value = self.max_consecutive_failures
         if value is not None and (
             isinstance(value, bool) or not isinstance(value, int) or value < 1
@@ -100,11 +107,20 @@ def qos_compatibility(offered: QoSProfile, requested: QoSProfile):
         and requested.durability == DurabilityPolicy.TRANSIENT_LOCAL
     ):
         reasons.append("volatile publisher cannot satisfy transient-local subscription")
-    if (
-        requested.deadline_ns is not None
-        and (offered.deadline_ns is None or offered.deadline_ns > requested.deadline_ns)
+    if requested.deadline_ns is not None and (
+        offered.deadline_ns is None or offered.deadline_ns > requested.deadline_ns
     ):
         reasons.append("publisher deadline is slower than requested deadline")
+    if (
+        requested.liveliness == LivelinessPolicy.MANUAL_BY_TOPIC
+        and offered.liveliness != LivelinessPolicy.MANUAL_BY_TOPIC
+    ):
+        reasons.append("automatic liveliness cannot satisfy manual-by-topic request")
+    if requested.liveliness_lease_duration_ns is not None and (
+        offered.liveliness_lease_duration_ns is None
+        or offered.liveliness_lease_duration_ns > requested.liveliness_lease_duration_ns
+    ):
+        reasons.append("publisher liveliness lease exceeds requested lease")
     return not reasons, tuple(reasons)
 
 
