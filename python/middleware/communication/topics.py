@@ -389,13 +389,41 @@ class TopicBus:
                 publisher._liveliness_alive = True
                 if publisher._history is not None:
                     publisher._history.append(message)
-                return sum(
+                accepted = sum(
                     bool(sub.enqueue(message, now_ns=now_ns))
                     for sub in subscriptions
                 )
             finally:
                 for sub in reversed(locked):
                     sub._lock.release()
+
+        journal = getattr(self, "journal", None)
+        if journal is not None:
+            header = getattr(message, "header", None)
+            source_sequence = getattr(header, "sequence", None)
+            source_node = getattr(header, "source_node", "")
+            try:
+                journal.record(
+                    "topic_publish",
+                    timestamp_ns=now_ns,
+                    node=source_node if isinstance(source_node, str) else "",
+                    topic=topic,
+                    source_sequence=(
+                        source_sequence
+                        if isinstance(source_sequence, int)
+                        and not isinstance(source_sequence, bool)
+                        and source_sequence >= 0 else None
+                    ),
+                    details={
+                        "accepted_subscribers": accepted,
+                        "matched_subscribers": len(subscriptions),
+                        "reliability": publisher.qos.reliability.value,
+                    },
+                )
+            except Exception:
+                # Diagnostics must never alter data-plane delivery semantics.
+                pass
+        return accepted
 
     def unsubscribe(self, subscription):
         if not isinstance(subscription, Subscription):
