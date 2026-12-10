@@ -15,7 +15,7 @@ import time
 
 from ..communication import SENSOR_LATEST
 from ..core.clock import SystemClock
-from ..core.node import Node
+from ..core.node import LifecycleState, Node
 from .camera import CameraFramePublisher
 
 logger = logging.getLogger(__name__)
@@ -54,8 +54,13 @@ class CameraNode(Node):
             raise ValueError("an existing camera or camera_factory is required")
         if camera_factory is not None and not callable(camera_factory):
             raise TypeError("camera_factory must be callable")
-        if isinstance(join_timeout_s, bool) or not isinstance(join_timeout_s, (int, float)) or join_timeout_s <= 0:
-            raise ValueError("join_timeout_s must be positive")
+        if (
+            isinstance(join_timeout_s, bool)
+            or not isinstance(join_timeout_s, (int, float))
+            or not math.isfinite(join_timeout_s)
+            or join_timeout_s <= 0
+        ):
+            raise ValueError("join_timeout_s must be a finite positive number")
         if owns_camera is None:
             owns_camera = camera_factory is not None
         if not isinstance(owns_camera, bool):
@@ -131,7 +136,12 @@ class CameraNode(Node):
 
     def _capture_loop(self):
         # Node.activate() enables publishers after on_activate() returns.
-        while not self._capture_stop.is_set() and not self.frame_publisher.raw_publisher.enabled:
+        while not self._capture_stop.is_set():
+            if (
+                self.state == LifecycleState.ACTIVE
+                and self.frame_publisher.raw_publisher.enabled
+            ):
+                break
             self._capture_stop.wait(0.001)
 
         while not self._capture_stop.is_set():
@@ -153,6 +163,8 @@ class CameraNode(Node):
         with self._capture_lock:
             if self.camera is None:
                 raise RuntimeError("camera is not configured")
+            if self.state != LifecycleState.ACTIVE or self._capture_stop.is_set():
+                raise RuntimeError("camera node is not accepting capture work")
             if self.frame_publisher is None:
                 raise RuntimeError("camera publishers are not configured")
             if not self.frame_publisher.raw_publisher.enabled:
