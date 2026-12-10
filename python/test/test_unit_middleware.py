@@ -4,7 +4,7 @@ import unittest
 
 from middleware import (
     ActionRegistry, ActionStatus, Executor, LifecycleState, ManualClock, Metrics,
-    Node, NodeRegistry, ParameterStore, QoSProfile, ServiceRegistry, ServiceTimeout,
+    MiddlewareContext, Node, NodeRegistry, ParameterStore, QoSProfile, ServiceRegistry, ServiceTimeout,
     StateConflict, StateStore, TopicBus,
 )
 from middleware.messages import ImageFrame, MessageHeader, MotionCommand
@@ -32,6 +32,56 @@ class MiddlewareTests(unittest.TestCase):
         producer.activate()
         consumer.activate()
         return producer, consumer, publisher, subscription
+
+    def test_context_integrates_node_services_actions_and_executor(self):
+        context = MiddlewareContext(clock=self.clock)
+        node = context.create_node("runtime_node")
+        node.create_service("/runtime/add", int, int, lambda value: value + 1)
+        def action(goal, action_context):
+            yield "started"
+            return goal + 5
+        node.create_action("/runtime/action", int, str, int, action)
+        node.configure()
+        with self.assertRaises(LookupError):
+            context.services.call("/runtime/add", 1)
+        node.activate()
+        self.assertEqual(context.services.call("/runtime/add", 1), 2)
+        handle = context.actions.submit("/runtime/action", 10)
+        self.assertEqual(context.executor.spin_once(), 1)
+        self.assertEqual(handle.take_feedback(), ("started",))
+        self.assertEqual(context.executor.spin_once(), 1)
+        self.assertEqual(handle.status, ActionStatus.SUCCEEDED)
+        self.assertEqual(handle.result, 15)
+        node.deactivate()
+        with self.assertRaises(LookupError):
+            context.services.call("/runtime/add", 1)
+        with self.assertRaises(LookupError):
+            context.actions.submit("/runtime/action", 10)
+        node.activate()
+        node.shutdown()
+        self.assertEqual(context.nodes.nodes(), ())
+        self.assertEqual(context.shutdown(), ())
+        with self.assertRaises(RuntimeError):
+            context.create_node("after_shutdown")
+
+    def test_node_shutdown_cancels_owned_action_goals(self):
+        context = MiddlewareContext(clock=self.clock)
+        node = context.create_node("action_owner")
+        def action(goal, action_context):
+            try:
+                yield "running"
+                yield "still-running"
+            finally:
+                pass
+        node.create_action("/owned/action", int, str, int, action)
+        node.configure()
+        node.activate()
+        handle = context.actions.submit("/owned/action", 1)
+        context.executor.spin_once()
+        node.shutdown()
+        self.assertEqual(context.executor.spin_once(), 1)
+        self.assertEqual(handle.status, ActionStatus.CANCELED)
+        context.shutdown()
 
     def test_publisher_is_gated_by_lifecycle(self):
         node = Node("publisher", self.bus)
