@@ -22,7 +22,8 @@ class MiddlewareContext:
             raise TypeError("clock must provide now_ns()")
 
         self.journal = EventJournal(self.clock)
-        self.bus = TopicBus(clock=self.clock)
+        self.schemas = SchemaRegistry()
+        self.bus = TopicBus(clock=self.clock, schema_registry=self.schemas)
         self.bus.journal = self.journal
         self.services = ServiceRegistry()
         self.actions = ActionRegistry(clock=self.clock)
@@ -30,7 +31,6 @@ class MiddlewareContext:
         self.nodes = NodeRegistry()
         self.metrics = Metrics()
         self.state = StateStore()
-        self.schemas = SchemaRegistry()
         self.transforms = TransformBuffer()
         self.supervisor = RuntimeSupervisor(
             self.nodes, self.clock, fault_handler=self._record_runtime_fault
