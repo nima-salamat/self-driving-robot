@@ -5,7 +5,7 @@ from .communication import (
     TopicBus,
 )
 from .core import (
-    Clock, LifecycleState, ManualClock, Node, NodeRegistry, ParameterStore,
+    Clock, LifecycleState, ManualClock, MiddlewareContext, Node, NodeRegistry, ParameterStore,
     SystemClock,
 )
 from .diagnostics import Metrics
@@ -15,7 +15,7 @@ from .state import StateConflict, StateStore
 
 __all__ = [
     "ActionRegistry", "ActionStatus", "Clock", "Executor", "ImageFrame",
-    "LifecycleState", "ManualClock", "MessageHeader", "Metrics",
+    "LifecycleState", "ManualClock", "MessageHeader", "Metrics", "MiddlewareContext",
     "MotionCommand", "Node", "NodeRegistry", "OverflowPolicy",
     "PERCEPTION_LATEST", "ParameterStore", "Publisher", "QoSProfile",
     "SENSOR_LATEST", "STATE_BOUNDED", "ServiceRegistry", "ServiceTimeout",
