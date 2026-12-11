@@ -1,6 +1,6 @@
 """Independent middleware adapters for the physical robot's perception detectors.
 
-Synchronous detectors execute on the mode's cooperative executor and return a
+Synchronous detectors execute on the managed cooperative Executor and return a
 typed observation for the same frame. The sign adapter preserves the existing
 latest-frame async/process worker and moves its requests/results across topics.
 """
@@ -61,6 +61,9 @@ class _SynchronousDetectorNode(Node):
         self.result_publisher = None
         self._request_subscription = None
         self._debug_results = OrderedDict()
+        self._cancelled_requests = OrderedDict()
+        self._request_lock = threading.RLock()
+        self._request_error_handler = None
         self.last_error = None
 
     def on_configure(self):
@@ -73,6 +76,11 @@ class _SynchronousDetectorNode(Node):
         )
 
     def _on_request(self, request):
+        sequence = request.header.sequence
+        if self._is_cancelled(sequence):
+            with self._request_lock:
+                self._cancelled_requests.pop(sequence, None)
+            return
         if request.detector != self.detector_kind:
             raise ValueError(
                 f"{self.fully_qualified_name} cannot process {request.detector!r}"
@@ -80,14 +88,19 @@ class _SynchronousDetectorNode(Node):
         started_ns = time.monotonic_ns()
         try:
             observation, debug_frame = self.process(request)
+            if self._is_cancelled(sequence):
+                with self._request_lock:
+                    self._cancelled_requests.pop(sequence, None)
+                return
             accepted = self.result_publisher.publish(observation)
             if accepted < 1:
                 raise RuntimeError(
                     f"no active result subscriber for {self.result_topic}"
                 )
-            self._debug_results[request.header.sequence] = debug_frame
-            while len(self._debug_results) > 4:
-                self._debug_results.popitem(last=False)
+            with self._request_lock:
+                self._debug_results[sequence] = debug_frame
+                while len(self._debug_results) > 4:
+                    self._debug_results.popitem(last=False)
             self.last_error = None
             if self.metrics is not None:
                 self.metrics.try_increment(f"perception.{self.detector_kind}.processed")
@@ -98,18 +111,49 @@ class _SynchronousDetectorNode(Node):
             self.heartbeat()
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            if self._request_error_handler is not None:
+                try:
+                    self._request_error_handler(sequence, exc)
+                except Exception:
+                    pass
             if self.metrics is not None:
                 self.metrics.try_increment(f"perception.{self.detector_kind}.errors")
             raise
 
     def take_debug_result(self, sequence):
-        return self._debug_results.pop(sequence, None)
+        with self._request_lock:
+            return self._debug_results.pop(sequence, None)
+
+    def set_request_error_handler(self, callback):
+        self._request_error_handler = callback
+
+    def cancel_request(self, sequence):
+        with self._request_lock:
+            self._cancelled_requests[sequence] = True
+            while len(self._cancelled_requests) > 32:
+                self._cancelled_requests.popitem(last=False)
+            self._debug_results.pop(sequence, None)
+        if self._request_subscription is not None:
+            self._request_subscription.discard_sequence(sequence)
+
+    def _is_cancelled(self, sequence):
+        with self._request_lock:
+            return sequence in self._cancelled_requests
 
     def on_deactivate(self):
-        self._debug_results.clear()
+        with self._request_lock:
+            self._debug_results.clear()
+            self._cancelled_requests.clear()
+
+    def reopen(self):
+        with self._request_lock:
+            self._debug_results.clear()
+            self._cancelled_requests.clear()
 
     def on_cleanup(self):
-        self._debug_results.clear()
+        with self._request_lock:
+            self._debug_results.clear()
+            self._cancelled_requests.clear()
         self.result_publisher = None
         self._request_subscription = None
 
@@ -177,13 +221,19 @@ class _SynchronousDetectorClient:
     result_message_type = object
     result_topic = ""
 
-    def __init__(self, mode_node, detector_node, *, request_topic):
+    def __init__(self, mode_node, detector_node, *, request_topic, timeout_s=2.0):
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
+            raise ValueError("timeout_s must be positive")
         self.mode_node = mode_node
         self.detector_node = detector_node
         self._sequence = 0
         self._epoch = uuid.uuid4().hex
-        self._lock = threading.RLock()
+        self._condition = threading.Condition(threading.RLock())
+        self._timeout_s = float(timeout_s)
+        self._pending = OrderedDict()
         self._results = OrderedDict()
+        self._errors = OrderedDict()
+        self._closed = False
         self._request_publisher = create_schema_publisher(
             mode_node, request_topic, ImageDetectionRequest, qos=STATE_BOUNDED
         )
@@ -191,39 +241,116 @@ class _SynchronousDetectorClient:
             mode_node, self.result_topic, self.result_message_type,
             self._receive, qos=STATE_BOUNDED,
         )
+        detector_node.set_request_error_handler(self._receive_error)
 
     def _receive(self, result):
-        with self._lock:
-            self._results[result.header.sequence] = result
-            while len(self._results) > 4:
-                self._results.popitem(last=False)
+        sequence = result.header.sequence
+        with self._condition:
+            if (
+                result.header.source_epoch != self._epoch
+                or sequence not in self._pending
+            ):
+                self.detector_node.take_debug_result(sequence)
+                return
+            self._results[sequence] = result
+            self._condition.notify_all()
+
+    def _receive_error(self, sequence, error):
+        with self._condition:
+            if sequence in self._pending:
+                self._errors[sequence] = error
+                self._condition.notify_all()
 
     def _request(self, frame, debug_frame=None):
         if frame is None:
             raise ValueError(f"{self.detector_kind} frame cannot be None")
-        self._sequence += 1
-        sequence = self._sequence
-        request = ImageDetectionRequest(
-            header=_header(self.mode_node, sequence, self._epoch),
-            detector=self.detector_kind,
-            frame=frame,
-            debug_frame=debug_frame,
-        )
-        accepted = self._request_publisher.publish(request)
+        with self._condition:
+            if self._closed:
+                raise RuntimeError(f"{self.detector_kind} detector client is closed")
+            if len(self._pending) >= 8:
+                raise RuntimeError(f"{self.detector_kind} detector already has 8 pending requests")
+            self._sequence += 1
+            sequence = self._sequence
+            self._pending[sequence] = True
+        try:
+            request = ImageDetectionRequest(
+                header=_header(self.mode_node, sequence, self._epoch),
+                detector=self.detector_kind,
+                frame=frame,
+                debug_frame=debug_frame,
+            )
+            accepted = self._request_publisher.publish(request)
+        except Exception:
+            with self._condition:
+                self._pending.pop(sequence, None)
+            raise
         if accepted < 1:
+            with self._condition:
+                self._pending.pop(sequence, None)
             raise RuntimeError(
                 f"no detector subscriber for {self.detector_kind} requests"
             )
-        self.mode_node.executor.spin_once(max_callbacks=32)
-        with self._lock:
+        runner = getattr(getattr(self.mode_node, "context", None), "runner", None)
+        if runner is not None:
+            runner.wake()
+        clock = self.mode_node.bus.clock
+        deadline_ns = clock.now_ns() + int(self._timeout_s * 1_000_000_000)
+        wall_deadline = time.monotonic() + self._timeout_s
+        with self._condition:
+            while (
+                sequence not in self._results
+                and sequence not in self._errors
+                and not self._closed
+            ):
+                remaining = min(
+                    (deadline_ns - clock.now_ns()) / 1_000_000_000,
+                    wall_deadline - time.monotonic(),
+                )
+                if remaining <= 0:
+                    break
+                self._condition.wait(remaining)
             result = self._results.pop(sequence, None)
+            error = self._errors.pop(sequence, None)
+            self._pending.pop(sequence, None)
+            closed = self._closed
         if result is None:
-            detail = getattr(self.detector_node, "last_error", None)
-            suffix = f": {detail}" if detail else ""
+            self.detector_node.cancel_request(sequence)
+            if error is not None:
+                raise RuntimeError(
+                    f"{self.detector_kind} detector request {sequence} failed: "
+                    f"{type(error).__name__}: {error}"
+                ) from error
+            if closed:
+                raise RuntimeError(
+                    f"{self.detector_kind} detector request {sequence} was cancelled"
+                )
             raise RuntimeError(
-                f"{self.detector_kind} result for frame {sequence} was not delivered{suffix}"
+                f"{self.detector_kind} detector request {sequence} timed out after "
+                f"{self._timeout_s:.3f}s; result topic {self.result_topic}"
             )
         return sequence, result
+
+    def cancel_pending(self, reason="detector client is shutting down"):
+        with self._condition:
+            self._closed = True
+            sequences = tuple(self._pending)
+            self._pending.clear()
+            self._results.clear()
+            self._errors.clear()
+            self._condition.notify_all()
+        self.detector_node.set_request_error_handler(None)
+        for sequence in sequences:
+            self.detector_node.cancel_request(sequence)
+        return reason
+
+    def reopen(self):
+        with self._condition:
+            self._closed = False
+            self._pending.clear()
+            self._results.clear()
+            self._errors.clear()
+        self.detector_node.reopen()
+        self.detector_node.set_request_error_handler(self._receive_error)
 
     @staticmethod
     def _debug(detector_node, sequence):
@@ -251,8 +378,11 @@ class TrafficLightDetectionClient(_SynchronousDetectorClient):
     result_message_type = TrafficLightObservation
     result_topic = "/perception/traffic_light/observations"
 
-    def __init__(self, mode_node, detector_node, *, request_topic):
-        super().__init__(mode_node, detector_node, request_topic=request_topic)
+    def __init__(self, mode_node, detector_node, *, request_topic, timeout_s=2.0):
+        super().__init__(
+            mode_node, detector_node, request_topic=request_topic,
+            timeout_s=timeout_s,
+        )
         self.last_observation = None
 
     def detect(self, frame):
@@ -292,6 +422,9 @@ class SignDetectionNode(Node):
         self._command_subscription = None
         self._last_published_request_id = 0
         self._debug_results = OrderedDict()
+        self._command_lock = threading.RLock()
+        self._cancelled_commands = OrderedDict()
+        self._command_completion_handler = None
         self.last_submitted_id = None
         self.last_error = None
 
@@ -315,12 +448,18 @@ class SignDetectionNode(Node):
         )
 
     def _on_command(self, command):
-        worker = self.worker
-        if worker is None:
-            self.last_error = "sign detector has not been configured"
+        command_id = command.header.sequence
+        if self._is_command_cancelled(command_id):
+            with self._command_lock:
+                self._cancelled_commands.pop(command_id, None)
             return
+        worker = self.worker
         operation = command.operation
+        outcome = None
+        failure = None
         try:
+            if worker is None:
+                raise RuntimeError("sign detector has not been configured")
             if operation == "submit":
                 options = {}
                 if command.confidence_threshold is not None:
@@ -331,8 +470,9 @@ class SignDetectionNode(Node):
                 self.last_submitted_id = worker.submit(
                     command.frame, command.debug_frame, **options
                 )
+                outcome = self.last_submitted_id
             elif operation == "poll":
-                self._publish_latest(command.max_age_s)
+                outcome = self._publish_latest(command.max_age_s)
             elif operation == "pause":
                 worker.pause()
             elif operation == "resume":
@@ -350,20 +490,49 @@ class SignDetectionNode(Node):
                 else:
                     worker.resume()
         except Exception as exc:
+            failure = exc
             self.last_error = f"{type(exc).__name__}: {exc}"
-            raise
+        finally:
+            handler = self._command_completion_handler
+            if handler is not None:
+                try:
+                    handler(command_id, operation, outcome, failure)
+                except Exception:
+                    pass
+        if failure is not None:
+            raise failure
+
+    def set_command_completion_handler(self, callback):
+        self._command_completion_handler = callback
+
+    def cancel_command(self, command_id):
+        with self._command_lock:
+            self._cancelled_commands[command_id] = True
+            while len(self._cancelled_commands) > 32:
+                self._cancelled_commands.popitem(last=False)
+        if self._command_subscription is not None:
+            self._command_subscription.discard_sequence(command_id)
+
+    def reopen(self):
+        with self._command_lock:
+            self._debug_results.clear()
+            self._cancelled_commands.clear()
+
+    def _is_command_cancelled(self, command_id):
+        with self._command_lock:
+            return command_id in self._cancelled_commands
 
     def _publish_latest(self, max_age_s=None):
         latest = self.worker.latest(max_age_s=max_age_s)
         if latest is None:
-            return False
+            return None
         if not isinstance(latest, (tuple, list)) or len(latest) < 4:
             raise TypeError("sign worker latest() returned an invalid result tuple")
         request_id = latest[0]
         if isinstance(request_id, bool) or not isinstance(request_id, int):
             raise TypeError("sign worker request id must be an integer")
         if request_id <= self._last_published_request_id:
-            return False
+            return None
         result = dict(latest[1])
         debug_frame = result.pop("debug_frame", None)
         captured_at = (
@@ -389,9 +558,10 @@ class SignDetectionNode(Node):
         accepted = self.result_publisher.publish(observation)
         if accepted < 1:
             raise RuntimeError(f"no active subscriber for {self.result_topic}")
-        self._debug_results[request_id] = debug_frame
-        while len(self._debug_results) > 8:
-            self._debug_results.popitem(last=False)
+        with self._command_lock:
+            self._debug_results[request_id] = debug_frame
+            while len(self._debug_results) > 8:
+                self._debug_results.popitem(last=False)
         self._last_published_request_id = request_id
         if self.metrics is not None:
             self.metrics.try_increment("perception.sign.results_published")
@@ -399,16 +569,22 @@ class SignDetectionNode(Node):
                 "perception.sign.result_age_ns",
                 max(0, time.monotonic_ns() - int(float(captured_at) * 1_000_000_000)),
             )
-        return True
+        self.last_error = None
+        return observation
 
     def take_debug_result(self, request_id):
-        return self._debug_results.pop(request_id, None)
+        with self._command_lock:
+            return self._debug_results.pop(request_id, None)
 
     def on_deactivate(self):
-        self._debug_results.clear()
+        with self._command_lock:
+            self._debug_results.clear()
+            self._cancelled_commands.clear()
 
     def on_cleanup(self):
-        self._debug_results.clear()
+        with self._command_lock:
+            self._debug_results.clear()
+            self._cancelled_commands.clear()
         self.result_publisher = None
         self._command_subscription = None
 
@@ -416,13 +592,18 @@ class SignDetectionNode(Node):
 class SignDetectionClient:
     """Compatibility facade retaining the legacy sign worker API over topics."""
 
-    def __init__(self, mode_node, detector_node, *, request_topic):
+    def __init__(self, mode_node, detector_node, *, request_topic, timeout_s=2.0):
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
+            raise ValueError("timeout_s must be positive")
         self.mode_node = mode_node
         self.detector_node = detector_node
         self._request_topic = request_topic
         self._epoch = uuid.uuid4().hex
         self._sequence = 0
-        self._lock = threading.RLock()
+        self._condition = threading.Condition(threading.RLock())
+        self._timeout_s = float(timeout_s)
+        self._pending_commands = OrderedDict()
+        self._command_outcomes = OrderedDict()
         self._latest = None
         self._request_publisher = create_schema_publisher(
             mode_node, request_topic, SignDetectionCommand, qos=SENSOR_LATEST
@@ -432,34 +613,125 @@ class SignDetectionClient:
             self._receive, qos=STATE_BOUNDED,
         )
         self._closed = False
+        detector_node.set_command_completion_handler(self._command_completed)
 
     def _send(self, operation, **kwargs):
-        if self._closed:
-            raise RuntimeError("sign detection client is closed")
-        self._sequence += 1
-        command = SignDetectionCommand(
-            header=_header(self.mode_node, self._sequence, self._epoch),
-            operation=operation,
-            **kwargs,
-        )
-        accepted = self._request_publisher.publish(command)
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("sign detection client is closed")
+            if self._pending_commands:
+                raise RuntimeError("sign detector already has a pending command")
+            self._sequence += 1
+            sequence = self._sequence
+            self._pending_commands[sequence] = operation
+        try:
+            command = SignDetectionCommand(
+                header=_header(self.mode_node, sequence, self._epoch),
+                operation=operation,
+                **kwargs,
+            )
+            accepted = self._request_publisher.publish(command)
+        except Exception:
+            with self._condition:
+                self._pending_commands.pop(sequence, None)
+            raise
         if accepted < 1:
+            with self._condition:
+                self._pending_commands.pop(sequence, None)
             raise RuntimeError("sign detector command was not accepted")
-        self.mode_node.executor.spin_once(max_callbacks=32)
+        runner = getattr(getattr(self.mode_node, "context", None), "runner", None)
+        if runner is not None:
+            runner.wake()
+        clock = self.mode_node.bus.clock
+        deadline_ns = clock.now_ns() + int(self._timeout_s * 1_000_000_000)
+        wall_deadline = time.monotonic() + self._timeout_s
+        with self._condition:
+            while sequence not in self._command_outcomes and not self._closed:
+                remaining = min(
+                    (deadline_ns - clock.now_ns()) / 1_000_000_000,
+                    wall_deadline - time.monotonic(),
+                )
+                if remaining <= 0:
+                    break
+                self._condition.wait(remaining)
+            outcome = self._command_outcomes.pop(sequence, None)
+            self._pending_commands.pop(sequence, None)
+            closed = self._closed
+        if outcome is None:
+            self.detector_node.cancel_command(sequence)
+            if closed:
+                raise RuntimeError(
+                    f"sign detector {operation} command {sequence} was cancelled"
+                )
+            raise RuntimeError(
+                f"sign detector {operation} command {sequence} timed out after "
+                f"{self._timeout_s:.3f}s"
+            )
+        completed_operation, value, error = outcome
+        if error is not None:
+            raise RuntimeError(
+                f"sign detector {completed_operation} command {sequence} failed: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+        return value
 
-    def _receive(self, observation):
-        debug_frame = self.detector_node.take_debug_result(observation.request_id)
+    def _command_completed(self, sequence, operation, value, error):
+        with self._condition:
+            if sequence not in self._pending_commands:
+                return
+            self._command_outcomes[sequence] = (operation, value, error)
+            while len(self._command_outcomes) > 8:
+                self._command_outcomes.popitem(last=False)
+            self._condition.notify_all()
+
+    def cancel_pending(self, reason="sign detector client is shutting down"):
+        with self._condition:
+            self._closed = True
+            commands = tuple(self._pending_commands)
+            self._pending_commands.clear()
+            self._command_outcomes.clear()
+            self._latest = None
+            self._condition.notify_all()
+        self.detector_node.set_command_completion_handler(None)
+        for sequence in commands:
+            self.detector_node.cancel_command(sequence)
+        return reason
+
+    def reopen(self):
+        with self._condition:
+            self._closed = False
+            self._pending_commands.clear()
+            self._command_outcomes.clear()
+            self._latest = None
+        self.detector_node.reopen()
+        self.detector_node.set_command_completion_handler(self._command_completed)
+
+    def _store_observation(self, observation, debug_frame=None):
         result = observation.to_result()
         if debug_frame is not None:
             result["debug_frame"] = debug_frame
-        with self._lock:
-            self._latest = (
-                observation.request_id,
-                result,
-                observation.submitted_at,
-                observation.completed_at,
-                observation.frame_captured_at,
-            )
+        item = (
+            observation.request_id,
+            result,
+            observation.submitted_at,
+            observation.completed_at,
+            observation.frame_captured_at,
+        )
+        with self._condition:
+            if self._latest is not None and self._latest[0] > observation.request_id:
+                return
+            if self._latest is not None and self._latest[0] == observation.request_id:
+                if "debug_frame" in self._latest[1] and debug_frame is None:
+                    return
+            self._latest = item
+            self._condition.notify_all()
+
+    def _receive(self, observation):
+        debug_frame = self.detector_node.take_debug_result(observation.request_id)
+        with self._condition:
+            if self._closed:
+                return
+            self._store_observation(observation, debug_frame)
 
     def set_worker(self, worker):
         self.detector_node.set_worker(worker)
@@ -474,8 +746,7 @@ class SignDetectionClient:
     ):
         if frame is None:
             return None
-        self.detector_node.last_submitted_id = None
-        self._send(
+        return self._send(
             "submit",
             frame=frame,
             debug_frame=debug_frame,
@@ -487,11 +758,13 @@ class SignDetectionClient:
                 else time.monotonic()
             ),
         )
-        return self.detector_node.last_submitted_id
 
     def latest(self, max_age_s=None):
-        self._send("poll", max_age_s=max_age_s)
-        with self._lock:
+        observation = self._send("poll", max_age_s=max_age_s)
+        if observation is not None:
+            debug_frame = self.detector_node.take_debug_result(observation.request_id)
+            self._store_observation(observation, debug_frame)
+        with self._condition:
             latest = self._latest
         if latest is None or max_age_s is None:
             return latest
@@ -535,7 +808,7 @@ class SignDetectionClient:
         return worker.status()
 
     def close(self):
-        self._closed = True
+        self.cancel_pending("sign detector client closed")
         worker = self.detector_node.worker
         if worker is None:
             return True

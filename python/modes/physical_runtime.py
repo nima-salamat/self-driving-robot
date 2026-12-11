@@ -56,6 +56,9 @@ class PhysicalModeRuntimeMixin:
             telemetry_parser=getattr(getattr(self, "control", None), "parse_status_line", None),
             controller=getattr(self, "control", None),
             odometry=getattr(self, "odometry", None),
+            request_timeout_s=getattr(
+                self.runtime_config, "MIDDLEWARE_REQUEST_TIMEOUT_S", 2.0
+            ),
         )
         self._perception_middleware = pipeline
         self._last_camera_publish_receipt = None
@@ -70,25 +73,7 @@ class PhysicalModeRuntimeMixin:
         """Keep the legacy camera as sole capture owner and publish its frame."""
         frame, resized = self.camera.capture_frame(with_resize=with_resize)
         self._last_camera_publish_receipt = None
-        pipeline = getattr(self, "_perception_middleware", None)
-        if (
-            pipeline is not None
-            and not pipeline.closed
-            and bool(getattr(self.camera, "last_capture_valid", False))
-            and frame is not None
-        ):
-            capture_at = getattr(self.camera, "last_capture_at", None)
-            timestamp_ns = None
-            if (
-                isinstance(capture_at, (int, float))
-                and not isinstance(capture_at, bool)
-                and math.isfinite(float(capture_at))
-                and capture_at > 0
-            ):
-                timestamp_ns = int(float(capture_at) * 1_000_000_000)
-            self._last_camera_publish_receipt = pipeline.publish_capture(
-                frame, resized, timestamp_ns=timestamp_ns
-            )
+        self._last_captured_frame = frame
         return frame, resized
 
     def _detect_lane(self, frame, debug_frame=None):
@@ -96,11 +81,27 @@ class PhysicalModeRuntimeMixin:
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is None or pipeline.closed:
             return self.vision.detect(frame, debug_frame)
-        receipt = getattr(self, "_last_camera_publish_receipt", None)
-        if receipt is None:
+        raw_frame = getattr(self, "_last_captured_frame", None)
+        if (
+            raw_frame is None
+            or not bool(getattr(self.camera, "last_capture_valid", False))
+        ):
             raise RuntimeError(
-                "lane detection requested without a valid middleware camera frame"
+                "lane detection requested without a valid captured camera frame"
             )
+        capture_at = getattr(self.camera, "last_capture_at", None)
+        timestamp_ns = None
+        if (
+            isinstance(capture_at, (int, float))
+            and not isinstance(capture_at, bool)
+            and math.isfinite(float(capture_at))
+            and capture_at > 0
+        ):
+            timestamp_ns = int(float(capture_at) * 1_000_000_000)
+        receipt = pipeline.publish_capture(
+            raw_frame, frame, timestamp_ns=timestamp_ns, debug_frame=debug_frame
+        )
+        self._last_camera_publish_receipt = receipt
         return pipeline.detect(receipt, debug_frame=debug_frame)
 
 
@@ -142,10 +143,30 @@ class PhysicalModeRuntimeMixin:
             return errors
         finally:
             config = self.runtime_config
-            if getattr(config, "middleware_context", None) is pipeline.context:
-                delattr(config, "middleware_context")
-            self._perception_middleware = None
+            runner = pipeline.context.runner
+            runner_alive = bool(
+                runner is not None and runner.snapshot()["thread_alive"]
+            )
+            if pipeline.context.closed and not runner_alive:
+                if getattr(config, "middleware_context", None) is pipeline.context:
+                    delattr(config, "middleware_context")
+                self._perception_middleware = None
             self._last_camera_publish_receipt = None
+            self._last_captured_frame = None
+
+    def _close_sign_detector(self):
+        """Close the mode-owned worker only after middleware dispatch has stopped."""
+        sign_detector = getattr(self, "sign_detector", None)
+        if sign_detector is None:
+            return True
+        pipeline = getattr(self, "_perception_middleware", None)
+        runner = getattr(getattr(pipeline, "context", None), "runner", None)
+        if runner is not None and runner.snapshot()["thread_alive"]:
+            self.runtime_logger.error(
+                "Sign worker remains open because the middleware runner is still active"
+            )
+            return False
+        return sign_detector.close()
 
     def _sleep_interruptible(self, seconds):
         event = getattr(self.runtime_config, "SHUTDOWN_EVENT", None)

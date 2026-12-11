@@ -307,6 +307,28 @@ class Subscription:
             self._record_metric("topic.samples_dropped", count)
             return count
 
+    def discard_sequence(self, sequence, *, source_epoch=None):
+        """Release queued messages with a matching message header sequence."""
+        removed = []
+        with self._lock:
+            kept = deque()
+            while self._queue:
+                entry = self._queue.popleft()
+                header = getattr(entry[1], "header", None)
+                matches = getattr(header, "sequence", None) == sequence
+                if source_epoch is not None:
+                    matches = matches and getattr(header, "source_epoch", None) == source_epoch
+                if matches:
+                    removed.append(entry)
+                else:
+                    kept.append(entry)
+            self._queue.extend(kept)
+            self.dropped += len(removed)
+            self._record_metric("topic.samples_dropped", len(removed))
+        for _stamp, _message, _expires_at, lease_handle in removed:
+            self._release_lease(lease_handle)
+        return len(removed)
+
     def _close(self):
         with self._lock:
             self._enabled = False

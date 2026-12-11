@@ -1051,11 +1051,10 @@ class Robot(
             except Exception:
                 logger.exception("Cleanup failed: %s", name)
 
-        if self.sign_detector is not None:
-            try:
-                self.sign_detector.close()
-            except Exception:
-                logger.exception("Cleanup failed: sign detector")
+        try:
+            self._close_sign_detector()
+        except Exception:
+            logger.exception("Cleanup failed: sign detector")
 
         try:
             self.output.close()

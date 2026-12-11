@@ -98,6 +98,11 @@ class CameraFramePublisher:
         self._last_timestamp_ns = -1
         self._create_publishers()
 
+    @property
+    def next_sequence(self):
+        """Sequence that the next accepted capture publication will receive."""
+        return self._sequence + 1
+
     def _create_publishers(self):
         raw_publisher = create_schema_publisher(
             self.node, self.raw_topic, ImageFrame, qos=self.qos

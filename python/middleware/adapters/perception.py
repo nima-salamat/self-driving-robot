@@ -16,6 +16,20 @@ from .camera import CameraFramePublisher
 logger = logging.getLogger(__name__)
 
 
+class _PhysicalModeBridgeNode(Node):
+    """Lifecycle hook that cancels synchronous mode waits on deactivation."""
+
+    def __init__(self, name, bus, *, pipeline, namespace="/", remappings=None):
+        super().__init__(name, bus, namespace=namespace, remappings=remappings)
+        self.pipeline = pipeline
+
+    def on_deactivate(self):
+        self.pipeline._cancel_pending_requests("mode node deactivated")
+
+    def on_activate(self):
+        self.pipeline._reactivate_pending_requests()
+
+
 class LanePerceptionNode(Node):
     """Run one existing lane processor from the camera image topic."""
 
@@ -52,6 +66,10 @@ class LanePerceptionNode(Node):
         self._frame_subscription = None
         self._debug_frames = OrderedDict()
         self._debug_results = OrderedDict()
+        self._cancelled_sequences = OrderedDict()
+        self._state_lock = threading.RLock()
+        self._stopping = False
+        self._callback_error_handler = None
         self.last_processed_sequence = None
         self.last_error_sequence = None
         self.last_error = None
@@ -70,26 +88,73 @@ class LanePerceptionNode(Node):
             raise ValueError("sequence must be a non-negative integer")
         if debug_frame is None:
             return
-        self._debug_frames[sequence] = debug_frame
-        while len(self._debug_frames) > 4:
-            self._debug_frames.popitem(last=False)
+        with self._state_lock:
+            if self._stopping:
+                return
+            self._debug_frames[sequence] = debug_frame
+            while len(self._debug_frames) > 4:
+                self._debug_frames.popitem(last=False)
+
+    def set_callback_error_handler(self, callback):
+        self._callback_error_handler = callback
+
+    def cancel_frame(self, sequence):
+        with self._state_lock:
+            self._cancelled_sequences[sequence] = True
+            while len(self._cancelled_sequences) > 32:
+                self._cancelled_sequences.popitem(last=False)
+            self._debug_frames.pop(sequence, None)
+            self._debug_results.pop(sequence, None)
+
+    def discard_frame(self, sequence):
+        """Clear staged state when publication did not consume its sequence."""
+        with self._state_lock:
+            self._cancelled_sequences.pop(sequence, None)
+            self._debug_frames.pop(sequence, None)
+            self._debug_results.pop(sequence, None)
+        if self._frame_subscription is not None:
+            self._frame_subscription.discard_sequence(sequence)
+
+    def is_cancelled(self, sequence):
+        with self._state_lock:
+            return self._stopping or sequence in self._cancelled_sequences
+
+    def cancel_pending(self):
+        with self._state_lock:
+            self._stopping = True
+            self._debug_frames.clear()
+            self._debug_results.clear()
+            self._cancelled_sequences.clear()
+
+    def reopen(self):
+        with self._state_lock:
+            self._stopping = False
+            self._cancelled_sequences.clear()
 
     def take_debug_result(self, sequence):
-        return self._debug_results.pop(sequence, None)
+        with self._state_lock:
+            return self._debug_results.pop(sequence, None)
 
     def _on_frame(self, image):
         sequence = image.header.sequence
+        if self.is_cancelled(sequence):
+            return
         started_ns = time.monotonic_ns()
         try:
             # Give the stateful legacy processor a writable working array.
             working_frame = np.array(image.data, copy=True, order="C")
-            debug_frame = self._debug_frames.pop(sequence, None)
+            with self._state_lock:
+                debug_frame = self._debug_frames.pop(sequence, None)
             if debug_frame is None and (
                 bool(getattr(self.config, "DEBUG", False))
                 or bool(getattr(self.config, "STREAM", False))
             ):
                 debug_frame = np.array(image.data, copy=True, order="C")
             result = self.processor.detect(working_frame, debug_frame)
+            if self.is_cancelled(sequence):
+                with self._state_lock:
+                    self._cancelled_sequences.pop(sequence, None)
+                return
             message_header = MessageHeader(
                 timestamp_ns=image.header.timestamp_ns,
                 sequence=sequence,
@@ -102,9 +167,10 @@ class LanePerceptionNode(Node):
             matched = self.result_publisher.publish(observation)
             if matched < 1:
                 raise RuntimeError(f"no active subscriber accepted {self.result_topic}")
-            self._debug_results[sequence] = result.get("debug")
-            while len(self._debug_results) > 4:
-                self._debug_results.popitem(last=False)
+            with self._state_lock:
+                self._debug_results[sequence] = result.get("debug")
+                while len(self._debug_results) > 4:
+                    self._debug_results.popitem(last=False)
             self.last_processed_sequence = sequence
             self.last_error_sequence = None
             self.last_error = None
@@ -125,6 +191,11 @@ class LanePerceptionNode(Node):
         except Exception as exc:
             self.last_error_sequence = sequence
             self.last_error = exc
+            if self._callback_error_handler is not None:
+                try:
+                    self._callback_error_handler(sequence, exc)
+                except Exception:
+                    pass
             if self.metrics is not None:
                 self.metrics.try_increment("perception.processing_errors")
                 self.metrics.try_observe_ns(
@@ -149,8 +220,10 @@ class LanePerceptionNode(Node):
         )
 
     def _clear_pending(self):
-        self._debug_frames.clear()
-        self._debug_results.clear()
+        with self._state_lock:
+            self._debug_frames.clear()
+            self._debug_results.clear()
+            self._cancelled_sequences.clear()
 
 
 class PhysicalPerceptionPipeline:
@@ -158,15 +231,16 @@ class PhysicalPerceptionPipeline:
 
     The legacy mode retains camera ownership and control-cycle ordering. Image
     detectors have independent lifecycle Nodes and typed request/result topics;
-    synchronous clients spin the same cooperative executor and return the
-    observation associated with their request sequence. Sign inference keeps
-    its existing bounded async/process worker behind a topic facade.
+    the managed Executor thread dispatches callbacks while mode calls wait for
+    their matching request result. Sign inference keeps its existing bounded
+    async/process worker behind a topic facade.
     """
 
     def __init__(
         self, processor, *, mode, config, sign_worker=None,
         apriltag_detector=None, traffic_light_detector=None, object_detector=None,
         arduino_connection=None, telemetry_parser=None, controller=None, odometry=None,
+        request_timeout_s=2.0,
     ):
         if mode not in {"city", "race"}:
             raise ValueError("mode must be 'city' or 'race'")
@@ -174,6 +248,8 @@ class PhysicalPerceptionPipeline:
             raise TypeError("processor must provide detect(frame, debug_frame=None)")
         if config is None:
             raise ValueError("mode config is required")
+        if isinstance(request_timeout_s, bool) or not isinstance(request_timeout_s, (int, float)) or request_timeout_s <= 0:
+            raise ValueError("request_timeout_s must be positive")
 
         from ..core.context import MiddlewareContext
         from .detectors import (
@@ -187,9 +263,16 @@ class PhysicalPerceptionPipeline:
         self.config = config
         self.context = MiddlewareContext()
         self.closed = False
+        self.request_timeout_s = float(request_timeout_s)
         self._observations = OrderedDict()
+        self._observation_errors = OrderedDict()
+        self._staged_debug_sequences = set()
+        self._published_sequences = OrderedDict()
+        self._requests_cancelled = False
         self._hardware_telemetry = OrderedDict()
         self._lock = threading.RLock()
+        self._condition = threading.Condition(self._lock)
+        self._capture_lock = threading.Lock()
         self.raw_topic = "/sensors/camera/image_raw"
         self.resized_topic = "/sensors/camera/image_resized"
         self.result_topic = f"/perception/{mode}/lane"
@@ -277,6 +360,8 @@ class PhysicalPerceptionPipeline:
             self.mode_node = self.context.create_node(
                 "runtime",
                 namespace=f"/modes/{mode}",
+                node_class=_PhysicalModeBridgeNode,
+                node_options={"pipeline": self},
                 dependencies=dependencies,
             )
             create_schema_subscription(
@@ -287,11 +372,13 @@ class PhysicalPerceptionPipeline:
             self.sign_client = SignDetectionClient(
                 self.mode_node, self.sign_node,
                 request_topic="/perception/sign/requests",
+                timeout_s=self.request_timeout_s,
             )
             self.apriltag_client = (
                 AprilTagDetectionClient(
                     self.mode_node, self.apriltag_node,
                     request_topic="/perception/apriltag/requests",
+                    timeout_s=self.request_timeout_s,
                 )
                 if self.apriltag_node is not None else None
             )
@@ -299,6 +386,7 @@ class PhysicalPerceptionPipeline:
                 TrafficLightDetectionClient(
                     self.mode_node, self.traffic_light_node,
                     request_topic="/perception/traffic_light/requests",
+                    timeout_s=self.request_timeout_s,
                 )
                 if self.traffic_light_node is not None else None
             )
@@ -306,6 +394,7 @@ class PhysicalPerceptionPipeline:
                 ObjectDetectionClient(
                     self.mode_node, self.object_node,
                     request_topic="/perception/object/requests",
+                    timeout_s=self.request_timeout_s,
                 )
                 if self.object_node is not None else None
             )
@@ -343,9 +432,15 @@ class PhysicalPerceptionPipeline:
                     node_options={"controller": controller, "odometry": odometry},
                     dependencies=(self.mode_node.fully_qualified_name,),
                 )
+            self.perception_node.set_callback_error_handler(
+                self._receive_perception_error
+            )
             self.context.start()
+            self.runner = self.context.start_runner()
         except Exception:
-            self.context.shutdown()
+            cleanup_errors = self.context.shutdown()
+            for error in cleanup_errors or ():
+                logger.error("Middleware startup cleanup reported: %s", error)
             self.closed = True
             raise
 
@@ -354,12 +449,36 @@ class PhysicalPerceptionPipeline:
             raise RuntimeError("physical perception pipeline is closed")
         self.sign_client.set_worker(worker)
 
-    def publish_capture(self, raw_frame, resized_frame=None, *, timestamp_ns=None):
+    def publish_capture(
+        self, raw_frame, resized_frame=None, *, timestamp_ns=None, debug_frame=None,
+    ):
         if self.closed:
             raise RuntimeError("physical perception pipeline is closed")
-        return self.camera_frames.publish_capture(
-            raw_frame, resized_frame, timestamp_ns=timestamp_ns
-        )
+        with self._capture_lock:
+            sequence = self.camera_frames.next_sequence
+            if debug_frame is not None:
+                self.perception_node.set_debug_frame(sequence, debug_frame)
+            try:
+                receipt = self.camera_frames.publish_capture(
+                    raw_frame, resized_frame, timestamp_ns=timestamp_ns
+                )
+            except Exception:
+                self.perception_node.discard_frame(sequence)
+                raise
+            if receipt.sequence != sequence:
+                self.perception_node.discard_frame(sequence)
+                self.perception_node.cancel_frame(receipt.sequence)
+                raise RuntimeError("camera sequence changed during middleware publication")
+            if debug_frame is not None:
+                with self._condition:
+                    self._staged_debug_sequences.add(sequence)
+            with self._condition:
+                self._published_sequences[sequence] = True
+                while len(self._published_sequences) > 32:
+                    self._published_sequences.popitem(last=False)
+        if self.context.runner is not None:
+            self.context.runner.wake()
+        return receipt
 
     def detect(self, receipt, *, debug_frame=None):
         if self.closed:
@@ -368,20 +487,50 @@ class PhysicalPerceptionPipeline:
             raise TypeError("a camera publish receipt is required")
         if receipt.resized_subscribers < 1:
             raise RuntimeError("no perception subscriber accepted the resized frame")
-        self.perception_node.set_debug_frame(receipt.sequence, debug_frame)
-        self.context.executor.spin_once(max_callbacks=32)
-        with self._lock:
+        with self._condition:
+            if self._requests_cancelled:
+                self.perception_node.cancel_frame(receipt.sequence)
+                self._staged_debug_sequences.discard(receipt.sequence)
+                raise RuntimeError("mode perception requests are deactivated")
+            debug_was_staged = receipt.sequence in self._staged_debug_sequences
+            self._staged_debug_sequences.discard(receipt.sequence)
+        if debug_frame is not None and not debug_was_staged:
+            # Runtime callers stage debug output before publication; this fallback
+            # only serves direct callers whose frame has not started dispatch yet.
+            self.perception_node.set_debug_frame(receipt.sequence, debug_frame)
+        clock = self.context.clock
+        deadline_ns = clock.now_ns() + int(self.request_timeout_s * 1_000_000_000)
+        wall_deadline = time.monotonic() + self.request_timeout_s
+        if self.context.runner is not None:
+            self.context.runner.wake()
+        with self._condition:
+            while (
+                receipt.sequence not in self._observations
+                and receipt.sequence not in self._observation_errors
+                and not self.closed
+            ):
+                remaining = min(
+                    (deadline_ns - clock.now_ns()) / 1_000_000_000,
+                    wall_deadline - time.monotonic(),
+                )
+                if remaining <= 0:
+                    break
+                self._condition.wait(remaining)
             observation = self._observations.pop(receipt.sequence, None)
-        if observation is None:
-            if self.perception_node.last_error_sequence == receipt.sequence:
-                error = self.perception_node.last_error
-                raise RuntimeError(
-                    f"{self.mode} lane perception failed for frame "
-                    f"{receipt.sequence}: {type(error).__name__}: {error}"
-                ) from error
+            error = self._observation_errors.pop(receipt.sequence, None)
+            if observation is None and error is None:
+                self.perception_node.cancel_frame(receipt.sequence)
+            self._staged_debug_sequences.discard(receipt.sequence)
+        if error is not None:
             raise RuntimeError(
-                f"{self.mode} lane perception result for frame "
-                f"{receipt.sequence} was not delivered"
+                f"{self.mode} lane detector failed for frame {receipt.sequence}: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+        if observation is None:
+            reason = "pipeline is shutting down" if self.closed else "request timed out"
+            raise RuntimeError(
+                f"{self.mode} lane detector {reason} for frame {receipt.sequence} "
+                f"after {self.request_timeout_s:.3f}s"
             )
         result = observation.to_dict()
         result["debug"] = self.perception_node.take_debug_result(receipt.sequence)
@@ -403,10 +552,24 @@ class PhysicalPerceptionPipeline:
         return self.object_client.detect(frame)
 
     def _receive_observation(self, observation):
-        with self._lock:
-            self._observations[observation.header.sequence] = observation
+        with self._condition:
+            sequence = observation.header.sequence
+            if self.perception_node is not None and self.perception_node.is_cancelled(sequence):
+                self.perception_node.take_debug_result(sequence)
+                return
+            self._observations[sequence] = observation
             while len(self._observations) > 8:
                 self._observations.popitem(last=False)
+            self._condition.notify_all()
+
+    def _receive_perception_error(self, sequence, error):
+        with self._condition:
+            if self.perception_node.is_cancelled(sequence):
+                return
+            self._observation_errors[sequence] = error
+            while len(self._observation_errors) > 8:
+                self._observation_errors.popitem(last=False)
+            self._condition.notify_all()
 
     def _receive_hardware_telemetry(self, message):
         with self._lock:
@@ -424,11 +587,45 @@ class PhysicalPerceptionPipeline:
     def graph(self):
         return self.context.graph()
 
+    def _cancel_pending_requests(self, reason):
+        with self._condition:
+            self._requests_cancelled = True
+            sequences = tuple(self._published_sequences)
+            self._observations.clear()
+            self._observation_errors.clear()
+            self._staged_debug_sequences.clear()
+            self._condition.notify_all()
+        self.perception_node.cancel_pending()
+        for sequence in sequences:
+            self.perception_node.cancel_frame(sequence)
+        for client in (
+            self.apriltag_client, self.traffic_light_client,
+            self.object_client, self.sign_client,
+        ):
+            if client is not None:
+                client.cancel_pending(reason)
+
+    def _reactivate_pending_requests(self):
+        for client in (
+            self.apriltag_client, self.traffic_light_client,
+            self.object_client, self.sign_client,
+        ):
+            if client is not None:
+                client.reopen()
+        self.perception_node.reopen()
+        with self._condition:
+            self._requests_cancelled = False
+            self._published_sequences.clear()
+
     def shutdown(self):
-        if self.closed:
+        if self.closed and self.context.closed:
             return ()
         self.closed = True
-        with self._lock:
+        with self._condition:
             self._observations.clear()
+            self._observation_errors.clear()
             self._hardware_telemetry.clear()
+            self._staged_debug_sequences.clear()
+            self._condition.notify_all()
+        self._cancel_pending_requests("middleware pipeline is shutting down")
         return self.context.shutdown()
