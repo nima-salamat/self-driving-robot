@@ -3,7 +3,7 @@ from ..communication import ActionRegistry, ServiceRegistry, TopicBus
 from ..diagnostics import Metrics
 from ..journal import EventJournal
 from ..messages.schemas import register_message_schemas
-from ..runtime import Executor
+from ..runtime import Executor, ExecutorRunner
 from ..schema import SchemaRegistry
 from ..state import StateStore
 from ..supervisor import RuntimeSupervisor
@@ -49,6 +49,7 @@ class MiddlewareContext:
             supervisor=self.supervisor,
             metrics=self.metrics,
         )
+        self.runner = None
         self.closed = False
         self.shutdown_errors = []
 
@@ -72,6 +73,19 @@ class MiddlewareContext:
         started = self.supervisor.start_all()
         self.journal.record("runtime_started", details={"node_count": len(started)})
         return started
+
+    def start_runner(self, **runner_options):
+        """Start the single managed dispatcher after nodes are active."""
+        if self.closed:
+            raise RuntimeError("Middleware context is closed")
+        if not self.supervisor.snapshot()["started"]:
+            raise RuntimeError("Start the middleware context before its executor runner")
+        if self.runner is None:
+            self.runner = ExecutorRunner(
+                self.executor, clock=self.clock, **runner_options
+            )
+        self.runner.start()
+        return self.runner
 
     def stop(self):
         stopped = self.supervisor.stop_all()
@@ -146,11 +160,27 @@ class MiddlewareContext:
             "supervisor": self.supervisor.snapshot(),
             "journal": self.journal.snapshot(limit=256),
             "journal_dropped": self.journal.dropped,
+            "runner": self.runner.snapshot() if self.runner is not None else {
+                "running": False, "thread_alive": False,
+                "callback_executing": False, "dispatch_count": 0,
+                "callback_count": 0, "dispatch_errors": 0,
+                "last_dispatch_at_ns": None, "last_callback_at_ns": None,
+                "last_error": None, "shutdown_timed_out": False,
+                "last_idle_duration_ns": 0, "shutdown_errors": (),
+            },
         }
 
     def shutdown(self):
         if self.closed:
             return tuple(self.shutdown_errors)
+
+        if self.runner is not None:
+            runner_errors = self.runner.stop()
+            for error in runner_errors:
+                if error not in self.shutdown_errors:
+                    self.shutdown_errors.append(error)
+            if self.runner.snapshot()["thread_alive"]:
+                return tuple(self.shutdown_errors)
 
         if self.supervisor.snapshot()["started"]:
             try:

@@ -15,7 +15,7 @@ from .core import (
 from .diagnostics import Metrics
 from .journal import EventJournal, JournalEvent
 from .messages import ArduinoTelemetry, FrameLease, FrameLeaseHandle, ImageFrame, MessageHeader, MotionCommand
-from .runtime import Executor, Timer, TimerEvent
+from .runtime import Executor, ExecutorRunner, Timer, TimerEvent
 from .schema import MessageSchema, SchemaRegistry
 from .state import StateConflict, StateStore
 from .supervisor import NodePolicy, RuntimeSupervisor
@@ -27,7 +27,7 @@ from .safety import (
 
 __all__ = [
     "ActionRegistry", "ActionStatus", "ArduinoTelemetry", "BackpressureError", "Clock", "DurabilityPolicy", "EventJournal",
-    "Executor", "ImageFrame", "JournalEvent", "LifecycleEvent", "LifecycleState", "ManualClock",
+    "Executor", "ExecutorRunner", "ImageFrame", "JournalEvent", "LifecycleEvent", "LifecycleState", "ManualClock",
     "MessageHeader", "MessageSchema", "Metrics", "MiddlewareContext", "MotionCommand",
     "FrameLease", "FrameLeaseHandle",
     "LivelinessPolicy", "Node", "NodePolicy", "NodeRegistry", "OverflowPolicy", "PERCEPTION_LATEST",

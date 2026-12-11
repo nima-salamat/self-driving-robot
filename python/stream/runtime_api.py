@@ -1026,6 +1026,7 @@ class StreamRuntimeMixin:
                 topics=graph.get("topics", {}),
                 services=graph.get("services", {}),
                 actions=graph.get("actions", {}),
+                runner=graph.get("runner", {}),
                 supervisor={
                     "started": bool(supervisor.get("started", False)),
                     "nodes": supervisor.get("nodes", {}),

@@ -31,6 +31,47 @@ class Executor:
         # threads from concurrently running subscription callbacks or timers.
         self._spin_lock = threading.RLock()
         self._spinning = False
+        self._ownership_lock = threading.Lock()
+        self._dispatch_owner = None
+        self._dispatch_thread_id = None
+        self._callback_observer = None
+
+    def claim_dispatch_owner(self, owner, *, callback_observer=None):
+        """Reserve dispatch for one managed owner before its thread starts."""
+        if owner is None:
+            raise ValueError("dispatch owner is required")
+        with self._ownership_lock:
+            if self.closed:
+                raise RuntimeError("Executor is closed")
+            if self._dispatch_owner is not None and self._dispatch_owner is not owner:
+                raise RuntimeError("Executor already has a managed dispatch owner")
+            if self._dispatch_owner is owner:
+                return False
+            self._dispatch_owner = owner
+            self._dispatch_thread_id = None
+            self._callback_observer = callback_observer
+            return True
+
+    def bind_dispatch_thread(self, owner):
+        """Bind the reserved owner to its dispatch thread."""
+        with self._ownership_lock:
+            if self._dispatch_owner is not owner:
+                raise RuntimeError("dispatch owner reservation was lost")
+            thread_id = threading.get_ident()
+            if self._dispatch_thread_id not in (None, thread_id):
+                raise RuntimeError("Executor is bound to another dispatch thread")
+            self._dispatch_thread_id = thread_id
+
+    def release_dispatch_owner(self, owner):
+        with self._ownership_lock:
+            if self._dispatch_owner is not owner:
+                return False
+            if self._dispatch_thread_id == threading.get_ident() and self._spinning:
+                raise RuntimeError("cannot release dispatch ownership during a callback")
+            self._dispatch_owner = None
+            self._dispatch_thread_id = None
+            self._callback_observer = None
+            return True
 
     def add_action_registry(self, registry):
         if self.closed:
@@ -48,16 +89,19 @@ class Executor:
         return True
 
     def close(self):
-        # Wait for an in-progress dispatch to leave user callbacks before
-        # releasing executor-owned timers and registries.
-        with self._spin_lock:
-            if self.closed:
-                return
-            for timer in tuple(self._timers):
-                timer.close()
-            self._timers.clear()
-            self._action_registries.clear()
-            self.closed = True
+        with self._ownership_lock:
+            if self._dispatch_owner is not None:
+                raise RuntimeError("Stop the managed Executor runner before closing it")
+            # Keep owner claims excluded until close is complete. Dispatch takes
+            # this lock only for its ownership check, then serializes on spin.
+            with self._spin_lock:
+                if self.closed:
+                    return
+                for timer in tuple(self._timers):
+                    timer.close()
+                self._timers.clear()
+                self._action_registries.clear()
+                self.closed = True
 
     def add_timer(
         self, period_ns, callback, *, start_immediately=False,
@@ -85,6 +129,14 @@ class Executor:
         return True
 
     def spin_once(self, max_callbacks=64, *, max_duration_ns=None):
+        with self._ownership_lock:
+            if (
+                self._dispatch_owner is not None
+                and self._dispatch_thread_id != threading.get_ident()
+            ):
+                raise RuntimeError(
+                    "Executor dispatch is owned by its managed runner thread"
+                )
         started_ns = monotonic_ns()
         if self.metrics is not None:
             self.metrics.try_increment("executor.spin_calls")
@@ -189,13 +241,27 @@ class Executor:
                 did_dispatch = False
             else:
                 try:
-                    if isinstance(task, Timer):
-                        errors_before = task.callback_errors
-                        did_dispatch = task.dispatch_if_due()
-                        if task.callback_errors > errors_before:
-                            self._report_error(task, RuntimeError(task.last_error))
-                    else:
-                        did_dispatch = task.dispatch_one()
+                    observer = self._callback_observer
+                    observes_callback = observer is not None and self._task_has_callback(task)
+                    if observes_callback:
+                        try:
+                            observer(True)
+                        except Exception:
+                            pass
+                    try:
+                        if isinstance(task, Timer):
+                            errors_before = task.callback_errors
+                            did_dispatch = task.dispatch_if_due()
+                            if task.callback_errors > errors_before:
+                                self._report_error(task, RuntimeError(task.last_error))
+                        else:
+                            did_dispatch = task.dispatch_one()
+                    finally:
+                        if observes_callback:
+                            try:
+                                observer(False)
+                            except Exception:
+                                pass
                 except Exception as exc:
                     if one_shot:
                         one_shot_done.add(task_index)
@@ -220,6 +286,27 @@ class Executor:
 
         self._cursor = next_cursor
         return dispatched
+
+    def _task_has_callback(self, task):
+        if isinstance(task, Timer):
+            return (
+                task.enabled and not task.closed
+                and self.bus.clock.now_ns() >= task.next_due_ns
+            )
+        active_goals = getattr(task, "active_goals", None)
+        if callable(active_goals):
+            try:
+                return bool(active_goals())
+            except Exception:
+                return False
+        queue = getattr(task, "_queue", None)
+        lock = getattr(task, "_lock", None)
+        if queue is not None:
+            if lock is None:
+                return bool(queue)
+            with lock:
+                return bool(queue)
+        return True
 
     def _report_error(self, task, error):
         self.callback_errors += 1
