@@ -164,7 +164,9 @@ or hardware layers.
 
 The physical graph now separates AprilTag, Traffic Light, Object and Sign
 inference from the City/Race call sites. AprilTag, Traffic Light and Object
-are synchronous request/result Nodes on the shared cooperative executor.
+are synchronous request/result Nodes on the shared cooperative executor,
+dispatched by one managed ExecutorRunner in physical City/Race. Clients wait
+with bounded timeouts and cancel pending work during deactivation or shutdown.
 AprilTag and traffic-light debug images stay in local request-sequence
 handoffs. ObjectDetectionNode consumes and discards the full binary mask
 inside its own boundary and publishes only the detection percentage and

@@ -159,7 +159,7 @@ ownership.
 
 | Node | Topics | Contract and execution |
 |---|---|---|
-| \`/sensors/camera\` | \`/sensors/camera/image_raw\`, \`/sensors/camera/image_resized\` | Publishes each valid capture from the existing mode loop. It does not own or capture from the Camera. |
+| \`/sensors/camera\` | \`/sensors/camera/image_raw\`, \`/sensors/camera/image_resized\` | Publishes the valid capture when the mode requests lane detection. It does not own or capture from the Camera. |
 | \`/perception/{city\|race}/lane_detector\` | \`/sensors/camera/image_resized\` → \`/perception/{city\|race}/lane\` | Runs the same stateful \`VisionProcessor\` instance and returns a typed \`LanePerception\`. |
 | \`/perception/apriltag/detector\` | \`/perception/apriltag/requests\` → \`/perception/apriltag/observations\` | Runs the existing AprilTag detector synchronously and returns tag IDs, geometry and coordinate. Debug pixels stay in a per-request local handoff. |
 | \`/perception/traffic_light/detector\` | \`/perception/traffic_light/requests\` → \`/perception/traffic_light/observations\` | Returns RED/GREEN/UNKNOWN plus bounded ROI/evidence metadata. |
@@ -167,15 +167,17 @@ ownership.
 | \`/perception/sign/detector\` | \`/perception/sign/requests\` → \`/perception/sign/observations\` | Wraps the existing bounded AsyncSignDetector or ProcessSignDetector worker. Latest-frame replacement, max-age checks and phase/ operator pause gates remain in that worker. |
 
 The image-to-lane path remains synchronous at the original call site:
-\`_capture_camera_frame()\` publishes a raw/resized pair, then
-\`_detect_lane()\` spins the cooperative executor and consumes the matching
-sequence before the same control cycle proceeds. The same VisionProcessor
-object and its state are reused.
+\`_detect_lane()\` publishes an accepted capture as a raw/resized pair, then
+waits with a bounded timeout for the matching sequence before the same control
+cycle proceeds. One managed Runner dispatches callbacks while the mode waits.
+The same VisionProcessor object and its state are reused. Captures the mode
+skips for lane processing are not sent to the lane node.
 
 AprilTag, Traffic Light and Object clients likewise publish a request and
-consume the corresponding response before returning to their caller. They
-run on the mode's cooperative executor thread; the new Nodes define ownership
-and message boundaries, not parallel CPU execution. The AprilTag debug canvas
+wait with a bounded timeout for the corresponding response. Their detector
+callbacks run on the Runner's cooperative executor thread; the new Nodes
+define ownership and message boundaries, not parallel CPU execution. Pending
+requests are cancelled during mode deactivation and shutdown. The AprilTag debug canvas
 is returned through a small local sequence-keyed handoff rather than embedded
 in the result message. Object masks never leave the detector Node; Race receives
 the localized component with mutable ROI-local pixel coordinates so its

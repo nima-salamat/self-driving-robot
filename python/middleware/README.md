@@ -176,10 +176,14 @@ approval before it can safely be reactivated.
 
 ## Execution and safety model
 
-- The executor creates no worker threads; callbacks run on the thread calling
-  `spin_once`. Executor scheduling, ActionRegistry registration/submission and
-  Node lifecycle are single-owner-thread APIs. ActionHandle cancellation is
-  safe from another thread.
+- Standalone runtimes can dispatch manually with `spin_once()`. Physical
+  City/Race use one managed ExecutorRunner thread; callbacks remain
+  cooperatively single-threaded. The runner polls with a bounded idle wait and
+  accepts wake notifications. Callback/time budgets apply between callbacks,
+  so a blocked callback cannot be preempted. Executor scheduling,
+  ActionRegistry registration/submission and Node lifecycle remain
+  single-owner-thread APIs. ActionHandle cancellation is safe from another
+  thread.
 - Subscriber queues, action feedback/history, timer count, world-state keys
   and diagnostic metric cardinality are bounded.
 - A callback exception is isolated from other subscriptions. Repeated failures

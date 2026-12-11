@@ -437,8 +437,9 @@ inference and its existing lifecycle controls.
 
 City/Race continue to own marker interpretation, STOP-hold transitions,
 crosswalk green-confirmation policy, Race start/finish gates, obstacle planning,
-control and Stream. The pipeline uses a process-local cooperative executor and
-owned image copies. Raspberry Pi performance and physical behavior still
+control and Stream. The pipeline uses a process-local cooperative executor
+managed by one bounded-polling Runner thread and owned image copies. Callback
+budgets cannot preempt blocking code. Raspberry Pi performance and physical behavior still
 require hardware validation.
 
 
