@@ -4,6 +4,10 @@
 <label class="robot-settings-field">Normal driving speed · SPEED (PWM)<input type="number" id="ext_motion_speed" min="-255" max="255" step="1" class="counter" value="{{ advanced.get('SPEED', 175) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="speed motor pwm throttle driving forward reverse"></label>
 <label class="robot-settings-field">Hardcode maneuver default speed · HARDCODE_SPEED (PWM)<input type="number" id="ext_motion_hardcode_speed" min="0" max="255" step="1" class="counter" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="hardcode speed maneuver sequence default pwm step vehicle"></label>
 </div>
+{% if mode == 'city' %}
+<label class="robot-settings-check"><input type="checkbox" id="ext_city_continue_on_lane_loss" {% if advanced.get('CITY_CONTINUE_ON_LANE_LOSS', True) %}checked{% endif %} {% if not stream_control %}disabled{% endif %} data-settings-search-terms="city no lane line lost missing markings continue keep moving last steering remembered angle reduced speed lane loss">Continue using the last steering angle when lane lines disappear</label>
+<div class="robot-settings-info">When enabled, City can continue after it has seen a valid lane at least once. It keeps the last acknowledged steering angle and limits speed using LANE_LOSS_SPEED_FACTOR. Camera failures, STOP signs, crosswalk holds, front-sensor interlocks and hardware faults still stop or inhibit motion.</div>
+{% endif %}
 <p class="robot-settings-status" id="ext_motion_speed_status" role="status" aria-live="polite">Changes are saved to the active mode and consumed by the City/Race control loop.</p>
 <p class="robot-settings-status" id="ext_motion_hardcode_speed_status" role="status" aria-live="polite">HARDCODE_SPEED is the default for newly added hardcode steps; existing steps keep their saved PWM.</p>
 </section>
