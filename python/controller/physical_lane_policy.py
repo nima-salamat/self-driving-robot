@@ -336,6 +336,50 @@ def stop_for_actuator_failure(robot, config, actuator):
     return gate_confirmed and stop_confirmed
 
 
+def handle_motor_command_result(robot, config, succeeded):
+    """Classify a motor result without turning a front-range interlock into a sticky fault.
+
+    A correlated FRONT_SENSOR_BLOCKED reply means the MCU is alive and explicitly
+    holding forward motion for safety. Keep the host gate available for bounded
+    retries; all transport failures and other firmware rejections still use the
+    permanent actuator-failure path.
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+    control = getattr(robot, "control", None)
+    if control is None:
+        logger.critical("Motor command failed without an available controller.")
+        return False
+
+    try:
+        robot._set_mode_runtime_fault(
+            "front_sensor_interlock",
+            False if succeeded else getattr(control, "last_motor_interlock", None) != "front_sensor",
+            "Front sensor interlock cleared by an acknowledged motor command."
+            if succeeded else
+            "Motor command failed for a reason other than the front sensor interlock.",
+        )
+    except Exception:
+        logger.exception("Could not update the front-sensor motor interlock runtime fault")
+
+    if succeeded:
+        return True
+
+    if getattr(control, "last_motor_interlock", None) == "front_sensor":
+        try:
+            robot._set_mode_runtime_fault(
+                "front_sensor_interlock",
+                True,
+                "Forward motion is waiting for a fresh, valid front sensor reading; retries are rate-limited.",
+            )
+        except Exception:
+            logger.exception("Could not publish the front-sensor interlock runtime fault")
+        return False
+
+    stop_for_actuator_failure(robot, config, "Motor")
+    return False
+
 
 def maintain_camera_obscured_state(robot, config, frame):
     """Hold the physical vehicle stopped while camera frames remain obscured.
