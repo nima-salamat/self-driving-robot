@@ -399,7 +399,9 @@ class Camera:
         started = time.monotonic()
         frame = None
         frame_resized = None
-        self.last_capture_valid = False
+        # Keep the last completed capture status visible while this
+        # synchronous capture is in progress. Health endpoints can read this
+        # object from another thread.
         profile_metrics = (
             getattr(self.config, "runtime_metrics", None)
             if bool(getattr(self.config, "PERFORMANCE", False))
@@ -412,6 +414,7 @@ class Camera:
                 0.0, (self.last_capture_at - started) * 1000.0
             )
             self.frame_sequence = int(getattr(self, "frame_sequence", 0)) + 1
+            self.last_capture_valid = bool(valid)
             metrics = getattr(self.config, "runtime_metrics", None)
             if metrics is not None:
                 metrics.record_camera(self.last_capture_duration_ms, valid)
@@ -454,7 +457,6 @@ class Camera:
                     frame_resized = frame
                 record_stage(profile_metrics, "camera_resize", resize_started)
 
-            self.last_capture_valid = True
             self.consecutive_failures = 0
             now = time.monotonic()
             self._capture_timestamps.append(now)
