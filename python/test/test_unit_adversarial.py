@@ -293,7 +293,7 @@ class ControllerAdversarialTests(unittest.TestCase):
             for expected_count in (1, 2, 3):
                 self.assertTrue(controller.motor(220))
                 self.assertEqual(
-                    controller.connection.commands.count("motor 220\\n"),
+                    controller.connection.commands.count("motor 220\n"),
                     expected_count,
                 )
 
