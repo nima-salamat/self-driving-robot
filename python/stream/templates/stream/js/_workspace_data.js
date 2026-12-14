@@ -159,6 +159,7 @@ function applyConfigToUI(snapshot,settingsOptions){
   if($("ext_servo_direction_legacy")&&advanced.SERVO_DIRECTION!=null)$("ext_servo_direction_legacy").value=String(advanced.SERVO_DIRECTION);
   if($("maneuver_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("maneuver_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($('with_sign'))$('with_sign').checked=!!advanced.WITH_SIGN;if($('with_apriltag'))$('with_apriltag').checked=!!advanced.WITH_APRILTAG;
+  if($('ext_city_continue_on_lane_loss'))$('ext_city_continue_on_lane_loss').checked=!!advanced.CITY_CONTINUE_ON_LANE_LOSS;
   if(typeof updateInputsFromValues==='function')updateInputsFromValues();
   if(typeof updateShapeUIFromData==='function')updateShapeUIFromData();
   const runtime=cfg.runtime||{};if(runtime.target_processing_fps!=null&&$('ext_target_fps'))$('ext_target_fps').value=String(runtime.target_processing_fps);
