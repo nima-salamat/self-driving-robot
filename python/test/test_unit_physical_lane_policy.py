@@ -12,6 +12,7 @@ if str(PYTHON_ROOT) not in sys.path:
 from controller.physical_lane_policy import (
     PhysicalLanePolicy,
     apply_physical_lane_policy,
+    handle_motor_command_result,
 )
 from modes.physical_runtime import PhysicalModeRuntimeMixin
 
@@ -248,6 +249,66 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         self.assertEqual(control.stop_calls, [])
         self.assertTrue(runtime._release_perception_safety_stop())
         self.assertFalse(control.motion_inhibited)
+
+
+class MotorInterlockRecoveryTests(unittest.TestCase):
+    def make_runtime(self):
+        control = FakeControl()
+        runtime = FakePhysicalRuntime(make_config(), control)
+        return runtime, control
+
+    def test_front_sensor_block_does_not_latch_generic_actuator_stop(self):
+        runtime, control = self.make_runtime()
+        control.last_motor_interlock = "front_sensor"
+
+        self.assertFalse(
+            handle_motor_command_result(runtime, runtime.config, False)
+        )
+
+        self.assertEqual(runtime.config.RUN_LVL, "MOVE")
+        self.assertFalse(control.motion_inhibited)
+        self.assertEqual(control.stop_calls, [])
+        self.assertEqual(
+            runtime.runtime_faults[-1][0:2],
+            ("front_sensor_interlock", True),
+        )
+        self.assertFalse(
+            any(name == "actuator_command" and active
+                for name, active, _message in runtime.runtime_faults)
+        )
+
+    def test_front_sensor_interlock_clears_after_motor_acknowledgement(self):
+        runtime, control = self.make_runtime()
+        control.last_motor_interlock = "front_sensor"
+        handle_motor_command_result(runtime, runtime.config, False)
+
+        control.last_motor_interlock = None
+        self.assertTrue(
+            handle_motor_command_result(runtime, runtime.config, True)
+        )
+
+        self.assertEqual(
+            runtime.runtime_faults[-1][0:2],
+            ("front_sensor_interlock", False),
+        )
+        self.assertFalse(control.motion_inhibited)
+        self.assertEqual(control.stop_calls, [])
+
+    def test_other_motor_failure_keeps_the_existing_fail_safe_latch(self):
+        runtime, control = self.make_runtime()
+        control.last_motor_interlock = None
+
+        self.assertFalse(
+            handle_motor_command_result(runtime, runtime.config, False)
+        )
+
+        self.assertEqual(runtime.config.RUN_LVL, "STOP")
+        self.assertTrue(control.motion_inhibited)
+        self.assertEqual(control.stop_calls, ["actuator_command"])
+        self.assertTrue(
+            any(name == "actuator_command" and active
+                for name, active, _message in runtime.runtime_faults)
+        )
 
 
 class CrosswalkPerceptionGateTests(unittest.TestCase):
