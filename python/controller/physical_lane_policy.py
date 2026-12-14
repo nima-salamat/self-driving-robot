@@ -186,10 +186,12 @@ class PhysicalLanePolicy:
                 )
                 target = int(maximum * factor)
                 reason = "one observed boundary or lane pair reacquisition"
-        elif (
-            lane_type == "none"
-            and self.last_good_at is not None
-            and getattr(control, "last_angle", None) is not None
+        elif lane_type == "none" and (
+            (
+                self.last_good_at is not None
+                and getattr(control, "last_angle", None) is not None
+            )
+            or bool(getattr(self.config, "CITY_CONTINUE_ON_LANE_LOSS", False))
         ):
             if self.loss_started_at is None:
                 self.loss_started_at = now
@@ -200,35 +202,53 @@ class PhysicalLanePolicy:
             diagnostics["lane_loss_age_ms"] = round(
                 (now - self.loss_started_at) * 1000.0, 2
             )
-            diagnostics["last_good_age_ms"] = round(
-                (now - self.last_good_at) * 1000.0, 2
-            )
+            has_last_steering = getattr(control, "last_angle", None) is not None
+            if self.last_good_at is not None:
+                diagnostics["last_good_age_ms"] = round(
+                    (now - self.last_good_at) * 1000.0, 2
+                )
+            else:
+                diagnostics["last_good_age_ms"] = None
             diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
             continue_on_lane_loss = bool(
                 getattr(self.config, "CITY_CONTINUE_ON_LANE_LOSS", False)
             )
             within_bounded_recovery = (
-                now - self.loss_started_at <= loss_limit
+                self.last_good_at is not None
+                and has_last_steering
+                and now - self.loss_started_at <= loss_limit
                 and now - self.last_good_at <= max_age
             )
             if continue_on_lane_loss or within_bounded_recovery:
-                state = (
-                    "CONTINUE_LAST_STEERING"
-                    if continue_on_lane_loss
-                    else "SHORT_TEMPORARY_LOSS"
-                )
+                if continue_on_lane_loss:
+                    state = (
+                        "CONTINUE_LAST_STEERING"
+                        if has_last_steering
+                        else "CONTINUE_WITH_CENTER_STEERING"
+                    )
+                else:
+                    state = "SHORT_TEMPORARY_LOSS"
                 factor = self._bounded_float(
                     getattr(self.config, "LANE_LOSS_SPEED_FACTOR", 0.25),
                     0.25, 0.0, 1.0,
                 )
                 target = int(maximum * factor)
-                reason = (
-                    "lane markings unavailable; continuing with the last acknowledged "
-                    "steering angle at reduced speed"
-                    if continue_on_lane_loss
-                    else "brief lane dropout; retaining acknowledged steering at reduced speed"
-                )
+                if continue_on_lane_loss and has_last_steering:
+                    reason = (
+                        "lane markings unavailable; continuing with the last acknowledged "
+                        "steering angle at reduced speed"
+                    )
+                elif continue_on_lane_loss:
+                    reason = (
+                        "no lane has been detected yet; continuing at servo center and "
+                        "reduced speed until lane geometry appears"
+                    )
+                else:
+                    reason = "brief lane dropout; retaining acknowledged steering at reduced speed"
                 diagnostics["lane_loss_unbounded"] = continue_on_lane_loss
+                diagnostics["steering_fallback"] = (
+                    "last_acknowledged" if has_last_steering else "servo_center"
+                )
             else:
                 return safe_stop("lane loss exceeded its bounded recovery interval")
         else:
