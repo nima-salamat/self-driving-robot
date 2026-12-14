@@ -1,5 +1,7 @@
 import json
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -9,10 +11,26 @@ if str(PYTHON_ROOT) not in sys.path:
 
 from modes.city import config_city
 from modes.race import config_race
-from utils.json_config import _validate, validate_pulse_sequence
+from utils.json_config import _load_into, _validate, validate_pulse_sequence
 
 
 class ConfigTuningTests(unittest.TestCase):
+    def test_city_json_accepts_ml_and_mr_lane_change_rois(self):
+        values = {
+            "ML_TOP_ROI": 0.62, "ML_BOTTOM_ROI": 0.98,
+            "ML_LEFT_ROI": 0.02, "ML_RIGHT_ROI": 0.42,
+            "MR_TOP_ROI": 0.62, "MR_BOTTOM_ROI": 0.98,
+            "MR_LEFT_ROI": 0.58, "MR_RIGHT_ROI": 0.98,
+        }
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as handle:
+            json.dump(values, handle)
+            handle.flush()
+            config = types.SimpleNamespace()
+            _load_into(config, handle.name)
+        for key, value in values.items():
+            with self.subTest(key=key):
+                self.assertEqual(getattr(config, key), value)
+
     def test_crosswalk_line_count_settings_allow_zero(self):
         for key in ("CROSSWALK_VERTICAL_MIN_LINES", "CROSSWALK_HORIZONTAL_MIN_LINES"):
             with self.subTest(key=key):
