@@ -297,6 +297,24 @@ class ControllerAdversarialTests(unittest.TestCase):
                     expected_count,
                 )
 
+    def test_missing_lane_without_prior_angle_establishes_servo_center(self):
+        from controller import controller as controller_module
+
+        with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
+            controller = controller_module.RobotController(config=make_controller_config())
+
+            self.assertTrue(controller.set_angle_by_error(999, "none"))
+            self.assertEqual(controller.last_angle, 95)
+            self.assertEqual(controller.current_angle, 95)
+            self.assertIn("servo 95\\n", controller.connection.commands)
+
+            self.assertTrue(controller.set_angle_by_error(999, "none"))
+            self.assertEqual(
+                controller.connection.commands.count("servo 95\\n"),
+                1,
+            )
+            self.assertNotIn("stop\\n", controller.connection.commands)
+
     def test_missing_lane_holds_last_angle_without_sending_stop(self):
         from controller import controller as controller_module
 
