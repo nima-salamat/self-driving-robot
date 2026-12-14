@@ -73,6 +73,8 @@ class RobotController(
                 print("Arduino not connected during startup; recovery continues in background.")
         self.current_angle = self.servo_center
         self.current_speed = 0
+        self.last_motor_interlock = None
+        self._last_motor_interlock_attempt_at = None
         # Refresh steady motor commands because firmware may discard input during pulse motion.
         self._last_motor_command_at = None
         self.pid = PIDController(
