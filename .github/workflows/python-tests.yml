@@ -37,6 +37,8 @@ jobs:
         run: PYTHONPATH=python python -m unittest discover -s python/test -p "test_unit_arduino_reconnect.py" -v
       - name: Run middleware regression tests
         run: PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_middleware.py' -v
+      - name: Run physical lane safety policy tests
+        run: PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_physical_lane_policy.py' -v
       - name: Run middleware component tests
         run: PYTHONPATH=python python -m unittest discover -s python/test -p 'test_middleware_*.py' -v
       - name: Run hardware-free unit tests
