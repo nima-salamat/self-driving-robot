@@ -204,17 +204,31 @@ class PhysicalLanePolicy:
                 (now - self.last_good_at) * 1000.0, 2
             )
             diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
-            if (
+            continue_on_lane_loss = bool(
+                getattr(self.config, "CITY_CONTINUE_ON_LANE_LOSS", False)
+            )
+            within_bounded_recovery = (
                 now - self.loss_started_at <= loss_limit
                 and now - self.last_good_at <= max_age
-            ):
-                state = "SHORT_TEMPORARY_LOSS"
+            )
+            if continue_on_lane_loss or within_bounded_recovery:
+                state = (
+                    "CONTINUE_LAST_STEERING"
+                    if continue_on_lane_loss
+                    else "SHORT_TEMPORARY_LOSS"
+                )
                 factor = self._bounded_float(
                     getattr(self.config, "LANE_LOSS_SPEED_FACTOR", 0.25),
                     0.25, 0.0, 1.0,
                 )
                 target = int(maximum * factor)
-                reason = "brief lane dropout; retaining acknowledged steering at reduced speed"
+                reason = (
+                    "lane markings unavailable; continuing with the last acknowledged "
+                    "steering angle at reduced speed"
+                    if continue_on_lane_loss
+                    else "brief lane dropout; retaining acknowledged steering at reduced speed"
+                )
+                diagnostics["lane_loss_unbounded"] = continue_on_lane_loss
             else:
                 return safe_stop("lane loss exceeded its bounded recovery interval")
         else:
