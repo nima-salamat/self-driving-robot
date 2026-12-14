@@ -276,6 +276,7 @@ class CrosswalkPerceptionGateTests(unittest.TestCase):
                 self.control = FakeControl()
                 self.crosswalk_time_start = time.monotonic() - 1.0
                 self.last_tag = None
+                self._crosswalk_hardcode_sent = False
                 self.failures = []
 
             def _shutdown_requested(self):
