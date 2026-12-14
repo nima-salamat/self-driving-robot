@@ -19,8 +19,17 @@ class ControllerSteeringMixin:
         if self.motion_inhibited:
             return False
         if lane_type == "none":
-            # A short dropout needs no new servo write. Hold only a steering
-            # value previously acknowledged by the firmware.
+            # Once a steering angle has been acknowledged, a dropout needs no
+            # new servo write. If no lane has ever been acquired, explicitly
+            # establish the configured center before a mode that permits
+            # reduced-speed no-lane driving can proceed.
             self.pid.reset()
-            return self.last_angle is not None
+            if self.last_angle is not None:
+                return True
+            fallback_angle = (
+                self.current_angle
+                if self.current_angle is not None
+                else self.servo_center
+            )
+            return self.set_angle(fallback_angle)
         return self.set_angle(self.calculate_angle_by_error(error))
