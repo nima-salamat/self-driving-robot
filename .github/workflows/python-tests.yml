@@ -42,6 +42,7 @@ jobs:
       - name: Run middleware component tests
         run: PYTHONPATH=python python -m unittest discover -s python/test -p 'test_middleware_*.py' -v
       - name: Run hardware-free unit tests
+        if: ${{ always() }}
         run: PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_*.py' -v
       - name: Install Playwright
         run: npm install --no-save playwright@1.55.0
