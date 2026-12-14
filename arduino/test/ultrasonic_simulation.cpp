@@ -58,6 +58,45 @@ int sampleOne(int distanceCm, unsigned long timeoutUs) {
   }
   return sensor.sampleValid ? sensor.getCm() : -1;
 }
+
+struct ThreeSensorResult {
+  bool leftValid;
+  int leftCm;
+  bool rightValid;
+  int rightCm;
+  bool sideValid;
+  int sideCm;
+};
+
+ThreeSensorResult sampleThreeSensors(unsigned long timeoutUs) {
+  resetSimulation();
+  // Mirror the sketch pin map and its 0/40/80 ms trigger offsets.
+  registerSensor(4, 5, 260);
+  registerSensor(6, 7, 250);
+  registerSensor(8, 24, 58);
+
+  NBUltrasonic left;
+  NBUltrasonic right;
+  NBUltrasonic side;
+  left.begin(4, 5, timeoutUs, 120, 0);
+  right.begin(6, 7, timeoutUs, 120, 40);
+  side.begin(8, 24, timeoutUs, 120, 80);
+
+  while ((left.sampleSeq == 0 || right.sampleSeq == 0 || side.sampleSeq == 0) &&
+         simulatedUs < 350000UL) {
+    simulatedUs += 10;
+    const unsigned long nowMs = millis();
+    left.update(nowMs);
+    right.update(nowMs);
+    side.update(nowMs);
+  }
+
+  return {
+      left.sampleValid, left.getCm(),
+      right.sampleValid, right.getCm(),
+      side.sampleValid, side.getCm()
+  };
+}
 }
 
 unsigned long millis() { return simulatedUs / 1000UL; }
@@ -100,6 +139,18 @@ int main() {
 
   check(sampleOne(-1, 25000UL) == -1,
         "disconnected/no-echo sensor remains invalid after timeout");
+
+  const ThreeSensorResult shortRange = sampleThreeSensors(10000UL);
+  check(!shortRange.leftValid && !shortRange.rightValid &&
+        shortRange.sideValid && shortRange.sideCm >= 57 && shortRange.sideCm <= 59,
+        "three-sensor reproduction matches the log: both front echoes fail while the 58 cm side echo succeeds");
+
+  const ThreeSensorResult fullRange = sampleThreeSensors(25000UL);
+  check(fullRange.leftValid && fullRange.rightValid && fullRange.sideValid &&
+        fullRange.leftCm >= 259 && fullRange.leftCm <= 261 &&
+        fullRange.rightCm >= 249 && fullRange.rightCm <= 251 &&
+        fullRange.sideCm >= 57 && fullRange.sideCm <= 59,
+        "three-sensor run recovers both front ranges without losing the side sensor");
 
   check(evaluateFrontSensorGate(true, 30, 10, 240, 10) == FRONT_SENSOR_READY,
         "fresh clear front reading permits forward motion");
