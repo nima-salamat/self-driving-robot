@@ -1570,7 +1570,7 @@ void loop() {
           // host STOP latch. If the motor was already moving forward, remove
           // drive immediately; a later command may resume only after a fresh,
           // valid, clear front sample passes the same gate.
-          if (currentMotorSpeed > 0) {
+          if (currentMotorSpeed != 0) {
             stopMotor();
             Serial.println("MOTOR HELD FRONT SENSOR");
           }
