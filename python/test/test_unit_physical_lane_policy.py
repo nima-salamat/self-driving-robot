@@ -24,6 +24,7 @@ def make_config(**overrides):
         "LANE_SINGLE_SPEED_FACTOR": 0.5,
         "LANE_LOSS_SPEED_FACTOR": 0.25,
         "LANE_RECOVERY_SPEED_STEP": 10,
+        "CITY_CONTINUE_ON_LANE_LOSS": False,
         "STOP_COMMAND_REFRESH_INTERVAL": 0.25,
         "RUN_LVL": "MOVE",
     }
@@ -179,6 +180,93 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual(state, "SHORT_TEMPORARY_LOSS")
         self.assertEqual(limit, 20)
         self.assertIsNotNone(policy.last_diagnostics["lane_loss_age_ms"])
+
+    def test_city_option_continues_after_lane_loss_exceeds_legacy_timeout(self):
+        config = make_config(
+            CITY_CONTINUE_ON_LANE_LOSS=True,
+            LANE_LOSS_SPEED_FACTOR=0.25,
+        )
+        policy = PhysicalLanePolicy(config)
+        control = SimpleNamespace(last_angle=112)
+        first_now = time.monotonic()
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=first_now - 0.005,
+            frame_sequence=1,
+        )
+
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=first_now):
+            policy.evaluate(valid_lane_result(), camera, control, 175)
+
+        # The camera keeps publishing fresh frames, but lane geometry remains absent
+        # well beyond both the 200 ms transient window and 250 ms frame-age window.
+        loss_now = first_now + 2.0
+        camera.last_capture_at = loss_now - 0.005
+        camera.frame_sequence = 2
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=loss_now):
+            limit, state, reason = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                control,
+                175,
+            )
+
+        self.assertEqual(state, "CONTINUE_LAST_STEERING")
+        self.assertGreater(limit, 0)
+        self.assertEqual(policy.last_diagnostics["target_speed_limit"], 43)
+        self.assertTrue(policy.last_diagnostics["lane_loss_unbounded"])
+        self.assertIn("last acknowledged steering", reason)
+
+        later_now = first_now + 12.0
+        camera.last_capture_at = later_now - 0.005
+        camera.frame_sequence = 3
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=later_now):
+            later_limit, later_state, _ = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                control,
+                175,
+            )
+        self.assertEqual(later_state, "CONTINUE_LAST_STEERING")
+        self.assertGreater(later_limit, 0)
+
+    def test_city_lane_loss_option_off_keeps_bounded_safe_stop(self):
+        config = make_config(CITY_CONTINUE_ON_LANE_LOSS=False)
+        policy = PhysicalLanePolicy(config)
+        control = SimpleNamespace(last_angle=95)
+        first_now = time.monotonic()
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=first_now - 0.005,
+            frame_sequence=1,
+        )
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=first_now):
+            policy.evaluate(valid_lane_result(), camera, control, 175)
+
+        loss_now = first_now + 1.0
+        camera.last_capture_at = loss_now - 0.005
+        camera.frame_sequence = 2
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=loss_now):
+            limit, state, reason = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                control,
+                175,
+            )
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+        self.assertEqual(reason, "lane loss exceeded its bounded recovery interval")
 
 
 class PerceptionSafetyStopLatchTests(unittest.TestCase):
