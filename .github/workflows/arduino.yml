@@ -53,7 +53,7 @@ jobs:
           start_marker = "// BEGIN EMBEDDED ULTRASONIC FALLBACK"
           end_marker = "// END EMBEDDED ULTRASONIC FALLBACK"
           assert start_marker in sketch and end_marker in sketch
-          embedded = sketch.split(start_marker, 1)[1].split("\\n", 1)[1].split(end_marker, 1)[0].strip()
+          embedded = sketch.split(start_marker, 1)[1].split("\n", 1)[1].split(end_marker, 1)[0].strip()
           shared = "\\n".join(header.splitlines()[3:]).strip()
           assert embedded == shared, "Embedded fallback drifted from UltrasonicSensor.h"
           print("Embedded fallback is synchronized with UltrasonicSensor.h")
