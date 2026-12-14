@@ -471,6 +471,50 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("ext_motion_speed", motion_panel)
         self.assertIn("async function navigateToPaletteSetting(entry)", search_js)
 
+    def test_city_lane_loss_toggle_is_exposed_saved_and_city_only(self):
+        city = self.make_config()
+        city.STREAM_ALLOW_CONTROL = True
+        city.CITY_CONTINUE_ON_LANE_LOSS = True
+        city_client = WebStreamer(city).app.test_client()
+
+        advanced = city_client.get("/get_advanced").get_json()["advanced"]
+        self.assertTrue(advanced["CITY_CONTINUE_ON_LANE_LOSS"])
+
+        changed = city_client.post(
+            "/set_advanced",
+            json={"CITY_CONTINUE_ON_LANE_LOSS": False},
+        )
+        self.assertEqual(changed.status_code, 200, changed.get_json())
+        self.assertFalse(city.CITY_CONTINUE_ON_LANE_LOSS)
+        self.assertFalse(changed.get_json()["advanced"]["CITY_CONTINUE_ON_LANE_LOSS"])
+
+        motion_panel = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_motion.html"
+        ).read_text(encoding="utf-8")
+        settings_js = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "js"
+            / "_settings_center.js"
+        ).read_text(encoding="utf-8")
+        workbench_js = (
+            PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn('id="ext_city_continue_on_lane_loss"', motion_panel)
+        self.assertIn("CITY_CONTINUE_ON_LANE_LOSS", workbench_js)
+        self.assertIn("motion-lane-loss", settings_js)
+
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race_client = WebStreamer(race).app.test_client()
+        race_advanced = race_client.get("/get_advanced").get_json()["advanced"]
+        self.assertNotIn("CITY_CONTINUE_ON_LANE_LOSS", race_advanced)
+        rejected = race_client.post(
+            "/set_advanced",
+            json={"CITY_CONTINUE_ON_LANE_LOSS": False},
+        )
+        self.assertEqual(rejected.status_code, 400)
+
     def test_remote_stream_bind_is_rejected_without_credentials(self):
         config = self.make_config()
         config.STREAM_HOST = "0.0.0.0"
