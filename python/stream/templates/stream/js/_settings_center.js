@@ -38,6 +38,7 @@ const TERMS={
  crosswalk_hough_max_gap:'crosswalk hough maximum segment gap',
  crosswalk_old_method:'crosswalk legacy lsd or hough detector method',
  ext_motion_speed:'speed motor pwm throttle driving',
+ ext_city_continue_on_lane_loss:'city missing lane markings lost lines keep moving continue last steering angle reduced speed lane loss',
  ext_motion_hardcode_speed:'hardcode speed maneuver sequence default pwm step vehicle',
  ext_servo_center:'servo center steering calibration straight',
  ext_pid_settings_open:'pid controller proportional integral derivative kp ki kd output limits',
@@ -64,7 +65,7 @@ const SETTINGS_GROUP_BY_ID={
  crosswalk_old_method:'crosswalk',
  read_sign_threshold:'signs',turn_right:'signs',turn_left:'signs',straight:'signs',stop_lvl:'signs',
  with_sign:'signs',with_apriltag:'signs',
- ext_motion_speed:'motion-speed',ext_motion_hardcode_speed:'motion-hardcode',ext_servo_center:'motion-servo'
+ ext_motion_speed:'motion-speed',ext_city_continue_on_lane_loss:'motion-lane-loss',ext_motion_hardcode_speed:'motion-hardcode',ext_servo_center:'motion-servo'
 };
 function trackedSettingsControls(){
  const root=$('stream_settings_center');
