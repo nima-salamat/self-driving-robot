@@ -578,10 +578,39 @@ class ArduinoConnection:
             pending = {"event": threading.Event(), "status": None}
             self._pending_acks[command_id] = pending
         try:
-            if not self._send_serial_command(f"@{command_id} {command}\n"):
+            transmitted = self._send_serial_command(
+                f"@{command_id} {command}\n"
+            )
+            if not transmitted:
+                logger.warning(
+                    "Arduino command %r (ACK id=%s) was not transmitted; "
+                    "connection_state=%s",
+                    command, command_id, self.state,
+                )
                 return False
-            pending["event"].wait(timeout)
-            return pending["status"] == expected_status
+
+            acknowledged = pending["event"].wait(timeout)
+            received_status = pending["status"]
+            if received_status != expected_status:
+                if received_status is None and not acknowledged:
+                    logger.warning(
+                        "Arduino command %r (ACK id=%s) timed out waiting for "
+                        "%s after %.3fs",
+                        command, command_id, expected_status, timeout,
+                    )
+                elif received_status is None:
+                    logger.warning(
+                        "Arduino command %r (ACK id=%s) lost its acknowledgement "
+                        "wait before receiving %s",
+                        command, command_id, expected_status,
+                    )
+                else:
+                    logger.warning(
+                        "Arduino command %r (ACK id=%s) was rejected: "
+                        "expected %s, received %s",
+                        command, command_id, expected_status, received_status,
+                    )
+            return received_status == expected_status
         finally:
             with self._ack_lock:
                 self._pending_acks.pop(command_id, None)
@@ -613,25 +642,54 @@ class ArduinoConnection:
             with self._priority_lock:
                 self._priority_writers += 1
         connection = None
+        write_deadline = time.monotonic() + self.command_write_timeout * 2
         try:
-            if not self._serial_lock.acquire(timeout=self.command_write_timeout * 2):
-                return False
-            try:
-                with self._priority_lock:
-                    if not priority and self._priority_writers:
-                        return False
-                if self._stop_event.is_set() or not self.connected or generation != self.connection_generation:
+            while not self._stop_event.is_set():
+                remaining = write_deadline - time.monotonic()
+                if remaining <= 0:
                     return False
-                connection = self.serial_connection
-                if connection is None or not connection.is_open:
-                    raise serial.SerialException("Arduino connection is not open")
-                self._write_all(connection, command)
-                return True
-            except (serial.SerialException, OSError, TimeoutError) as exc:
-                self._mark_disconnected(exc, expected_connection=connection)
-                return False
-            finally:
-                self._serial_lock.release()
+                if not self._serial_lock.acquire(timeout=remaining):
+                    return False
+
+                wait_for_priority = False
+                try:
+                    with self._priority_lock:
+                        wait_for_priority = bool(
+                            not priority and self._priority_writers
+                        )
+                    if wait_for_priority:
+                        # A heartbeat/STOP already owns the write priority.
+                        # Yield the serial lock so it can go first, then retry
+                        # instead of dropping a valid steering/motor command.
+                        pass
+                    elif (
+                        self._stop_event.is_set()
+                        or not self.connected
+                        or generation != self.connection_generation
+                    ):
+                        return False
+                    else:
+                        connection = self.serial_connection
+                        if connection is None or not connection.is_open:
+                            raise serial.SerialException(
+                                "Arduino connection is not open"
+                            )
+                        self._write_all(connection, command)
+                        return True
+                except (serial.SerialException, OSError, TimeoutError) as exc:
+                    self._mark_disconnected(
+                        exc, expected_connection=connection
+                    )
+                    return False
+                finally:
+                    self._serial_lock.release()
+
+                # Let queued priority writers send. The wait is bounded by the
+                # same write deadline as acquiring the serial lock.
+                remaining = write_deadline - time.monotonic()
+                if remaining > 0:
+                    self._stop_event.wait(min(0.001, remaining))
+            return False
         finally:
             if priority:
                 with self._priority_lock:

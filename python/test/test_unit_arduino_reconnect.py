@@ -56,6 +56,50 @@ class StopAckSerial(FakeSerial):
 
 
 class ArduinoReconnectTests(unittest.TestCase):
+    def test_ordinary_command_waits_for_priority_heartbeat_writer(self):
+        """A periodic heartbeat must not cause a motor command to be dropped."""
+        serial = FakeSerial()
+        connection = ArduinoConnection(
+            enabled=False,
+            command_write_timeout=0.1,
+            heartbeat_interval=1.0,
+        )
+        connection.serial_connection = serial
+        connection.enabled = True
+        connection._set_state(ArduinoConnection.CONNECTED)
+        with connection._priority_lock:
+            connection._priority_writers = 1
+
+        priority_finished = threading.Event()
+
+        def finish_heartbeat_write():
+            time.sleep(0.025)
+            with connection._serial_lock:
+                serial.write(b"heartbeat\n")
+            with connection._priority_lock:
+                connection._priority_writers -= 1
+            priority_finished.set()
+
+        worker = threading.Thread(target=finish_heartbeat_write)
+        worker.start()
+        started = time.monotonic()
+        try:
+            self.assertTrue(
+                connection._send_serial_command(b"@42 motor 10\n")
+            )
+            self.assertTrue(priority_finished.is_set())
+            self.assertGreaterEqual(time.monotonic() - started, 0.015)
+            self.assertEqual(
+                serial.writes,
+                [b"heartbeat\n", b"@42 motor 10\n"],
+            )
+        finally:
+            worker.join(timeout=1.0)
+            connection._stop_event.set()
+            if connection._reader_thread is not None:
+                connection._reader_thread.join(timeout=1.0)
+            serial.close()
+
     def test_safe_state_handshake_sends_a_real_newline_terminated_stop(self):
         serial = StopAckSerial()
         connection = ArduinoConnection(enabled=False)
