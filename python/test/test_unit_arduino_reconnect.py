@@ -62,13 +62,13 @@ class FrontSensorBlockAckSerial(FakeSerial):
 
     def write(self, data):
         written = super().write(data)
-        if data.endswith(b"\\n"):
+        if data.endswith(b"\n"):
             command = data.decode("ascii").strip()
             if command.startswith("@"):
                 command_id, body = command.split(maxsplit=1)
                 if body.startswith("motor "):
                     self._read_buffer.extend(
-                        f"ACK {command_id[1:]} FRONT_SENSOR_BLOCKED\\n".encode("ascii")
+                        f"ACK {command_id[1:]} FRONT_SENSOR_BLOCKED\n".encode("ascii")
                     )
         return written
 
