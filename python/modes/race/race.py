@@ -29,6 +29,7 @@ from controller.odometry import EncoderOdometry
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
     apply_physical_lane_policy,
+    handle_motor_command_result,
     stop_for_actuator_failure,
 )
 from controller.adaptive_obstacle import AdaptiveObstaclePlanner
@@ -756,8 +757,8 @@ class Robot(
                     self._pace_control_loop()
                     continue
                 self.handle_debug_stream(result, frame, angle, status, sign_text)
-                if not self.control.set_speed(target_speed):
-                    stop_for_actuator_failure(self, config_race, "Motor")
+                motor_applied = self.control.set_speed(target_speed)
+                handle_motor_command_result(self, config_race, motor_applied)
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
                         (time.monotonic() - control_started) * 1000.0
