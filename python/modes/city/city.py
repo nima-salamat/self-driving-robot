@@ -27,6 +27,7 @@ from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
     apply_physical_lane_policy,
+    handle_motor_command_result,
     stop_for_actuator_failure,
 )
 from modes.city.config_city import (
@@ -882,8 +883,8 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_city.speed_decision = {"target": target_speed, "reason": reason}
-                if not self.control.set_speed(target_speed):
-                    stop_for_actuator_failure(self, config_city, "Motor")
+                motor_applied = self.control.set_speed(target_speed)
+                handle_motor_command_result(self, config_city, motor_applied)
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
                         (time.monotonic() - control_started) * 1000.0
