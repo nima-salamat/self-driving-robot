@@ -1566,7 +1566,19 @@ void loop() {
                    currentFrontSensorGate() != FRONT_SENSOR_READY) {
           Serial.println("MOTOR REJECTED FRONT SENSOR");
           printFrontSensorDiagnostic();
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+          // A transient front-range gate is a recoverable hold, not a generic
+          // host STOP latch. If the motor was already moving forward, remove
+          // drive immediately; a later command may resume only after a fresh,
+          // valid, clear front sample passes the same gate.
+          if (currentMotorSpeed > 0) {
+            stopMotor();
+            Serial.println("MOTOR HELD FRONT SENSOR");
+          }
+          if (commandId) {
+            Serial.print("ACK ");
+            Serial.print(commandId);
+            Serial.println(" FRONT_SENSOR_BLOCKED");
+          }
         } else {
           hostStopRequested = false;
           setMotorSpeed(requestedSpeed);
