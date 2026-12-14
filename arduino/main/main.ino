@@ -100,6 +100,27 @@ inline FrontSensorGateResult evaluateFrontSensorGate(
   if (distanceCm <= stopDistanceCm) return FRONT_SENSOR_TOO_CLOSE;
   return FRONT_SENSOR_READY;
 }
+
+// A missing echo is not proof of an obstacle. When guarding is enabled,
+// tolerate a short dropout after a previously valid front sample. A measured
+// close obstacle still blocks immediately, while a never-working or persistently
+// unavailable sensor remains fail-closed until the operator disables the guard.
+inline FrontSensorGateResult evaluateFrontSensorGateWithGrace(
+    bool guardEnabled, bool sampleValid, int distanceCm,
+    unsigned long sampleAgeMs, unsigned long maxSampleAgeMs,
+    int stopDistanceCm, bool hasLastValidSample,
+    unsigned long lastValidAgeMs, unsigned long invalidGraceMs) {
+  if (!guardEnabled) return FRONT_SENSOR_READY;
+  if (sampleValid) {
+    return evaluateFrontSensorGate(
+        sampleValid, distanceCm, sampleAgeMs, maxSampleAgeMs, stopDistanceCm);
+  }
+  if (hasLastValidSample && lastValidAgeMs <= invalidGraceMs) {
+    return FRONT_SENSOR_READY;
+  }
+  return evaluateFrontSensorGate(
+      sampleValid, distanceCm, sampleAgeMs, maxSampleAgeMs, stopDistanceCm);
+}
 // END EMBEDDED ULTRASONIC FALLBACK
 
 /* ==========================================================================
@@ -528,17 +549,42 @@ NBUltrasonic ultraLeft;
 NBUltrasonic ultraRight;
 NBUltrasonic ultraSide;
 
+// The front sensor interlock is configurable by the host. Firmware starts
+// guarded until the active mode applies its explicit setting.
+bool frontSensorGuardEnabled = true;
+bool frontSensorHasValidSample = false;
+unsigned long frontSensorLastValidAtMs = 0;
+unsigned long frontSensorObservedSampleSeq = 0;
+const unsigned long FRONT_SENSOR_INVALID_GRACE_MS = 300UL;
+
+void refreshFrontSensorValidityWindow() {
+  if (ultraRight.sampleSeq == frontSensorObservedSampleSeq) return;
+  frontSensorObservedSampleSeq = ultraRight.sampleSeq;
+  if (ultraRight.sampleValid) {
+    frontSensorHasValidSample = true;
+    frontSensorLastValidAtMs = ultraRight.lastReadMs;
+  }
+}
+
 unsigned long ultrasonicSampleAgeMs(NBUltrasonic& sensor) {
   return sensor.sampleSeq ? millis() - sensor.lastReadMs : 0xFFFFFFFFUL;
 }
 
 FrontSensorGateResult currentFrontSensorGate() {
-  return evaluateFrontSensorGate(
+  refreshFrontSensorValidityWindow();
+  const unsigned long lastValidAgeMs = frontSensorHasValidSample
+      ? millis() - frontSensorLastValidAtMs
+      : 0xFFFFFFFFUL;
+  return evaluateFrontSensorGateWithGrace(
+      frontSensorGuardEnabled,
       ultraRight.sampleValid,
       ultraRight.getCm(),
       ultrasonicSampleAgeMs(ultraRight),
       2UL * ULTRA_INTERVAL_MS,
-      PULSE_STOP_DISTANCE_CM);
+      PULSE_STOP_DISTANCE_CM,
+      frontSensorHasValidSample,
+      lastValidAgeMs,
+      FRONT_SENSOR_INVALID_GRACE_MS);
 }
 
 const char* frontSensorGateReason(FrontSensorGateResult result) {
@@ -579,6 +625,11 @@ void printFrontSensorDiagnostic() {
   const FrontSensorGateResult result = currentFrontSensorGate();
   Serial.print("FRONT SENSOR DIAG gate=");
   Serial.print(frontSensorGateReason(result));
+  Serial.print(" enabled=");
+  Serial.print(frontSensorGuardEnabled ? 1 : 0);
+  Serial.print(" last_valid_age_ms=");
+  if (frontSensorHasValidSample) Serial.print(millis() - frontSensorLastValidAtMs);
+  else Serial.print("never");
   Serial.print(" trig_pin=");
   Serial.print(ultraRight.trigPin);
   Serial.print(" echo_pin=");
@@ -1263,6 +1314,7 @@ void loop() {
 
   ultraLeft.update(nowMs);
   ultraRight.update(nowMs);
+  refreshFrontSensorValidityWindow();
   if (!movingByPulses && !emergencyStopActive) ultraSide.update(nowMs);
 
   applyAdaptiveStartupPWM();
@@ -1323,12 +1375,21 @@ void loop() {
     stringComplete = false;
 
     if (hardcodeSequenceActive && work != "stop" && work != "motor 0" &&
-        work != "heartbeat" && work != "status") {
+        work != "heartbeat" && work != "status" &&
+        work != "front sensor gate on" && work != "front sensor gate off") {
       // Keep exclusive motion ownership, but never block an emergency STOP.
     }
     else if (work == "heartbeat") {
       lastHostHeartbeatMs = millis();
       hostHeartbeatSeen = true;
+    }
+    else if (work == "front sensor gate on" ||
+             work == "front sensor gate off") {
+      frontSensorGuardEnabled = (work == "front sensor gate on");
+      Serial.print("FRONT_SENSOR_GATE ");
+      Serial.println(frontSensorGuardEnabled ? "ON" : "OFF");
+      sendCommandAck(commandId, frontSensorGuardEnabled
+          ? "FRONT_SENSOR_GATE_ON" : "FRONT_SENSOR_GATE_OFF");
     }
     else if (work == "watchdog reset") {
       if ((hostWatchdogLatched || adaptiveWatchdogLatched) && hostHeartbeatSeen &&
@@ -1617,20 +1678,24 @@ void loop() {
   int dl = ultraLeft.getCm();
   int dr = ultraRight.getCm();
 
-  bool normalObstacle = (dl > 0 && dl <= STOP_DISTANCE_CM) || (dr > 0 && dr <= STOP_DISTANCE_CM);
-  bool pulseObstacle = (dl > 0 && dl <= PULSE_STOP_DISTANCE_CM) || (dr > 0 && dr <= PULSE_STOP_DISTANCE_CM);
+  bool normalObstacle = (dl > 0 && dl <= STOP_DISTANCE_CM) ||
+      (frontSensorGuardEnabled && dr > 0 && dr <= STOP_DISTANCE_CM);
+  bool pulseObstacle = (dl > 0 && dl <= PULSE_STOP_DISTANCE_CM) ||
+      (frontSensorGuardEnabled && dr > 0 && dr <= PULSE_STOP_DISTANCE_CM);
 
-  if ((currentMotorSpeed > 0 || (movingByPulses && savedPulseSpeed > 0)) &&
-      (ultraRight.sampleSeq == 0 || ultraRight.invalidSamples >= 2 ||
-       millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS)) {
+  const FrontSensorGateResult frontGate = currentFrontSensorGate();
+  if (frontSensorGuardEnabled &&
+      (currentMotorSpeed > 0 || (movingByPulses && savedPulseSpeed > 0)) &&
+      (frontGate == FRONT_SENSOR_INVALID || frontGate == FRONT_SENSOR_STALE)) {
+    // A prolonged missing echo holds forward drive, but is not a sticky
+    // firmware/host fault. Motion recovers automatically once valid readings
+    // return. Independent watchdog, pulse and emergency latches are unchanged.
     queue.clear();
     stopMotor();
     hardcodeSequenceActive = false;
     targetPulses = 0;
-    hostStopRequested = true;
-    frontSensorFaultLatched = true;
     startServoMoveImmediate(SERVO_CENTER);
-    Serial.println("FRONT_SENSOR_INVALID_STOP");
+    Serial.println("FRONT_SENSOR_UNAVAILABLE_HOLD");
   }
 
   if (movingByPulses) {

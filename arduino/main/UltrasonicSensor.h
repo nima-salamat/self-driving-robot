@@ -93,3 +93,24 @@ inline FrontSensorGateResult evaluateFrontSensorGate(
   if (distanceCm <= stopDistanceCm) return FRONT_SENSOR_TOO_CLOSE;
   return FRONT_SENSOR_READY;
 }
+
+// A missing echo is not proof of an obstacle. When guarding is enabled,
+// tolerate a short dropout after a previously valid front sample. A measured
+// close obstacle still blocks immediately, while a never-working or persistently
+// unavailable sensor remains fail-closed until the operator disables the guard.
+inline FrontSensorGateResult evaluateFrontSensorGateWithGrace(
+    bool guardEnabled, bool sampleValid, int distanceCm,
+    unsigned long sampleAgeMs, unsigned long maxSampleAgeMs,
+    int stopDistanceCm, bool hasLastValidSample,
+    unsigned long lastValidAgeMs, unsigned long invalidGraceMs) {
+  if (!guardEnabled) return FRONT_SENSOR_READY;
+  if (sampleValid) {
+    return evaluateFrontSensorGate(
+        sampleValid, distanceCm, sampleAgeMs, maxSampleAgeMs, stopDistanceCm);
+  }
+  if (hasLastValidSample && lastValidAgeMs <= invalidGraceMs) {
+    return FRONT_SENSOR_READY;
+  }
+  return evaluateFrontSensorGate(
+      sampleValid, distanceCm, sampleAgeMs, maxSampleAgeMs, stopDistanceCm);
+}

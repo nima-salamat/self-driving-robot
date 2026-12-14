@@ -159,7 +159,24 @@ int main() {
   check(evaluateFrontSensorGate(true, 30, 241, 240, 10) == FRONT_SENSOR_STALE,
         "a reading older than 240 ms keeps the forward gate closed");
   check(evaluateFrontSensorGate(false, 30, 10, 240, 10) == FRONT_SENSOR_INVALID,
-        "invalid echo keeps the forward gate closed even if the last distance looks safe");
+        "strict single-sample evaluator still identifies an invalid echo");
+
+  check(evaluateFrontSensorGateWithGrace(
+            false, false, -1, 10, 240, 10, false, 0xFFFFFFFFUL, 300UL)
+            == FRONT_SENSOR_READY,
+        "disabled front-sensor guard never blocks motion on -1");
+  check(evaluateFrontSensorGateWithGrace(
+            true, false, -1, 10, 240, 10, true, 120UL, 300UL)
+            == FRONT_SENSOR_READY,
+        "one intermittent missing echo is tolerated for 300 ms after a valid sample");
+  check(evaluateFrontSensorGateWithGrace(
+            true, false, -1, 10, 240, 10, true, 301UL, 300UL)
+            == FRONT_SENSOR_INVALID,
+        "persistent sensor loss remains a recoverable forward hold when guard is enabled");
+  check(evaluateFrontSensorGateWithGrace(
+            true, true, 8, 10, 240, 10, true, 0UL, 300UL)
+            == FRONT_SENSOR_TOO_CLOSE,
+        "a valid close obstacle blocks immediately despite the dropout grace window");
 
   std::cout << "All ultrasonic firmware simulation scenarios passed.\n";
   return 0;
