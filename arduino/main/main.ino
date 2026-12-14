@@ -579,6 +579,12 @@ void printFrontSensorDiagnostic() {
   const FrontSensorGateResult result = currentFrontSensorGate();
   Serial.print("FRONT SENSOR DIAG gate=");
   Serial.print(frontSensorGateReason(result));
+  Serial.print(" trig_pin=");
+  Serial.print(ultraRight.trigPin);
+  Serial.print(" echo_pin=");
+  Serial.print(ultraRight.echoPin);
+  Serial.print(" timeout_us=");
+  Serial.print(ultraRight.timeoutUs);
   Serial.print(" valid=");
   Serial.print(ultraRight.sampleValid ? 1 : 0);
   Serial.print(" distance_cm=");
@@ -740,6 +746,21 @@ SETUP
 void setup() {
   Serial.begin(115200);
   while (!Serial) {}
+
+  Serial.print("FW ROBOT_MCU ultrasonic_timeout_us=");
+  Serial.print(ULTRA_TIMEOUT_US);
+  Serial.print(" left_trig=");
+  Serial.print(ULTRA_LEFT_TRIG);
+  Serial.print(" left_echo=");
+  Serial.print(ULTRA_LEFT_ECHO);
+  Serial.print(" right_trig=");
+  Serial.print(ULTRA_RIGHT_TRIG);
+  Serial.print(" right_echo=");
+  Serial.print(ULTRA_RIGHT_ECHO);
+  Serial.print(" side_trig=");
+  Serial.print(ULTRA_SIDE_TRIG);
+  Serial.print(" side_echo=");
+  Serial.println(ULTRA_SIDE_ECHO);
 
   // Initialize Lane Parameters from EEPROM
   loadConfig();
