@@ -28,13 +28,24 @@ class ControllerActuationMixin:
         if speed == 0:
             return self.stop()
 
+        now = time.monotonic()
+        if speed > 0 and getattr(self, "last_motor_interlock", None) == "front_sensor":
+            retry_interval = max(
+                0.05,
+                float(getattr(self.config, "MOTOR_FRONT_SENSOR_RETRY_INTERVAL", 0.25)),
+            )
+            last_attempt = getattr(self, "_last_motor_interlock_attempt_at", None)
+            if last_attempt is not None and now - last_attempt < retry_interval:
+                return False
+
         if speed != 0 and not self.without_arduino and not self.connection.connected:
-            self.connection.send_command("stop\n")
+            self.connection.send_command("stop\\n")
             self.current_speed = 0
             self._last_motor_command_at = None
+            self.last_motor_interlock = None
+            self._last_motor_interlock_attempt_at = None
             return False
 
-        now = time.monotonic()
         refresh_interval = max(
             0.0,
             float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.1)),
@@ -46,14 +57,39 @@ class ControllerActuationMixin:
         ):
             return True
 
-        success = self._send_command(f"motor {speed}", expected_ack="MOTOR_APPLIED")
+        command = f"motor {speed}"
+        success = self._send_command(command, expected_ack="MOTOR_APPLIED")
+        acknowledgement = getattr(
+            self.connection, "last_confirmed_acknowledgement", None
+        )
+        is_front_sensor_block = (
+            not success
+            and speed > 0
+            and isinstance(acknowledgement, dict)
+            and acknowledgement.get("command") == command
+            and acknowledgement.get("status") == "FRONT_SENSOR_BLOCKED"
+        )
+
         if success:
             self.current_speed = speed
             self._last_motor_command_at = time.monotonic()
-        else:
-            # Do not cache a command as applied when the serial transport failed.
+            self.last_motor_interlock = None
+            self._last_motor_interlock_attempt_at = None
+        elif is_front_sensor_block:
+            # The MCU did receive and reject this exact command for a known
+            # sensor interlock. Keep the robot stopped, but don't turn this
+            # expected safety hold into a permanent host actuator fault.
             self.current_speed = 0
             self._last_motor_command_at = None
+            self.last_motor_interlock = "front_sensor"
+            self._last_motor_interlock_attempt_at = now
+        else:
+            # Transport errors and all other firmware rejections remain hard
+            # actuator failures and are handled by the mode's fail-safe path.
+            self.current_speed = 0
+            self._last_motor_command_at = None
+            self.last_motor_interlock = None
+            self._last_motor_interlock_attempt_at = None
         return success
 
     def stop(self, reason=None):
