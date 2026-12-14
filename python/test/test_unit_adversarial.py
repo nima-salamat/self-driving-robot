@@ -126,6 +126,11 @@ class FakeControllerConnection:
         self.confirmed_commands = []
         self.automatic_commands_enabled = kwargs.get("automatic_commands_enabled", True)
         self.safety_commands = []
+        self.front_sensor_guard_enabled = None
+
+    def configure_front_sensor_guard(self, enabled):
+        self.front_sensor_guard_enabled = bool(enabled)
+        return bool(self.result)
 
     def set_print_telemetry(self, enabled):
         self.print_telemetry = enabled
