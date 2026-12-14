@@ -51,6 +51,12 @@ The default status line preserves the seven-field format used by the Python City
 
 Sending `encoder telemetry on` enables the optional `ODOM1` extension with cumulative signed pulse estimate, raw segment count, last servo command, odometry epoch, and ultrasonic sample validity/age. This is an estimate based on commanded motor direction, not true quadrature direction sensing or physical servo feedback.
 
+### Ultrasonic range and diagnostics
+
+The non-blocking HC-SR04 sampler uses a 25 ms echo timeout, enough for the nominal 400 cm range (about 23.2 ms round trip). The three sensors remain trigger-staggered by 40 ms, so the full-range echo window ends before the next sensor trigger. Forward motion remains inhibited when the right-front sample is invalid, older than 240 ms, or at/below 10 cm; a missing echo is never treated as a clear path.
+
+Send `sensor status` over the serial console to print validity, distance, sample age, invalid-sample count, and sequence for the right, left, and side sensors. A rejected forward motor/pulse command also prints the right-front gate reason and sample details.
+
 ### Startup and recovery behavior
 
 Pulse startup raises PWM in bounded steps. If encoder progress is not confirmed within the startup window, the same active pulse step is retained and retried at PWM 255 after a motor-off cooldown. A separate progress monitor also detects stalls after movement has started. The route queue does not advance past an incomplete step.

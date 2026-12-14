@@ -3,6 +3,7 @@
 #include <PulseQueue.h>
 #include "Encoder.h"
 #include <EEPROM.h>
+#include "UltrasonicSensor.h"
 
 /* ==========================================================================
    Motion Control Configuration
@@ -84,8 +85,9 @@ void saveConfig() {
 CONFIG
 ========================= */
 const unsigned long ULTRA_INTERVAL_MS = 120UL;
-// pulseIn timeout: 10,000 us (roughly 170 cm maximum round-trip range).
-const unsigned long ULTRA_TIMEOUT_US  = 10000UL;
+// HC-SR04 echoes take about 23.2 ms at 400 cm. 25 ms covers the nominal
+// range while remaining below the sensors' 40 ms trigger staggering.
+const unsigned long ULTRA_TIMEOUT_US  = 25000UL;
 const unsigned long STATUS_INTERVAL_MS = 50UL;
 
 /* =========================
@@ -423,86 +425,68 @@ private:
 TM1638Panel panel;
 
 /* =========================
-ACCURATE NON-BLOCKING ULTRASONIC
-========================= */
-struct NBUltrasonic {
-  int trigPin;
-  int echoPin;
-  unsigned long lastReadMs;
-  int distanceCm;
-  unsigned long timeoutUs;
-  unsigned long intervalMs;
-  unsigned long sampleSeq;
-  bool sampleValid;
-  uint8_t invalidSamples;
-  uint8_t acquisitionState;
-  unsigned long acquisitionStartedUs;
-  unsigned long echoStartedUs;
-  unsigned long lastTriggerMs;
-
-  NBUltrasonic() {}
-
-  void begin(int tPin, int ePin, unsigned long timeout_us, unsigned long interval_msec, unsigned long offset_ms) {
-    trigPin = tPin;
-    echoPin = ePin;
-    timeoutUs = timeout_us;
-    intervalMs = interval_msec;
-    lastReadMs = millis() + offset_ms;
-    distanceCm = -1;
-    sampleSeq = 0;
-    sampleValid = false;
-    invalidSamples = 0;
-    acquisitionState = 0;
-    lastTriggerMs = lastReadMs;
-    pinMode(trigPin, OUTPUT);
-    pinMode(echoPin, INPUT);
-    digitalWrite(trigPin, LOW);
-  }
-
-  void update(unsigned long nowMs) {
-    unsigned long nowUs = micros();
-    if (acquisitionState == 0) {
-      if ((long)(nowMs - lastTriggerMs) < (long)intervalMs) return;
-      lastTriggerMs = nowMs;
-      digitalWrite(trigPin, LOW);
-      delayMicroseconds(2);
-      digitalWrite(trigPin, HIGH);
-      delayMicroseconds(10);
-      digitalWrite(trigPin, LOW);
-      acquisitionStartedUs = micros();
-      acquisitionState = 1;
-      return;
-    }
-    if (nowUs - acquisitionStartedUs >= timeoutUs) {
-      distanceCm = -1;
-      sampleValid = false;
-      if (invalidSamples < 255) invalidSamples++;
-      lastReadMs = nowMs;
-      sampleSeq++;
-      acquisitionState = 0;
-    } else if (acquisitionState == 1 && digitalRead(echoPin) == HIGH) {
-      echoStartedUs = nowUs;
-      acquisitionState = 2;
-    } else if (acquisitionState == 2 && digitalRead(echoPin) == LOW) {
-      int cm = (int)((nowUs - echoStartedUs) / 58UL);
-      distanceCm = cm > 0 ? cm : -1;
-      sampleValid = cm > 0;
-      invalidSamples = sampleValid ? 0 : min(255, invalidSamples + 1);
-      lastReadMs = nowMs;
-      sampleSeq++;
-      acquisitionState = 0;
-    }
-  }
-
-  int getCm() { return distanceCm; }
-};
-
-/* =========================
 OBJECTS
 ========================= */
 NBUltrasonic ultraLeft;
 NBUltrasonic ultraRight;
 NBUltrasonic ultraSide;
+
+unsigned long ultrasonicSampleAgeMs(NBUltrasonic& sensor) {
+  return sensor.sampleSeq ? millis() - sensor.lastReadMs : 0xFFFFFFFFUL;
+}
+
+FrontSensorGateResult currentFrontSensorGate() {
+  return evaluateFrontSensorGate(
+      ultraRight.sampleValid,
+      ultraRight.getCm(),
+      ultrasonicSampleAgeMs(ultraRight),
+      2UL * ULTRA_INTERVAL_MS,
+      PULSE_STOP_DISTANCE_CM);
+}
+
+const char* frontSensorGateReason(FrontSensorGateResult result) {
+  switch (result) {
+    case FRONT_SENSOR_READY: return "ready";
+    case FRONT_SENSOR_INVALID: return "invalid_or_no_echo";
+    case FRONT_SENSOR_STALE: return "stale_sample";
+    case FRONT_SENSOR_TOO_CLOSE: return "distance_at_or_below_stop_threshold";
+    default: return "unknown";
+  }
+}
+
+void printUltrasonicDiagnostic(const char* label, NBUltrasonic& sensor) {
+  Serial.print("SENSOR ");
+  Serial.print(label);
+  Serial.print(" valid=");
+  Serial.print(sensor.sampleValid ? 1 : 0);
+  Serial.print(" distance_cm=");
+  Serial.print(sensor.getCm());
+  Serial.print(" age_ms=");
+  if (sensor.sampleSeq) Serial.print(ultrasonicSampleAgeMs(sensor));
+  else Serial.print("never_sampled");
+  Serial.print(" invalid_samples=");
+  Serial.print(sensor.invalidSamples);
+  Serial.print(" sample_seq=");
+  Serial.println(sensor.sampleSeq);
+}
+
+void printFrontSensorDiagnostic() {
+  const FrontSensorGateResult result = currentFrontSensorGate();
+  Serial.print("FRONT SENSOR DIAG gate=");
+  Serial.print(frontSensorGateReason(result));
+  Serial.print(" valid=");
+  Serial.print(ultraRight.sampleValid ? 1 : 0);
+  Serial.print(" distance_cm=");
+  Serial.print(ultraRight.getCm());
+  Serial.print(" age_ms=");
+  if (ultraRight.sampleSeq) Serial.print(ultrasonicSampleAgeMs(ultraRight));
+  else Serial.print("never_sampled");
+  Serial.print(" invalid_samples=");
+  Serial.print(ultraRight.invalidSamples);
+  Serial.print(" sample_seq=");
+  Serial.println(ultraRight.sampleSeq);
+}
+
 
 /* =========================
 MOTOR STATE
@@ -1287,6 +1271,12 @@ void loop() {
     else if (work == "status") {
       sendStatus();
     }
+    else if (work == "sensor status") {
+      printUltrasonicDiagnostic("RIGHT", ultraRight);
+      printUltrasonicDiagnostic("LEFT", ultraLeft);
+      printUltrasonicDiagnostic("SIDE", ultraSide);
+      sendCommandAck(commandId, "SENSOR_STATUS");
+    }
     else if (work == "encoder telemetry on") {
       encoderTelemetryEnabled = true;
       synchronizeOdometry();
@@ -1446,10 +1436,10 @@ void loop() {
         if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
           Serial.println("MOTOR REJECTED HOST HEARTBEAT");
           if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
-        } else if (requestedSpeed > 0 && (!ultraRight.sampleValid ||
-                   millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
-                   ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM)) {
+        } else if (requestedSpeed > 0 &&
+                   currentFrontSensorGate() != FRONT_SENSOR_READY) {
           Serial.println("MOTOR REJECTED FRONT SENSOR");
+          printFrontSensorDiagnostic();
           if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
         } else {
           hostStopRequested = false;
@@ -1469,9 +1459,9 @@ void loop() {
       if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
         Serial.println("PULSE REJECTED HOST HEARTBEAT");
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
-      } else if (!ultraRight.sampleValid || millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
-                 ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM) {
+      } else if (currentFrontSensorGate() != FRONT_SENSOR_READY) {
         Serial.println("PULSE REJECTED FRONT SENSOR");
+        printFrontSensorDiagnostic();
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
         queue.parseAndEnqueue(work);

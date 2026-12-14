@@ -6,6 +6,8 @@ on:
   push:
     paths:
       - "arduino/main/main.ino"
+      - "arduino/main/UltrasonicSensor.h"
+      - "arduino/test/**"
       - "arduino/libraries/Encoder.zip"
       - "arduino/libraries/PulseQueue.zip"
       - ".github/workflows/arduino.yml"
@@ -34,6 +36,11 @@ jobs:
           arduino-cli config set library.enable_unsafe_install true
           arduino-cli lib install --zip-path arduino/libraries/Encoder.zip
           arduino-cli lib install --zip-path arduino/libraries/PulseQueue.zip
+
+      - name: Run host-side ultrasonic firmware simulation
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iarduino/test/fakes -Iarduino/main arduino/test/ultrasonic_simulation.cpp -o /tmp/ultrasonic-simulation
+          /tmp/ultrasonic-simulation
 
       - name: Compile the only supported Mega2560 sketch
         run: arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 arduino/main
