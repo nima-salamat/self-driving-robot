@@ -352,18 +352,15 @@ def handle_motor_command_result(robot, config, succeeded):
         logger.critical("Motor command failed without an available controller.")
         return False
 
-    try:
-        robot._set_mode_runtime_fault(
-            "front_sensor_interlock",
-            False if succeeded else getattr(control, "last_motor_interlock", None) != "front_sensor",
-            "Front sensor interlock cleared by an acknowledged motor command."
-            if succeeded else
-            "Motor command failed for a reason other than the front sensor interlock.",
-        )
-    except Exception:
-        logger.exception("Could not update the front-sensor motor interlock runtime fault")
-
     if succeeded:
+        try:
+            robot._set_mode_runtime_fault(
+                "front_sensor_interlock",
+                False,
+                "Front sensor interlock cleared by an acknowledged motor command.",
+            )
+        except Exception:
+            logger.exception("Could not clear the front-sensor motor interlock runtime fault")
         return True
 
     if getattr(control, "last_motor_interlock", None) == "front_sensor":
@@ -377,9 +374,17 @@ def handle_motor_command_result(robot, config, succeeded):
             logger.exception("Could not publish the front-sensor interlock runtime fault")
         return False
 
+    try:
+        robot._set_mode_runtime_fault(
+            "front_sensor_interlock",
+            False,
+            "Motor command failed for a reason other than the front sensor interlock.",
+        )
+    except Exception:
+        logger.exception("Could not clear the front-sensor motor interlock runtime fault")
+
     stop_for_actuator_failure(robot, config, "Motor")
     return False
-
 
 def maintain_camera_obscured_state(robot, config, frame):
     """Hold the physical vehicle stopped while camera frames remain obscured.
