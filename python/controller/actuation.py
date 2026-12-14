@@ -48,7 +48,7 @@ class ControllerActuationMixin:
 
         refresh_interval = max(
             0.0,
-            float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.1)),
+            float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.0)),
         )
         if (
             self.current_speed == speed
