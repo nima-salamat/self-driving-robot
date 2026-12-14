@@ -292,6 +292,17 @@ class CrosswalkBehaviorMixin:
         if not can_cross or self._shutdown_requested():
             return False
 
+        # The perception gate is held throughout the pedestrian dwell and any
+        # traffic-light wait. Release it only when the route is actually ready.
+        release_perception_gate = getattr(
+            self, "_release_perception_safety_stop", None
+        )
+        if callable(release_perception_gate) and not release_perception_gate():
+            logger.warning(
+                "Crosswalk route is waiting for the perception safety gate to release."
+            )
+            return False
+
         # Freeze the most recently observed direction before sending the chain.
         route_tag = self.last_tag
         route_name, sequence, event_name = self._crosswalk_route_for_tag(route_tag)

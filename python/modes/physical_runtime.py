@@ -31,13 +31,24 @@ class PhysicalModeRuntimeMixin:
         return ProcessingRateController
 
     def _maintain_perception_safety_stop(self):
-        """Latch Python motion before issuing one firmware STOP per stop episode."""
+        """Latch Python motion and retry an unacknowledged firmware STOP at a bounded rate."""
         control = getattr(self, "control", None)
         logger = self.runtime_logger
         if control is None:
             logger.critical("Perception SAFE_STOP has no controller; motion cannot be gated.")
             return False
 
+        now = time.monotonic()
+        refresh_interval = max(
+            0.05,
+            float(
+                getattr(
+                    self.runtime_config,
+                    "STOP_COMMAND_REFRESH_INTERVAL",
+                    0.25,
+                )
+            ),
+        )
         without_arduino = getattr(control, "without_arduino", False) is True
         connection = getattr(control, "connection", None)
         connected = without_arduino or bool(
@@ -67,15 +78,24 @@ class PhysicalModeRuntimeMixin:
         previous_generation = getattr(
             self, "_perception_safety_stop_generation", None
         )
-        if active and confirmed and connected and generation == previous_generation:
-            return True
+        if active and generation == previous_generation:
+            if connected and confirmed:
+                return True
+            last_attempt = getattr(
+                self, "_perception_safety_stop_attempt_at", None
+            )
+            if last_attempt is not None and now - last_attempt < refresh_interval:
+                return False
 
         self._perception_safety_stop_active = True
         if without_arduino:
             self._perception_safety_stop_confirmed = True
             self._perception_safety_stop_generation = None
+            self._perception_safety_stop_attempt_at = now
             return True
 
+        self._perception_safety_stop_attempt_at = now
+        self._perception_safety_stop_generation = generation
         if not connected:
             stop_confirmed = False
         else:
@@ -88,19 +108,33 @@ class PhysicalModeRuntimeMixin:
                 logger.exception("Firmware STOP raised during perception SAFE_STOP")
 
         self._perception_safety_stop_confirmed = stop_confirmed
-        self._perception_safety_stop_generation = (
-            generation if stop_confirmed else None
-        )
         if stop_confirmed:
-            if not confirmed or generation != previous_generation:
+            if (
+                not confirmed
+                or generation != previous_generation
+                or not active
+            ):
                 logger.warning(
                     "Perception safety STOP acknowledged; Python motion gate remains latched."
                 )
+            self._set_mode_runtime_fault(
+                "perception_safety_stop",
+                False,
+                "Firmware STOP acknowledged; perception safety gate remains latched.",
+            )
             return True
 
-        from controller.physical_lane_policy import stop_for_actuator_failure
-        stop_for_actuator_failure(
-            self, self.runtime_config, "Perception safety STOP"
+        self._set_mode_runtime_fault(
+            "perception_safety_stop",
+            True,
+            "Perception safety STOP has not been acknowledged; Python motion remains inhibited.",
+        )
+        logger.critical(
+            "Perception safety STOP is unconfirmed (connected=%s, generation=%s); "
+            "Python motion gate remains latched and STOP will be retried no faster than %.0f ms.",
+            connected,
+            generation,
+            refresh_interval * 1000.0,
         )
         return False
 
@@ -112,6 +146,43 @@ class PhysicalModeRuntimeMixin:
         control = getattr(self, "control", None)
         if control is None:
             return False
+
+        without_arduino = getattr(control, "without_arduino", False) is True
+        if not without_arduino:
+            connection = getattr(control, "connection", None)
+            connected = bool(getattr(connection, "connected", False))
+            generation = getattr(connection, "connection_generation", None)
+            if (
+                not connected
+                or not bool(getattr(self, "_perception_safety_stop_confirmed", False))
+                or generation != getattr(
+                    self, "_perception_safety_stop_generation", None
+                )
+            ):
+                if not self._maintain_perception_safety_stop():
+                    return False
+
+            now = time.monotonic()
+            refresh_interval = max(
+                0.05,
+                float(
+                    getattr(
+                        self.runtime_config,
+                        "STOP_COMMAND_REFRESH_INTERVAL",
+                        0.25,
+                    )
+                ),
+            )
+            last_attempt = getattr(
+                self, "_perception_safety_release_attempt_at", None
+            )
+            if (
+                last_attempt is not None
+                and now - last_attempt < refresh_interval
+            ):
+                return False
+            self._perception_safety_release_attempt_at = now
+
         try:
             released = bool(
                 control.set_motion_inhibited(
@@ -125,16 +196,23 @@ class PhysicalModeRuntimeMixin:
             )
 
         if not released:
-            from controller.physical_lane_policy import stop_for_actuator_failure
-            stop_for_actuator_failure(
-                self, self.runtime_config, "Perception motion-gate release"
+            self.runtime_logger.warning(
+                "Perception recovered, but firmware did not confirm motion release; "
+                "motion remains inhibited."
             )
             return False
 
         self._perception_safety_stop_active = False
         self._perception_safety_stop_confirmed = False
         self._perception_safety_stop_generation = None
-        if getattr(control, "without_arduino", False) is True:
+        self._perception_safety_stop_attempt_at = None
+        self._perception_safety_release_attempt_at = None
+        self._set_mode_runtime_fault(
+            "perception_safety_stop",
+            False,
+            "Lane perception recovered and motion release was confirmed.",
+        )
+        if without_arduino:
             self.runtime_logger.info(
                 "Lane perception recovered; Python motion gate released (no Arduino configured)."
             )
@@ -143,8 +221,6 @@ class PhysicalModeRuntimeMixin:
                 "Lane perception recovered; firmware confirmed motion release."
             )
         return True
-
-
 
 
     def _start_perception_middleware(self, processor, mode_name):

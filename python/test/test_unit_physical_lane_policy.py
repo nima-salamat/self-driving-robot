@@ -23,6 +23,7 @@ def make_config(**overrides):
         "LANE_SINGLE_SPEED_FACTOR": 0.5,
         "LANE_LOSS_SPEED_FACTOR": 0.25,
         "LANE_RECOVERY_SPEED_STEP": 10,
+        "STOP_COMMAND_REFRESH_INTERVAL": 0.25,
         "RUN_LVL": "MOVE",
     }
     values.update(overrides)
@@ -222,6 +223,24 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         )
         self.assertEqual(runtime._perception_safety_stop_generation, 2)
 
+    def test_unacknowledged_stop_retries_are_rate_limited(self):
+        runtime, control = self.make_runtime(stop_result=False)
+
+        with patch("modes.physical_runtime.time.monotonic", return_value=10.0):
+            self.assertFalse(runtime._maintain_perception_safety_stop())
+        with patch("modes.physical_runtime.time.monotonic", return_value=10.1):
+            self.assertFalse(runtime._maintain_perception_safety_stop())
+
+        self.assertEqual(control.stop_calls, ["perception_safety_stop"])
+
+        control.stop_result = True
+        with patch("modes.physical_runtime.time.monotonic", return_value=10.3):
+            self.assertTrue(runtime._maintain_perception_safety_stop())
+        self.assertEqual(
+            control.stop_calls,
+            ["perception_safety_stop", "perception_safety_stop"],
+        )
+
     def test_no_arduino_still_latches_and_releases_the_python_gate(self):
         runtime, control = self.make_runtime(without_arduino=True)
 
@@ -229,6 +248,80 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         self.assertEqual(control.stop_calls, [])
         self.assertTrue(runtime._release_perception_safety_stop())
         self.assertFalse(control.motion_inhibited)
+
+
+class CrosswalkPerceptionGateTests(unittest.TestCase):
+    def make_runtime(self, *, gate_release=True):
+        from modes.city.behaviors.crosswalk import CrosswalkBehaviorMixin
+
+        events = []
+
+        class FakeControl:
+            def __init__(self):
+                self.connection = SimpleNamespace(connection_generation=7)
+
+            def record_event(self, *_args, **_kwargs):
+                events.append("record_event")
+
+            def release_motion(self):
+                events.append("firmware_motion_release")
+                return True
+
+            def forward_pulse(self, *_args, **_kwargs):
+                events.append("pulse")
+                return True
+
+        class FakeCrosswalkRuntime(CrosswalkBehaviorMixin):
+            def __init__(self):
+                self.control = FakeControl()
+                self.crosswalk_time_start = time.monotonic() - 1.0
+                self.last_tag = None
+                self.failures = []
+
+            def _shutdown_requested(self):
+                return False
+
+            def _release_perception_safety_stop(self):
+                events.append("perception_gate_release")
+                return gate_release
+
+            def _fail_crosswalk_hardcode(self, reason):
+                self.failures.append(reason)
+
+        return FakeCrosswalkRuntime(), events
+
+    def test_perception_gate_releases_before_crosswalk_motion_and_pulse(self):
+        import modes.city.config_city as city_config
+
+        runtime, events = self.make_runtime()
+        with patch.object(city_config, "CROSSWALK_SLEEP", 0.0), patch.object(
+            city_config, "TRAFFIC_LIGHTS_ENABLED", False
+        ):
+            runtime.check_crosswalk()
+
+        self.assertEqual(events[0], "perception_gate_release")
+        self.assertLess(
+            events.index("perception_gate_release"),
+            events.index("firmware_motion_release"),
+        )
+        self.assertLess(
+            events.index("firmware_motion_release"),
+            events.index("pulse"),
+        )
+        self.assertTrue(runtime._crosswalk_hardcode_sent)
+
+    def test_crosswalk_route_waits_when_perception_gate_cannot_release(self):
+        import modes.city.config_city as city_config
+
+        runtime, events = self.make_runtime(gate_release=False)
+        with patch.object(city_config, "CROSSWALK_SLEEP", 0.0), patch.object(
+            city_config, "TRAFFIC_LIGHTS_ENABLED", False
+        ):
+            runtime.check_crosswalk()
+
+        self.assertEqual(events, ["perception_gate_release"])
+        self.assertFalse(runtime._crosswalk_hardcode_sent)
+        self.assertEqual(runtime.failures, [])
 
 
 if __name__ == "__main__":
