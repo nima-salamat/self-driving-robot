@@ -6,12 +6,9 @@
 // The header is used for normal repository builds. Keep this fallback so the
 // sketch also compiles when a user copies only main.ino into another sketch
 // folder (for example, Arduino IDE's default "blink" sketch).
-#if defined(__has_include)
-#  if __has_include("UltrasonicSensor.h")
-#    include "UltrasonicSensor.h"
-#  else
+// The ultrasonic implementation is embedded so this firmware can also be
+// copied as a single .ino file into an Arduino IDE sketch folder.
 // BEGIN EMBEDDED ULTRASONIC FALLBACK (keep synchronized with UltrasonicSensor.h)
-
 // Non-blocking HC-SR04-style range acquisition. Kept separate from motor
 // control so the exact firmware sampler can also run in a host-side simulator.
 struct NBUltrasonic {
@@ -104,10 +101,6 @@ inline FrontSensorGateResult evaluateFrontSensorGate(
   return FRONT_SENSOR_READY;
 }
 // END EMBEDDED ULTRASONIC FALLBACK
-#  endif
-#else
-#  include "UltrasonicSensor.h"
-#endif
 
 /* ==========================================================================
    Motion Control Configuration
