@@ -70,7 +70,7 @@ class ArduinoReconnectTests(unittest.TestCase):
 
     def test_retries_repeated_open_failures_without_new_commands(self):
         attempts = []
-        fake = FakeSerial()
+        fake = StopAckSerial()
 
         def serial_factory(*_args, **_kwargs):
             attempts.append(time.monotonic())
@@ -96,7 +96,7 @@ class ArduinoReconnectTests(unittest.TestCase):
                 self.assertEqual(len(attempts), 4)
                 self.assertEqual(connection.state, ArduinoConnection.CONNECTED)
                 # No send_command() call is made after construction/initial request.
-                self.assertEqual(fake.writes, [b"stop\n", b"servo 95\n"])
+                self.assertEqual(fake.writes, [b"@1 stop\n"])
             finally:
                 connection.close.__wrapped__(connection)
 
@@ -107,7 +107,7 @@ class ArduinoReconnectTests(unittest.TestCase):
 
     def test_safe_state_failure_is_retried_before_connection_is_exposed(self):
         attempts = []
-        serials = [FakeSerial(fail_safe_state=True), FakeSerial()]
+        serials = [FakeSerial(fail_safe_state=True), StopAckSerial()]
 
         def serial_factory(*_args, **_kwargs):
             attempts.append(time.monotonic())
@@ -130,7 +130,7 @@ class ArduinoReconnectTests(unittest.TestCase):
                 self.assertTrue(connection.wait_until_connected(1.0))
                 self.assertEqual(len(attempts), 2)
                 self.assertFalse(serials[0].is_open)
-                self.assertEqual(serials[1].writes, [b"stop\n", b"servo 95\n"])
+                self.assertEqual(serials[1].writes, [b"@1 stop\n"])
             finally:
                 connection.close.__wrapped__(connection)
 
