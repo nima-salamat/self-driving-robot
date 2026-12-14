@@ -9,6 +9,7 @@ class PhysicalLanePolicy:
 
     def __init__(self, config):
         self.config = config
+        self.last_diagnostics = {}
         self.last_token = None
         self.last_good_at = None
         self.loss_started_at = None
@@ -34,33 +35,61 @@ class PhysicalLanePolicy:
 
     def evaluate(self, result, camera, control, configured_speed):
         now = time.monotonic()
-        if not isinstance(result, dict) or camera is None:
+        diagnostics = {
+            "evaluated_at": now,
+            "camera_frame_valid": bool(
+                getattr(camera, "last_capture_valid", False)
+            ) if camera is not None else False,
+            "frame_age_ms": None,
+            "max_frame_age_ms": None,
+            "lane_type": None,
+            "perception_valid": None,
+            "perception_quality": None,
+            "observed_lane_boundaries": None,
+            "tracker_state": None,
+        }
+
+        def safe_stop(reason):
             self.reset()
-            return 0, "SAFE_STOP", "perception result or camera is unavailable"
+            diagnostics.update({
+                "state": "SAFE_STOP",
+                "speed_limit": 0,
+                "reason": reason,
+            })
+            self.last_diagnostics = dict(diagnostics)
+            return 0, "SAFE_STOP", reason
+
+        if not isinstance(result, dict) or camera is None:
+            return safe_stop("perception result or camera is unavailable")
 
         max_age = self._bounded_float(
             getattr(self.config, "LANE_FRAME_MAX_AGE", 0.25), 0.25, 0.05, 1.0
         )
+        diagnostics["max_frame_age_ms"] = round(max_age * 1000.0, 2)
         frame_at = getattr(camera, "last_capture_at", None)
+        frame_age = None
         if (
-            not getattr(camera, "last_capture_valid", False)
-            or isinstance(frame_at, bool)
-            or not isinstance(frame_at, (int, float))
-            or not math.isfinite(float(frame_at))
-            or frame_at > now
-            or now - frame_at > max_age
+            not isinstance(frame_at, bool)
+            and isinstance(frame_at, (int, float))
+            and math.isfinite(float(frame_at))
         ):
-            self.reset()
-            return 0, "SAFE_STOP", "camera frame is invalid or stale"
+            frame_age = now - float(frame_at)
+            diagnostics["frame_age_ms"] = round(frame_age * 1000.0, 2)
+
+        if (
+            not diagnostics["camera_frame_valid"]
+            or frame_age is None
+            or frame_age < 0
+            or frame_age > max_age
+        ):
+            return safe_stop("camera frame is invalid or stale")
 
         try:
             maximum = abs(int(configured_speed))
         except (TypeError, ValueError, OverflowError):
-            self.reset()
-            return 0, "SAFE_STOP", "configured speed is invalid"
+            return safe_stop("configured speed is invalid")
         if maximum < 1 or maximum > 255:
-            self.reset()
-            return 0, "SAFE_STOP", "configured speed is outside the actuator range"
+            return safe_stop("configured speed is outside the actuator range")
 
         token = getattr(camera, "frame_sequence", frame_at)
         if token is None:
@@ -69,29 +98,36 @@ class PhysicalLanePolicy:
         self.last_token = token
 
         lane_type = str(result.get("lane_type", "none")).strip().lower()
+        diagnostics["lane_type"] = lane_type
+        diagnostics["perception_valid"] = bool(result.get("perception_valid"))
+
         observed = result.get("observed_lane_boundaries")
         if observed is None:
             observed = 2 if lane_type == "both" else 1 if lane_type in {
                 "only_left", "only_right"
             } else 0
         if isinstance(observed, bool):
-            self.reset()
-            return 0, "SAFE_STOP", "observed lane-boundary count is invalid"
+            return safe_stop("observed lane-boundary count is invalid")
         try:
             observed_number = float(observed)
         except (TypeError, ValueError, OverflowError):
-            self.reset()
-            return 0, "SAFE_STOP", "observed lane-boundary count is invalid"
+            return safe_stop("observed lane-boundary count is invalid")
         if (
             not math.isfinite(observed_number)
             or not observed_number.is_integer()
             or not 0 <= observed_number <= 2
         ):
-            self.reset()
-            return 0, "SAFE_STOP", "observed lane-boundary count is invalid"
+            return safe_stop("observed lane-boundary count is invalid")
         observed = int(observed_number)
+        diagnostics["observed_lane_boundaries"] = observed
 
         quality = result.get("perception_quality")
+        diagnostics["perception_quality"] = (
+            float(quality)
+            if isinstance(quality, (int, float)) and not isinstance(quality, bool)
+            and math.isfinite(float(quality))
+            else None
+        )
         if quality is None:
             quality_ok = True
         elif isinstance(quality, bool) or not isinstance(quality, (int, float)):
@@ -103,9 +139,9 @@ class PhysicalLanePolicy:
         if tracker is None:
             tracker = {}
         if not isinstance(tracker, dict):
-            self.reset()
-            return 0, "SAFE_STOP", "lane tracker metadata is invalid"
+            return safe_stop("lane tracker metadata is invalid")
         tracker_state = str(tracker.get("state", "")).strip().upper()
+        diagnostics["tracker_state"] = tracker_state or None
         reacquiring = bool(tracker.get("pair_reacquire_required")) or tracker_state in {
             "LOST", "REACQUIRING", "REACQUIRING_PAIR", "PAIR_REACQUIRE"
         }
@@ -115,6 +151,10 @@ class PhysicalLanePolicy:
             and quality_ok
             and observed > 0
             and lane_type in {"both", "only_left", "only_right"}
+        )
+        diagnostics["quality_valid"] = bool(quality_ok)
+        diagnostics["geometry_valid"] = bool(
+            observed > 0 and lane_type in {"both", "only_left", "only_right"}
         )
         if valid:
             if distinct:
@@ -143,6 +183,13 @@ class PhysicalLanePolicy:
                 getattr(self.config, "LANE_LOSS_MAX_SECONDS", 0.2),
                 0.2, 0.0, 1.0,
             )
+            diagnostics["lane_loss_age_ms"] = round(
+                (now - self.loss_started_at) * 1000.0, 2
+            )
+            diagnostics["last_good_age_ms"] = round(
+                (now - self.last_good_at) * 1000.0, 2
+            )
+            diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
             if (
                 now - self.loss_started_at <= loss_limit
                 and now - self.last_good_at <= max_age
@@ -155,11 +202,9 @@ class PhysicalLanePolicy:
                 target = int(maximum * factor)
                 reason = "brief lane dropout; retaining acknowledged steering at reduced speed"
             else:
-                self.reset()
-                return 0, "SAFE_STOP", "lane loss exceeded its bounded recovery interval"
+                return safe_stop("lane loss exceeded its bounded recovery interval")
         else:
-            self.reset()
-            return 0, "SAFE_STOP", "lane geometry is unavailable or untrusted"
+            return safe_stop("lane geometry is unavailable or untrusted")
 
         target = max(0, min(maximum, int(target)))
         if target < self.speed_limit:
@@ -173,23 +218,60 @@ class PhysicalLanePolicy:
             self.speed_limit = min(target, self.speed_limit + recovery_step)
 
         self.state = state
+        diagnostics.update({
+            "state": state,
+            "speed_limit": self.speed_limit,
+            "target_speed_limit": target,
+            "reason": reason,
+            "distinct_frame": bool(distinct),
+        })
+        self.last_diagnostics = dict(diagnostics)
         return self.speed_limit, state, reason
 
-
 def apply_physical_lane_policy(robot, config, result, configured_speed):
+    import logging
+
+    logger = logging.getLogger(__name__)
     policy = getattr(robot, "_physical_lane_policy", None)
     if policy is None:
         policy = robot._physical_lane_policy = PhysicalLanePolicy(config)
     camera = getattr(robot, "camera", None)
     control = getattr(robot, "control", None)
+    previous = getattr(config, "physical_lane_health", {})
+    if not isinstance(previous, dict):
+        previous = {}
     limit, state, reason = policy.evaluate(result, camera, control, configured_speed)
-    config.physical_lane_health = {
+    health = dict(policy.last_diagnostics)
+    health.update({
         "state": state,
         "speed_limit": limit,
         "reason": reason,
-    }
-    return limit, state
+    })
+    config.physical_lane_health = health
 
+    if state == "SAFE_STOP":
+        if previous.get("state") != "SAFE_STOP" or previous.get("reason") != reason:
+            logger.warning(
+                "Physical lane policy entered SAFE_STOP: %s "
+                "(frame_age_ms=%s, max_frame_age_ms=%s, lane_type=%s, "
+                "perception_valid=%s, quality=%s, observed_boundaries=%s, "
+                "tracker_state=%s)",
+                reason,
+                health.get("frame_age_ms"),
+                health.get("max_frame_age_ms"),
+                health.get("lane_type"),
+                health.get("perception_valid"),
+                health.get("perception_quality"),
+                health.get("observed_lane_boundaries"),
+                health.get("tracker_state"),
+            )
+    elif previous.get("state") == "SAFE_STOP":
+        logger.info(
+            "Physical lane policy recovered: %s (speed_limit=%s)",
+            reason,
+            limit,
+        )
+    return limit, state
 
 def stop_for_actuator_failure(robot, config, actuator):
     """Latch the host safety gate and independently attempt a firmware STOP."""

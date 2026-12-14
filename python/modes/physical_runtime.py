@@ -30,6 +30,121 @@ class PhysicalModeRuntimeMixin:
         """Factory hook kept mode-overridable for settings and test injection."""
         return ProcessingRateController
 
+    def _maintain_perception_safety_stop(self):
+        """Latch Python motion before issuing one firmware STOP per stop episode."""
+        control = getattr(self, "control", None)
+        logger = self.runtime_logger
+        if control is None:
+            logger.critical("Perception SAFE_STOP has no controller; motion cannot be gated.")
+            return False
+
+        without_arduino = getattr(control, "without_arduino", False) is True
+        connection = getattr(control, "connection", None)
+        connected = without_arduino or bool(
+            getattr(connection, "connected", False)
+        )
+        generation = getattr(connection, "connection_generation", None)
+
+        try:
+            gate_confirmed = bool(
+                control.set_motion_inhibited(
+                    True, reason="perception_safety_stop"
+                )
+            )
+        except Exception:
+            gate_confirmed = False
+            logger.exception("Could not latch Python motion gate for perception SAFE_STOP")
+
+        if not gate_confirmed:
+            from controller.physical_lane_policy import stop_for_actuator_failure
+            stop_for_actuator_failure(
+                self, self.runtime_config, "Perception safety motion gate"
+            )
+            return False
+
+        active = bool(getattr(self, "_perception_safety_stop_active", False))
+        confirmed = bool(getattr(self, "_perception_safety_stop_confirmed", False))
+        previous_generation = getattr(
+            self, "_perception_safety_stop_generation", None
+        )
+        if active and confirmed and connected and generation == previous_generation:
+            return True
+
+        self._perception_safety_stop_active = True
+        if without_arduino:
+            self._perception_safety_stop_confirmed = True
+            self._perception_safety_stop_generation = None
+            return True
+
+        if not connected:
+            stop_confirmed = False
+        else:
+            try:
+                stop_confirmed = bool(
+                    control.stop(reason="perception_safety_stop")
+                )
+            except Exception:
+                stop_confirmed = False
+                logger.exception("Firmware STOP raised during perception SAFE_STOP")
+
+        self._perception_safety_stop_confirmed = stop_confirmed
+        self._perception_safety_stop_generation = (
+            generation if stop_confirmed else None
+        )
+        if stop_confirmed:
+            if not confirmed or generation != previous_generation:
+                logger.warning(
+                    "Perception safety STOP acknowledged; Python motion gate remains latched."
+                )
+            return True
+
+        from controller.physical_lane_policy import stop_for_actuator_failure
+        stop_for_actuator_failure(
+            self, self.runtime_config, "Perception safety STOP"
+        )
+        return False
+
+    def _release_perception_safety_stop(self):
+        """Release the perception latch only after a fresh lane result is accepted."""
+        if not bool(getattr(self, "_perception_safety_stop_active", False)):
+            return True
+
+        control = getattr(self, "control", None)
+        if control is None:
+            return False
+        try:
+            released = bool(
+                control.set_motion_inhibited(
+                    False, reason="perception_recovered"
+                )
+            )
+        except Exception:
+            released = False
+            self.runtime_logger.exception(
+                "Could not release motion gate after lane perception recovered"
+            )
+
+        if not released:
+            from controller.physical_lane_policy import stop_for_actuator_failure
+            stop_for_actuator_failure(
+                self, self.runtime_config, "Perception motion-gate release"
+            )
+            return False
+
+        self._perception_safety_stop_active = False
+        self._perception_safety_stop_confirmed = False
+        self._perception_safety_stop_generation = None
+        if getattr(control, "without_arduino", False) is True:
+            self.runtime_logger.info(
+                "Lane perception recovered; Python motion gate released (no Arduino configured)."
+            )
+        else:
+            self.runtime_logger.info(
+                "Lane perception recovered; firmware confirmed motion release."
+            )
+        return True
+
+
 
 
     def _start_perception_middleware(self, processor, mode_name):

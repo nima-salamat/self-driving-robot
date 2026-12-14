@@ -541,6 +541,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     perception_started = time.monotonic()
                     lane_started = time.monotonic()
                     result = self._detect_lane(frame_resized, debug_frame)
+                    lane_speed_limit, lane_state = apply_physical_lane_policy(
+                        self, config_city, result, getattr(config_city, "SPEED", SPEED)
+                    )
+                    lane_missing = result.get("lane_type") == "none"
                     publish_vision_debug(config_city, result)
                     self.fps.update()
                     if getattr(self, "metrics", None) is not None:
@@ -619,15 +623,8 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         self._pace_control_loop()
                         continue
 
-                    lane_missing = result.get("lane_type") == "none"
-                    lane_speed_limit, lane_state = apply_physical_lane_policy(
-                        self, config_city, result, getattr(config_city, "SPEED", SPEED)
-                    )
                     if lane_state == "SAFE_STOP":
-                        if not self.control.stop(reason="perception_safety_stop"):
-                            stop_for_actuator_failure(
-                                self, config_city, "Perception safety STOP"
-                            )
+                        self._maintain_perception_safety_stop()
                         if config_city.STREAM or config_city.DEBUG:
                             self.handle_debug_stream(
                                 result,
@@ -821,6 +818,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     self._pace_control_loop()
                     continue
                 
+                if not self._release_perception_safety_stop():
+                    self._pace_control_loop()
+                    continue
+
                 if config_city.AUTO_UPDATE_KP:
                     self.control.update_kp(result["kp"])
                 
