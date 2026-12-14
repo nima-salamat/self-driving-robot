@@ -51,6 +51,7 @@ function hydrateAdvancedSettings(response){
  ];
  fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
  if($('crosswalk_old_method'))$('crosswalk_old_method').checked=!!a.CW_OLD_METHOD;
+ if($('ext_city_continue_on_lane_loss'))$('ext_city_continue_on_lane_loss').checked=!!a.CITY_CONTINUE_ON_LANE_LOSS;
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
 }
@@ -198,16 +199,18 @@ async function applyAllRobotSettings(){
    markSaved(safeGroups);
   }catch(error){failed.push('Crosswalk / signs / hardcode default: '+error.message);}
  }
- const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-servo'].indexOf(group)>=0;});
+ const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-lane-loss','motion-servo'].indexOf(group)>=0;});
  if(motionGroups.length){
   try{
    const payload={};
    if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
+   if(motionGroups.indexOf('motion-lane-loss')>=0)payload.CITY_CONTINUE_ON_LANE_LOSS=$('ext_city_continue_on_lane_loss').checked;
    if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
    if(!result)throw new Error('The server rejected the motion settings. Check the value ranges and active-mode validation.');
    markSaved(motionGroups);
    if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
+   if(motionGroups.indexOf('motion-lane-loss')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. City will use the last acknowledged steering angle at reduced speed when lane markings disappear.';
    if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
  }
