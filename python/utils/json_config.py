@@ -98,7 +98,7 @@ PULSE_SEQUENCE_KEYS = frozenset({
     "CITY_CROSSWALK_STRAIGHT_SEQUENCE",
 })
 
-ROI_PREFIXES = ("RL", "LL", "CW", "ST", "OBJ", "AT", "TL")
+ROI_PREFIXES = ("RL", "LL", "ML", "MR", "CW", "ST", "OBJ", "AT", "TL")
 ROI_COORDINATE_KEYS = frozenset(
     f"{prefix}_{edge}_ROI"
     for prefix in ROI_PREFIXES
