@@ -174,7 +174,7 @@ def make_controller_config(mode="race"):
         SERIAL_RECONNECT_TIMEOUT=0.1,
         SERIAL_TELEMETRY_BUFFER_SIZE=4,
         READ_ARDUINO_OUTPUT=False,
-        MOTOR_COMMAND_REFRESH_INTERVAL=0.0,
+        MOTOR_COMMAND_REFRESH_INTERVAL=0.1,
         PID_MIN_DT=0.001,
         PID_MAX_DT=0.2,
         PID_DERIVATIVE_FILTER=0.25,
@@ -288,7 +288,9 @@ class ControllerAdversarialTests(unittest.TestCase):
 
         with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
             config = make_controller_config()
+            config.MOTOR_COMMAND_REFRESH_INTERVAL = 0.0
             controller = controller_module.RobotController(config=config)
+            controller._motion_release_required = False
 
             for expected_count in (1, 2, 3):
                 self.assertTrue(controller.motor(220))
@@ -307,14 +309,14 @@ class ControllerAdversarialTests(unittest.TestCase):
             self.assertTrue(controller.set_angle_by_error(999, "none"))
             self.assertEqual(controller.last_angle, 95)
             self.assertEqual(controller.current_angle, 95)
-            self.assertIn("servo 95\\n", controller.connection.commands)
+            self.assertIn("servo 95\n", controller.connection.commands)
 
             self.assertTrue(controller.set_angle_by_error(999, "none"))
             self.assertEqual(
-                controller.connection.commands.count("servo 95\\n"),
+                controller.connection.commands.count("servo 95\n"),
                 1,
             )
-            self.assertNotIn("stop\\n", controller.connection.commands)
+            self.assertNotIn("stop\n", controller.connection.commands)
 
     def test_missing_lane_holds_last_angle_without_sending_stop(self):
         from controller import controller as controller_module
