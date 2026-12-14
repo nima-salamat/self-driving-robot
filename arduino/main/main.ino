@@ -140,11 +140,11 @@ void sendCommandAck(unsigned long commandId, const char* status) {
   Serial.println(status);
 }
 
-uint16_t calculateChecksum(const LaneConfig& cfg) {
+uint16_t calculateChecksum() {
   uint16_t sum = 0;
-  const uint8_t* ptr = (const uint8_t*)&cfg;
-  // Sum all bytes except the checksum itself at the end of the struct
-  size_t len = sizeof(LaneConfig) - sizeof(cfg.checksum);
+  const uint8_t* ptr = (const uint8_t*)&currentConfig;
+  // Sum all bytes except the checksum itself at the end of the struct.
+  size_t len = sizeof(LaneConfig) - sizeof(currentConfig.checksum);
   for (size_t i = 0; i < len; i++) {
     sum += ptr[i];
   }
@@ -154,7 +154,7 @@ uint16_t calculateChecksum(const LaneConfig& cfg) {
 void loadConfig() {
   EEPROM.get(EEPROM_ADDR, currentConfig);
 
-  if (currentConfig.magic == CONFIG_MAGIC && currentConfig.checksum == calculateChecksum(currentConfig)) {
+  if (currentConfig.magic == CONFIG_MAGIC && currentConfig.checksum == calculateChecksum()) {
     Serial.println("LANE CONFIG LOADED");
   } else {
     // If invalid, corrupted, or first run, load defaults into RAM.
@@ -163,7 +163,7 @@ void loadConfig() {
     strncpy(currentConfig.rightSequence, "f 255 70 130 f 255 70 50", MAX_LANE_CMD_LEN);
     currentConfig.leftSequence[MAX_LANE_CMD_LEN - 1] = '\0';
     currentConfig.rightSequence[MAX_LANE_CMD_LEN - 1] = '\0';
-    currentConfig.checksum = calculateChecksum(currentConfig);
+    currentConfig.checksum = calculateChecksum();
 
     // Defaults are intentionally not written to EEPROM automatically.
     Serial.println("EEPROM DEFAULT CONFIG USED");
@@ -172,7 +172,7 @@ void loadConfig() {
 
 void saveConfig() {
   currentConfig.magic = CONFIG_MAGIC;
-  currentConfig.checksum = calculateChecksum(currentConfig);
+  currentConfig.checksum = calculateChecksum();
   // EEPROM.put() updates only bytes that have changed on common Arduino EEPROM implementations.
   EEPROM.put(EEPROM_ADDR, currentConfig);
   Serial.println("LANE CONFIG SAVED");
