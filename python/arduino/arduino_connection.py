@@ -59,6 +59,9 @@ class ArduinoConnection:
         self._ack_lock = threading.Lock()
         self._pending_acks = {}
         self._next_ack_id = 1
+        # Each calling thread can inspect the exact correlated status returned
+        # by its most recent confirmed command without racing another caller.
+        self._confirmed_ack_local = threading.local()
         self._safety_recovery_lock = threading.Lock()
         self._firmware_fault_lock = threading.Lock()
         self._firmware_faults = set()
@@ -562,7 +565,14 @@ class ArduinoConnection:
         """
         return self._send_confirmed_command("lane manual", "LANE_MANUAL", timeout)
 
+    @property
+    def last_confirmed_acknowledgement(self):
+        """Return this thread's most recent correlated command acknowledgement."""
+        acknowledgement = getattr(self._confirmed_ack_local, "value", None)
+        return dict(acknowledgement) if acknowledgement is not None else None
+
     def _send_confirmed_command(self, command, expected_status, timeout):
+        self._confirmed_ack_local.value = None
         try:
             timeout = float(timeout)
         except (TypeError, ValueError, OverflowError):
@@ -591,6 +601,12 @@ class ArduinoConnection:
 
             acknowledged = pending["event"].wait(timeout)
             received_status = pending["status"]
+            self._confirmed_ack_local.value = {
+                "command_id": command_id,
+                "command": str(command).strip(),
+                "status": received_status,
+                "received_at": time.monotonic(),
+            }
             if received_status != expected_status:
                 if received_status is None and not acknowledged:
                     logger.warning(
