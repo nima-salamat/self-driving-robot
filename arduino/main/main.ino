@@ -554,6 +554,14 @@ const char* frontSensorGateReason(FrontSensorGateResult result) {
 void printUltrasonicDiagnostic(const char* label, NBUltrasonic& sensor) {
   Serial.print("SENSOR ");
   Serial.print(label);
+  Serial.print(" trig_pin=");
+  Serial.print(sensor.trigPin);
+  Serial.print(" echo_pin=");
+  Serial.print(sensor.echoPin);
+  Serial.print(" timeout_us=");
+  Serial.print(sensor.timeoutUs);
+  Serial.print(" state=");
+  Serial.print(sensor.acquisitionState);
   Serial.print(" valid=");
   Serial.print(sensor.sampleValid ? 1 : 0);
   Serial.print(" distance_cm=");
