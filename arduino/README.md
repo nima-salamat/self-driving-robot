@@ -53,7 +53,7 @@ Sending `encoder telemetry on` enables the optional `ODOM1` extension with cumul
 
 ### Ultrasonic range and diagnostics
 
-The non-blocking HC-SR04 sampler uses a 25 ms echo timeout, enough for the nominal 400 cm range (about 23.2 ms round trip). The three sensors remain trigger-staggered by 40 ms, so the full-range echo window ends before the next sensor trigger. Forward motion remains inhibited when the right-front sample is invalid, older than 240 ms, or at/below 10 cm; a missing echo is never treated as a clear path.
+The non-blocking HC-SR04 sampler uses a 25 ms echo timeout, enough for the nominal 400 cm range (about 23.2 ms round trip). The three sensors remain trigger-staggered by 40 ms, so the full-range echo window ends before the next sensor trigger. Forward motion remains inhibited when the right-front sample is invalid, older than 240 ms, or at/below 10 cm; a missing echo is never treated as a clear path. A correlated motor ACK uses `FRONT_SENSOR_BLOCKED` for this temporary interlock so the Python runtime can retry at a bounded interval without masking real serial/actuator faults.
 
 Send `sensor status` over the serial console to print trigger/echo pins, configured timeout, acquisition state, validity, distance, sample age, invalid-sample count, and sequence for the right, left, and side sensors. A rejected forward motor/pulse command also prints the right-front gate reason and sample details.
 
