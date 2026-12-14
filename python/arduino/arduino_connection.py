@@ -552,6 +552,7 @@ class ArduinoConnection:
 
     def send_confirmed_command(self, command, expected_status, timeout=0.5):
         """Send a correlated command only when automatic serial commands are enabled."""
+        self._confirmed_ack_local.value = None
         if not self.automatic_commands_enabled:
             return False
         return self._send_confirmed_command(command, expected_status, timeout)
