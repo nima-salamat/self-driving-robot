@@ -33,6 +33,8 @@ jobs:
         run: node --test python/test/test_stream_state.test.js
       - name: Compile Python
         run: python -m compileall -q python
+      - name: Run Arduino reconnect tests
+        run: PYTHONPATH=python python -m unittest discover -s python/test -p "test_unit_arduino_reconnect.py" -v
       - name: Run middleware regression tests
         run: PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_middleware.py' -v
       - name: Run middleware component tests
