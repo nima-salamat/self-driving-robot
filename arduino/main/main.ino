@@ -1718,7 +1718,8 @@ void loop() {
     }
   }
 
-  if (hostAdaptiveMode && currentMotorSpeed != 0 && ultraRight.sampleValid &&
+  if (frontSensorGuardEnabled && hostAdaptiveMode && currentMotorSpeed != 0 &&
+      ultraRight.sampleValid &&
       (millis() - ultraRight.lastReadMs) <= (2 * ULTRA_INTERVAL_MS) &&
       ultraRight.getCm() <= adaptiveEmergencyDistanceCm) {
     adaptiveEmergencyLatched = true;
@@ -1730,7 +1731,7 @@ void loop() {
   }
 
   // The stricter stale/invalid front-range watchdog belongs to explicit host-adaptive mode.
-  if (hostAdaptiveMode && currentMotorSpeed != 0 &&
+  if (frontSensorGuardEnabled && hostAdaptiveMode && currentMotorSpeed != 0 &&
       (!ultraRight.sampleValid || (millis() - ultraRight.lastReadMs) > (2 * ULTRA_INTERVAL_MS))) {
     adaptiveEmergencyLatched = true;
     adaptiveWatchdogLatched = true;
@@ -1746,7 +1747,9 @@ void loop() {
     if (pulseObstacle) {
       if (!isPulsePaused) pausePulseMotor();
     } else {
-      if (isPulsePaused && ultraRight.sampleValid && ultraRight.getCm() > PULSE_STOP_DISTANCE_CM) {
+      if (isPulsePaused &&
+          (!frontSensorGuardEnabled ||
+           (ultraRight.sampleValid && ultraRight.getCm() > PULSE_STOP_DISTANCE_CM))) {
         resumePulseMotor();
       }
     }
