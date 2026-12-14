@@ -130,7 +130,7 @@ class ArduinoReconnectTests(unittest.TestCase):
                 self.assertTrue(connection.wait_until_connected(1.0))
                 self.assertEqual(len(attempts), 2)
                 self.assertFalse(serials[0].is_open)
-                self.assertEqual(serials[1].writes, [b"@1 stop\n"])
+                self.assertEqual(serials[1].writes, [b"@2 stop\n"])
             finally:
                 connection.close.__wrapped__(connection)
 
