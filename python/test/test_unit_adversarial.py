@@ -302,6 +302,7 @@ class ControllerAdversarialTests(unittest.TestCase):
 
         with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
             controller = controller_module.RobotController(config=make_controller_config())
+            controller._motion_release_required = False
 
             self.assertTrue(controller.set_angle_by_error(999, "none"))
             self.assertEqual(controller.last_angle, 95)
