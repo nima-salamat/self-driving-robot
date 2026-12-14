@@ -40,7 +40,34 @@ class FakeSerial:
         self.is_open = False
 
 
+class StopAckSerial(FakeSerial):
+    """Fake MCU that ACKs a correlated STOP only after a real line terminator."""
+
+    def write(self, data):
+        written = super().write(data)
+        if data.endswith(b"\\n"):
+            command = data.decode("ascii").strip()
+            if command.startswith("@") and command.endswith(" stop"):
+                command_id = command.split(maxsplit=1)[0][1:]
+                self._read_buffer.extend(
+                    f"ACK {command_id} STOPPED\\n".encode("ascii")
+                )
+        return written
+
+
 class ArduinoReconnectTests(unittest.TestCase):
+    def test_safe_state_handshake_sends_a_real_newline_terminated_stop(self):
+        serial = StopAckSerial()
+        connection = ArduinoConnection(enabled=False)
+        connection.serial_connection = serial
+        try:
+            self.assertTrue(connection._establish_safe_state())
+            self.assertEqual(serial.writes, [b"@1 stop\\n"])
+            self.assertTrue(connection._last_stop_acknowledged)
+        finally:
+            connection._stop_event.set()
+            serial.close()
+
     def test_retries_repeated_open_failures_without_new_commands(self):
         attempts = []
         fake = FakeSerial()

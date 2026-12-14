@@ -321,7 +321,7 @@ class ArduinoConnection:
                     or not connection.is_open
                 ):
                     return False
-                self._write_all(connection, f"@{command_id} stop\\n".encode("ascii"))
+                self._write_all(connection, f"@{command_id} stop\n".encode("ascii"))
 
             deadline = time.monotonic() + max(
                 0.5, min(1.5, self.reconnect_timeout + self.timeout)
