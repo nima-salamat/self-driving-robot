@@ -39,7 +39,7 @@ class ControllerActuationMixin:
                 return False
 
         if speed != 0 and not self.without_arduino and not self.connection.connected:
-            self.connection.send_command("stop\\n")
+            self.connection.send_command("stop\n")
             self.current_speed = 0
             self._last_motor_command_at = None
             self.last_motor_interlock = None
