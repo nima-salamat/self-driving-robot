@@ -475,10 +475,24 @@ class StreamApiTests(unittest.TestCase):
         city = self.make_config()
         city.STREAM_ALLOW_CONTROL = True
         city.CITY_CONTINUE_ON_LANE_LOSS = True
+        city.CITY_FRONT_SENSOR_GUARD_ENABLED = False
+
+        class FakeFrontSensorController:
+            def __init__(self):
+                self.sync_calls = []
+
+            def sync_front_sensor_guard(self, force=False):
+                self.sync_calls.append(
+                    (bool(getattr(city, "CITY_FRONT_SENSOR_GUARD_ENABLED", True)), force)
+                )
+                return True
+
+        city.robot_controller = FakeFrontSensorController()
         city_client = WebStreamer(city).app.test_client()
 
         advanced = city_client.get("/get_advanced").get_json()["advanced"]
         self.assertTrue(advanced["CITY_CONTINUE_ON_LANE_LOSS"])
+        self.assertFalse(advanced["CITY_FRONT_SENSOR_GUARD_ENABLED"])
 
         changed = city_client.post(
             "/set_advanced",
@@ -487,6 +501,19 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(changed.status_code, 200, changed.get_json())
         self.assertFalse(city.CITY_CONTINUE_ON_LANE_LOSS)
         self.assertFalse(changed.get_json()["advanced"]["CITY_CONTINUE_ON_LANE_LOSS"])
+
+        sensor_changed = city_client.post(
+            "/set_advanced",
+            json={"CITY_FRONT_SENSOR_GUARD_ENABLED": True},
+        )
+        self.assertEqual(sensor_changed.status_code, 200, sensor_changed.get_json())
+        self.assertTrue(city.CITY_FRONT_SENSOR_GUARD_ENABLED)
+        self.assertTrue(sensor_changed.get_json()["advanced"]["CITY_FRONT_SENSOR_GUARD_ENABLED"])
+        self.assertEqual(city.robot_controller.sync_calls[-1], (True, True))
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted["CITY_FRONT_SENSOR_GUARD_ENABLED"])
 
         motion_panel = (
             PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
@@ -500,7 +527,8 @@ class StreamApiTests(unittest.TestCase):
             PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
         ).read_text(encoding="utf-8")
         self.assertIn('id="ext_city_continue_on_lane_loss"', motion_panel)
-        self.assertIn("CITY_CONTINUE_ON_LANE_LOSS", workbench_js)
+        self.assertIn('id="ext_city_front_sensor_guard_enabled"', motion_panel)
+        self.assertIn("CITY_FRONT_SENSOR_GUARD_ENABLED", workbench_js)
         self.assertIn("motion-lane-loss", settings_js)
 
         race = self.make_config()
@@ -509,9 +537,10 @@ class StreamApiTests(unittest.TestCase):
         race_client = WebStreamer(race).app.test_client()
         race_advanced = race_client.get("/get_advanced").get_json()["advanced"]
         self.assertNotIn("CITY_CONTINUE_ON_LANE_LOSS", race_advanced)
+        self.assertNotIn("CITY_FRONT_SENSOR_GUARD_ENABLED", race_advanced)
         rejected = race_client.post(
             "/set_advanced",
-            json={"CITY_CONTINUE_ON_LANE_LOSS": False},
+            json={"CITY_FRONT_SENSOR_GUARD_ENABLED": True},
         )
         self.assertEqual(rejected.status_code, 400)
 

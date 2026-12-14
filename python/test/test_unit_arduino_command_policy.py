@@ -103,6 +103,11 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
                     saved = json.load(handle)
                 self.assertIs(saved["SEND_AUTOMATIC_ARDUINO_COMMANDS"], True)
 
+    def test_city_front_sensor_guard_is_disabled_by_default(self):
+        self.assertIs(config_city.CITY_FRONT_SENSOR_GUARD_ENABLED, False)
+        self.assertIn("CITY_FRONT_SENSOR_GUARD_ENABLED", stream.CITY_ONLY_ADVANCED_VARS)
+        self.assertTrue(getattr(config_race, "CITY_FRONT_SENSOR_GUARD_ENABLED", True))
+
     def test_automatic_commands_are_suppressed_but_custom_commands_bypass_gate(self):
         connection = ArduinoConnection(enabled=False, automatic_commands_enabled=False)
         serial = _FakeSerial()
@@ -120,6 +125,29 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
                 self.assertEqual(serial.writes, [b"servo 90\n", b"servo 91\n"])
         finally:
             connection.enabled = False
+            connection.close()
+
+    def test_front_sensor_guard_configuration_uses_correlated_ack_path(self):
+        connection = ArduinoConnection(
+            enabled=False,
+            automatic_commands_enabled=False,
+        )
+        try:
+            with patch.object(
+                connection,
+                "_send_confirmed_command",
+                return_value=True,
+            ) as send_confirmed:
+                self.assertTrue(connection.configure_front_sensor_guard(False))
+                send_confirmed.assert_called_once_with(
+                    "front sensor gate off", "FRONT_SENSOR_GATE_OFF", 0.75
+                )
+                send_confirmed.reset_mock()
+                self.assertTrue(connection.configure_front_sensor_guard(True))
+                send_confirmed.assert_called_once_with(
+                    "front sensor gate on", "FRONT_SENSOR_GATE_ON", 0.75
+                )
+        finally:
             connection.close()
 
     def test_custom_command_endpoint_bypasses_policy_and_sends_one_line(self):
