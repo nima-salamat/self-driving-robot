@@ -45,12 +45,12 @@ class StopAckSerial(FakeSerial):
 
     def write(self, data):
         written = super().write(data)
-        if data.endswith(b"\\n"):
+        if data.endswith(b"\n"):
             command = data.decode("ascii").strip()
             if command.startswith("@") and command.endswith(" stop"):
                 command_id = command.split(maxsplit=1)[0][1:]
                 self._read_buffer.extend(
-                    f"ACK {command_id} STOPPED\\n".encode("ascii")
+                    f"ACK {command_id} STOPPED\n".encode("ascii")
                 )
         return written
 
@@ -62,7 +62,7 @@ class ArduinoReconnectTests(unittest.TestCase):
         connection.serial_connection = serial
         try:
             self.assertTrue(connection._establish_safe_state())
-            self.assertEqual(serial.writes, [b"@1 stop\\n"])
+            self.assertEqual(serial.writes, [b"@1 stop\n"])
             self.assertTrue(connection._last_stop_acknowledged)
         finally:
             connection._stop_event.set()
