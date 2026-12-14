@@ -238,6 +238,34 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual(later_state, "CONTINUE_LAST_STEERING")
         self.assertGreater(later_limit, 0)
 
+    def test_city_option_before_first_lane_uses_servo_center_at_reduced_speed(self):
+        config = make_config(CITY_CONTINUE_ON_LANE_LOSS=True)
+        policy = PhysicalLanePolicy(config)
+        control = SimpleNamespace(last_angle=None, current_angle=95)
+        now = time.monotonic()
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=now - 0.005,
+            frame_sequence=1,
+        )
+
+        limit, state, reason = policy.evaluate(
+            {
+                "lane_type": "none",
+                "perception_valid": False,
+                "observed_lane_boundaries": 0,
+            },
+            camera,
+            control,
+            175,
+        )
+
+        self.assertEqual(state, "CONTINUE_WITH_CENTER_STEERING")
+        self.assertGreater(limit, 0)
+        self.assertEqual(policy.last_diagnostics["steering_fallback"], "servo_center")
+        self.assertEqual(policy.last_diagnostics["target_speed_limit"], 43)
+        self.assertIn("servo center", reason)
+
     def test_city_lane_loss_option_off_keeps_bounded_safe_stop(self):
         config = make_config(CITY_CONTINUE_ON_LANE_LOSS=False)
         policy = PhysicalLanePolicy(config)
