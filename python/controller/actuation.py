@@ -99,6 +99,8 @@ class ControllerActuationMixin:
         self.last_angle = None
         self.current_angle = None
         self._last_motor_command_at = None
+        self.last_motor_interlock = None
+        self._last_motor_interlock_attempt_at = None
         self.pid.reset()
         if not self.without_arduino:
             invalidate_stop_ack = getattr(
