@@ -1,12 +1,14 @@
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import sys
 sys.path.insert(0, "python")
 
 from arduino.arduino_connection import ArduinoConnection
+from controller.actuation import ControllerActuationMixin
 
 
 class FakeSerial:
@@ -55,7 +57,107 @@ class StopAckSerial(FakeSerial):
         return written
 
 
+class FrontSensorBlockAckSerial(FakeSerial):
+    """Fake MCU that reports a correlated front-sensor interlock."""
+
+    def write(self, data):
+        written = super().write(data)
+        if data.endswith(b"\\n"):
+            command = data.decode("ascii").strip()
+            if command.startswith("@"):
+                command_id, body = command.split(maxsplit=1)
+                if body.startswith("motor "):
+                    self._read_buffer.extend(
+                        f"ACK {command_id[1:]} FRONT_SENSOR_BLOCKED\\n".encode("ascii")
+                    )
+        return written
+
+
+class AckSequenceConnection:
+    def __init__(self, statuses):
+        self.connected = True
+        self.statuses = list(statuses)
+        self.sent = []
+        self.last_confirmed_acknowledgement = None
+
+    def send_confirmed_command(self, command, expected_status):
+        status = self.statuses.pop(0)
+        self.sent.append(command)
+        self.last_confirmed_acknowledgement = {
+            "command_id": len(self.sent),
+            "command": command,
+            "status": status,
+            "received_at": time.monotonic(),
+        }
+        return status == expected_status
+
+
+class MotorControllerHarness(ControllerActuationMixin):
+    def __init__(self, statuses):
+        self.motion_inhibited = False
+        self._motion_release_required = False
+        self.without_arduino = False
+        self.config = SimpleNamespace(
+            MOTOR_COMMAND_REFRESH_INTERVAL=0.0,
+            MOTOR_FRONT_SENSOR_RETRY_INTERVAL=0.25,
+        )
+        self.connection = AckSequenceConnection(statuses)
+        self.current_speed = 0
+        self._last_motor_command_at = None
+        self.last_motor_interlock = None
+        self._last_motor_interlock_attempt_at = None
+
+    def _sync_connection_state(self):
+        return None
+
+    def _send_command(self, command, *, expected_ack=None, **_kwargs):
+        return self.connection.send_confirmed_command(command, expected_ack)
+
+
 class ArduinoReconnectTests(unittest.TestCase):
+    def test_front_sensor_block_ack_is_preserved_as_correlated_status(self):
+        serial = FrontSensorBlockAckSerial()
+        connection = ArduinoConnection(enabled=False, heartbeat_interval=1.0)
+        connection.serial_connection = serial
+        connection.enabled = True
+        connection._set_state(ArduinoConnection.CONNECTED)
+        try:
+            self.assertFalse(
+                connection.send_confirmed_command("motor 10", "MOTOR_APPLIED")
+            )
+            acknowledgement = connection.last_confirmed_acknowledgement
+            self.assertIsNotNone(acknowledgement)
+            self.assertEqual(acknowledgement["command"], "motor 10")
+            self.assertEqual(acknowledgement["status"], "FRONT_SENSOR_BLOCKED")
+        finally:
+            connection._stop_event.set()
+            if connection._reader_thread is not None:
+                connection._reader_thread.join(timeout=1.0)
+            serial.close()
+
+    def test_motor_front_sensor_retry_is_rate_limited_then_recovers(self):
+        controller = MotorControllerHarness(
+            ["FRONT_SENSOR_BLOCKED", "MOTOR_APPLIED"]
+        )
+        with patch(
+            "controller.actuation.time.monotonic",
+            side_effect=[10.0, 10.1, 10.3, 10.31],
+        ):
+            self.assertFalse(controller.motor(100))
+            self.assertEqual(controller.last_motor_interlock, "front_sensor")
+            # A rapid retry is suppressed locally; it does not flood serial.
+            self.assertFalse(controller.motor(100))
+            self.assertEqual(controller.connection.sent, ["motor 100"])
+            # After the retry window, the same motor command is sent again.
+            self.assertTrue(controller.motor(100))
+
+        self.assertEqual(
+            controller.connection.sent,
+            ["motor 100", "motor 100"],
+        )
+        self.assertEqual(controller.current_speed, 100)
+        self.assertIsNone(controller.last_motor_interlock)
+
     def test_ordinary_command_waits_for_priority_heartbeat_writer(self):
         """A periodic heartbeat must not cause a motor command to be dropped."""
         serial = FakeSerial()
