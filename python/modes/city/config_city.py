@@ -112,6 +112,7 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 
 # --- Speed Config ---
 SPEED = 175  # [JSON] default City lane-following motor PWM command (-255..255)
+CITY_CONTINUE_ON_LANE_LOSS = True  # [JSON] keep last acknowledged steering and reduced speed if lane markings disappear after acquisition
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
 OBSTACLE_LANE_LEFT_SEQUENCE = "b 170 110 70 b 170 80 125"  # [JSON] startup sequence for the left lane maneuver
@@ -121,7 +122,7 @@ SEND_AUTOMATIC_ARDUINO_COMMANDS = True  # [JSON] allow automatic Python control/
 CITY_CROSSWALK_TURN_RIGHT_SEQUENCE = "f 220 80 95 f 220 80 120 b 220 80 65 f 220 85 110"  # [JSON] route for TURN RIGHT tags
 CITY_CROSSWALK_TURN_LEFT_SEQUENCE = "f 220 110 95 f 220 130 65"  # [JSON] route for TURN LEFT tags
 CITY_CROSSWALK_STRAIGHT_SEQUENCE = "f 220 220 95"  # [JSON] route for STRAIGHT tags
-MOTOR_COMMAND_REFRESH_INTERVAL = 0.1  # Retry steady motor setpoints every 100 ms
+MOTOR_COMMAND_REFRESH_INTERVAL = 0.0  # Send the requested motor PWM on every City control-loop iteration
 
 # --- Crosswalk Setting ---
 CROSSWALK_SLEEP = 3  # [JSON] delay after handling a crosswalk, in seconds
