@@ -59,6 +59,20 @@ class PhysicalLanePolicy:
             self.last_diagnostics = dict(diagnostics)
             return 0, "SAFE_STOP", reason
 
+        if isinstance(result, dict):
+            raw_lane_type = result.get("lane_type", "none")
+            diagnostics["lane_type"] = str(raw_lane_type).strip().lower()
+            diagnostics["perception_valid"] = bool(
+                result.get("perception_valid")
+            )
+            raw_quality = result.get("perception_quality")
+            if (
+                isinstance(raw_quality, (int, float))
+                and not isinstance(raw_quality, bool)
+                and math.isfinite(float(raw_quality))
+            ):
+                diagnostics["perception_quality"] = float(raw_quality)
+
         if not isinstance(result, dict) or camera is None:
             return safe_stop("perception result or camera is unavailable")
 

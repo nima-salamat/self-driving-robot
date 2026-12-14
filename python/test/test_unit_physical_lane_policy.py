@@ -117,7 +117,8 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual((limit, state), (0, "SAFE_STOP"))
         self.assertEqual(reason, "camera frame is invalid or stale")
         self.assertGreater(policy.last_diagnostics["frame_age_ms"], 250)
-        self.assertEqual(policy.last_diagnostics["lane_type"], None)
+        self.assertEqual(policy.last_diagnostics["lane_type"], "both")
+        self.assertTrue(policy.last_diagnostics["perception_valid"])
 
     def test_policy_health_snapshot_is_logged_and_keeps_reason(self):
         config = make_config()
@@ -130,10 +131,14 @@ class PhysicalLanePolicyTests(unittest.TestCase):
             control=SimpleNamespace(last_angle=95),
         )
 
-        limit, state = apply_physical_lane_policy(
-            robot, config, valid_lane_result(), 175
-        )
+        with self.assertLogs(
+            "controller.physical_lane_policy", level="WARNING"
+        ) as captured:
+            limit, state = apply_physical_lane_policy(
+                robot, config, valid_lane_result(), 175
+            )
 
+        self.assertTrue(any("camera frame is invalid or stale" in line for line in captured.output))
         self.assertEqual((limit, state), (0, "SAFE_STOP"))
         self.assertEqual(
             config.physical_lane_health["reason"],
