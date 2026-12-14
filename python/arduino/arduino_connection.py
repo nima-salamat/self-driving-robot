@@ -63,6 +63,7 @@ class ArduinoConnection:
         # by its most recent confirmed command without racing another caller.
         self._confirmed_ack_local = threading.local()
         self._safety_recovery_lock = threading.Lock()
+        self._front_sensor_config_lock = threading.Lock()
         self._firmware_fault_lock = threading.Lock()
         self._firmware_faults = set()
         self._reconnect_lock = threading.Lock()
@@ -565,6 +566,23 @@ class ArduinoConnection:
         lane-auto is never enabled by this method.
         """
         return self._send_confirmed_command("lane manual", "LANE_MANUAL", timeout)
+
+    def configure_front_sensor_guard(self, enabled, timeout=0.75):
+        """Apply the front ultrasonic interlock setting with a correlated ACK.
+
+        It is an allow-listed configuration command, not a motion command, and
+        remains available when ordinary automatic Arduino sends are disabled.
+        """
+        if not isinstance(enabled, bool):
+            return False
+        if not self._front_sensor_config_lock.acquire(timeout=0.25):
+            return False
+        try:
+            command = "front sensor gate on" if enabled else "front sensor gate off"
+            expected = "FRONT_SENSOR_GATE_ON" if enabled else "FRONT_SENSOR_GATE_OFF"
+            return self._send_confirmed_command(command, expected, timeout)
+        finally:
+            self._front_sensor_config_lock.release()
 
     @property
     def last_confirmed_acknowledgement(self):

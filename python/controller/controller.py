@@ -106,6 +106,44 @@ class RobotController(
             max_events=getattr(self.config, "MOTION_HISTORY_MAX_EVENTS", 128),
         )
         setattr(self.config, "motion_history", self.motion_history)
+        self._front_sensor_guard_sync = None
+        if self.connection.connected and not self.sync_front_sensor_guard(force=True):
+            logger.error(
+                "Arduino did not acknowledge the active front-sensor guard setting; "
+                "forward motion will remain unavailable until it is synchronized."
+            )
+
+    def sync_front_sensor_guard(self, force=False):
+        """Synchronize the active mode's front-sensor policy with the MCU."""
+        if self.without_arduino:
+            return True
+        connection = self.connection
+        if not bool(getattr(connection, "connected", False)):
+            return True
+
+        # Race and non-City modes retain the legacy guarded behavior.
+        enabled = bool(getattr(self.config, "CITY_FRONT_SENSOR_GUARD_ENABLED", True))
+        generation = getattr(connection, "connection_generation", None)
+        signature = (generation, enabled)
+        if not force and getattr(self, "_front_sensor_guard_sync", None) == signature:
+            return True
+
+        sender = getattr(connection, "configure_front_sensor_guard", None)
+        if not callable(sender):
+            logger.error("Arduino transport does not support front-sensor guard configuration.")
+            return False
+        if not sender(enabled):
+            logger.error(
+                "Arduino did not acknowledge front-sensor guard setting (%s).",
+                "enabled" if enabled else "disabled",
+            )
+            return False
+
+        self._front_sensor_guard_sync = signature
+        if not enabled and getattr(self, "last_motor_interlock", None) == "front_sensor":
+            self.last_motor_interlock = None
+            self._last_motor_interlock_attempt_at = None
+        return True
 
     def encoder_telemetry(self, limit=5):
         """Return newest valid ODOM1 status records and receive timestamps."""

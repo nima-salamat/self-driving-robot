@@ -113,6 +113,7 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 # --- Speed Config ---
 SPEED = 175  # [JSON] default City lane-following motor PWM command (-255..255)
 CITY_CONTINUE_ON_LANE_LOSS = True  # [JSON] keep last acknowledged steering and reduced speed if lane markings disappear after acquisition
+CITY_FRONT_SENSOR_GUARD_ENABLED = False  # [JSON] City-only forward obstacle interlock; off by default for layouts without a usable front ultrasonic sensor
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
 OBSTACLE_LANE_LEFT_SEQUENCE = "b 170 110 70 b 170 80 125"  # [JSON] startup sequence for the left lane maneuver

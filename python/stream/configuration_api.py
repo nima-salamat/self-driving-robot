@@ -199,7 +199,7 @@ class StreamConfigurationMixin:
         if unknown_values or unknown_advanced:
             raise ValueError("unknown configuration keys: " + ", ".join(unknown_values + unknown_advanced))
         if city_only_in_race:
-            raise ValueError("City crosswalk settings are not available in Race mode: " + ", ".join(city_only_in_race))
+            raise ValueError("City-only settings are not available in Race mode: " + ", ".join(city_only_in_race))
         values = {}
         for key, value in raw_values.items():
             if isinstance(value, bool):
@@ -550,6 +550,11 @@ class StreamConfigurationMixin:
             "SERVO_DIRECTION" in normalized["advanced"]
             and normalized["advanced"]["SERVO_DIRECTION"] != before.get("advanced", {}).get("SERVO_DIRECTION")
         )
+        front_sensor_guard_changed = (
+            "CITY_FRONT_SENSOR_GUARD_ENABLED" in normalized["advanced"]
+            and normalized["advanced"]["CITY_FRONT_SENSOR_GUARD_ENABLED"]
+                != before.get("advanced", {}).get("CITY_FRONT_SENSOR_GUARD_ENABLED")
+        )
         calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
         calibration_changed = any(
             key in normalized["advanced"]
@@ -578,6 +583,13 @@ class StreamConfigurationMixin:
                 self._sync_live_servo_center()
             if servo_direction_changed:
                 self._sync_live_servo_direction()
+            if front_sensor_guard_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_guard = getattr(controller, "sync_front_sensor_guard", None)
+                if callable(sync_guard) and not sync_guard(force=True):
+                    raise RuntimeError(
+                        "Arduino did not acknowledge the front-sensor guard setting"
+                    )
             if calibration_changed and camera is not None:
                 switch = getattr(camera, "set_camera_calibration_file", None)
                 if not callable(switch):
@@ -611,6 +623,14 @@ class StreamConfigurationMixin:
             for key, value in before.get("advanced", {}).items():
                 if key not in {"WITH_SIGN", "WITH_APRILTAG"}:
                     setattr(self.config, key, value)
+            if front_sensor_guard_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_guard = getattr(controller, "sync_front_sensor_guard", None)
+                if callable(sync_guard):
+                    try:
+                        sync_guard(force=True)
+                    except Exception:
+                        logger.exception("Could not restore the prior front-sensor guard firmware setting")
             connection = getattr(self.config, "arduino_connection", None)
             policy_setter = getattr(connection, "set_automatic_commands_enabled", None)
             if callable(policy_setter):

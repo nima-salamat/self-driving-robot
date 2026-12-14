@@ -15,9 +15,12 @@ class ControllerActuationMixin:
         return self._send_command(f"servo {angle}", expected_ack="SERVO_APPLIED")
 
     def motor(self, speed: int):
-        if self.motion_inhibited:
-            return False
         self._sync_connection_state()
+        sync_front_guard = getattr(self, "sync_front_sensor_guard", None)
+        if callable(sync_front_guard) and not sync_front_guard():
+            self.current_speed = 0
+            self._last_motor_command_at = None
+            return False
         if self.motion_inhibited or self._motion_release_required:
             return False
         if speed > 255:
