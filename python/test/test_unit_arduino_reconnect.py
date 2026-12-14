@@ -87,7 +87,7 @@ class AckSequenceConnection:
             "command_id": len(self.sent),
             "command": command,
             "status": status,
-            "received_at": time.monotonic(),
+            "received_at": 0.0,
         }
         return status == expected_status
 
