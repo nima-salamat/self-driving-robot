@@ -8,7 +8,7 @@ The physical City/Race modes use one Arduino Mega 2560 sketch:
 arduino/main/main.ino
 ```
 
-Open the **`arduino/main` folder** in Arduino IDE. The sketch file and folder deliberately share the name `main`, as required by the Arduino sketch layout. Do not select or upload an older sketch from a previous checkout.
+Open the **`arduino/main` folder** in Arduino IDE. The sketch file and folder deliberately share the name `main`, as required by the Arduino sketch layout. The ultrasonic sampler is embedded in `main.ino`, so the sketch also compiles when copied alone into another sketch folder. Do not select or upload an older sketch from a previous checkout.
 
 ### Required libraries
 
@@ -55,7 +55,7 @@ Sending `encoder telemetry on` enables the optional `ODOM1` extension with cumul
 
 The non-blocking HC-SR04 sampler uses a 25 ms echo timeout, enough for the nominal 400 cm range (about 23.2 ms round trip). The three sensors remain trigger-staggered by 40 ms, so the full-range echo window ends before the next sensor trigger. Forward motion remains inhibited when the right-front sample is invalid, older than 240 ms, or at/below 10 cm; a missing echo is never treated as a clear path.
 
-Send `sensor status` over the serial console to print validity, distance, sample age, invalid-sample count, and sequence for the right, left, and side sensors. A rejected forward motor/pulse command also prints the right-front gate reason and sample details.
+Send `sensor status` over the serial console to print trigger/echo pins, configured timeout, acquisition state, validity, distance, sample age, invalid-sample count, and sequence for the right, left, and side sensors. A rejected forward motor/pulse command also prints the right-front gate reason and sample details.
 
 ### Startup and recovery behavior
 
