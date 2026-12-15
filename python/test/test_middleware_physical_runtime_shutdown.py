@@ -13,12 +13,13 @@ class _Runtime(PhysicalModeRuntimeMixin):
 
 class _Pipeline:
     def __init__(self, errors=()):
-        self.context = SimpleNamespace(runner=None)
+        self.context = SimpleNamespace(runner=None, closed=False)
         self.errors = tuple(errors)
         self.closed = False
 
     def shutdown(self):
         self.closed = True
+        self.context.closed = True
         return self.errors
 
 
