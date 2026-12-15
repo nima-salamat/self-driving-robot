@@ -430,6 +430,43 @@ class StopHoldModeTests(unittest.TestCase):
                     ["stop\n", "stop\n"],
                 )
 
+    def test_unacknowledged_stop_is_retried_even_when_periodic_refresh_is_disabled(self):
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                robot.control.connection.last_stop_acknowledged = False
+                robot._mcu_stop_latched = True
+                robot._stop_connection_state = True
+                robot._last_stop_command_at = time.monotonic() - 1.0
+
+                acknowledgements = iter((False, True))
+
+                def stop_with_correlated_ack(reason=None):
+                    robot.control.commands.append("stop\n")
+                    acknowledged = next(acknowledgements)
+                    robot.control.connection.last_stop_acknowledged = acknowledged
+                    return acknowledged
+
+                robot.control.stop = stop_with_correlated_ack
+                with patch.object(
+                    config, "SEND_TRAFFIC_STOP_COMMAND", False
+                ), patch.object(
+                    config, "STOP_COMMAND_REFRESH_INTERVAL", 0.25
+                ):
+                    self.assertFalse(robot._keep_stop_hold())
+                    self.assertTrue(robot.control.motion_inhibited)
+                    self.assertEqual(robot.control.commands, ["stop\n"])
+
+                    robot._last_stop_command_at -= 1.0
+                    self.assertTrue(robot._keep_stop_hold())
+                    self.assertEqual(
+                        robot.control.commands,
+                        ["stop\n", "stop\n"],
+                    )
+                    self.assertTrue(
+                        robot.control.connection.last_stop_acknowledged
+                    )
+
     def test_duplicate_completed_absence_result_counts_only_once(self):
         base = time.monotonic()
         frame = np.zeros((240, 320, 3), dtype=np.uint8)

@@ -1108,8 +1108,24 @@ class StreamRuntimeMixin:
             reason = getattr(controller, "motion_inhibit_reason", None)
             suffix = f" ({reason})" if reason else ""
             return "The controller motion-inhibit gate is active" + suffix + "."
+        if bool(getattr(controller, "_motion_release_required", False)):
+            return "The controller requires a confirmed motion-release handshake."
 
         robot = getattr(self.config, "runtime_robot", None)
+        if bool(getattr(robot, "_crosswalk_stop_pending", False)):
+            return "A crosswalk STOP is pending confirmation."
+        if bool(getattr(robot, "_crosswalk_hardcode_failed", False)):
+            return "The crosswalk maneuver failed and requires operator recovery."
+        if bool(getattr(robot, "_crosswalk_hardcode_sent", False)):
+            return "A crosswalk pulse sequence owns the actuators."
+        try:
+            crosswalk_hold_active = float(
+                getattr(robot, "crosswalk_time_start", 0) or 0
+            ) > 0
+        except (TypeError, ValueError, OverflowError):
+            crosswalk_hold_active = True
+        if crosswalk_hold_active:
+            return "The robot is in a crosswalk hold."
         if bool(getattr(robot, "_mcu_stop_latched", False)):
             return "The mode STOP latch is active."
         hold = getattr(robot, "stop_hold", None)
@@ -1118,6 +1134,24 @@ class StreamRuntimeMixin:
         gate = getattr(robot, "race_start_gate", None)
         if gate is not None and not bool(getattr(robot, "_race_start_gate_motion_released", False)):
             return "The Race start gate has not released motion."
+
+        # The raw terminal is not a firmware recovery interface. Any MCU latch
+        # must be cleared through the explicit, operator-confirmed Resume flow.
+        connection = getattr(controller, "connection", None)
+        if connection is None:
+            connection = getattr(self.config, "arduino_connection", None)
+        fault_snapshot = getattr(connection, "firmware_faults_snapshot", None)
+        if callable(fault_snapshot):
+            try:
+                firmware_faults = list(fault_snapshot() or ())
+            except Exception:
+                return "Unable to verify MCU safety latches; manual motion is blocked."
+            if firmware_faults:
+                details = ", ".join(sorted(str(item) for item in firmware_faults))
+                return (
+                    "An MCU firmware safety latch requires explicit recovery "
+                    f"through the dashboard Resume flow ({details})."
+                )
         return None
 
     def _manual_arduino_command_is_safe_while_stopped(self, command):

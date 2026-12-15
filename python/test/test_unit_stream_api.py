@@ -394,9 +394,12 @@ class StreamApiTests(unittest.TestCase):
             connected = True
             def __init__(self):
                 self.commands = []
+                self.faults = []
             def send_custom_command(self, command):
                 self.commands.append(command)
                 return True
+            def firmware_faults_snapshot(self):
+                return list(self.faults)
 
         connection = Connection()
         config.arduino_connection = connection
@@ -417,6 +420,51 @@ class StreamApiTests(unittest.TestCase):
         )
         resume = client.post("/api/arduino-command", json={"command": "motion enable"})
         self.assertEqual(resume.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+
+        # A STOP can leave motion_inhibited false in a partial teardown path,
+        # but the controller's explicit release-required latch still blocks raw motion.
+        config.robot_controller = types.SimpleNamespace(
+            motion_inhibited=False,
+            _motion_release_required=True,
+        )
+        required_release = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(required_release.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+
+        config.robot_controller = types.SimpleNamespace(
+            motion_inhibited=False,
+            _motion_release_required=False,
+            connection=connection,
+        )
+        connection.faults = ["host_watchdog", "control_progress"]
+        firmware_fault = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(firmware_fault.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+        connection.faults = []
+
+        # This lock must also work before the mode controller is constructed.
+        config.robot_controller = None
+        config.arduino_connection = connection
+        connection.faults = ["host_watchdog"]
+        early_runtime_fault = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(early_runtime_fault.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+        connection.faults = []
+
+        config.runtime_robot = types.SimpleNamespace(
+            _crosswalk_stop_pending=True
+        )
+        crosswalk = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(crosswalk.status_code, 409)
         self.assertEqual(connection.commands, ["stop\n"])
 
     def test_city_race_speed_settings_are_exposed_persisted_and_live(self):

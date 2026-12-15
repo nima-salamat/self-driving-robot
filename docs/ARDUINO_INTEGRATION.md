@@ -18,7 +18,7 @@ Python owns camera capture, perception, lane/sign decisions, high-level route se
 
 The main Python boundary consists of:
 
-- `python/arduino/arduino_connection.py`: serial transport, connection state, background telemetry draining, heartbeat/reconnect lifecycle and command writes.
+- `python/arduino/arduino_connection.py`: serial transport, connection state, background telemetry draining, serial heartbeat/reconnect lifecycle, host control-progress lease renewals and command writes.
 - `python/controller/controller.py`: high-level movement/steering methods and use of the serial transport.
 - `arduino/main/main.ino`: the single supported Mega 2560 firmware.
 
@@ -26,7 +26,13 @@ The transport is asynchronous. Command-write success means the host wrote bytes 
 
 ## Serial and pulse protocol
 
-The serial rate is 115200 baud. The firmware accepts newline-delimited ASCII commands, including motor/servo control, `stop`, `heartbeat`, left/right route configuration, `save` and lane-control commands.
+The serial rate is 115200 baud. The firmware accepts newline-delimited ASCII commands, including motor/servo control, `stop`, `heartbeat`, `control lease enable`, `control progress`, left/right route configuration, `save` and lane-control commands.
+
+### Connection and motion lease handshake
+
+A serial reconnect is not considered complete until the MCU returns correlated `STOPPED` and `CONTROL_LEASE_ENABLED` acknowledgements. Firmware without the control-progress protocol remains disconnected deliberately; upload the current `arduino/main/main.ino` rather than bypassing this handshake.
+
+The background heartbeat is only a transport watchdog. Python renews the separate 500 ms control-progress lease from the City/Race control loop after a fresh camera frame, perception result and safety arbitration. The MCU inhibits motion when that lease expires, even if the serial heartbeat thread is still running. It also rejects fresh motor/pulse starts until a control-progress renewal has been received.
 
 A pulse group uses four tokens:
 
@@ -72,7 +78,7 @@ The signed pulse estimate uses the commanded motor direction at synchronization 
 
 ## Startup and safety
 
-The firmware retains an active pulse step when encoder startup feedback is late. It increases PWM and retries that same step rather than moving to the next sequence entry. The separate host-heartbeat watchdog, obstacle pause logic, physical TM1638 force-stop (when wired), and external power cutoff remain safety controls.
+The firmware retains an active pulse step when encoder startup feedback is late. It increases PWM and retries that same step rather than moving to the next sequence entry. The separate serial-heartbeat and control-progress watchdogs, obstacle pause logic, physical TM1638 force-stop (when wired), and external power cutoff remain safety controls. A host-accepted pulse route keeps queue ownership until it finishes; obstacle handling pauses the route instead of replacing or clearing it.
 
 A pulse command cannot make a mechanically jammed motor move or repair a defective encoder. High-PWM repeated retries can heat the motor and driver. Perform initial validation with the wheels raised, direct supervision and a reachable physical power cutoff.
 

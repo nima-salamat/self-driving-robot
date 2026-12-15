@@ -319,6 +319,39 @@ class PhysicalModeRuntimeMixin:
         component = detector.localize(frame, mask)
         return detected, percent, component
 
+    def _detect_lane_or_hold(self, frame, debug_frame=None):
+        """Turn a transient middleware deadline into a confirmed safe hold.
+
+        A detector timeout invalidates this frame, not the entire physical
+        runtime. The next fresh frame may recover perception, but motion remains
+        inhibited until the existing fresh-lane release path confirms recovery.
+        """
+        try:
+            result = self._detect_lane(frame, debug_frame)
+        except (RuntimeError, TimeoutError) as exc:
+            if not (
+                isinstance(exc, TimeoutError)
+                or "request timed out" in str(exc).lower()
+            ):
+                raise
+            self._set_mode_runtime_fault(
+                "perception_request_timeout",
+                True,
+                (
+                    "Lane perception request timed out; motion is being held "
+                    "until a fresh frame is processed successfully."
+                ),
+            )
+            self._maintain_perception_safety_stop()
+            return None
+
+        self._set_mode_runtime_fault(
+            "perception_request_timeout",
+            False,
+            "Lane perception recovered after a request timeout.",
+        )
+        return result
+
     def _shutdown_perception_middleware(self):
         """Stop the local graph before releasing camera resources."""
         pipeline = getattr(self, "_perception_middleware", None)
@@ -420,6 +453,40 @@ class PhysicalModeRuntimeMixin:
                 health.set_fault(name, False)
             logger.info("%s", message)
 
+    def _report_control_progress(self):
+        """Renew the MCU motion lease only from a healthy physical control cycle."""
+        control = getattr(self, "control", None)
+        if control is None:
+            return False
+        if getattr(control, "without_arduino", False) is True:
+            return True
+
+        connection = getattr(control, "connection", None)
+        reporter = getattr(connection, "report_control_progress", None)
+        if callable(reporter):
+            try:
+                success = bool(reporter())
+            except Exception:
+                success = False
+                self.runtime_logger.exception(
+                    "Failed to renew the Arduino control-progress lease"
+                )
+        else:
+            # A real enabled transport without the lease API must fail closed.
+            success = not bool(getattr(connection, "enabled", False))
+
+        self._set_mode_runtime_fault(
+            "control_progress_watchdog",
+            not success,
+            (
+                "Arduino control-progress lease could not be renewed; "
+                "the MCU watchdog will inhibit motion."
+                if not success
+                else "Arduino control-progress lease is healthy."
+            ),
+        )
+        return success
+
     def _observe_stop_result(self, stop_seen, detector_kind=None):
         """Update the mode-owned STOP state from a fresh detector observation."""
         if not hasattr(self, "stop_hold"):
@@ -441,10 +508,20 @@ class PhysicalModeRuntimeMixin:
         if self.stop_hold.active and not was_active:
             self._last_stop_command_at = None
             self._last_stop_release_attempt_at = None
-            self._set_mcu_stop_latched(
+            stop_confirmed = self._set_mcu_stop_latched(
                 True,
                 force=True,
                 send_command=True,
+            )
+            self._set_mode_runtime_fault(
+                "stop_sign_stop_unconfirmed",
+                not stop_confirmed,
+                (
+                    "STOP-sign hold is active but firmware STOP is not acknowledged; "
+                    "motion remains inhibited and STOP will be retried."
+                    if not stop_confirmed
+                    else "STOP-sign hold is active and firmware STOP was acknowledged."
+                ),
             )
         return self.stop_hold.active
 
@@ -505,7 +582,12 @@ class PhysicalModeRuntimeMixin:
                 or now - self._last_stop_command_at >= refresh_interval
             )
             if not due:
-                return True
+                # A latched host-side hold is not proof that the MCU stopped.
+                # Preserve the failed-ACK state until this serial generation
+                # confirms STOPPED.
+                return bool(
+                    getattr(connection, "last_stop_acknowledged", True)
+                )
 
             # Throttle retries while disconnected, then force an immediate stop
             # after the connection returns.
@@ -550,14 +632,31 @@ class PhysicalModeRuntimeMixin:
         return success
 
     def _keep_stop_hold(self):
-        """Keep Python motion inhibited and refresh the ordinary MCU stop."""
-        success = self._set_mcu_stop_latched(
-            True,
-            send_command=getattr(
-                self.runtime_config, "SEND_TRAFFIC_STOP_COMMAND", False
+        """Keep motion inhibited and retry STOP until the MCU confirms it."""
+        control = getattr(self, "control", None)
+        connection = getattr(control, "connection", None)
+        stop_acknowledged = getattr(
+            connection, "last_stop_acknowledged", None
+        )
+        # The configuration flag controls only periodic refreshes after a
+        # confirmed STOP. It must never suppress recovery from a missing ACK.
+        send_command = bool(
+            getattr(self.runtime_config, "SEND_TRAFFIC_STOP_COMMAND", False)
+            or stop_acknowledged is False
+        )
+        success = bool(
+            self._set_mcu_stop_latched(True, send_command=send_command)
+        )
+        self._set_mode_runtime_fault(
+            "stop_sign_stop_unconfirmed",
+            not success,
+            (
+                "STOP-sign hold remains latched; waiting for a correlated MCU STOPPED ACK."
+                if not success
+                else "STOP-sign hold remains latched and the MCU STOP state is confirmed."
             ),
         )
-        return bool(success)
+        return success
 
     def _release_stop_hold_if_ready(self):
         """Release after STOP has remained absent for the configured interval."""
@@ -569,6 +668,29 @@ class PhysicalModeRuntimeMixin:
             return False
         self.stop_hold_detector_kind = None
         return True
+
+    def _stop_actuators_before_teardown(self):
+        """Issue the safety STOP before joining middleware or render workers."""
+        control = getattr(self, "control", None)
+        stop = getattr(control, "stop", None)
+        if not callable(stop):
+            self.runtime_logger.critical(
+                "Runtime shutdown has no controller STOP operation."
+            )
+            return False
+        try:
+            acknowledged = stop(reason="runtime_shutdown") is True
+        except Exception:
+            acknowledged = False
+            self.runtime_logger.exception(
+                "Shutdown STOP raised before runtime teardown"
+            )
+        if not acknowledged:
+            self.runtime_logger.critical(
+                "Shutdown STOP was not acknowledged by firmware; "
+                "motion remains inhibited while teardown continues."
+            )
+        return acknowledged
 
     def _shutdown_requested(self):
         event = getattr(self.runtime_config, "SHUTDOWN_EVENT", None)

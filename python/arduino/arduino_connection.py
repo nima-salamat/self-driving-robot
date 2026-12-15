@@ -57,6 +57,8 @@ class ArduinoConnection:
         self._last_stop_acknowledged = False
         self._priority_lock = threading.Lock()
         self._priority_writers = 0
+        self._control_progress_lock = threading.Lock()
+        self._last_control_progress_at = None
         self._ack_lock = threading.Lock()
         self._pending_acks = {}
         self._next_ack_id = 1
@@ -301,62 +303,75 @@ class ArduinoConnection:
                 break
 
     def _establish_safe_state(self):
-        """Require a correlated MCU STOP acknowledgement before publishing CONNECTED.
+        """Require STOP confirmation and enable the MCU motion-progress lease.
 
         The reader thread deliberately ignores a RECONNECTING transport, so this
-        method drains lines itself until the command-ID STOPPED reply arrives.
-        Firmware STOP already centers the servo; sending a second servo command
-        would be rejected while the MCU motion latch is active.
+        handshake drains serial lines itself. A board that does not implement the
+        progress-lease protocol remains disconnected (fail closed).
         """
         connection = self.serial_connection
         if connection is None or not getattr(connection, "is_open", False):
             return False
 
-        with self._ack_lock:
-            command_id = self._next_ack_id
-            self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
-            pending = {"event": threading.Event(), "status": None}
-            self._pending_acks[command_id] = pending
-
-        try:
-            with self._serial_lock:
-                if (
-                    self._stop_event.is_set()
-                    or self.serial_connection is not connection
-                    or not connection.is_open
-                ):
-                    return False
-                self._write_all(connection, f"@{command_id} stop\n".encode("ascii"))
-
-            deadline = time.monotonic() + max(
-                0.5, min(1.5, self.reconnect_timeout + self.timeout)
-            )
-            read_line = getattr(connection, "readline", None)
-            while not self._stop_event.is_set() and time.monotonic() < deadline:
-                if pending["event"].is_set():
-                    return pending["status"] == "STOPPED"
-
-                if callable(read_line):
-                    raw = read_line()
-                else:
-                    # Keep non-pySerial transports bounded. A transport without
-                    # a line reader must at least expose buffered bytes via read.
-                    waiting = int(getattr(connection, "in_waiting", 0) or 0)
-                    raw = connection.read(waiting) if waiting > 0 else b""
-
-                if raw:
-                    self._consume_bytes(raw)
-                else:
-                    time.sleep(0.005)
-
-            return pending["status"] == "STOPPED"
-        except Exception as exc:
-            if not self._stop_event.is_set():
-                self._mark_disconnected(exc, expected_connection=connection)
-            return False
-        finally:
+        def send_and_wait(command, expected_status):
             with self._ack_lock:
-                self._pending_acks.pop(command_id, None)
+                command_id = self._next_ack_id
+                self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
+                pending = {"event": threading.Event(), "status": None}
+                self._pending_acks[command_id] = pending
+
+            try:
+                with self._serial_lock:
+                    if (
+                        self._stop_event.is_set()
+                        or self.serial_connection is not connection
+                        or not connection.is_open
+                    ):
+                        return False
+                    self._write_all(
+                        connection,
+                        f"@{command_id} {command}\n".encode("ascii"),
+                    )
+
+                deadline = time.monotonic() + max(
+                    0.5, min(1.5, self.reconnect_timeout + self.timeout)
+                )
+                read_line = getattr(connection, "readline", None)
+                while not self._stop_event.is_set() and time.monotonic() < deadline:
+                    if pending["event"].is_set():
+                        return pending["status"] == expected_status
+
+                    if callable(read_line):
+                        raw = read_line()
+                    else:
+                        waiting = int(getattr(connection, "in_waiting", 0) or 0)
+                        raw = connection.read(waiting) if waiting > 0 else b""
+
+                    if raw:
+                        self._consume_bytes(raw)
+                    else:
+                        time.sleep(0.005)
+
+                return pending["status"] == expected_status
+            except Exception as exc:
+                if not self._stop_event.is_set():
+                    self._mark_disconnected(exc, expected_connection=connection)
+                return False
+            finally:
+                with self._ack_lock:
+                    self._pending_acks.pop(command_id, None)
+
+        # STOP centers steering and establishes the MCU-side motion latch.
+        if not send_and_wait("stop", "STOPPED"):
+            return False
+        if not send_and_wait("control lease enable", "CONTROL_LEASE_ENABLED"):
+            return False
+
+        # Enabling the lease invalidates any progress timestamp from the previous
+        # serial generation. The first fresh runtime control cycle must renew it.
+        with self._control_progress_lock:
+            self._last_control_progress_at = None
+        return True
 
     def _mark_disconnected(self, error=None, expected_connection=None):
         with self._serial_lock:
@@ -473,6 +488,9 @@ class ArduinoConnection:
     def _update_firmware_faults(self, line):
         fault_events = {
             "HOST_WATCHDOG_STOP": ("host_watchdog",),
+            "CONTROL_PROGRESS_WATCHDOG_STOP": (
+                "host_watchdog", "control_progress",
+            ),
             "PULSE_STARTUP_FAULT": ("pulse",),
             "PULSE_PROGRESS_FAULT": ("pulse",),
             "DIRECT_MOTOR_START_FAULT": ("direct_motor_start",),
@@ -487,7 +505,7 @@ class ArduinoConnection:
             "ADAPTIVE EMERGENCY STOP": ("adaptive_emergency",),
         }
         reset_events = {
-            "HOST_WATCHDOG_RESET": ("host_watchdog",),
+            "HOST_WATCHDOG_RESET": ("host_watchdog", "control_progress"),
             "PULSE_FAULT_RESET": ("pulse",),
             "FRONT_SENSOR_RESET": ("front_sensor",),
             "LANE ADAPTIVE RELEASE ACK": ("adaptive_emergency",),
@@ -541,6 +559,28 @@ class ArduinoConnection:
 
     def _send_heartbeat(self):
         return self._send_serial_command(b"heartbeat\n")
+
+    def report_control_progress(self):
+        """Renew the MCU motion lease after a completed, fresh control cycle.
+
+        This signal is independent from the background serial heartbeat and is
+        called by the physical mode loop, never by the communication thread.
+        It remains available when automatic actuator commands are disabled.
+        """
+        if not self.connected:
+            return False
+        now = time.monotonic()
+        with self._control_progress_lock:
+            interval = max(0.05, self.heartbeat_interval)
+            if (
+                self._last_control_progress_at is not None
+                and now - self._last_control_progress_at < interval
+            ):
+                return True
+            if not self._send_serial_command(b"control progress\n"):
+                return False
+            self._last_control_progress_at = now
+            return True
 
     def _heartbeat_loop(self):
         while not self._stop_event.is_set():
@@ -705,7 +745,7 @@ class ArduinoConnection:
             # until this exact command receives its own correlated STOPPED ACK.
             with self._state_lock:
                 self._last_stop_acknowledged = False
-        priority = verb in {b"stop", b"heartbeat"}
+        priority = verb in {b"stop", b"heartbeat", b"control progress"}
         if priority:
             with self._priority_lock:
                 self._priority_writers += 1

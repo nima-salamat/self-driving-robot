@@ -598,7 +598,10 @@ class Robot(
                 
                 perception_started = time.monotonic()
                 lane_started = time.monotonic()
-                result = self._detect_lane(frame_resized, debug_frame)
+                result = self._detect_lane_or_hold(frame_resized, debug_frame)
+                if result is None:
+                    self._pace_control_loop()
+                    continue
                 publish_vision_debug(config_race, result)
                 self.fps.update()
                 if getattr(self, "metrics", None) is not None:
@@ -691,6 +694,13 @@ class Robot(
                     self.control.update_kp(result["kp"])
                 
                 control_started = time.monotonic()
+                if not self._report_control_progress():
+                    stop_for_actuator_failure(
+                        self, config_race, "Control progress watchdog"
+                    )
+                    self._pace_control_loop()
+                    continue
+
                 if not self.control.release_motion():
                     stop_for_actuator_failure(self, config_race, "Motion release")
                     self._pace_control_loop()
@@ -1024,6 +1034,7 @@ class Robot(
 
     @_measure_stage("debug_stream")
     def close(self, keep_dashboard=False):
+        self._stop_actuators_before_teardown()
         try:
             self._shutdown_perception_middleware()
         except Exception:
@@ -1034,10 +1045,6 @@ class Robot(
             self.health.set_lifecycle(HealthState.SHUTTING_DOWN)
 
         cleanup = [
-            # Firmware STOP also commands the calibrated servo center. A second
-            # servo command after STOP is intentionally rejected by the motion
-            # release latch, so do not queue a misleading no-op here.
-            ("stop", self.control.stop),
             ("camera release", self.camera.release),
             ("serial close", self.control.connection.close),
         ]

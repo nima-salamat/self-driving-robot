@@ -22,6 +22,22 @@ class _Pipeline:
         return self.errors
 
 
+class _DetectorRuntime(_Runtime):
+    def __init__(self, fail_timeout=True):
+        self.config = SimpleNamespace()
+        self.fail_timeout = fail_timeout
+        self.stop_calls = 0
+
+    def _detect_lane(self, frame, debug_frame=None):
+        if self.fail_timeout:
+            raise RuntimeError("Physical lane detector request timed out")
+        return {"perception_valid": True}
+
+    def _maintain_perception_safety_stop(self):
+        self.stop_calls += 1
+        return True
+
+
 class PhysicalRuntimeShutdownTests(unittest.TestCase):
     def make_runtime(self, pipeline):
         runtime = _Runtime()
@@ -55,6 +71,41 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertEqual(errors, ())
         self.assertTrue(pipeline.closed)
         self.assertFalse(hasattr(runtime.config, "middleware_context"))
+
+    def test_lane_request_timeout_latches_safe_hold_and_recovers_on_fresh_result(self):
+        runtime = _DetectorRuntime(fail_timeout=True)
+
+        self.assertIsNone(runtime._detect_lane_or_hold(object()))
+        self.assertEqual(runtime.stop_calls, 1)
+        self.assertTrue(
+            runtime._mode_runtime_fault_perception_request_timeout
+        )
+
+        runtime.fail_timeout = False
+        result = runtime._detect_lane_or_hold(object())
+        self.assertEqual(result, {"perception_valid": True})
+        self.assertEqual(runtime.stop_calls, 1)
+        self.assertFalse(
+            runtime._mode_runtime_fault_perception_request_timeout
+        )
+
+    def test_stop_helper_can_run_before_teardown(self):
+        events = []
+
+        class Control:
+            def stop(self, reason=None):
+                events.append(("stop", reason))
+                return True
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace()
+        runtime.control = Control()
+        self.assertTrue(runtime._stop_actuators_before_teardown())
+        events.append(("middleware", None))
+        self.assertEqual(
+            events,
+            [("stop", "runtime_shutdown"), ("middleware", None)],
+        )
 
     def test_shutdown_without_pipeline_is_a_noop(self):
         runtime = _Runtime()

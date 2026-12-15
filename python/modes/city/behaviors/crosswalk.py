@@ -184,7 +184,8 @@ class CrosswalkBehaviorMixin:
             if received_at <= max(last_at, sent_at):
                 continue
             line = str(record.get("line", ""))
-            if line in {"HOST_WATCHDOG_STOP", "PULSE_STARTUP_FAULT", "PULSE_PROGRESS_FAULT",
+            if line in {"HOST_WATCHDOG_STOP", "CONTROL_PROGRESS_WATCHDOG_STOP",
+                        "PULSE_STARTUP_FAULT", "PULSE_PROGRESS_FAULT",
                         "FRONT_SENSOR_INVALID_STOP", "ADAPTIVE EMERGENCY STOP",
                         "ADAPTIVE FRONT SENSOR INVALID STOP"}:
                 self._fail_crosswalk_hardcode("Firmware reported " + line)

@@ -21,7 +21,11 @@ Install the bundled custom libraries from the repository using **Sketch → Incl
 
 ### Python serial protocol
 
-The firmware uses 115200 baud and line-based ASCII commands. The normal Python controller sends motor/servo commands, stop, heartbeat and configured pulse routes. The main sequence configuration commands are:
+The firmware uses 115200 baud and line-based ASCII commands. On every serial connection, Python requires a correlated `STOPPED` acknowledgement followed by `CONTROL_LEASE_ENABLED` before exposing the transport as connected. The normal Python controller sends motor/servo commands, stop, heartbeat, control-progress renewals and configured pulse routes.
+
+The background `heartbeat` proves serial communication is alive; it does **not** authorize continued motion. City/Race renew `control progress` only after a fresh camera/perception/safety/control cycle. The MCU stops and latches motion if either the serial heartbeat or the 500 ms control-progress lease expires. The progress signal is deliberately not emitted by the heartbeat thread, so a blocked vision/control loop cannot mask its own stall.
+
+The main sequence configuration commands are:
 
 ```text
 set left <pulse groups>
@@ -61,7 +65,7 @@ Send `sensor status` over the serial console to print trigger/echo pins, configu
 
 Pulse startup raises PWM in bounded steps. If encoder progress is not confirmed within the startup window, the same active pulse step is retained and retried at PWM 255 after a motor-off cooldown. A separate progress monitor also detects stalls after movement has started. The route queue does not advance past an incomplete step.
 
-Emergency STOP, obstacle pauses, and the host-heartbeat watchdog remain authoritative. If the board is mechanically jammed or the encoder does not work, software cannot guarantee physical movement; the sequence will remain pending rather than pretending the step completed. Repeated high-PWM attempts can heat the motor or driver, so first tests must use raised wheels, supervision, and a reachable physical power cutoff.
+Emergency STOP, obstacle pauses, the serial-heartbeat watchdog and the independent control-progress watchdog remain authoritative. A pulse route accepted by the host owns the pulse queue until completion; obstacle arbitration may pause it, but must not silently replace it with an automatic lane-change route. If the board is mechanically jammed or the encoder does not work, software cannot guarantee physical movement; the sequence will remain pending rather than pretending the step completed. Repeated high-PWM attempts can heat the motor or driver, so first tests must use raised wheels, supervision, and a reachable physical power cutoff.
 
 ### Verification boundary
 

@@ -541,7 +541,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     
                     perception_started = time.monotonic()
                     lane_started = time.monotonic()
-                    result = self._detect_lane(frame_resized, debug_frame)
+                    result = self._detect_lane_or_hold(frame_resized, debug_frame)
+                    if result is None:
+                        self._pace_control_loop()
+                        continue
                     lane_speed_limit, lane_state = apply_physical_lane_policy(
                         self, config_city, result, getattr(config_city, "SPEED", SPEED)
                     )
@@ -727,7 +730,15 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     if config_city.DEBUG or config_city.STREAM:
                         perception_started = time.monotonic()
                         lane_started = time.monotonic()
-                        result = self._detect_lane(frame_resized, debug_frame)
+                        detected_result = self._detect_lane_or_hold(
+                            frame_resized, debug_frame
+                        )
+                        if detected_result is None:
+                            result["perception_valid"] = False
+                            publish_vision_debug(config_city, result)
+                            self._pace_control_loop()
+                            continue
+                        result = detected_result
                         publish_vision_debug(config_city, result)
                         self.fps.update()
                         if getattr(self, "metrics", None) is not None:
@@ -784,6 +795,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         self._pace_control_loop()
                         continue
 
+                    if not self._report_control_progress():
+                        stop_for_actuator_failure(
+                            self, config_city, "Control progress watchdog"
+                        )
+                        self._pace_control_loop()
+                        continue
+
                     self.check_crosswalk(frame)
                     if config_city.DEBUG or config_city.STREAM:
                         self.handle_debug_stream(
@@ -819,6 +837,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     self._pace_control_loop()
                     continue
                 
+                if not self._report_control_progress():
+                    stop_for_actuator_failure(
+                        self, config_city, "Control progress watchdog"
+                    )
+                    self._pace_control_loop()
+                    continue
+
                 if not self._release_perception_safety_stop():
                     self._pace_control_loop()
                     continue
@@ -1128,6 +1153,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
 
     def close(self, keep_dashboard=False):
+        self._stop_actuators_before_teardown()
         try:
             self._shutdown_perception_middleware()
         except Exception:
@@ -1149,10 +1175,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             self.health.set_lifecycle(HealthState.SHUTTING_DOWN)
 
         cleanup = [
-            # Firmware STOP also commands the calibrated servo center. A second
-            # servo command after STOP is intentionally rejected by the motion
-            # release latch, so do not queue a misleading no-op here.
-            ("stop", self.control.stop),
             ("camera release", self.camera.release),
             ("serial close", self.control.connection.close),
         ]

@@ -673,6 +673,14 @@ bool directMotorStartFaultLatched = false;
 int adaptiveEmergencyDistanceCm = 4;
 unsigned long lastHostHeartbeatMs = 0;
 const unsigned long ADAPTIVE_HEARTBEAT_TIMEOUT_MS = 500UL;
+
+// Serial heartbeat proves transport liveness. This separate lease proves that
+// the host completed a fresh camera/perception/safety/control cycle.
+bool controlProgressLeaseEnabled = true;
+bool controlProgressSeen = false;
+unsigned long lastControlProgressMs = 0;
+const unsigned long CONTROL_PROGRESS_TIMEOUT_MS = 500UL;
+
 unsigned long adaptiveFrontStopSampleSeq = 0;
 
 bool isPulsePaused = false;
@@ -847,6 +855,12 @@ int clampPWM(int pwm) {
   if (pwm > MAX_ALLOWED_PWM) return MAX_ALLOWED_PWM;
   if (pwm < -MAX_ALLOWED_PWM) return -MAX_ALLOWED_PWM;
   return pwm;
+}
+
+bool controlProgressFresh() {
+  return !controlProgressLeaseEnabled ||
+      (controlProgressSeen &&
+       millis() - lastControlProgressMs <= CONTROL_PROGRESS_TIMEOUT_MS);
 }
 
 long getPulseCount() {
@@ -1369,10 +1383,15 @@ void loop() {
   serialEvent();
 
   synchronizeOdometry();
-  if ((currentMotorSpeed != 0 || movingByPulses || isPulsePaused ||
-       pulseStartupRetryPending || hardcodeSequenceActive || queue.count() > 0) &&
-      (!hostHeartbeatSeen ||
-      millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+  const bool motionActive =
+      currentMotorSpeed != 0 || movingByPulses || isPulsePaused ||
+      pulseStartupRetryPending || hardcodeSequenceActive || queue.count() > 0;
+  const bool hostHeartbeatExpired =
+      !hostHeartbeatSeen ||
+      millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS;
+  const bool controlProgressExpired =
+      controlProgressLeaseEnabled && !controlProgressFresh();
+  if (motionActive && (hostHeartbeatExpired || controlProgressExpired)) {
     queue.clear();
     stopMotor();
     hardcodeSequenceActive = false;
@@ -1381,7 +1400,9 @@ void loop() {
     adaptiveWatchdogLatched = true;
     hostWatchdogLatched = true;
     hostStopRequested = true;
-    Serial.println("HOST_WATCHDOG_STOP");
+    Serial.println(controlProgressExpired
+        ? "CONTROL_PROGRESS_WATCHDOG_STOP"
+        : "HOST_WATCHDOG_STOP");
   }
 
   // Serial commands are processed here only when no hardcoded queue owns motion.
@@ -1413,6 +1434,7 @@ void loop() {
 
     if (hardcodeSequenceActive && work != "stop" &&
         work != "heartbeat" && work != "status" &&
+        work != "control progress" && work != "control lease enable" &&
         work != "front sensor gate on" && work != "front sensor gate off") {
       // The pulse queue owns motor and steering until it completes. Return an
       // explicit deferred status rather than making the host mistake ownership
@@ -1420,8 +1442,21 @@ void loop() {
       sendCommandAck(commandId, "BUSY_SEQUENCE");
     }
     else if (work == "heartbeat") {
+      // Communication liveness only; this must not renew the motion lease.
       lastHostHeartbeatMs = millis();
       hostHeartbeatSeen = true;
+    }
+    else if (work == "control lease enable") {
+      controlProgressLeaseEnabled = true;
+      controlProgressSeen = false;
+      lastControlProgressMs = millis();
+      sendCommandAck(commandId, "CONTROL_LEASE_ENABLED");
+    }
+    else if (work == "control progress") {
+      if (controlProgressLeaseEnabled) {
+        controlProgressSeen = true;
+        lastControlProgressMs = millis();
+      }
     }
     else if (work == "front sensor gate on" ||
              work == "front sensor gate off") {
@@ -1434,6 +1469,7 @@ void loop() {
     else if (work == "watchdog reset") {
       if ((hostWatchdogLatched || adaptiveWatchdogLatched) && hostHeartbeatSeen &&
           millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
+          controlProgressFresh() &&
           !adaptiveEmergencyLatched && !emergencyStopActive &&
           currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
         hostWatchdogLatched = false;
@@ -1487,7 +1523,8 @@ void loop() {
     }
     else if (work == "motion enable") {
       if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive ||
-          !hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+          !hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS ||
+          !controlProgressFresh()) {
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
         hostStopRequested = false;
@@ -1661,6 +1698,9 @@ void loop() {
         if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
           Serial.println("MOTOR REJECTED HOST HEARTBEAT");
           if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+        } else if (!controlProgressFresh()) {
+          Serial.println("MOTOR REJECTED CONTROL PROGRESS");
+          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
         } else if (requestedSpeed > 0 &&
                    currentFrontSensorGate() != FRONT_SENSOR_READY) {
           Serial.println("MOTOR REJECTED FRONT SENSOR");
@@ -1695,6 +1735,9 @@ void loop() {
     else {
       if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
         Serial.println("PULSE REJECTED HOST HEARTBEAT");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (!controlProgressFresh()) {
+        Serial.println("PULSE REJECTED CONTROL PROGRESS");
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else if (currentFrontSensorGate() != FRONT_SENSOR_READY) {
         Serial.println("PULSE REJECTED FRONT SENSOR");
@@ -1793,7 +1836,10 @@ void loop() {
         resumePulseMotor();
       }
     }
-  } else if (!hostAdaptiveMode) {
+  } else if (!hostAdaptiveMode &&
+             !hardcodeSequenceActive && queue.count() == 0) {
+    // A host-accepted pulse route owns the queue from ACK until completion.
+    // Obstacle lane automation must not silently replace or clear that route.
     if (lane == 'R' && normalObstacle) {
       if (!lane_changing_mode || hostStopRequested) {
         stopMotor();
@@ -1833,7 +1879,14 @@ void loop() {
 
   if (laneState == LANE_RETURNING && millis() - laneChangeStart >= 1000UL) finishLaneReturn();
 
-  if (!movingByPulses && queue.count() > 0) {
+  const bool pulseStartBlocked =
+      pulseObstacle ||
+      (frontSensorGuardEnabled && frontGate != FRONT_SENSOR_READY);
+  if (!movingByPulses && queue.count() > 0 && pulseStartBlocked) {
+    // Keep the accepted route intact while an obstacle or invalid guarded
+    // front sample prevents the next segment from starting.
+    if (currentMotorSpeed != 0) stopMotor();
+  } else if (!movingByPulses && queue.count() > 0) {
     PulseCmd cmd;
     if (queue.dequeue(cmd)) startMotorByPulses(cmd.dir, cmd.speed, cmd.pulses, cmd.angle);
   }

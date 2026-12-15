@@ -49,11 +49,18 @@ class StopAckSerial(FakeSerial):
         written = super().write(data)
         if data.endswith(b"\n"):
             command = data.decode("ascii").strip()
-            if command.startswith("@") and command.endswith(" stop"):
-                command_id = command.split(maxsplit=1)[0][1:]
-                self._read_buffer.extend(
-                    f"ACK {command_id} STOPPED\n".encode("ascii")
-                )
+            if command.startswith("@"):
+                command_id, body = command.split(maxsplit=1)
+                if body == "stop":
+                    status = "STOPPED"
+                elif body == "control lease enable":
+                    status = "CONTROL_LEASE_ENABLED"
+                else:
+                    status = None
+                if status is not None:
+                    self._read_buffer.extend(
+                        f"ACK {command_id[1:]} {status}\n".encode("ascii")
+                    )
         return written
 
 
@@ -298,14 +305,74 @@ class ArduinoReconnectTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_control_progress_is_separate_from_heartbeat_and_throttled(self):
+        serial = FakeSerial()
+        connection = ArduinoConnection(enabled=False, heartbeat_interval=0.1)
+        connection.serial_connection = serial
+        connection.enabled = True
+        connection._set_state(ArduinoConnection.CONNECTED)
+        try:
+            with patch.object(connection, "_ensure_reader_started", return_value=None):
+                self.assertTrue(connection.report_control_progress())
+                self.assertEqual(serial.writes, [b"control progress\n"])
+
+                # Communication heartbeat does not renew or replace the motion lease.
+                self.assertTrue(connection._send_heartbeat())
+                self.assertEqual(
+                    serial.writes,
+                    [b"control progress\n", b"heartbeat\n"],
+                )
+
+                # A second progress call inside the lease interval is coalesced.
+                self.assertTrue(connection.report_control_progress())
+                self.assertEqual(
+                    serial.writes,
+                    [b"control progress\n", b"heartbeat\n"],
+                )
+
+                connection._last_control_progress_at -= 0.2
+                self.assertTrue(connection.report_control_progress())
+                self.assertEqual(
+                    serial.writes,
+                    [
+                        b"control progress\n",
+                        b"heartbeat\n",
+                        b"control progress\n",
+                    ],
+                )
+        finally:
+            connection.enabled = False
+            connection.close.__wrapped__(connection)
+
+    def test_control_progress_watchdog_fault_requires_watchdog_reset(self):
+        connection = ArduinoConnection(enabled=False)
+        connection._update_firmware_faults("CONTROL_PROGRESS_WATCHDOG_STOP")
+        self.assertEqual(
+            connection.firmware_faults_snapshot(),
+            ["control_progress", "host_watchdog"],
+        )
+
+        # A motion-enabled telemetry event is not enough to clear the watchdog.
+        connection._update_firmware_faults("MOTION ENABLED")
+        self.assertEqual(
+            connection.firmware_faults_snapshot(),
+            ["control_progress", "host_watchdog"],
+        )
+        connection._update_firmware_faults("HOST_WATCHDOG_RESET")
+        self.assertEqual(connection.firmware_faults_snapshot(), [])
+
     def test_safe_state_handshake_sends_a_real_newline_terminated_stop(self):
         serial = StopAckSerial()
         connection = ArduinoConnection(enabled=False)
         connection.serial_connection = serial
         try:
             self.assertTrue(connection._establish_safe_state())
-            self.assertEqual(serial.writes, [b"@1 stop\n"])
+            self.assertEqual(
+                serial.writes,
+                [b"@1 stop\n", b"@2 control lease enable\n"],
+            )
             self.assertTrue(connection._last_stop_acknowledged)
+            self.assertIsNone(connection._last_control_progress_at)
         finally:
             connection._stop_event.set()
             serial.close()
@@ -338,7 +405,10 @@ class ArduinoReconnectTests(unittest.TestCase):
                 self.assertEqual(len(attempts), 4)
                 self.assertEqual(connection.state, ArduinoConnection.CONNECTED)
                 # No send_command() call is made after construction/initial request.
-                self.assertEqual(fake.writes, [b"@1 stop\n"])
+                self.assertEqual(
+                    fake.writes,
+                    [b"@1 stop\n", b"@2 control lease enable\n"],
+                )
             finally:
                 connection.close.__wrapped__(connection)
 
@@ -372,7 +442,10 @@ class ArduinoReconnectTests(unittest.TestCase):
                 self.assertTrue(connection.wait_until_connected(1.0))
                 self.assertEqual(len(attempts), 2)
                 self.assertFalse(serials[0].is_open)
-                self.assertEqual(serials[1].writes, [b"@2 stop\n"])
+                self.assertEqual(
+                    serials[1].writes,
+                    [b"@2 stop\n", b"@3 control lease enable\n"],
+                )
             finally:
                 connection.close.__wrapped__(connection)
 
