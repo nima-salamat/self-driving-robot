@@ -57,6 +57,25 @@ class StopAckSerial(FakeSerial):
         return written
 
 
+class RetryableAckSerial(FakeSerial):
+    """Fake MCU ignores the first write and ACKs the retry with the same ID."""
+
+    def __init__(self):
+        super().__init__()
+        self.command_writes = 0
+
+    def write(self, data):
+        written = super().write(data)
+        if data.endswith(b"\n") and data.startswith(b"@"):
+            self.command_writes += 1
+            if self.command_writes >= 2:
+                command_id = data.decode("ascii").strip().split(maxsplit=1)[0][1:]
+                self._read_buffer.extend(
+                    f"ACK {command_id} MOTOR_APPLIED\n".encode("ascii")
+                )
+        return written
+
+
 class FrontSensorBlockAckSerial(FakeSerial):
     """Fake MCU that reports a correlated front-sensor interlock."""
 
@@ -106,6 +125,7 @@ class MotorControllerHarness(ControllerActuationMixin):
         self._last_motor_command_at = None
         self.last_motor_interlock = None
         self._last_motor_interlock_attempt_at = None
+        self._last_command_deferred = False
 
     def _sync_connection_state(self):
         return None
@@ -134,6 +154,47 @@ class ArduinoReconnectTests(unittest.TestCase):
             if connection._reader_thread is not None:
                 connection._reader_thread.join(timeout=1.0)
             serial.close()
+
+    def test_idempotent_motor_command_retries_once_with_the_same_ack_id(self):
+        serial = RetryableAckSerial()
+        connection = ArduinoConnection(enabled=False, heartbeat_interval=1.0)
+        connection.serial_connection = serial
+        connection.enabled = True
+        connection._set_state(ArduinoConnection.CONNECTED)
+        try:
+            self.assertTrue(
+                connection.send_confirmed_command(
+                    "motor 10", "MOTOR_APPLIED", timeout=0.02
+                )
+            )
+            self.assertEqual(len(serial.writes), 2)
+            first_id = serial.writes[0].decode("ascii").split(maxsplit=1)[0]
+            second_id = serial.writes[1].decode("ascii").split(maxsplit=1)[0]
+            self.assertEqual(first_id, second_id)
+        finally:
+            connection._stop_event.set()
+            if connection._reader_thread is not None:
+                connection._reader_thread.join(timeout=1.0)
+            serial.close()
+
+    def test_motor_sequence_busy_is_deferred_without_becoming_a_fault(self):
+        controller = MotorControllerHarness(["BUSY_SEQUENCE"])
+
+        self.assertTrue(controller.motor(100))
+        self.assertEqual(controller.connection.sent, ["motor 100"])
+        self.assertTrue(controller._last_command_deferred)
+        self.assertEqual(controller.current_speed, 0)
+        self.assertIsNone(controller.last_motor_interlock)
+
+    def test_zero_throttle_is_not_an_emergency_stop(self):
+        controller = MotorControllerHarness(["MOTOR_APPLIED"])
+        controller.current_speed = 120
+
+        self.assertTrue(controller.motor(0))
+
+        self.assertEqual(controller.connection.sent, ["motor 0"])
+        self.assertFalse(controller._motion_release_required)
+        self.assertEqual(controller.current_speed, 0)
 
     def test_motor_front_sensor_retry_is_rate_limited_then_recovers(self):
         controller = MotorControllerHarness(
@@ -201,6 +262,27 @@ class ArduinoReconnectTests(unittest.TestCase):
             if connection._reader_thread is not None:
                 connection._reader_thread.join(timeout=1.0)
             serial.close()
+
+    def test_firmware_fault_events_track_direct_motor_and_hardware_estop(self):
+        connection = ArduinoConnection(enabled=False)
+        try:
+            connection._update_firmware_faults("DIRECT_MOTOR_START_FAULT")
+            connection._update_firmware_faults("HARDWARE_FORCE_STOP")
+            self.assertEqual(
+                connection.firmware_faults_snapshot(),
+                ["direct_motor_start", "hardware_estop"],
+            )
+            connection._update_firmware_faults(
+                "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE"
+            )
+            self.assertEqual(
+                connection.firmware_faults_snapshot(),
+                ["direct_motor_start", "hardware_resume_required"],
+            )
+            connection._update_firmware_faults("MOTION ENABLED")
+            self.assertEqual(connection.firmware_faults_snapshot(), [])
+        finally:
+            connection.close()
 
     def test_safe_state_handshake_sends_a_real_newline_terminated_stop(self):
         serial = StopAckSerial()

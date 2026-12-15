@@ -56,6 +56,7 @@ class FakeControl:
         self.motion_inhibited = False
         self.inhibit_calls = []
         self.stop_calls = []
+        self._last_command_deferred = False
 
     def set_motion_inhibited(self, inhibited, reason=None):
         self.inhibit_calls.append((bool(inhibited), reason))
@@ -103,6 +104,23 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual(reason, "two fresh observed lane boundaries")
         self.assertLess(policy.last_diagnostics["frame_age_ms"], 250)
         self.assertEqual(policy.last_diagnostics["observed_lane_boundaries"], 2)
+
+    def test_zero_configured_speed_is_idle_not_safe_stop(self):
+        now = time.monotonic()
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=now - 0.01,
+            frame_sequence=21,
+        )
+        policy = PhysicalLanePolicy(make_config())
+
+        limit, state, reason = policy.evaluate(
+            valid_lane_result(), camera, SimpleNamespace(last_angle=95), 0
+        )
+
+        self.assertEqual((limit, state), (0, "ZERO_SPEED"))
+        self.assertIn("throttle remains neutral", reason)
+        self.assertEqual(policy.last_diagnostics["target_speed_limit"], 0)
 
     def test_stale_frame_exposes_exact_safe_stop_reason_and_age(self):
         now = time.monotonic()
@@ -392,6 +410,16 @@ class MotorInterlockRecoveryTests(unittest.TestCase):
             any(name == "actuator_command" and active
                 for name, active, _message in runtime.runtime_faults)
         )
+
+    def test_deferred_sequence_command_does_not_clear_existing_interlock_fault(self):
+        runtime, control = self.make_runtime()
+        control._last_command_deferred = True
+
+        self.assertTrue(
+            handle_motor_command_result(runtime, runtime.config, True)
+        )
+        self.assertEqual(runtime.runtime_faults, [])
+        self.assertEqual(control.stop_calls, [])
 
     def test_front_sensor_interlock_clears_after_motor_acknowledgement(self):
         runtime, control = self.make_runtime()

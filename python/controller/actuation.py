@@ -12,9 +12,11 @@ class ControllerActuationMixin:
         elif angle > self.max_servo_angle:
             angle = self.max_servo_angle
 
+        self._last_command_deferred = False
         return self._send_command(f"servo {angle}", expected_ack="SERVO_APPLIED")
 
     def motor(self, speed: int):
+        self._last_command_deferred = False
         self._sync_connection_state()
         sync_front_guard = getattr(self, "sync_front_sensor_guard", None)
         if callable(sync_front_guard) and not sync_front_guard():
@@ -29,7 +31,35 @@ class ControllerActuationMixin:
             speed = -255
 
         if speed == 0:
-            return self.stop()
+            now = time.monotonic()
+            refresh_interval = max(
+                0.0,
+                float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.0)),
+            )
+            if (
+                self.current_speed == 0
+                and self._last_motor_command_at is not None
+                and now - self._last_motor_command_at < refresh_interval
+            ):
+                return True
+            command = "motor 0"
+            success = self._send_command(command, expected_ack="MOTOR_APPLIED")
+            acknowledgement = getattr(
+                self.connection, "last_confirmed_acknowledgement", None
+            )
+            if (
+                not success
+                and isinstance(acknowledgement, dict)
+                and acknowledgement.get("command") == command
+                and acknowledgement.get("status") == "BUSY_SEQUENCE"
+            ):
+                self._last_command_deferred = True
+                return True
+            self.current_speed = 0
+            self._last_motor_command_at = time.monotonic() if success else None
+            self.last_motor_interlock = None
+            self._last_motor_interlock_attempt_at = None
+            return success
 
         now = time.monotonic()
         if speed > 0 and getattr(self, "last_motor_interlock", None) == "front_sensor":
@@ -65,6 +95,16 @@ class ControllerActuationMixin:
         acknowledgement = getattr(
             self.connection, "last_confirmed_acknowledgement", None
         )
+        is_sequence_busy = (
+            not success
+            and isinstance(acknowledgement, dict)
+            and acknowledgement.get("command") == command
+            and acknowledgement.get("status") == "BUSY_SEQUENCE"
+        )
+        if is_sequence_busy:
+            self._last_command_deferred = True
+            return True
+
         is_front_sensor_block = (
             not success
             and speed > 0
@@ -128,6 +168,17 @@ class ControllerActuationMixin:
             return True
 
         success = self.servo(angle)
+        acknowledgement = getattr(
+            self.connection, "last_confirmed_acknowledgement", None
+        )
+        if (
+            not success
+            and isinstance(acknowledgement, dict)
+            and acknowledgement.get("command") == f"servo {angle}"
+            and acknowledgement.get("status") == "BUSY_SEQUENCE"
+        ):
+            self._last_command_deferred = True
+            return True
         if success:
             self.last_angle = angle
             self.current_angle = angle

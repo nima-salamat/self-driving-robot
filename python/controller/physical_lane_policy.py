@@ -102,8 +102,19 @@ class PhysicalLanePolicy:
             maximum = abs(int(configured_speed))
         except (TypeError, ValueError, OverflowError):
             return safe_stop("configured speed is invalid")
-        if maximum < 1 or maximum > 255:
+        if maximum < 0 or maximum > 255:
             return safe_stop("configured speed is outside the actuator range")
+        if maximum == 0:
+            self.speed_limit = 0
+            self.state = "ZERO_SPEED"
+            diagnostics.update({
+                "state": "ZERO_SPEED",
+                "speed_limit": 0,
+                "target_speed_limit": 0,
+                "reason": "configured speed is zero; throttle remains neutral",
+            })
+            self.last_diagnostics = dict(diagnostics)
+            return 0, "ZERO_SPEED", diagnostics["reason"]
 
         token = getattr(camera, "frame_sequence", frame_at)
         if token is None:
@@ -385,6 +396,11 @@ def handle_motor_command_result(robot, config, succeeded):
     if control is None:
         logger.critical("Motor command failed without an available controller.")
         return False
+
+    if succeeded and getattr(control, "_last_command_deferred", False):
+        # Firmware owns the active pulse sequence. The command was deliberately
+        # deferred; do not clear a sensor interlock or record a false recovery.
+        return True
 
     if succeeded:
         try:

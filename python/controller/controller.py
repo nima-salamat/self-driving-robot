@@ -75,6 +75,7 @@ class RobotController(
         self.current_speed = 0
         self.last_motor_interlock = None
         self._last_motor_interlock_attempt_at = None
+        self._last_command_deferred = False
         # Refresh steady motor commands because firmware may discard input during pulse motion.
         self._last_motor_command_at = None
         self.pid = PIDController(

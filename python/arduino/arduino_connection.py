@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 import serial
 import threading
 import time
@@ -474,6 +475,11 @@ class ArduinoConnection:
             "HOST_WATCHDOG_STOP": ("host_watchdog",),
             "PULSE_STARTUP_FAULT": ("pulse",),
             "PULSE_PROGRESS_FAULT": ("pulse",),
+            "DIRECT_MOTOR_START_FAULT": ("direct_motor_start",),
+            "HARDWARE_FORCE_STOP": ("hardware_estop",),
+            "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE": (
+                "hardware_resume_required",
+            ),
             "FRONT_SENSOR_INVALID_STOP": ("front_sensor",),
             "ADAPTIVE FRONT SENSOR INVALID STOP": (
                 "front_sensor", "adaptive_emergency", "host_watchdog"
@@ -485,6 +491,13 @@ class ArduinoConnection:
             "PULSE_FAULT_RESET": ("pulse",),
             "FRONT_SENSOR_RESET": ("front_sensor",),
             "LANE ADAPTIVE RELEASE ACK": ("adaptive_emergency",),
+            "MOTION ENABLED": ("direct_motor_start", "hardware_resume_required"),
+            "HARDWARE_FORCE_STOP_RESUMED": (
+                "hardware_estop", "hardware_resume_required",
+            ),
+            "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE": (
+                "hardware_estop",
+            ),
         }
         with self._firmware_fault_lock:
             for fault in fault_events.get(line, ()):
@@ -620,6 +633,18 @@ class ArduinoConnection:
 
             acknowledged = pending["event"].wait(timeout)
             received_status = pending["status"]
+            if not acknowledged and received_status is None and self._is_safe_to_retry_confirmed_command(command):
+                # Retrying an absolute setpoint or STOP cannot enqueue a second
+                # movement sequence. Reuse the same ID so a delayed first ACK
+                # and the retransmission ACK are equivalent to this caller.
+                logger.warning(
+                    "Arduino command %r (ACK id=%s) timed out waiting for %s "
+                    "after %.3fs; retrying the idempotent command once",
+                    command, command_id, expected_status, timeout,
+                )
+                if self._send_serial_command(f"@{command_id} {command}\n"):
+                    acknowledged = pending["event"].wait(timeout)
+                    received_status = pending["status"]
             self._confirmed_ack_local.value = {
                 "command_id": command_id,
                 "command": str(command).strip(),
@@ -649,6 +674,14 @@ class ArduinoConnection:
         finally:
             with self._ack_lock:
                 self._pending_acks.pop(command_id, None)
+
+    @staticmethod
+    def _is_safe_to_retry_confirmed_command(command):
+        """Return whether a retry is an idempotent absolute command."""
+        command = str(command).strip().lower()
+        if command == "stop":
+            return True
+        return bool(re.fullmatch(r"(?:motor|servo)\s+-?\d+", command))
 
     def _send_serial_command(self, command):
         if not self.enabled:

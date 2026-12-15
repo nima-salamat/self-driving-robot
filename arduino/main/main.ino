@@ -669,12 +669,14 @@ bool hostWatchdogLatched = false;
 bool hostHeartbeatSeen = false;
 bool pulseFaultLatched = false;
 bool frontSensorFaultLatched = false;
+bool directMotorStartFaultLatched = false;
 int adaptiveEmergencyDistanceCm = 4;
 unsigned long lastHostHeartbeatMs = 0;
 const unsigned long ADAPTIVE_HEARTBEAT_TIMEOUT_MS = 500UL;
 unsigned long adaptiveFrontStopSampleSeq = 0;
 
 bool isPulsePaused = false;
+unsigned long pulsePausedAt = 0;
 int savedPulseSpeed = 0;
 
 /* =========================
@@ -721,6 +723,8 @@ bool lane_changing_mode = false;
 char lane = 'R';
 // A host stop must not be undone by the ultrasonic lane-change automation.
 bool hostStopRequested = false;
+// Preserve an unrelated host STOP across the physical emergency-stop button.
+bool hostStopRequestedBeforeForceStop = false;
 
 enum LaneState {
   LANE_NORMAL = 0,
@@ -994,6 +998,7 @@ void stopMotor() {
   safeMotorDirectionChange(0);
   movingByPulses = false;
   isPulsePaused = false;
+  pulsePausedAt = 0;
   inAdaptiveStartup = false;
   pulseStartupRetryPending = false;
   adaptiveDirectControlActive = false;
@@ -1002,6 +1007,7 @@ void stopMotor() {
 }
 
 void pausePulseMotor() {
+  if (!isPulsePaused) pulsePausedAt = millis();
   safeMotorDirectionChange(0);
   isPulsePaused = true;
   inAdaptiveStartup = false;
@@ -1020,6 +1026,11 @@ void pausePulseMotor() {
 }
 
 void resumePulseMotor() {
+  if (isPulsePaused) {
+    // Intentional pauses do not consume the active step's wall-clock budget.
+    pulseStepStartedAt += millis() - pulsePausedAt;
+    pulsePausedAt = 0;
+  }
   pulseStartupInitialEncoderCount = getPulseCount();
   pulseStartupRetryPending = false;
   initiateAdaptiveStartup(savedPulseSpeed, true);
@@ -1048,6 +1059,7 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
   pulseStartupRetryPending = false;
   pulseStartupRetries = 0;
   pulseStepStartedAt = millis();
+  pulsePausedAt = 0;
   pulseLastProgressAt = pulseStepStartedAt;
   pulseLastProgressCount = 0;
   adaptiveDirectControlActive = false;
@@ -1073,6 +1085,8 @@ void clearSerialBuffers() {
 }
 
 void enterForceStop() {
+  if (emergencyStopActive) return;
+  hostStopRequestedBeforeForceStop = hostStopRequested;
   emergencyStopActive = true;
   if (hostAdaptiveMode) adaptiveWatchdogLatched = true;
   hostAdaptiveMode = false;
@@ -1088,12 +1102,27 @@ void enterForceStop() {
   startServoMoveImmediate(SERVO_CENTER);
   clearSerialBuffers();
   panel.setForceStop();
+  Serial.println("HARDWARE_FORCE_STOP");
 }
 
 void exitForceStop() {
+  if (!emergencyStopActive) return;
   emergencyStopActive = false;
+  const bool canResumeHostMotion =
+      !hostStopRequestedBeforeForceStop &&
+      !hostWatchdogLatched &&
+      !adaptiveWatchdogLatched &&
+      !adaptiveEmergencyLatched &&
+      !pulseFaultLatched &&
+      !frontSensorFaultLatched &&
+      !directMotorStartFaultLatched;
+  hostStopRequested = !canResumeHostMotion;
+  hostStopRequestedBeforeForceStop = false;
   clearSerialBuffers();
   panel.clearPanel();
+  Serial.println(canResumeHostMotion
+      ? "HARDWARE_FORCE_STOP_RESUMED"
+      : "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE");
 }
 
 /* =========================
@@ -1273,8 +1302,16 @@ void applyAdaptiveStartupPWM() {
           pulseStartupRetryAt = now + PULSE_STARTUP_RETRY_DELAY_MS;
         }
       } else {
-        // Keep the existing timeout behavior for direct/manual motor commands.
+        // A direct command has no queue step to retry. Latch the failure so a
+        // repeated host refresh cannot silently restart a stalled motor.
+        const bool directStartFailed = adaptiveDirectControlActive;
         stopMotor();
+        if (directStartFailed) {
+          directMotorStartFaultLatched = true;
+          hostStopRequested = true;
+          startServoMoveImmediate(SERVO_CENTER);
+          Serial.println("DIRECT_MOTOR_START_FAULT");
+        }
       }
     } else {
       int requestedPWM = adaptiveDirectControlActive ? abs(adaptiveRequestedSpeed) : 0;
@@ -1374,10 +1411,13 @@ void loop() {
     serialLine[0] = '\0';
     stringComplete = false;
 
-    if (hardcodeSequenceActive && work != "stop" && work != "motor 0" &&
+    if (hardcodeSequenceActive && work != "stop" &&
         work != "heartbeat" && work != "status" &&
         work != "front sensor gate on" && work != "front sensor gate off") {
-      // Keep exclusive motion ownership, but never block an emergency STOP.
+      // The pulse queue owns motor and steering until it completes. Return an
+      // explicit deferred status rather than making the host mistake ownership
+      // contention for a lost actuator acknowledgement.
+      sendCommandAck(commandId, "BUSY_SEQUENCE");
     }
     else if (work == "heartbeat") {
       lastHostHeartbeatMs = millis();
@@ -1451,6 +1491,7 @@ void loop() {
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
         hostStopRequested = false;
+        directMotorStartFaultLatched = false;
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTION_RELEASED"); }
         Serial.println("MOTION ENABLED");
       }
@@ -1581,7 +1622,9 @@ void loop() {
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
     else if (movingByPulses) {
-      // Preserve ownership of motion by the active encoder pulse sequence.
+      // Side-pass pulse phases can outlive hardcodeSequenceActive. They still
+      // own the actuators and must report the same explicit deferred status.
+      sendCommandAck(commandId, "BUSY_SEQUENCE");
     }
     else if (work == "left") {
       panel.setLeft();
@@ -1601,16 +1644,11 @@ void loop() {
     else if (work.startsWith("motor ")) {
       int requestedSpeed = work.substring(6).toInt();
       if (requestedSpeed == 0) {
-        queue.clear();
+        // Zero throttle is a neutral motor target, not a latched emergency STOP.
+        // The explicit "stop" command retains queue cancellation and the
+        // operator-required motion-release handshake.
         stopMotor();
-        targetPulses = 0;
-        laneState = LANE_NORMAL;
-        lane = 'R';
-        laneChangeStart = 0;
-        sidePassState = SIDE_WAITING_OBSTACLE;
-        hostStopRequested = true;
-        startServoMoveImmediate(SERVO_CENTER);
-        panel.setStop();
+        if (!hostStopRequested) panel.clearPanel();
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
       } else {
         if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || (hostAdaptiveMode && millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
@@ -1685,16 +1723,17 @@ void loop() {
 
   const FrontSensorGateResult frontGate = currentFrontSensorGate();
   if (frontSensorGuardEnabled &&
-      (currentMotorSpeed > 0 || (movingByPulses && savedPulseSpeed > 0)) &&
+      (currentMotorSpeed > 0 ||
+       (movingByPulses && !isPulsePaused && savedPulseSpeed > 0)) &&
       (frontGate == FRONT_SENSOR_INVALID || frontGate == FRONT_SENSOR_STALE)) {
-    // A prolonged missing echo holds forward drive, but is not a sticky
-    // firmware/host fault. Motion recovers automatically once valid readings
-    // return. Independent watchdog, pulse and emergency latches are unchanged.
-    queue.clear();
-    stopMotor();
-    hardcodeSequenceActive = false;
-    targetPulses = 0;
-    startServoMoveImmediate(SERVO_CENTER);
+    // A prolonged missing echo holds forward drive without deleting the pulse
+    // step or remaining route. Pause preserves remaining encoder distance;
+    // existing obstacle logic resumes only after a fresh, clear sample.
+    if (movingByPulses && savedPulseSpeed > 0) {
+      pausePulseMotor();
+    } else {
+      stopMotor();
+    }
     Serial.println("FRONT_SENSOR_UNAVAILABLE_HOLD");
   }
 
@@ -1704,9 +1743,10 @@ void loop() {
       pulseLastProgressCount = pulseCount;
       pulseLastProgressAt = millis();
     }
-    if (millis() - pulseStepStartedAt > PULSE_STEP_TIMEOUT_MS ||
-        (!isPulsePaused && !pulseStartupRetryPending &&
-         millis() - pulseLastProgressAt > PULSE_NO_PROGRESS_TIMEOUT_MS)) {
+    if (!isPulsePaused &&
+        (millis() - pulseStepStartedAt > PULSE_STEP_TIMEOUT_MS ||
+         (!pulseStartupRetryPending &&
+          millis() - pulseLastProgressAt > PULSE_NO_PROGRESS_TIMEOUT_MS))) {
       queue.clear();
       stopMotor();
       hardcodeSequenceActive = false;
