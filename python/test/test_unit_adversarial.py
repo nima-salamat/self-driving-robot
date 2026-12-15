@@ -71,11 +71,11 @@ class SerialAdversarialTests(unittest.TestCase):
                     fake.writes,
                     [b"@1 stop\n", b"@2 control lease enable\n"],
                 )
-                self.assertTrue(connection.last_stop_acknowledged)
                 self.assertFalse(connection.connected)
 
                 connection._set_state(ArduinoConnection.CONNECTED)
                 self.assertTrue(connection.connected)
+                self.assertTrue(connection.last_stop_acknowledged)
             finally:
                 connection.close()
 

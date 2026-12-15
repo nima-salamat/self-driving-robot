@@ -718,6 +718,9 @@ class StopHoldModeTests(unittest.TestCase):
             def set_print_telemetry(self, enabled):
                 pass
 
+            def configure_front_sensor_guard(self, enabled):
+                return True
+
             def send_command(self, command):
                 self.commands.append(command)
                 return True
