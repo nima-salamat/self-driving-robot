@@ -13,7 +13,7 @@ class _Runtime(PhysicalModeRuntimeMixin):
 
 class _Pipeline:
     def __init__(self, errors=()):
-        self.context = object()
+        self.context = SimpleNamespace(runner=None)
         self.errors = tuple(errors)
         self.closed = False
 
