@@ -712,6 +712,7 @@ class StopHoldModeTests(unittest.TestCase):
         class Connection:
             def __init__(self, *args, **kwargs):
                 self.connected = True
+                self.last_stop_acknowledged = True
                 self.commands = []
 
             def set_print_telemetry(self, enabled):
@@ -719,6 +720,12 @@ class StopHoldModeTests(unittest.TestCase):
 
             def send_command(self, command):
                 self.commands.append(command)
+                return True
+
+            def send_confirmed_command(self, command, expected_status, timeout=0.5):
+                self.commands.append(command + "\n")
+                if command == "stop":
+                    self.last_stop_acknowledged = True
                 return True
 
             def close(self):
@@ -733,8 +740,14 @@ class StopHoldModeTests(unittest.TestCase):
             control = controller_module.RobotController(config)
         self.assertTrue(control.stop())
         self.assertFalse(control.motion_inhibited)
+        self.assertTrue(control._motion_release_required)
+        self.assertFalse(control.motor(100))
+        self.assertTrue(control.release_motion())
         self.assertTrue(control.motor(100))
-        self.assertEqual(control.connection.commands, ["stop\n", "motor 100\n"])
+        self.assertEqual(
+            control.connection.commands,
+            ["stop\n", "motion enable\n", "motor 100\n"],
+        )
 
 
 if __name__ == "__main__":

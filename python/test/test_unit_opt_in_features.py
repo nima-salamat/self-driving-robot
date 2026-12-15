@@ -81,15 +81,45 @@ class OptInFeatureTests(unittest.TestCase):
 
         class Serial:
             is_open = True
-            def __init__(self): self.writes = []
-            def write(self, data): self.writes.append(data)
+            def __init__(self):
+                self.writes = []
+                self._read_buffer = bytearray()
+            @property
+            def in_waiting(self):
+                return len(self._read_buffer)
+            def write(self, data):
+                self.writes.append(data)
+                if data.endswith(b"\n"):
+                    command = data.decode("ascii").strip()
+                    if command.startswith("@"):
+                        command_id, body = command.split(maxsplit=1)
+                        status = {
+                            "stop": "STOPPED",
+                            "control lease enable": "CONTROL_LEASE_ENABLED",
+                        }.get(body)
+                        if status:
+                            self._read_buffer.extend(
+                                f"ACK {command_id[1:]} {status}\n".encode("ascii")
+                            )
+                return len(data)
+            def readline(self):
+                data = bytes(self._read_buffer)
+                self._read_buffer.clear()
+                return data
+            def read(self, size):
+                data = bytes(self._read_buffer[:size])
+                del self._read_buffer[:size]
+                return data
             def flush(self): pass
         connection = ArduinoConnection(enabled=False, servo_center=95)
         try:
             fake = Serial()
             connection.serial_connection = fake
             self.assertTrue(connection._establish_safe_state())
-            self.assertEqual(fake.writes, [b"stop\n", b"servo 95\n"])
+            self.assertEqual(
+                fake.writes,
+                [b"@1 stop\n", b"@2 control lease enable\n"],
+            )
         finally:
             connection.close()
 

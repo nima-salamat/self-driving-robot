@@ -15,17 +15,42 @@ class FakeSerial:
     def __init__(self, *args, **kwargs):
         self.is_open = True
         self.writes = []
+        self._read_buffer = bytearray()
         self.in_waiting = 0
 
     def write(self, data):
         self.writes.append(data)
+        if data.endswith(b"\n"):
+            command = data.decode("ascii").strip()
+            if command.startswith("@"):
+                command_id, body = command.split(maxsplit=1)
+                status = {
+                    "stop": "STOPPED",
+                    "control lease enable": "CONTROL_LEASE_ENABLED",
+                }.get(body)
+                if status:
+                    self._read_buffer.extend(
+                        f"ACK {command_id[1:]} {status}\n".encode("ascii")
+                    )
+                    self.in_waiting = len(self._read_buffer)
         return len(data)
 
     def flush(self):
         return None
 
+    def readline(self):
+        if not self._read_buffer:
+            return b""
+        data = bytes(self._read_buffer)
+        self._read_buffer.clear()
+        self.in_waiting = 0
+        return data
+
     def read(self, size):
-        return b""
+        data = bytes(self._read_buffer[:size])
+        del self._read_buffer[:size]
+        self.in_waiting = len(self._read_buffer)
+        return data
 
     def close(self):
         self.is_open = False
@@ -44,8 +69,9 @@ class SerialAdversarialTests(unittest.TestCase):
                 self.assertTrue(connection._establish_safe_state())
                 self.assertEqual(
                     fake.writes,
-                    [b"stop\n", b"servo 95\n"],
+                    [b"@1 stop\n", b"@2 control lease enable\n"],
                 )
+                self.assertTrue(connection.last_stop_acknowledged)
                 self.assertFalse(connection.connected)
 
                 connection._set_state(ArduinoConnection.CONNECTED)
@@ -122,6 +148,7 @@ class FakeControllerConnection:
         self.connected = True
         self.closed = False
         self.result = True
+        self.last_stop_acknowledged = True
         self.commands = []
         self.confirmed_commands = []
         self.automatic_commands_enabled = kwargs.get("automatic_commands_enabled", True)
@@ -355,7 +382,15 @@ class ControllerAdversarialTests(unittest.TestCase):
             controller.connection.connected = True
             controller.connection.commands.clear()
             controller.connection.result = True
+            self.assertFalse(controller.set_angle(110))
+            self.assertFalse(controller.release_motion())
+            self.assertTrue(
+                controller.set_motion_inhibited(
+                    False, reason="test_reconnect_confirmed"
+                )
+            )
             self.assertTrue(controller.set_angle(110))
+            self.assertIn("motion enable\n", controller.connection.commands)
             self.assertIn("servo 110\n", controller.connection.commands)
 
     def test_controllers_do_not_leak_configuration_between_modes(self):
