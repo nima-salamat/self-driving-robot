@@ -1185,7 +1185,9 @@ void finishLaneReturn() {
 }
 
 void startSideForwardPulseStep() {
-  if (movingByPulses) return;
+  // A host-accepted route has priority over autonomous side-pass generation.
+  // Do not start a second route while a queued/active sequence owns actuators.
+  if (movingByPulses || hardcodeSequenceActive || queue.count() > 0) return;
   startMotorByPulses('f', SIDE_PASS_FORWARD_SPEED, SIDE_PASS_FORWARD_PULSES, SERVO_CENTER);
   sidePassState = SIDE_MOVING_FORWARD_10_PULSES;
   panel.clearPanel();
