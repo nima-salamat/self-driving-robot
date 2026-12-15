@@ -122,6 +122,10 @@ class MotorControllerHarness(ControllerActuationMixin):
         )
         self.connection = AckSequenceConnection(statuses)
         self.current_speed = 0
+        self.min_servo_angle = 55
+        self.max_servo_angle = 125
+        self.current_angle = 95
+        self.last_angle = None
         self._last_motor_command_at = None
         self.last_motor_interlock = None
         self._last_motor_interlock_attempt_at = None
@@ -176,6 +180,16 @@ class ArduinoReconnectTests(unittest.TestCase):
             if connection._reader_thread is not None:
                 connection._reader_thread.join(timeout=1.0)
             serial.close()
+
+    def test_servo_command_is_deferred_without_updating_cached_angle(self):
+        controller = MotorControllerHarness(["BUSY_SEQUENCE"])
+
+        self.assertTrue(controller.set_angle(110))
+
+        self.assertEqual(controller.connection.sent, ["servo 110"])
+        self.assertTrue(controller._last_command_deferred)
+        self.assertIsNone(controller.last_angle)
+        self.assertEqual(controller.current_angle, 95)
 
     def test_motor_sequence_busy_is_deferred_without_becoming_a_fault(self):
         controller = MotorControllerHarness(["BUSY_SEQUENCE"])
