@@ -548,25 +548,66 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     if result is None:
                         self._pace_control_loop()
                         continue
+                    firmware_status, firmware_status_fresh = (
+                        self._read_physical_motion_status()
+                    )
+                    if not getattr(self.control, "without_arduino", False):
+                        if not firmware_status_fresh:
+                            self._reset_lane_loss_pulse_recovery(
+                                "fresh Arduino motion-ownership telemetry unavailable"
+                            )
+                            self._maintain_perception_safety_stop()
+                            if config_city.STREAM or config_city.DEBUG:
+                                self.handle_debug_stream(
+                                    result, frame,
+                                    int(getattr(self.control, "last_angle", None)
+                                        or getattr(config_city, "SERVO_CENTER", SERVO_CENTER)),
+                                    False, "Arduino motion status stale; STOP held", sign_text,
+                                )
+                            self._pace_control_loop()
+                            continue
+                        if firmware_status.get("doing_hardcode") is True:
+                            # The MCU owns the actuators for the entire queued
+                            # pulse route, including the gaps between segments.
+                            # No lane-loss state or host steering/throttle may
+                            # run until that ownership has been released.
+                            self._reset_lane_loss_pulse_recovery(
+                                "firmware-owned hardcode pulse motion"
+                            )
+                            if not self._report_control_progress():
+                                stop_for_actuator_failure(
+                                    self, config_city, "Hardcode control-progress watchdog"
+                                )
+                            if config_city.STREAM or config_city.DEBUG:
+                                hardcode_angle = firmware_status.get(
+                                    "servo",
+                                    getattr(self.control, "last_angle", None)
+                                    or getattr(config_city, "SERVO_CENTER", SERVO_CENTER),
+                                )
+                                self.handle_debug_stream(
+                                    result, frame, int(hardcode_angle), False,
+                                    "FIRMWARE HARD-CODE MOTION · lane policy suspended",
+                                    sign_text,
+                                )
+                            self._pace_control_loop()
+                            continue
+
                     lane_speed_limit, lane_state = apply_physical_lane_policy(
                         self, config_city, result, getattr(config_city, "SPEED", SPEED)
                     )
                     lane_missing = result.get("lane_type") == "none"
+                    if not lane_missing:
+                        recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+                        if recovery is not None and recovery.state != "IDLE":
+                            self._reset_lane_loss_pulse_recovery(
+                                "fresh lane geometry reacquired"
+                            )
                     publish_vision_debug(config_city, result)
                     self.fps.update()
                     if getattr(self, "metrics", None) is not None:
                         self.metrics.record_stage(
                             "lane", (time.monotonic() - lane_started) * 1000.0
                         )
-                    if getattr(self, "odometry", None) is not None:
-                        # The telemetry API returns a rolling tail, so loops overlap.
-                        # Only feed ODOM1 records; EncoderOdometry also rejects replayed
-                        # and out-of-order receive timestamps.
-                        for sample in self.control.encoder_telemetry(limit=8):
-                            if sample.get("extended"):
-                                self.odometry.ingest(
-                                    sample, received_at=sample["received_at"]
-                                )
                     confidence = None
                     if getattr(self, "confidence_estimator", None) is not None:
                         confidence_started = time.monotonic()
