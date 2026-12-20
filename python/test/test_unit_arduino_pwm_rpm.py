@@ -162,5 +162,16 @@ class ArduinoPwmRpmTests(unittest.TestCase):
 
 
 
+    def test_reverse_braking_firmware_acknowledges_legacy_and_neutral_stops(self):
+        firmware = (
+            PYTHON_ROOT.parent / "arduino" / "main" / "main.ino"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('beginReverseBrake(commandId, legacyMotorCommand ? 3 : 2)', firmware)
+        self.assertIn('acknowledgementKind == 3 ? "MOTOR_APPLIED"', firmware)
+        self.assertIn("REVERSE_BRAKE_MAX_DURATION_MS = 1800UL", firmware)
+        self.assertIn("(controlProgressExpired && !reverseBrakeActive)", firmware)
+
+
 if __name__ == "__main__":
     unittest.main()
