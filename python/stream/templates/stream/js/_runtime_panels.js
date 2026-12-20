@@ -1,3 +1,49 @@
+let lastFirmwareMotionRefreshAt=0;
+let firmwareMotionRefreshInFlight=false;
+async function refreshFirmwareMotionStatus(){
+  const target=$('ext_firmware_motion_status');
+  if(!target||firmwareMotionRefreshInFlight||Date.now()-lastFirmwareMotionRefreshAt<750)return;
+  firmwareMotionRefreshInFlight=true;
+  lastFirmwareMotionRefreshAt=Date.now();
+  try{
+    const response=await nativeFetch('/api/safety',{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
+    const status=data.arduino_motion_status;
+    if(!status){
+      target.textContent='No Arduino motion telemetry has been received yet.';
+    }else{
+      const freshness=status.fresh?'FRESH':'STALE';
+      const ownership=status.pulse_motion_owned?'PULSE OWNED':'IDLE';
+      let summary=ownership+' · '+freshness;
+      if(status.doing_hardcode){
+        summary+='\nHardcode #'+status.sequence_id
+          +' · completed '+status.completed_steps+'/'+status.total_steps
+          +' · current step '+status.current_step+'/'+status.total_steps
+          +' · queued '+status.queued_steps
+          +'\nActive step pulses '+status.active_step_progress_pulses
+          +'/'+status.active_step_target_pulses
+          +' · remaining route steps '+status.remaining_steps;
+      }else if(status.pulse_motion_owned){
+        summary+='\nFirmware pulse step '+status.active_step_progress_pulses
+          +'/'+status.active_step_target_pulses+' pulses';
+      }else if(status.sequence_state==='COMPLETED'||status.sequence_state==='ABORTED'){
+        summary+='\nLast hardcode #'+status.sequence_id+' · '+status.sequence_state
+          +' · completed '+status.completed_steps+'/'+status.total_steps
+          +' · remaining '+status.remaining_steps;
+      }
+      summary+='\nCumulative signed pulses: '+status.signed_pulses
+        +' · raw segment count: '+status.raw_count
+        +' · servo command: '+status.servo_command;
+      if(status.sample_age_s!=null)summary+=' · sample age '+status.sample_age_s+' s';
+      target.textContent=summary;
+    }
+  }catch(error){
+    target.textContent='Arduino motion telemetry unavailable: '+error.message;
+  }finally{
+    firmwareMotionRefreshInFlight=false;
+  }
+}
 function refreshRuntime(snapshot){
   const health = snapshot && snapshot.payload ? snapshot.payload
     : snapshot || (window.__streamLatestHealth && window.__streamLatestHealth.payload);
@@ -11,6 +57,7 @@ function refreshRuntime(snapshot){
     $('ext_sign_status').textContent=JSON.stringify(health.sign_detector||((h.resources||{}).sign_detector)||{active:false},null,2);
     $('ext_confidence_status').textContent=JSON.stringify({perception_confidence:health.perception_confidence,speed_decision:health.speed_decision},null,2);
     $('ext_obstacle_status').textContent=JSON.stringify(health.obstacle_diagnostics||null,null,2);
+    refreshFirmwareMotionStatus();
   }catch(err){$('ext_health_summary').textContent='Runtime telemetry unavailable: '+err.message;}
 }
 window.addEventListener('stream:health',function(event){
