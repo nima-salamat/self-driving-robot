@@ -148,7 +148,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
         self.control = RobotController(config=config_city)
         config_city.arduino_connection = self.control.connection
         config_city.robot_controller = self.control
-        if getattr(config_city, "ENCODER_MAP_ENABLED", False):
+        if (
+            getattr(config_city, "ENCODER_MAP_ENABLED", False)
+            or getattr(config_city, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False)
+        ):
             from controller.odometry import EncoderOdometry
             self.odometry = EncoderOdometry(
                 config_city.ENCODER_PULSE_DISTANCE_CM,
