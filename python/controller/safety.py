@@ -10,7 +10,7 @@ class ControllerSafetyMixin:
         if inhibited:
             self._motion_release_required = True
             if not self.motion_inhibited:
-                self.current_speed = 0
+                self.current_pwm = 0
                 self._last_motor_command_at = None
                 self.pid.reset()
             self.motion_inhibited = True
@@ -40,7 +40,7 @@ class ControllerSafetyMixin:
         self.motion_inhibited = False
         self._motion_release_required = False
         self.motion_inhibit_reason = None
-        self.current_speed = 0
+        self.current_pwm = 0
         self._last_motor_command_at = None
         self.pid.reset()
         return True
