@@ -674,7 +674,7 @@ int motorDirection = 1;
 bool reverseBrakingEnabled = false;
 bool reverseBrakeActive = false;
 uint32_t reverseBrakePendingCommandId = 0;
-uint8_t reverseBrakePendingAckKind = 0; // 1=STOPPED, 2=PWM_APPLIED
+uint8_t reverseBrakePendingAckKind = 0; // 1=STOPPED, 2=PWM_APPLIED, 3=MOTOR_APPLIED
 unsigned long reverseBrakeStartedAtMs = 0;
 unsigned long reverseBrakeLastPulseAtMs = 0;
 unsigned long reverseBrakeQuietTimeoutMs = 600UL;
@@ -1763,7 +1763,12 @@ void loop() {
       millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS;
   const bool controlProgressExpired =
       controlProgressLeaseEnabled && !controlProgressFresh();
-  if (motionActive && (hostHeartbeatExpired || controlProgressExpired)) {
+  // A normal reverse-brake request is itself a bounded firmware-owned stop
+  // sequence. The host may be awaiting its correlated STOPPED/PWM_APPLIED ACK
+  // and therefore temporarily not renewing the camera/control-progress lease.
+  // Keep the independent serial heartbeat watchdog active throughout braking.
+  if (motionActive &&
+      (hostHeartbeatExpired || (controlProgressExpired && !reverseBrakeActive))) {
     abortHardcodeSequence();
     queue.clear();
     stopMotor();
