@@ -1273,6 +1273,7 @@ void updateReverseBrake() {
   if (!reverseBrakeActive) return;
 
   const unsigned long nowMs = millis();
+  const unsigned long elapsedMs = nowMs - reverseBrakeStartedAtMs;
   const long raw = getPulseCount();
   long delta = raw - reverseBrakeLastRawCount;
   // Encoder.h stores a signed 16-bit count on Mega 2560; repair natural wrap.
@@ -1292,7 +1293,6 @@ void updateReverseBrake() {
   reverseBrakeLastRawCount = raw;
   lastRawForOdometry = raw;
 
-  const unsigned long elapsedMs = nowMs - reverseBrakeStartedAtMs;
   const bool encoderQuiet =
       elapsedMs >= REVERSE_BRAKE_MIN_DURATION_MS &&
       nowMs - reverseBrakeLastPulseAtMs >= reverseBrakeQuietTimeoutMs;
