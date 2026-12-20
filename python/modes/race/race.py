@@ -676,16 +676,21 @@ class Robot(
                     firmware_hardcode_active = (
                         firmware_status.get("doing_hardcode") is True
                     )
-                    if firmware_hardcode_active:
-                        # Keep STOP-sign perception alive, but do not interpret
-                        # absent lane geometry as lane loss while the MCU owns
-                        # a queued route or a pulse segment.
+                    firmware_pulse_owned = bool(
+                        firmware_status.get(
+                            "pulse_motion_owned", firmware_hardcode_active
+                        )
+                    )
+                    if firmware_pulse_owned:
+                        # STOP-sign perception remains active, but lane-loss
+                        # policy is suspended for all firmware-owned pulse
+                        # activity, not only multi-step hardcode routes.
                         self._reset_lane_loss_pulse_recovery(
-                            "firmware-owned hardcode pulse motion"
+                            "firmware-owned pulse motion"
                         )
                         if not self._report_control_progress():
                             stop_for_actuator_failure(
-                                self, config_race, "Hardcode control-progress watchdog"
+                                self, config_race, "Firmware pulse control-progress watchdog"
                             )
 
                 lane_missing = (
