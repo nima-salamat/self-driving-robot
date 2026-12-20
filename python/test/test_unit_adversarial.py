@@ -312,10 +312,10 @@ class ControllerAdversarialTests(unittest.TestCase):
 
             self.assertFalse(controller.set_angle(110))
             self.assertIsNone(controller.last_angle)
-            self.assertFalse(controller.motor(150))
-            self.assertEqual(controller.current_speed, 0)
+            self.assertFalse(controller.set_pwm(150))
+            self.assertEqual(controller.current_pwm, 0)
 
-    def test_unchanged_motor_speed_is_sent_on_every_control_iteration(self):
+    def test_unchanged_pwm_is_sent_on_every_control_iteration(self):
         from controller import controller as controller_module
 
         with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
@@ -325,9 +325,9 @@ class ControllerAdversarialTests(unittest.TestCase):
             controller._motion_release_required = False
 
             for expected_count in (1, 2, 3):
-                self.assertTrue(controller.motor(220))
+                self.assertTrue(controller.set_pwm(220))
                 self.assertEqual(
-                    controller.connection.commands.count("motor 220\n"),
+                    controller.connection.commands.count("pwm 220\n"),
                     expected_count,
                 )
 
@@ -372,12 +372,12 @@ class ControllerAdversarialTests(unittest.TestCase):
             config = make_controller_config()
             controller = controller_module.RobotController(config=config)
             controller.last_angle = 110
-            controller.current_speed = 150
+            controller.current_pwm = 150
 
             controller.connection.connected = False
             controller._sync_connection_state()
             self.assertIsNone(controller.last_angle)
-            self.assertEqual(controller.current_speed, 0)
+            self.assertEqual(controller.current_pwm, 0)
 
             controller.connection.connected = True
             controller.connection.commands.clear()
@@ -422,7 +422,7 @@ class ControllerAdversarialTests(unittest.TestCase):
             controller = controller_module.RobotController(make_controller_config())
             controller.set_motion_inhibited(True, reason="traffic_stop")
 
-            self.assertFalse(controller.motor(200))
+            self.assertFalse(controller.set_pwm(200))
             self.assertFalse(controller.servo(110))
             self.assertFalse(controller.set_angle(110))
             self.assertFalse(controller.set_angle_by_error(20, "both"))
@@ -447,7 +447,7 @@ class ControllerAdversarialTests(unittest.TestCase):
                 controller.set_motion_inhibited(False, reason="traffic_sign_cleared")
             )
             self.assertTrue(controller.motion_inhibited)
-            self.assertFalse(controller.motor(120))
+            self.assertFalse(controller.set_pwm(120))
 
             controller.connection.result = True
             self.assertTrue(
@@ -458,8 +458,8 @@ class ControllerAdversarialTests(unittest.TestCase):
                 controller.connection.commands,
                 ["motion enable\n", "motion enable\n"],
             )
-            self.assertTrue(controller.motor(120))
-            self.assertEqual(controller.connection.commands[-1], "motor 120\n")
+            self.assertTrue(controller.set_pwm(120))
+            self.assertEqual(controller.connection.commands[-1], "pwm 120\n")
 
 
 class SignFreshnessAdversarialTests(unittest.TestCase):
