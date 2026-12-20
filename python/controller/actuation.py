@@ -3,6 +3,15 @@ import time
 
 
 class ControllerActuationMixin:
+    @property
+    def current_speed(self):
+        """Backward-compatible alias; physical controller state is stored as PWM."""
+        return getattr(self, "current_pwm", 0)
+
+    @current_speed.setter
+    def current_speed(self, value):
+        self.current_pwm = value
+
     def servo(self, angle: int):
         self._sync_connection_state()
         if self.motion_inhibited or self._motion_release_required:
@@ -15,35 +24,35 @@ class ControllerActuationMixin:
         self._last_command_deferred = False
         return self._send_command(f"servo {angle}", expected_ack="SERVO_APPLIED")
 
-    def motor(self, speed: int):
+    def pwm(self, pwm: int):
         self._last_command_deferred = False
         self._sync_connection_state()
         sync_front_guard = getattr(self, "sync_front_sensor_guard", None)
         if callable(sync_front_guard) and not sync_front_guard():
-            self.current_speed = 0
+            self.current_pwm = 0
             self._last_motor_command_at = None
             return False
         if self.motion_inhibited or self._motion_release_required:
             return False
-        if speed > 255:
-            speed = 255
-        elif speed < -255:
-            speed = -255
+        if pwm > 255:
+            pwm = 255
+        elif pwm < -255:
+            pwm = -255
 
-        if speed == 0:
+        if pwm == 0:
             now = time.monotonic()
             refresh_interval = max(
                 0.0,
                 float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.0)),
             )
             if (
-                self.current_speed == 0
+                self.current_pwm == 0
                 and self._last_motor_command_at is not None
                 and now - self._last_motor_command_at < refresh_interval
             ):
                 return True
-            command = "motor 0"
-            success = self._send_command(command, expected_ack="MOTOR_APPLIED")
+            command = "pwm 0"
+            success = self._send_command(command, expected_ack="PWM_APPLIED")
             acknowledgement = getattr(
                 self.connection, "last_confirmed_acknowledgement", None
             )
@@ -55,14 +64,14 @@ class ControllerActuationMixin:
             ):
                 self._last_command_deferred = True
                 return True
-            self.current_speed = 0
+            self.current_pwm = 0
             self._last_motor_command_at = time.monotonic() if success else None
             self.last_motor_interlock = None
             self._last_motor_interlock_attempt_at = None
             return success
 
         now = time.monotonic()
-        if speed > 0 and getattr(self, "last_motor_interlock", None) == "front_sensor":
+        if pwm > 0 and getattr(self, "last_motor_interlock", None) == "front_sensor":
             retry_interval = max(
                 0.05,
                 float(getattr(self.config, "MOTOR_FRONT_SENSOR_RETRY_INTERVAL", 0.25)),
@@ -71,9 +80,9 @@ class ControllerActuationMixin:
             if last_attempt is not None and now - last_attempt < retry_interval:
                 return False
 
-        if speed != 0 and not self.without_arduino and not self.connection.connected:
+        if pwm != 0 and not self.without_arduino and not self.connection.connected:
             self.connection.send_command("stop\n")
-            self.current_speed = 0
+            self.current_pwm = 0
             self._last_motor_command_at = None
             self.last_motor_interlock = None
             self._last_motor_interlock_attempt_at = None
@@ -84,14 +93,14 @@ class ControllerActuationMixin:
             float(getattr(self.config, "MOTOR_COMMAND_REFRESH_INTERVAL", 0.0)),
         )
         if (
-            self.current_speed == speed
+            self.current_pwm == pwm
             and self._last_motor_command_at is not None
             and now - self._last_motor_command_at < refresh_interval
         ):
             return True
 
-        command = f"motor {speed}"
-        success = self._send_command(command, expected_ack="MOTOR_APPLIED")
+        command = f"pwm {pwm}"
+        success = self._send_command(command, expected_ack="PWM_APPLIED")
         acknowledgement = getattr(
             self.connection, "last_confirmed_acknowledgement", None
         )
@@ -107,14 +116,14 @@ class ControllerActuationMixin:
 
         is_front_sensor_block = (
             not success
-            and speed > 0
+            and pwm > 0
             and isinstance(acknowledgement, dict)
             and acknowledgement.get("command") == command
             and acknowledgement.get("status") == "FRONT_SENSOR_BLOCKED"
         )
 
         if success:
-            self.current_speed = speed
+            self.current_pwm = pwm
             self._last_motor_command_at = time.monotonic()
             self.last_motor_interlock = None
             self._last_motor_interlock_attempt_at = None
@@ -122,18 +131,39 @@ class ControllerActuationMixin:
             # The MCU did receive and reject this exact command for a known
             # sensor interlock. Keep the robot stopped, but don't turn this
             # expected safety hold into a permanent host actuator fault.
-            self.current_speed = 0
+            self.current_pwm = 0
             self._last_motor_command_at = None
             self.last_motor_interlock = "front_sensor"
             self._last_motor_interlock_attempt_at = now
         else:
             # Transport errors and all other firmware rejections remain hard
             # actuator failures and are handled by the mode's fail-safe path.
-            self.current_speed = 0
+            self.current_pwm = 0
             self._last_motor_command_at = None
             self.last_motor_interlock = None
             self._last_motor_interlock_attempt_at = None
         return success
+
+    def motor(self, speed: int):
+        """Legacy Python API alias; new code should call pwm()."""
+        return self.pwm(speed)
+
+    def set_pwm(self, pwm: int):
+        return self.pwm(pwm)
+
+    def set_speed(self, speed: int):
+        """Legacy Python API alias; new code should call set_pwm()."""
+        return self.set_pwm(speed)
+
+    def forward(self, pwm: int = None):
+        if pwm is None:
+            pwm = self.current_pwm if self.current_pwm > 0 else 150
+        return self.pwm(abs(pwm))
+
+    def backward(self, pwm: int = None):
+        if pwm is None:
+            pwm = self.current_pwm if self.current_pwm < 0 else -150
+        return self.pwm(-abs(pwm))
 
     def stop(self, reason=None):
         """Stop the robot and optionally record whether firmware confirmed it."""
