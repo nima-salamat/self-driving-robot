@@ -610,6 +610,11 @@ class ArduinoConnection:
         self._confirmed_ack_local.value = None
         if not self.automatic_commands_enabled:
             return False
+        # Reverse braking is bounded by the firmware's 1.8 s maximum. Allow a
+        # normal STOP/neutral request to receive its ACK after the brake cycle
+        # without an early host timeout and an unnecessary duplicate command.
+        if str(command).strip().lower() in {"stop", "pwm 0", "motor 0"}:
+            timeout = max(float(timeout), 2.1)
         return self._send_confirmed_command(command, expected_status, timeout)
 
     def send_lane_manual_safety(self, timeout=0.5):
