@@ -658,7 +658,7 @@ long targetPulses = 0;
 int currentMotorSpeed = 0;
 int motorDirection = 1;
 // Separate signed estimate; raw segment count remains resettable for PulseQueue.
-volatile long cumulativeSignedPulses = 0;
+int64_t cumulativeSignedPulses = 0;
 long lastRawForOdometry = 0;
 uint16_t odometryEpoch = 1; // host also declares a discontinuity on serial reconnect.
 bool encoderTelemetryEnabled = false;
@@ -720,8 +720,52 @@ PULSE QUEUE
 ========================= */
 PulseQueue queue(16);
 
-// Ignore serial input for the full lifetime of a queued hardcoded sequence.
+// Hardcode route progress is kept independently from the pulse queue's live count.
+// The queue count falls as steps are dequeued, so it cannot represent total route size.
 bool hardcodeSequenceActive = false;
+uint32_t hardcodeSequenceId = 0;
+uint16_t hardcodeSequenceTotalSteps = 0;
+uint16_t hardcodeSequenceCompletedSteps = 0;
+uint16_t hardcodeSequenceCurrentStep = 0;
+// 0=idle/other pulse motion, 1=active, 2=completed, 3=aborted/faulted.
+uint8_t hardcodeSequenceState = 0;
+
+void beginHardcodeSequence() {
+  const int queuedSteps = queue.count();
+  if (queuedSteps <= 0) return;
+
+  hardcodeSequenceId++;
+  if (hardcodeSequenceId == 0) hardcodeSequenceId = 1;
+  hardcodeSequenceTotalSteps = (uint16_t)queuedSteps;
+  hardcodeSequenceCompletedSteps = 0;
+  hardcodeSequenceCurrentStep = 0;
+  hardcodeSequenceState = 1;
+  hardcodeSequenceActive = true;
+}
+
+void completeHardcodeStep() {
+  if (!hardcodeSequenceActive || hardcodeSequenceState != 1 ||
+      hardcodeSequenceCurrentStep == 0) return;
+  if (hardcodeSequenceCompletedSteps < hardcodeSequenceTotalSteps) {
+    hardcodeSequenceCompletedSteps++;
+  }
+  hardcodeSequenceCurrentStep = 0;
+}
+
+void finishHardcodeSequence() {
+  if (hardcodeSequenceState == 1) {
+    hardcodeSequenceCompletedSteps = hardcodeSequenceTotalSteps;
+    hardcodeSequenceCurrentStep = 0;
+    hardcodeSequenceState = 2;
+  }
+  hardcodeSequenceActive = false;
+}
+
+void abortHardcodeSequence() {
+  if (hardcodeSequenceState == 1) hardcodeSequenceState = 3;
+  hardcodeSequenceCurrentStep = 0;
+  hardcodeSequenceActive = false;
+}
 
 /* =========================
 LANE LOGIC
@@ -880,7 +924,7 @@ void synchronizeOdometry() {
     int direction = motorDirection;
     if (currentMotorSpeed < 0) direction = -1;
     else if (currentMotorSpeed > 0) direction = 1;
-    cumulativeSignedPulses += (long long)abs(delta) * direction;
+    cumulativeSignedPulses += (int64_t)abs(delta) * direction;
   }
   lastRawForOdometry = raw;
 }
@@ -1068,6 +1112,12 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
 
   targetPulses = pulses;
   movingByPulses = true;
+  if (hardcodeSequenceActive && hardcodeSequenceState == 1) {
+    hardcodeSequenceCurrentStep = hardcodeSequenceCompletedSteps + 1;
+    if (hardcodeSequenceCurrentStep > hardcodeSequenceTotalSteps) {
+      hardcodeSequenceCurrentStep = hardcodeSequenceTotalSteps;
+    }
+  }
   isPulsePaused = false;
   pulseStartupInitialEncoderCount = getPulseCount();
   pulseStartupRetryPending = false;
@@ -1202,6 +1252,25 @@ char motionChar() {
   return 'B';
 }
 
+// AVR Print has no portable long-long overload; emit the full signed 64-bit
+// cumulative pulse estimate as decimal without truncating it to 32 bits.
+void printSignedPulseTotal(int64_t value) {
+  uint64_t magnitude;
+  bool negative = value < 0;
+  if (negative) magnitude = (uint64_t)(-(value + 1)) + 1ULL;
+  else magnitude = (uint64_t)value;
+
+  char digits[20];
+  uint8_t length = 0;
+  do {
+    digits[length++] = (char)('0' + (magnitude % 10ULL));
+    magnitude /= 10ULL;
+  } while (magnitude > 0 && length < sizeof(digits));
+
+  if (negative) Serial.print('-');
+  while (length > 0) Serial.print(digits[--length]);
+}
+
 void sendStatus() {
   int rdist = ultraRight.getCm();
   int ldist = ultraLeft.getCm();
@@ -1225,8 +1294,8 @@ void sendStatus() {
   Serial.print(pulseMotionOwned ? 1 : 0);
   if (encoderTelemetryEnabled) {
     synchronizeOdometry();
-    Serial.print(" ODOM1 ");
-    Serial.print(cumulativeSignedPulses);
+    Serial.print(" ODOM2 ");
+    printSignedPulseTotal(cumulativeSignedPulses);
     Serial.print(' ');
     Serial.print(getPulseCount());
     Serial.print(' ');
@@ -1245,6 +1314,24 @@ void sendStatus() {
     Serial.print(ultraSide.sampleSeq);
     Serial.print(' ');
     Serial.print(ultraSide.sampleSeq ? (unsigned long)(millis() - ultraSide.lastReadMs) : 0xFFFFFFFFUL);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceId);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceState);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceTotalSteps);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceCompletedSteps);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceCurrentStep);
+    Serial.print(' ');
+    Serial.print(queue.count());
+    Serial.print(' ');
+    Serial.print((pulseMotionOwned && movingByPulses) ? targetPulses : 0);
+    Serial.print(' ');
+    long activeProgress = (pulseMotionOwned && movingByPulses) ? abs(getPulseCount()) : 0;
+    if (activeProgress > targetPulses) activeProgress = targetPulses;
+    Serial.print(activeProgress);
   }
   Serial.println();
 }
