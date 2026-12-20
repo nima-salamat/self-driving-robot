@@ -574,7 +574,7 @@ class StreamApiTests(unittest.TestCase):
     def test_stream_settings_search_indexes_and_opens_modal_controls(self):
         search_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_search.js").read_text(encoding="utf-8")
         maneuver_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_maneuver_dialogs.js").read_text(encoding="utf-8")
-        motion_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_motion.html").read_text(encoding="utf-8")
+        motion_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_settings_motion.html").read_text(encoding="utf-8")
 
         self.assertIn("ext_pid_settings_dialog", search_js)
         self.assertIn("openPidConfigDialog", search_js)
