@@ -761,6 +761,20 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
+                if lane_state == "HARD_CODE_MOTION":
+                    hardcode_angle = int(
+                        result.get("steering_angle")
+                        or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, hardcode_angle,
+                            "FIRMWARE HARD-CODE MOTION · lane policy suspended",
+                            sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
                 # A perception STOP may only be released after this cycle has
                 # produced an accepted, fresh lane-policy result.
                 if not self._release_perception_safety_stop():
