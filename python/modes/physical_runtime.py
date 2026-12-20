@@ -575,6 +575,19 @@ class PhysicalModeRuntimeMixin:
                 "steering_angle": None,
             }
 
+        if bool(getattr(self, "_lane_loss_pulse_recovery_latched", False)):
+            self._maintain_perception_safety_stop()
+            return {
+                "state": "LATCHED_STOP",
+                "reason": "pulse recovery ended; waiting for fresh lane reacquisition",
+                "progress_pulses": 0,
+                "target_pulses": int(
+                    getattr(config, "LANE_LOSS_RECOVERY_PULSES", 20)
+                ),
+                "steering_angle": getattr(control, "last_angle", None),
+                "speed_pwm": 0,
+            }
+
         recovery = getattr(self, "_lane_loss_pulse_recovery", None)
         if recovery is None:
             recovery = PulseLaneLossRecovery(config)
