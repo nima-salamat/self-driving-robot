@@ -898,9 +898,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     continue
 
                 if lane_state == "PULSE_RECOVERY":
-                    if not self._release_perception_safety_stop():
-                        self._pace_control_loop()
-                        continue
                     recovery_result = self._advance_lane_loss_pulse_recovery(
                         firmware_status
                     )
