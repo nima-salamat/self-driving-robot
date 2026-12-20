@@ -1176,7 +1176,9 @@ class StreamRuntimeMixin:
             "stop",
             "status",
             "heartbeat",
-            "motor 0",
+            "motor 0",  # legacy neutral command
+            "pwm 0",     # canonical neutral PWM command
+            "rpm",       # read-only wheel telemetry request
             "lane manual",
             "lane stop",
             "save",
@@ -1272,7 +1274,7 @@ class StreamRuntimeMixin:
                     stop_reason
                     + " This command can move the robot or release a safety latch, so it was not sent. "
                     + "While stopped, diagnostics and non-motion maintenance commands are allowed "
-                    + "(status, heartbeat, stop, lane manual/stop, set left/right, save, encoder telemetry, LEDs)."
+                    + "(status, heartbeat, stop, pwm 0, rpm, lane manual/stop, set left/right, save, encoder telemetry, LEDs)."
                 ),
                 delivery_status="not_sent",
                 safety_blocked=True,
