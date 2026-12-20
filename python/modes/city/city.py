@@ -699,7 +699,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         self._pace_control_loop()
                         continue
 
-                    if lane_missing and not firmware_hardcode_active:
+                    if lane_missing and not firmware_pulse_owned:
                         held_angle = self.control.last_angle
                         if held_angle is None:
                             held_angle = self.control.current_angle
