@@ -570,17 +570,22 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         firmware_hardcode_active = (
                             firmware_status.get("doing_hardcode") is True
                         )
-                        if firmware_hardcode_active:
-                            # The MCU owns the actuators for the entire queued
-                            # pulse route, including the gaps between segments.
-                            # Keep sign/crosswalk perception alive, but suspend
-                            # lane-loss policy and host steering/throttle.
+                        firmware_pulse_owned = bool(
+                            firmware_status.get(
+                                "pulse_motion_owned", firmware_hardcode_active
+                            )
+                        )
+                        if firmware_pulse_owned:
+                            # The MCU owns the actuator path for the full pulse
+                            # step or queued hardcode route, including gaps
+                            # between steps. Keep STOP/crosswalk perception
+                            # alive, but never run lane-loss policy concurrently.
                             self._reset_lane_loss_pulse_recovery(
-                                "firmware-owned hardcode pulse motion"
+                                "firmware-owned pulse motion"
                             )
                             if not self._report_control_progress():
                                 stop_for_actuator_failure(
-                                    self, config_city, "Hardcode control-progress watchdog"
+                                    self, config_city, "Firmware pulse control-progress watchdog"
                                 )
 
                     lane_missing = result.get("lane_type") == "none"
