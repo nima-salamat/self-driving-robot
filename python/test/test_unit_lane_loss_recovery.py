@@ -127,6 +127,33 @@ class PulseLaneLossRecoveryTests(unittest.TestCase):
         self.assertEqual(state, PulseLaneLossRecovery.HARD_CODE)
         self.assertEqual(recovery.progress_pulses, 0)
 
+    def test_generic_pulse_ownership_is_not_misclassified_as_hardcode(self):
+        recovery = PulseLaneLossRecovery(make_config())
+        state = recovery.start(
+            sample(
+                100.0,
+                pulses=500,
+                doing_hardcode=False,
+                pulse_motion_owned=True,
+            ),
+            last_acknowledged_angle=95,
+            now=100.0,
+        )
+        self.assertEqual(state, PulseLaneLossRecovery.HARD_CODE)
+        self.assertEqual(recovery.progress_pulses, 0)
+        self.assertEqual(recovery.target_pulses, 0)
+
+    def test_legacy_odom1_is_not_accepted_for_pulse_recovery(self):
+        recovery = PulseLaneLossRecovery(make_config())
+        legacy = sample(100.0, pulses=500, telemetry_version=1)
+        state = recovery.start(
+            legacy,
+            last_acknowledged_angle=95,
+            now=100.0,
+        )
+        self.assertEqual(state, PulseLaneLossRecovery.FAILED)
+        self.assertIn("ODOM2", recovery.reason)
+
     def test_missing_or_stale_odometry_never_starts_blind_motion(self):
         recovery = PulseLaneLossRecovery(make_config())
         state = recovery.start(
