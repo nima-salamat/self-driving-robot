@@ -19,6 +19,16 @@ MODE_CASES = (
 )
 
 
+def structured_camera_frame(shape):
+    """Return a synthetic non-flat frame for camera-dependent behavior tests."""
+    frame = np.full(shape, 32, dtype=np.uint8)
+    frame[::8, :, :] = 64
+    frame[:, ::8, :] = 48
+    return frame
+
+
+
+
 class FakeControl:
     """Serial-free controller that records every attempted command."""
 
@@ -210,7 +220,7 @@ class StopHoldModeTests(unittest.TestCase):
         robot.health = None
         robot.runtime_exception = None
         robot._next_control_time = 0.0
-        frame = np.full((48, 64, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((48, 64, 3))
         robot.fps = Mock()
         robot.camera = Mock()
         robot.camera.capture_frame.return_value = (frame, frame.copy())
@@ -234,7 +244,7 @@ class StopHoldModeTests(unittest.TestCase):
         robot.close.assert_called_once()
 
     def test_lane_overlay_exception_keeps_raw_stream_frame_available(self):
-        frame = np.full((48, 64, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((48, 64, 3))
 
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name):
@@ -283,7 +293,7 @@ class StopHoldModeTests(unittest.TestCase):
                 )
 
     def test_inhibited_diagnostic_cycle_keeps_sensing_without_motion_commands(self):
-        frame = np.full((48, 64, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((48, 64, 3))
         result = {
             "steering_angle": 95,
             "error": 0,
@@ -324,7 +334,7 @@ class StopHoldModeTests(unittest.TestCase):
                 robot.fps.update.assert_called_once()
 
     def test_completed_stop_is_consumed_without_threshold_submission_and_blocks_motion(self):
-        frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((240, 320, 3))
 
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name):
@@ -664,7 +674,7 @@ class StopHoldModeTests(unittest.TestCase):
                 )
 
     def test_stop_hold_repeats_without_motion_and_keeps_debug_stream_live(self):
-        frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((240, 320, 3))
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name):
                 robot = self.make_robot(mode_module)
