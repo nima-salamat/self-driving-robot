@@ -650,6 +650,9 @@ class PhysicalModeRuntimeMixin:
             return result
 
         if state in {PulseLaneLossRecovery.COMPLETE, PulseLaneLossRecovery.FAILED}:
+            # One lane-loss episode gets one encoder-distance budget. Never
+            # start another X-pulse blind drive on the next camera frame.
+            self._lane_loss_pulse_recovery_latched = True
             recovery.reset()
             policy = getattr(self, "_physical_lane_policy", None)
             if policy is not None:
