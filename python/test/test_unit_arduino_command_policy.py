@@ -94,7 +94,7 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
 
     def test_firmware_hardcode_status_covers_the_entire_queued_pulse_owner(self):
         firmware = (
-            PYTHON_ROOT / "arduino" / "main" / "main.ino"
+            PYTHON_ROOT.parent / "arduino" / "main" / "main.ino"
         ).read_text(encoding="utf-8")
         self.assertIn("const bool pulseMotionOwned", firmware)
         self.assertIn("movingByPulses || isPulsePaused || pulseStartupRetryPending", firmware)
