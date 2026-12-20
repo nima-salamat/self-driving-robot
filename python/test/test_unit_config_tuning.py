@@ -38,6 +38,32 @@ class ConfigTuningTests(unittest.TestCase):
                 self.assertEqual(_validate(key, 1000), 1000)
                 with self.assertRaises(ValueError):
                     _validate(key, -1)
+    def test_lane_loss_pulse_recovery_defaults_are_mode_specific_and_json_backed(self):
+        for config, filename in (
+            (config_city, "city.json"),
+            (config_race, "race.json"),
+        ):
+            saved = json.loads((PYTHON_ROOT / filename).read_text(encoding="utf-8"))
+            with self.subTest(mode=config.MODE):
+                self.assertIs(config.LANE_LOSS_PULSE_RECOVERY_ENABLED, False)
+                self.assertIs(saved["LANE_LOSS_PULSE_RECOVERY_ENABLED"], False)
+                self.assertEqual(
+                    saved["LANE_LOSS_RECOVERY_PULSES"],
+                    config.LANE_LOSS_RECOVERY_PULSES,
+                )
+                self.assertEqual(
+                    saved["LANE_LOSS_RECOVERY_SPEED"],
+                    config.LANE_LOSS_RECOVERY_SPEED,
+                )
+                self.assertEqual(
+                    saved["LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S"],
+                    config.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S,
+                )
+                self.assertEqual(
+                    saved["LANE_LOSS_RECOVERY_MAX_DURATION_S"],
+                    config.LANE_LOSS_RECOVERY_MAX_DURATION_S,
+                )
+
     def test_default_sequences_are_valid_for_each_mode(self):
         city_sequences = (
             config_city.OBSTACLE_LANE_LEFT_SEQUENCE,
