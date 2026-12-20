@@ -199,6 +199,8 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
             "heartbeat",
             "stop",
             "motor 0",
+            "pwm 0",
+            "rpm",
             "lane manual",
             "lane stop",
             "set left f 120 50 95",
@@ -220,6 +222,7 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
 
         blocked = (
             "motor 120",
+            "pwm 120",
             "servo 95",
             "f 120 50 95",
             "resume",
@@ -300,7 +303,7 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
             PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_command_terminal.js"
         ).read_text(encoding="utf-8")
         for command in (
-            "status", "stop", "heartbeat", "motor 0", "lane manual",
+            "status", "stop", "heartbeat", "motor 0", "pwm 0", "rpm", "lane manual",
             "lane stop", "set left", "set right", "save",
             "encoder telemetry on", "encoder telemetry off",
         ):
