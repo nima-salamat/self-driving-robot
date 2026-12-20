@@ -507,7 +507,10 @@ class RobotController(
                 if not self.sync_front_sensor_guard(force=True):
                     raise RuntimeError("Front-sensor guard was not acknowledged after serial reconnect")
                 if not self.sync_reverse_braking(force=True):
-                    raise RuntimeError("Reverse-braking setting was not acknowledged after serial reconnect")
+                    logger.error(
+                        "Reverse-braking setting was not acknowledged after serial reconnect; "
+                        "nonzero actuation remains blocked until synchronization succeeds."
+                    )
         if connected and getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False) and not getattr(self, "_adaptive_mode_ready", False):
             self._adaptive_mode_ready = self.request_adaptive_lane_mode(
                 getattr(self.config, "OBSTACLE_STOP_DISTANCE_CM", 4.0)
