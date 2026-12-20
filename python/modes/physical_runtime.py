@@ -532,6 +532,29 @@ class PhysicalModeRuntimeMixin:
         except (TypeError, ValueError, OverflowError):
             return latest, False
         fresh = math.isfinite(age) and 0.0 <= age <= 0.5
+        previous_status = getattr(self, "_last_firmware_motion_status", None)
+        previous_pulse_owned = bool(
+            isinstance(previous_status, dict)
+            and previous_status.get(
+                "pulse_motion_owned", previous_status.get("doing_hardcode", False)
+            )
+        )
+        current_pulse_owned = bool(
+            latest.get("pulse_motion_owned", latest.get("doing_hardcode", False))
+        )
+        if current_pulse_owned or previous_pulse_owned:
+            # Firmware pulse routes can change the servo without a Python
+            # set_angle ACK. Synchronize the controller's remembered angle
+            # from the MCU's last servo command as ownership starts/ends.
+            reported_servo = latest.get("servo")
+            if (
+                isinstance(reported_servo, int)
+                and not isinstance(reported_servo, bool)
+                and 0 <= reported_servo <= 180
+            ):
+                control.last_angle = int(reported_servo)
+                control.current_angle = int(reported_servo)
+
         self._last_firmware_motion_status = latest
         self._last_firmware_motion_status_at = float(received_at)
 
