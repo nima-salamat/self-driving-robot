@@ -202,21 +202,55 @@ class PhysicalLanePolicy:
             and self.last_good_at is not None
             and getattr(control, "last_angle", None) is not None
         ):
-            # A brief dropout may reuse the last acknowledged steering angle,
-            # but only while both the loss timer and last-good-frame age remain
-            # within their explicit bounds. Configuration must never turn this
-            # recovery window into indefinite open-loop driving.
             if self.loss_started_at is None:
                 self.loss_started_at = now
-            loss_limit = self._bounded_float(
-                getattr(self.config, "LANE_LOSS_MAX_SECONDS", 0.2),
-                0.2, 0.0, 1.0,
-            )
             diagnostics["lane_loss_age_ms"] = round(
                 (now - self.loss_started_at) * 1000.0, 2
             )
             diagnostics["last_good_age_ms"] = round(
                 (now - self.last_good_at) * 1000.0, 2
+            )
+            diagnostics["steering_fallback"] = "last_acknowledged"
+
+            if bool(getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False)):
+                # Pulse recovery is bounded by the encoder distance target. The
+                # mode runtime owns encoder validation, hardcode exclusion,
+                # no-progress detection, and the final STOP latch.
+                recovery_speed = getattr(
+                    self.config, "LANE_LOSS_RECOVERY_SPEED", 80
+                )
+                if (
+                    isinstance(recovery_speed, bool)
+                    or not isinstance(recovery_speed, int)
+                    or not 1 <= recovery_speed <= 255
+                ):
+                    return safe_stop("lane-loss recovery PWM is outside 1..255")
+                state = "PULSE_RECOVERY"
+                target = recovery_speed
+                reason = (
+                    "lane markings lost after acquisition; holding the last acknowledged "
+                    "steering angle until the configured encoder-pulse target is reached"
+                )
+                self.speed_limit = target
+                self.state = state
+                diagnostics.update({
+                    "state": state,
+                    "speed_limit": target,
+                    "target_speed_limit": target,
+                    "pulse_recovery_enabled": True,
+                    "pulse_recovery_target": getattr(
+                        self.config, "LANE_LOSS_RECOVERY_PULSES", None
+                    ),
+                    "reason": reason,
+                })
+                self.last_diagnostics = dict(diagnostics)
+                return target, state, reason
+
+            # Legacy short-dropout grace is retained only when pulse recovery is
+            # disabled. It cannot replace the encoder-distance recovery mode.
+            loss_limit = self._bounded_float(
+                getattr(self.config, "LANE_LOSS_MAX_SECONDS", 0.2),
+                0.2, 0.0, 1.0,
             )
             diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
             within_bounded_recovery = (
@@ -232,7 +266,6 @@ class PhysicalLanePolicy:
                 target = int(maximum * factor)
                 reason = "brief lane dropout; retaining acknowledged steering at reduced speed"
                 diagnostics["lane_loss_unbounded"] = False
-                diagnostics["steering_fallback"] = "last_acknowledged"
             else:
                 return safe_stop("lane loss exceeded its bounded recovery interval")
         else:
