@@ -1155,8 +1155,8 @@ void enterForceStop() {
   if (hostAdaptiveMode) adaptiveWatchdogLatched = true;
   hostAdaptiveMode = false;
   hostStopRequested = true;
+  abortHardcodeSequence();
   queue.clear();
-  hardcodeSequenceActive = false;
   stopMotor();
   targetPulses = 0;
   laneState = LANE_NORMAL;
@@ -1206,10 +1206,11 @@ LANE FUNCTIONS
 ========================= */
 void startLaneChangeLeft() {
   if (laneState != LANE_NORMAL) return;
+  abortHardcodeSequence();
   queue.clear();
   // Use dynamically loaded sequence instead of hardcoded strings.
   queue.parseAndEnqueue(currentConfig.leftSequence);
-  if (queue.count() > 0) hardcodeSequenceActive = true;
+  beginHardcodeSequence();
   laneState = LANE_LEFT;
   lane = 'L';
   laneChangeStart = millis();
@@ -1219,10 +1220,11 @@ void startLaneChangeLeft() {
 
 void startReturnToRightLane() {
   if (laneState == LANE_RETURNING) return;
+  abortHardcodeSequence();
   queue.clear();
   // Use dynamically loaded sequence instead of hardcoded strings.
   queue.parseAndEnqueue(currentConfig.rightSequence);
-  if (queue.count() > 0) hardcodeSequenceActive = true;
+  beginHardcodeSequence();
   laneState = LANE_RETURNING;
   laneChangeStart = millis();
   sidePassState = SIDE_WAITING_OBSTACLE;
@@ -1393,9 +1395,9 @@ void applyAdaptiveStartupPWM() {
         // then retry it. movingByPulses stays true, so later queue entries cannot
         // overtake this command. Progress already counted is preserved.
         if (pulseStartupRetries >= PULSE_MAX_STARTUP_RETRIES) {
+          abortHardcodeSequence();
           queue.clear();
           stopMotor();
-          hardcodeSequenceActive = false;
           targetPulses = 0;
           hostStopRequested = true;
           pulseFaultLatched = true;
@@ -1486,9 +1488,9 @@ void loop() {
   const bool controlProgressExpired =
       controlProgressLeaseEnabled && !controlProgressFresh();
   if (motionActive && (hostHeartbeatExpired || controlProgressExpired)) {
+    abortHardcodeSequence();
     queue.clear();
     stopMotor();
-    hardcodeSequenceActive = false;
     targetPulses = 0;
     startServoMoveImmediate(SERVO_CENTER);
     adaptiveWatchdogLatched = true;
@@ -1680,8 +1682,8 @@ void loop() {
       }
     }
     else if (work == "stop") {
+      abortHardcodeSequence();
       queue.clear();
-      hardcodeSequenceActive = false;
       stopMotor();
       targetPulses = 0;
       laneState = LANE_NORMAL;
@@ -1838,9 +1840,11 @@ void loop() {
         printFrontSensorDiagnostic();
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
+        abortHardcodeSequence();
+        queue.clear();
         queue.parseAndEnqueue(work);
         if (queue.count() > 0) {
-          hardcodeSequenceActive = true;
+          beginHardcodeSequence();
           if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" PULSE_ACCEPTED"); }
         } else if (commandId) {
           Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
@@ -1884,9 +1888,9 @@ void loop() {
         (millis() - pulseStepStartedAt > PULSE_STEP_TIMEOUT_MS ||
          (!pulseStartupRetryPending &&
           millis() - pulseLastProgressAt > PULSE_NO_PROGRESS_TIMEOUT_MS))) {
+      abortHardcodeSequence();
       queue.clear();
       stopMotor();
-      hardcodeSequenceActive = false;
       targetPulses = 0;
       hostStopRequested = true;
       pulseFaultLatched = true;
@@ -1987,6 +1991,7 @@ void loop() {
 
   // Backward-compatible absolute completion logic check.
   if (movingByPulses && !isPulsePaused && abs(getPulseCount()) >= targetPulses) {
+    completeHardcodeStep();
     if (sidePassState == SIDE_MOVING_FORWARD_10_PULSES && laneState == LANE_LEFT) {
       startReturnToRightLane();
     } else if (queue.count() > 0) {
@@ -2008,7 +2013,7 @@ void loop() {
   // Release serial control only after the active pulse and queued commands finish.
   // Drain bytes received during the sequence so they cannot execute afterward.
   if (hardcodeSequenceActive && !movingByPulses && queue.count() == 0) {
-    hardcodeSequenceActive = false;
+    finishHardcodeSequence();
   }
 
   if (millis() - lastStatusSend >= STATUS_INTERVAL_MS) {
