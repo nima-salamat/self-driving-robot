@@ -95,7 +95,10 @@ class PulseLaneLossRecovery:
 
         parsed, error = self._read_sample(sample, now)
         if parsed is None:
-            if isinstance(sample, dict) and sample.get("doing_hardcode") is True:
+            if isinstance(sample, dict) and (
+                sample.get("doing_hardcode") is True
+                or sample.get("pulse_motion_owned") is True
+            ):
                 return self._fail(error, self.HARD_CODE)
             return self._fail(error)
 
@@ -165,7 +168,10 @@ class PulseLaneLossRecovery:
 
         parsed, error = self._read_sample(sample, now)
         if parsed is None:
-            if isinstance(sample, dict) and sample.get("doing_hardcode") is True:
+            if isinstance(sample, dict) and (
+                sample.get("doing_hardcode") is True
+                or sample.get("pulse_motion_owned") is True
+            ):
                 return self._fail(error, self.HARD_CODE)
             if (
                 self.last_sample_at is None
