@@ -667,6 +667,24 @@ long activePulseStepTargetPulses = 0; // Original target, preserved across obsta
 long activePulseStepProgressBase = 0; // Progress accumulated before the current raw-counter epoch.
 int currentMotorSpeed = 0;
 int motorDirection = 1;
+
+// Reverse braking is deliberately opt-in and only applies to ordinary host
+// STOP / neutral-PWM requests. Watchdogs, latches and hardware E-stop still
+// call stopMotor() and cut motor power immediately.
+bool reverseBrakingEnabled = false;
+bool reverseBrakeActive = false;
+uint32_t reverseBrakePendingCommandId = 0;
+uint8_t reverseBrakePendingAckKind = 0; // 1=STOPPED, 2=PWM_APPLIED
+unsigned long reverseBrakeStartedAtMs = 0;
+unsigned long reverseBrakeLastPulseAtMs = 0;
+long reverseBrakeLastRawCount = 0;
+int reverseBrakeAppliedPWM = 0;
+const uint8_t REVERSE_BRAKE_PWM_PERCENT = 30;
+const int REVERSE_BRAKE_MIN_PWM = 20;
+const int REVERSE_BRAKE_MAX_PWM = 70;
+const unsigned long REVERSE_BRAKE_MIN_DURATION_MS = 80UL;
+const unsigned long REVERSE_BRAKE_ENCODER_QUIET_MS = 220UL;
+const unsigned long REVERSE_BRAKE_MAX_DURATION_MS = 420UL;
 // Separate signed estimate; raw segment count remains resettable for PulseQueue.
 int64_t cumulativeSignedPulses = 0;
 long lastRawForOdometry = 0;
@@ -847,6 +865,9 @@ void safeMotorDirectionChange(int speed);
 void initiateAdaptiveStartup(int targetSpeed, bool isPulse);
 void setMotorSpeed(int speed);
 void stopMotor();
+bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement);
+void updateReverseBrake();
+void finishReverseBrake(bool acknowledgePendingCommand);
 void pausePulseMotor();
 void resumePulseMotor();
 void startServoMoveImmediate(int target);
@@ -942,6 +963,13 @@ long getPulseCount() {
 // This is not quadrature direction sensing; coast/reversal pulses are uncertain.
 void synchronizeOdometry() {
   long raw = getPulseCount();
+  // The encoder has only one channel, so pulse direction is unknowable while
+  // counter-torque is applied. Exclude these samples from signed odometry and
+  // advance the epoch when braking starts to make the discontinuity explicit.
+  if (reverseBrakeActive) {
+    lastRawForOdometry = raw;
+    return;
+  }
   long delta = raw - lastRawForOdometry;
   // Encoder.h exposes AVR `int` storage (16-bit on the target Mega). Repair
   // only its natural signed wrap; discontinuities are otherwise left to host.
@@ -957,6 +985,16 @@ void synchronizeOdometry() {
 }
 
 void updateWheelRPM(unsigned long nowMs) {
+  // A single-channel encoder cannot tell whether the wheel is still coasting
+  // forward or has begun rotating backward under counter-torque. Do not publish
+  // a misleading signed RPM estimate during this short braking interval.
+  if (reverseBrakeActive) {
+    rpmLastRawCount = getPulseCount();
+    rpmLastSampleMs = nowMs;
+    currentWheelRPM = 0.0f;
+    rpmZeroWindows = 0;
+    return;
+  }
   const unsigned long elapsedMs = nowMs - rpmLastSampleMs;
   if (elapsedMs < RPM_SAMPLE_INTERVAL_MS) return;
 
@@ -1125,8 +1163,117 @@ void setMotorSpeed(int speed) {
   safeMotorDirectionChange(requestedPositive ? effectivePWM : -effectivePWM);
 }
 
-void stopMotor() {
+bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement) {
+  const bool safetyLatched =
+      emergencyStopActive || hostWatchdogLatched || adaptiveWatchdogLatched ||
+      adaptiveEmergencyLatched || pulseFaultLatched ||
+      frontSensorFaultLatched || directMotorStartFaultLatched;
+
+  if (reverseBrakeActive || !reverseBrakingEnabled || currentMotorSpeed == 0 ||
+      safetyLatched || hostAdaptiveMode) {
+    return false;
+  }
+
+  const int previousSpeed = currentMotorSpeed;
+  // Attribute pulses up to the exact transition to the old commanded direction.
+  synchronizeOdometry();
+
+  movingByPulses = false;
+  isPulsePaused = false;
+  pulsePausedAt = 0;
+  inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
+  adaptiveDirectControlActive = false;
+  adaptiveRequestedSpeed = 0;
+  adaptiveDirectBoostPWM = 0;
+  targetPulses = 0;
+
+  reverseBrakeActive = true;
+  reverseBrakePendingCommandId = commandId;
+  reverseBrakePendingAckKind = pwmAcknowledgement ? 2 : 1;
+  reverseBrakeStartedAtMs = millis();
+  reverseBrakeLastPulseAtMs = reverseBrakeStartedAtMs;
+  reverseBrakeLastRawCount = getPulseCount();
+  lastRawForOdometry = reverseBrakeLastRawCount;
+  odometryEpoch++;
+  if (odometryEpoch == 0) odometryEpoch = 1;
+
+  int brakePWM = (abs(previousSpeed) * (int)REVERSE_BRAKE_PWM_PERCENT) / 100;
+  if (brakePWM < REVERSE_BRAKE_MIN_PWM) brakePWM = REVERSE_BRAKE_MIN_PWM;
+  if (brakePWM > REVERSE_BRAKE_MAX_PWM) brakePWM = REVERSE_BRAKE_MAX_PWM;
+  reverseBrakeAppliedPWM = brakePWM;
+
+  // Counter-torque is limited in both magnitude and time. The 30 ms H-bridge
+  // direction-change dead-time remains enforced by safeMotorDirectionChange().
+  safeMotorDirectionChange(previousSpeed > 0 ? -brakePWM : brakePWM);
+  return true;
+}
+
+void finishReverseBrake(bool acknowledgePendingCommand) {
+  if (!reverseBrakeActive) return;
+
+  const uint32_t commandId = reverseBrakePendingCommandId;
+  const uint8_t acknowledgementKind = reverseBrakePendingAckKind;
+
+  // Keep reverseBrakeActive true while the PWM reaches zero so the last
+  // single-channel encoder edges are not assigned a false direction.
   safeMotorDirectionChange(0);
+  reverseBrakeActive = false;
+  reverseBrakePendingCommandId = 0;
+  reverseBrakePendingAckKind = 0;
+  reverseBrakeAppliedPWM = 0;
+  movingByPulses = false;
+  isPulsePaused = false;
+  pulsePausedAt = 0;
+  inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
+  adaptiveDirectControlActive = false;
+  adaptiveRequestedSpeed = 0;
+  adaptiveDirectBoostPWM = 0;
+  targetPulses = 0;
+
+  // Re-anchor RPM after the unobservable counter-torque transition.
+  rpmLastRawCount = getPulseCount();
+  rpmLastSampleMs = millis();
+  currentWheelRPM = 0.0f;
+  rpmZeroWindows = 0;
+
+  if (acknowledgePendingCommand && commandId != 0) {
+    sendCommandAck(commandId, acknowledgementKind == 2 ? "PWM_APPLIED" : "STOPPED");
+  }
+}
+
+void updateReverseBrake() {
+  if (!reverseBrakeActive) return;
+
+  const unsigned long nowMs = millis();
+  const long raw = getPulseCount();
+  long delta = raw - reverseBrakeLastRawCount;
+  // Encoder.h stores a signed 16-bit count on Mega 2560; repair natural wrap.
+  if (delta > 30000L) delta -= 65536L;
+  else if (delta < -30000L) delta += 65536L;
+  if (delta != 0) reverseBrakeLastPulseAtMs = nowMs;
+
+  reverseBrakeLastRawCount = raw;
+  lastRawForOdometry = raw;
+
+  const unsigned long elapsedMs = nowMs - reverseBrakeStartedAtMs;
+  const bool encoderQuiet =
+      elapsedMs >= REVERSE_BRAKE_MIN_DURATION_MS &&
+      nowMs - reverseBrakeLastPulseAtMs >= REVERSE_BRAKE_ENCODER_QUIET_MS;
+  const bool maximumDurationReached = elapsedMs >= REVERSE_BRAKE_MAX_DURATION_MS;
+
+  // Lack of encoder edges is only a stopping estimate (8 pulses/rev, one
+  // channel); the hard time limit prevents sustained reverse drive if feedback
+  // is missing or the wheel turns too slowly to produce a fresh edge.
+  if (encoderQuiet || maximumDurationReached) {
+    finishReverseBrake(true);
+  }
+}
+
+void stopMotor() {
+  if (reverseBrakeActive) finishReverseBrake(true);
+  else safeMotorDirectionChange(0);
   movingByPulses = false;
   isPulsePaused = false;
   pulsePausedAt = 0;
@@ -1618,11 +1765,36 @@ void loop() {
     if (hardcodeSequenceActive && work != "stop" &&
         work != "heartbeat" && work != "status" && work != "rpm" &&
         work != "control progress" && work != "control lease enable" &&
-        work != "front sensor gate on" && work != "front sensor gate off") {
+        work != "front sensor gate on" && work != "front sensor gate off" &&
+        work != "set reverse braking" && work != "unset reverse braking") {
       // The pulse queue owns motor and steering until it completes. Return an
       // explicit deferred status rather than making the host mistake ownership
       // contention for a lost actuator acknowledgement.
       sendCommandAck(commandId, "BUSY_SEQUENCE");
+    }
+    else if (reverseBrakeActive && work == "stop") {
+      // A retry uses the same command id and must not restart the braking pulse.
+      if (commandId != reverseBrakePendingCommandId) {
+        finishReverseBrake(true);
+        sendCommandAck(commandId, "STOPPED");
+      }
+    }
+    else if (reverseBrakeActive && work == "pwm 0") {
+      if (commandId != reverseBrakePendingCommandId) {
+        finishReverseBrake(true);
+        sendCommandAck(commandId, "PWM_APPLIED");
+      }
+    }
+    else if (reverseBrakeActive && work == "unset reverse braking") {
+      reverseBrakingEnabled = false;
+      finishReverseBrake(true);
+      sendCommandAck(commandId, "REVERSE_BRAKING_DISABLED");
+    }
+    else if (reverseBrakeActive &&
+             work != "heartbeat" && work != "status" && work != "rpm" &&
+             work != "control progress") {
+      Serial.println("REVERSE BRAKING ACTIVE");
+      sendCommandAck(commandId, "REJECTED");
     }
     else if (work == "heartbeat") {
       // Communication liveness only; this must not renew the motion lease.
@@ -1722,6 +1894,29 @@ void loop() {
     else if (work == "status") {
       sendStatus();
     }
+    else if (work == "set reverse braking") {
+      if (reverseBrakingEnabled) {
+        sendCommandAck(commandId, "REVERSE_BRAKING_ENABLED");
+      } else if (currentMotorSpeed != 0 || movingByPulses ||
+                 isPulsePaused || queue.count() > 0 || emergencyStopActive ||
+                 hostAdaptiveMode || adaptiveEmergencyLatched ||
+                 adaptiveWatchdogLatched || hostWatchdogLatched ||
+                 pulseFaultLatched || frontSensorFaultLatched ||
+                 directMotorStartFaultLatched) {
+        Serial.println("REVERSE BRAKING SET REJECTED: MOTOR NOT IDLE");
+        sendCommandAck(commandId, "REJECTED");
+      } else {
+        reverseBrakingEnabled = true;
+        Serial.println("REVERSE BRAKING ENABLED");
+        sendCommandAck(commandId, "REVERSE_BRAKING_ENABLED");
+      }
+    }
+    else if (work == "unset reverse braking") {
+      reverseBrakingEnabled = false;
+      if (reverseBrakeActive) finishReverseBrake(true);
+      Serial.println("REVERSE BRAKING DISABLED");
+      sendCommandAck(commandId, "REVERSE_BRAKING_DISABLED");
+    }
     else if (work == "rpm") {
       updateWheelRPM(millis());
       Serial.print("RPM ");
@@ -1782,16 +1977,20 @@ void loop() {
     else if (work == "stop") {
       abortHardcodeSequence();
       queue.clear();
-      stopMotor();
       targetPulses = 0;
       laneState = LANE_NORMAL;
       lane = 'R';
       laneChangeStart = 0;
       sidePassState = SIDE_WAITING_OBSTACLE;
       hostStopRequested = true;
+      inAdaptiveStartup = false;
+      pulseStartupRetryPending = false;
       startServoMoveImmediate(SERVO_CENTER);
       panel.setStop();
-      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" STOPPED"); }
+      if (!beginReverseBrake(commandId, false)) {
+        stopMotor();
+        sendCommandAck(commandId, "STOPPED");
+      }
     }
     else if (work == "lane manual" || work == "lane stop") {
       lane_changing_mode = false;
@@ -1881,14 +2080,13 @@ void loop() {
       int requestedPWM = pwmText.toInt();
       const char* appliedAck = legacyMotorCommand ? "MOTOR_APPLIED" : "PWM_APPLIED";
       if (requestedPWM == 0) {
-        // Zero PWM is a neutral target, not a latched emergency STOP.
-        // The explicit "stop" command still clears queued routes and requires
-        // the normal operator-authorized motion-release handshake.
-        stopMotor();
-        if (!hostStopRequested) panel.clearPanel();
-        if (commandId) {
-          Serial.print("ACK "); Serial.print(commandId); Serial.print(' ');
-          Serial.println(appliedAck);
+        // Neutral PWM may use the same bounded counter-torque sequence. It
+        // does not latch hostStopRequested; explicit STOP remains distinct.
+        const bool brakeStarted = beginReverseBrake(commandId, true);
+        if (!brakeStarted) {
+          stopMotor();
+          if (!hostStopRequested) panel.clearPanel();
+          sendCommandAck(commandId, appliedAck);
         }
       } else {
         if (adaptiveEmergencyLatched || adaptiveWatchdogLatched ||
@@ -1964,6 +2162,8 @@ void loop() {
       }
     }
   }
+
+  updateReverseBrake();
 
   int distSide = ultraSide.getCm();
   int dl = ultraLeft.getCm();
