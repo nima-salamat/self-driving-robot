@@ -668,10 +668,11 @@ class Robot(
                     if getattr(self, "obstacle_planner", None) is not None:
                         decision = self.obstacle_planner._safe("lane perception unavailable")
                         self._latch_adaptive_obstacle_safe_stop(decision["reason"])
-                    elif not self.control.stop(reason="perception_safety_stop"):
-                        stop_for_actuator_failure(
-                            self, config_race, "Perception safety STOP"
-                        )
+                    else:
+                        # Keep the host motion gate latched and retry an
+                        # unacknowledged firmware STOP at a bounded rate. Do
+                        # not flood the serial worker once per camera frame.
+                        self._maintain_perception_safety_stop()
                     if config_race.STREAM or config_race.DEBUG:
                         self.handle_debug_stream(
                             result,
@@ -680,6 +681,12 @@ class Robot(
                             "perception unavailable",
                             "",
                         )
+                    self._pace_control_loop()
+                    continue
+
+                # A perception STOP may only be released after this cycle has
+                # produced an accepted, fresh lane-policy result.
+                if not self._release_perception_safety_stop():
                     self._pace_control_loop()
                     continue
 
