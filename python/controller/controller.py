@@ -204,7 +204,7 @@ class RobotController(
             or not bool(getattr(connection, "connected", False))
             or not self.motion_inhibited
             or not self._motion_release_required
-            or self.current_speed != 0
+            or self.current_pwm != 0
         ):
             return {"success": False, "reset": [], "remaining": self.firmware_safety_faults()}
 
@@ -454,7 +454,7 @@ class RobotController(
             self.last_angle = None
             self._motion_release_required = True
             self.current_angle = None
-            self.current_speed = 0
+            self.current_pwm = 0
             self._last_motor_command_at = None
             self.pid.reset()
             self._last_connection_state = connected
