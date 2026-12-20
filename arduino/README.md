@@ -21,7 +21,7 @@ Install the bundled custom libraries from the repository using **Sketch → Incl
 
 ### Python serial protocol
 
-The firmware uses 115200 baud and line-based ASCII commands. On every serial connection, Python requires a correlated `STOPPED` acknowledgement followed by `CONTROL_LEASE_ENABLED` before exposing the transport as connected. The normal Python controller sends motor/servo commands, stop, heartbeat, control-progress renewals and configured pulse routes.
+The firmware uses 115200 baud and line-based ASCII commands. On every serial connection, Python requires a correlated `STOPPED` acknowledgement followed by `CONTROL_LEASE_ENABLED` before exposing the transport as connected. The normal Python controller sends canonical PWM/servo commands, stop, heartbeat, control-progress renewals and configured pulse routes. Direct motor output uses `pwm <signed-value>` (−255..255); the firmware keeps `motor <signed-value>` as a legacy alias only.
 
 The background `heartbeat` proves serial communication is alive; it does **not** authorize continued motion. City/Race renew `control progress` only after a fresh camera/perception/safety/control cycle. The MCU stops and latches motion if either the serial heartbeat or the 500 ms control-progress lease expires. The progress signal is deliberately not emitted by the heartbeat thread, so a blocked vision/control loop cannot mask its own stall.
 
@@ -44,6 +44,8 @@ b <PWM> <encoder-pulses> <servo-angle>
 ```
 
 Several groups can be sent in one line. The selected firmware uses an encoder-backed pulse queue and EEPROM-backed left/right route storage. Keep the route strings compatible with the four-token format.
+
+The read-only `rpm` command returns `RPM <signed-rpm> PPR <count>`. The active sketch currently defines `ENCODER_PULSES_PER_REVOLUTION = 8` and uses it in the RPM calculation. Python exposes this query through `RobotController.read_rpm()` (also available as `get_rpm()`). The configured value is 8 pulses per wheel revolution; physical calibration still requires checking the encoder against one measured wheel revolution.
 
 ### Telemetry
 
