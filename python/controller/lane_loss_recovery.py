@@ -54,8 +54,11 @@ class PulseLaneLossRecovery:
     def _read_sample(self, sample, now):
         if not isinstance(sample, dict):
             return None, "fresh Arduino encoder telemetry is unavailable"
-        if sample.get("doing_hardcode") is True:
-            return None, "firmware pulse sequence owns the actuators"
+        if (
+            sample.get("doing_hardcode") is True
+            or sample.get("pulse_motion_owned") is True
+        ):
+            return None, "firmware pulse motion owns the actuators"
         if sample.get("extended") is not True or sample.get("valid") is not True:
             return None, "ODOM1 encoder telemetry is unavailable or invalid"
 
