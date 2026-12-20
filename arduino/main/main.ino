@@ -248,6 +248,13 @@ ENCODER
 const int REED_PIN = 2;
 const unsigned long DEBOUNCE_US = 0;
 Encoder encoder(REED_PIN, DEBOUNCE_US, FALLING);
+// One FALLING-edge encoder count per slot; configure counts per wheel revolution.
+const uint8_t ENCODER_PULSES_PER_REVOLUTION = 8;
+const unsigned long RPM_SAMPLE_INTERVAL_MS = 250UL;
+float currentWheelRPM = 0.0f;
+long rpmLastRawCount = 0;
+unsigned long rpmLastSampleMs = 0;
+uint8_t rpmZeroWindows = 0;
 
 /* =========================
 ULTRASONIC PINS
@@ -853,6 +860,8 @@ char motionChar();
 void sendStatus();
 void serialEvent();
 void synchronizeOdometry();
+void updateWheelRPM(unsigned long nowMs);
+void resetWheelRPMBaseline();
 void enterForceStop();
 void exitForceStop();
 void clearSerialBuffers();
@@ -893,6 +902,9 @@ void setup() {
   pinMode(M2, OUTPUT);
 
   encoder.begin();
+  rpmLastRawCount = getPulseCount();
+  rpmLastSampleMs = millis();
+  currentWheelRPM = 0.0f;
   lastHostHeartbeatMs = millis();
 
   ultraLeft.begin(ULTRA_LEFT_TRIG, ULTRA_LEFT_ECHO, ULTRA_TIMEOUT_US, ULTRA_INTERVAL_MS, 0);
@@ -944,10 +956,56 @@ void synchronizeOdometry() {
   lastRawForOdometry = raw;
 }
 
+void updateWheelRPM(unsigned long nowMs) {
+  const unsigned long elapsedMs = nowMs - rpmLastSampleMs;
+  if (elapsedMs < RPM_SAMPLE_INTERVAL_MS) return;
+
+  const long raw = getPulseCount();
+  long delta = raw - rpmLastRawCount;
+  // Encoder.h stores a signed 16-bit count on Mega 2560; repair natural wrap.
+  if (delta > 30000L) delta -= 65536L;
+  else if (delta < -30000L) delta += 65536L;
+
+  if (delta != 0) {
+    const int direction = currentMotorSpeed < 0
+        ? -1
+        : (currentMotorSpeed > 0 ? 1 : motorDirection);
+    const float revolutions =
+        (float)abs(delta) / (float)ENCODER_PULSES_PER_REVOLUTION;
+    const float measuredRPM = revolutions * 60000.0f / (float)elapsedMs;
+    const float signedRPM = measuredRPM * (float)direction;
+
+    if (currentWheelRPM == 0.0f ||
+        ((currentWheelRPM < 0.0f) != (signedRPM < 0.0f))) {
+      currentWheelRPM = signedRPM;
+    } else {
+      currentWheelRPM = (0.65f * currentWheelRPM) + (0.35f * signedRPM);
+    }
+    rpmZeroWindows = 0;
+  } else {
+    if (rpmZeroWindows < 4) rpmZeroWindows++;
+    currentWheelRPM *= 0.35f;
+    if (rpmZeroWindows >= 3 || abs((int)currentWheelRPM) < 1) {
+      currentWheelRPM = 0.0f;
+    }
+  }
+
+  rpmLastRawCount = raw;
+  rpmLastSampleMs = nowMs;
+}
+
+void resetWheelRPMBaseline() {
+  rpmLastRawCount = 0;
+  rpmLastSampleMs = millis();
+  currentWheelRPM = 0.0f;
+  rpmZeroWindows = 0;
+}
+
 void resetPulseCount() {
   synchronizeOdometry();
   encoder.reset();
   lastRawForOdometry = 0;
+  resetWheelRPMBaseline();
 }
 
 /**
@@ -1507,6 +1565,7 @@ void loop() {
   serialEvent();
 
   synchronizeOdometry();
+  updateWheelRPM(millis());
   const bool motionActive =
       currentMotorSpeed != 0 || movingByPulses || isPulsePaused ||
       pulseStartupRetryPending || hardcodeSequenceActive || queue.count() > 0;
@@ -1557,7 +1616,7 @@ void loop() {
     stringComplete = false;
 
     if (hardcodeSequenceActive && work != "stop" &&
-        work != "heartbeat" && work != "status" &&
+        work != "heartbeat" && work != "status" && work != "rpm" &&
         work != "control progress" && work != "control lease enable" &&
         work != "front sensor gate on" && work != "front sensor gate off") {
       // The pulse queue owns motor and steering until it completes. Return an
@@ -1633,15 +1692,18 @@ void loop() {
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       }
     }
-    else if (hostWatchdogLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
+    else if (hostWatchdogLatched && work != "stop" && work != "status" &&
+             work != "rpm" && work != "lane adaptive release") {
       Serial.println("HOST_WATCHDOG_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
-    else if (pulseFaultLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
+    else if (pulseFaultLatched && work != "stop" && work != "status" &&
+             work != "rpm" && work != "lane adaptive release") {
       Serial.println("PULSE_FAULT_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
-    else if (frontSensorFaultLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
+    else if (frontSensorFaultLatched && work != "stop" && work != "status" &&
+             work != "rpm" && work != "lane adaptive release") {
       Serial.println("FRONT_SENSOR_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
@@ -1659,6 +1721,14 @@ void loop() {
     }
     else if (work == "status") {
       sendStatus();
+    }
+    else if (work == "rpm") {
+      updateWheelRPM(millis());
+      Serial.print("RPM ");
+      Serial.print(currentWheelRPM, 1);
+      Serial.print(" PPR ");
+      Serial.println(ENCODER_PULSES_PER_REVOLUTION);
+      sendCommandAck(commandId, "RPM_REPORTED");
     }
     else if (work == "sensor status") {
       printUltrasonicDiagnostic("RIGHT", ultraRight);
@@ -1778,7 +1848,9 @@ void loop() {
       }
     }
     else if (hostStopRequested && (work.startsWith("servo ") ||
-             (work.startsWith("motor ") && work != "motor 0") || looksLikePulseGroups(work))) {
+             (work.startsWith("pwm ") && work != "pwm 0") ||
+             (work.startsWith("motor ") && work != "motor 0") ||
+             looksLikePulseGroups(work))) {
       Serial.println("MOTION INHIBITED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
@@ -1802,50 +1874,62 @@ void loop() {
     else if (work == "resume") {
       exitForceStop();
     }
-    else if (work.startsWith("motor ")) {
-      int requestedSpeed = work.substring(6).toInt();
-      if (requestedSpeed == 0) {
-        // Zero throttle is a neutral motor target, not a latched emergency STOP.
-        // The explicit "stop" command retains queue cancellation and the
-        // operator-required motion-release handshake.
+    else if (work.startsWith("pwm ") || work.startsWith("motor ")) {
+      // PWM is canonical. "motor" remains a legacy alias for older hosts.
+      const bool legacyMotorCommand = work.startsWith("motor ");
+      const String pwmText = legacyMotorCommand ? work.substring(6) : work.substring(4);
+      int requestedPWM = pwmText.toInt();
+      const char* appliedAck = legacyMotorCommand ? "MOTOR_APPLIED" : "PWM_APPLIED";
+      if (requestedPWM == 0) {
+        // Zero PWM is a neutral target, not a latched emergency STOP.
+        // The explicit "stop" command still clears queued routes and requires
+        // the normal operator-authorized motion-release handshake.
         stopMotor();
         if (!hostStopRequested) panel.clearPanel();
-        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
+        if (commandId) {
+          Serial.print("ACK "); Serial.print(commandId); Serial.print(' ');
+          Serial.println(appliedAck);
+        }
       } else {
-        if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || (hostAdaptiveMode && millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+        if (adaptiveEmergencyLatched || adaptiveWatchdogLatched ||
+            (hostAdaptiveMode &&
+             millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
           stopMotor();
-          Serial.println("MOTOR REJECTED ADAPTIVE LATCH");
-          requestedSpeed = 0;
+          Serial.println("PWM REJECTED ADAPTIVE LATCH");
+          requestedPWM = 0;
         }
       }
-      if (requestedSpeed != 0) {
-        if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
-          Serial.println("MOTOR REJECTED HOST HEARTBEAT");
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      if (requestedPWM != 0) {
+        if (!hostHeartbeatSeen ||
+            millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+          Serial.println("PWM REJECTED HOST HEARTBEAT");
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
+          }
         } else if (!controlProgressFresh()) {
-          Serial.println("MOTOR REJECTED CONTROL PROGRESS");
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
-        } else if (requestedSpeed > 0 &&
+          Serial.println("PWM REJECTED CONTROL PROGRESS");
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
+          }
+        } else if (requestedPWM > 0 &&
                    currentFrontSensorGate() != FRONT_SENSOR_READY) {
-          Serial.println("MOTOR REJECTED FRONT SENSOR");
+          Serial.println("PWM REJECTED FRONT SENSOR");
           printFrontSensorDiagnostic();
-          // A transient front-range gate is a recoverable hold, not a generic
-          // host STOP latch. If the motor was already moving forward, remove
-          // drive immediately; a later command may resume only after a fresh,
-          // valid, clear front sample passes the same gate.
           if (currentMotorSpeed != 0) {
             stopMotor();
-            Serial.println("MOTOR HELD FRONT SENSOR");
+            Serial.println("PWM HELD FRONT SENSOR");
           }
           if (commandId) {
-            Serial.print("ACK ");
-            Serial.print(commandId);
+            Serial.print("ACK "); Serial.print(commandId);
             Serial.println(" FRONT_SENSOR_BLOCKED");
           }
         } else {
           hostStopRequested = false;
-          setMotorSpeed(requestedSpeed);
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
+          setMotorSpeed(requestedPWM);
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId); Serial.print(' ');
+            Serial.println(appliedAck);
+          }
         }
       }
     }
