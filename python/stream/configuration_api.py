@@ -290,6 +290,10 @@ class StreamConfigurationMixin:
             if key in {"LANE_THRESHOLD", "CROSSWALK_THRESHOLD"} and not 0 <= normalized <= 255:
                 raise ValueError(f"{key} must be between 0 and 255")
             numeric_ranges = {
+                "LANE_LOSS_RECOVERY_PULSES": (1.0, 10000.0),
+                "LANE_LOSS_RECOVERY_SPEED": (1.0, 255.0),
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": (0.5, 20.0),
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S": (1.0, 120.0),
                 "KP": (-100.0, 100.0), "KI": (-100.0, 100.0),
                 "KD": (-100.0, 100.0), "KT": (0.0, 10.0),
                 "PID_MIN_DT": (0.0001, 1.0), "PID_MAX_DT": (0.001, 5.0),
@@ -478,6 +482,42 @@ class StreamConfigurationMixin:
             # Backward compatibility: accept old profiles, but never restore the
             # deprecated unbounded lane-loss behavior.
             advanced["CITY_CONTINUE_ON_LANE_LOSS"] = False
+
+        recovery_keys = {
+            "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+            "LANE_LOSS_RECOVERY_PULSES",
+            "LANE_LOSS_RECOVERY_SPEED",
+            "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
+            "LANE_LOSS_RECOVERY_MAX_DURATION_S",
+        }
+        if recovery_keys.intersection(raw_advanced):
+            target_run_level = str(
+                raw_advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                raise ValueError(
+                    "Lane-loss pulse recovery settings may only be changed while RUN_LVL=STOP"
+                )
+        if advanced.get(
+            "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+            getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False),
+        ) and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError(
+                "Lane-loss pulse recovery requires a physical Arduino with ODOM1 encoder telemetry"
+            )
+        recovery_no_progress = float(advanced.get(
+            "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
+            getattr(self.config, "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S", 3.0),
+        ))
+        recovery_max_duration = float(advanced.get(
+            "LANE_LOSS_RECOVERY_MAX_DURATION_S",
+            getattr(self.config, "LANE_LOSS_RECOVERY_MAX_DURATION_S", 30.0),
+        ))
+        if recovery_no_progress >= recovery_max_duration:
+            raise ValueError(
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S must be less than "
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S"
+            )
 
         return {"schema_version": 1, "mode": self._mode_slug(), "values": values,
                 "advanced": advanced, "ui": ui, "runtime": normalized_runtime}
