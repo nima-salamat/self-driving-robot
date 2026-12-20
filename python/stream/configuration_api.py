@@ -474,6 +474,11 @@ class StreamConfigurationMixin:
                     normalized_controls.pop("AnalogueGain", None)
                 if normalized_controls:
                     normalized_runtime["camera_controls"] = normalized_controls
+        if "CITY_CONTINUE_ON_LANE_LOSS" in advanced:
+            # Backward compatibility: accept old profiles, but never restore the
+            # deprecated unbounded lane-loss behavior.
+            advanced["CITY_CONTINUE_ON_LANE_LOSS"] = False
+
         return {"schema_version": 1, "mode": self._mode_slug(), "values": values,
                 "advanced": advanced, "ui": ui, "runtime": normalized_runtime}
 
