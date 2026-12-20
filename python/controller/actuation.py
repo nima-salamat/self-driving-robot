@@ -27,6 +27,11 @@ class ControllerActuationMixin:
     def pwm(self, pwm: int):
         self._last_command_deferred = False
         self._sync_connection_state()
+        sync_reverse_braking = getattr(self, "sync_reverse_braking", None)
+        if callable(sync_reverse_braking) and not sync_reverse_braking():
+            self.current_pwm = 0
+            self._last_motor_command_at = None
+            return False
         sync_front_guard = getattr(self, "sync_front_sensor_guard", None)
         if callable(sync_front_guard) and not sync_front_guard():
             self.current_pwm = 0
