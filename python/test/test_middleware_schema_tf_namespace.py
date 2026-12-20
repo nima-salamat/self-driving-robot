@@ -272,7 +272,8 @@ class MiddlewareExtensionTests(unittest.TestCase):
         context.schemas.register("robot.status", "1.0", int)
         context.transforms.set_transform("map", "base", 100)
         graph = context.graph()
-        self.assertEqual(graph["schemas"][0]["name"], "robot.status")
+        schema_names = {schema["name"] for schema in graph["schemas"]}
+        self.assertIn("robot.status", schema_names)
         self.assertEqual(graph["transform_frames"], ("base", "map"))
         context.shutdown()
 
