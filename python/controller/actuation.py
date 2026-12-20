@@ -28,7 +28,7 @@ class ControllerActuationMixin:
         self._last_command_deferred = False
         self._sync_connection_state()
         sync_reverse_braking = getattr(self, "sync_reverse_braking", None)
-        if callable(sync_reverse_braking) and not sync_reverse_braking():
+        if pwm != 0 and callable(sync_reverse_braking) and not sync_reverse_braking():
             self.current_pwm = 0
             self._last_motor_command_at = None
             return False
@@ -172,10 +172,6 @@ class ControllerActuationMixin:
 
     def stop(self, reason=None):
         """Stop the robot and optionally record whether firmware confirmed it."""
-        self._sync_connection_state()
-        sync_reverse_braking = getattr(self, "sync_reverse_braking", None)
-        if callable(sync_reverse_braking) and not sync_reverse_braking():
-            return False
         self.current_pwm = 0
         self._motion_release_required = True
         self.last_angle = None
