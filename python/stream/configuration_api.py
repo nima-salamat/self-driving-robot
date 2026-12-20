@@ -483,6 +483,25 @@ class StreamConfigurationMixin:
             # deprecated unbounded lane-loss behavior.
             advanced["CITY_CONTINUE_ON_LANE_LOSS"] = False
 
+        reverse_braking_changed = (
+            "REVERSE_BRAKING_ENABLED" in advanced
+            and advanced["REVERSE_BRAKING_ENABLED"]
+                != bool(getattr(self.config, "REVERSE_BRAKING_ENABLED", False))
+        )
+        if reverse_braking_changed:
+            target_run_level = str(
+                advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                raise ValueError(
+                    "REVERSE_BRAKING_ENABLED may only be changed while RUN_LVL=STOP"
+                )
+        if bool(advanced.get(
+            "REVERSE_BRAKING_ENABLED",
+            getattr(self.config, "REVERSE_BRAKING_ENABLED", False),
+        )) and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError("REVERSE_BRAKING_ENABLED requires a physical Arduino")
+
         recovery_keys = {
             "LANE_LOSS_PULSE_RECOVERY_ENABLED",
             "LANE_LOSS_RECOVERY_PULSES",
@@ -627,6 +646,11 @@ class StreamConfigurationMixin:
             and normalized["advanced"]["CITY_FRONT_SENSOR_GUARD_ENABLED"]
                 != before.get("advanced", {}).get("CITY_FRONT_SENSOR_GUARD_ENABLED")
         )
+        reverse_braking_changed = (
+            "REVERSE_BRAKING_ENABLED" in normalized["advanced"]
+            and normalized["advanced"]["REVERSE_BRAKING_ENABLED"]
+                != before.get("advanced", {}).get("REVERSE_BRAKING_ENABLED")
+        )
         calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
         calibration_changed = any(
             key in normalized["advanced"]
@@ -661,6 +685,13 @@ class StreamConfigurationMixin:
                 if callable(sync_guard) and not sync_guard(force=True):
                     raise RuntimeError(
                         "Arduino did not acknowledge the front-sensor guard setting"
+                    )
+            if reverse_braking_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_braking = getattr(controller, "sync_reverse_braking", None)
+                if callable(sync_braking) and not sync_braking(force=True):
+                    raise RuntimeError(
+                        "Arduino did not acknowledge the reverse-braking setting"
                     )
             if calibration_changed and camera is not None:
                 switch = getattr(camera, "set_camera_calibration_file", None)
@@ -703,6 +734,14 @@ class StreamConfigurationMixin:
                         sync_guard(force=True)
                     except Exception:
                         logger.exception("Could not restore the prior front-sensor guard firmware setting")
+            if reverse_braking_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_braking = getattr(controller, "sync_reverse_braking", None)
+                if callable(sync_braking):
+                    try:
+                        sync_braking(force=True)
+                    except Exception:
+                        logger.exception("Could not restore the prior reverse-braking firmware setting")
             connection = getattr(self.config, "arduino_connection", None)
             policy_setter = getattr(connection, "set_automatic_commands_enabled", None)
             if callable(policy_setter):
