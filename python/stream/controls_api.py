@@ -322,6 +322,28 @@ class StreamControlsMixin:
                 success=False,
                 message="Use the Camera Calibration Profile controls to validate and apply calibration files.",
             ), 409
+        reverse_braking_keys = {"REVERSE_BRAKING_ENABLED"}
+        if any(key in data for key in reverse_braking_keys):
+            target_run_level = str(
+                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="REVERSE_BRAKING_ENABLED may only be changed while RUN_LVL=STOP.",
+                ), 409
+            if (
+                data.get(
+                    "REVERSE_BRAKING_ENABLED",
+                    getattr(self.config, "REVERSE_BRAKING_ENABLED", False),
+                )
+                and bool(getattr(self.config, "WITHOUT_ARDUINO", False))
+            ):
+                return jsonify(
+                    success=False,
+                    message="Reverse braking requires a physical Arduino.",
+                ), 409
+
         lane_loss_recovery_keys = {
             "LANE_LOSS_PULSE_RECOVERY_ENABLED",
             "LANE_LOSS_RECOVERY_PULSES",
