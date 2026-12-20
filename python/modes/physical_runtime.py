@@ -487,6 +487,179 @@ class PhysicalModeRuntimeMixin:
         )
         return success
 
+    def _read_physical_motion_status(self, limit=16):
+        """Read fresh MCU ownership/ODOM telemetry and feed the shared odometer.
+
+        The status bit is required to distinguish normal lane following from an
+        Arduino-owned pulse route. A stale/missing status is not interpreted as
+        proof that the MCU is idle.
+        """
+        control = getattr(self, "control", None)
+        if control is None:
+            return None, False
+        if getattr(control, "without_arduino", False) is True:
+            return None, True
+
+        reader = getattr(control, "encoder_telemetry", None)
+        if not callable(reader):
+            return None, False
+        try:
+            samples = reader(limit=limit)
+        except Exception:
+            self.runtime_logger.exception("Could not read Arduino motion/encoder telemetry")
+            return None, False
+        if not isinstance(samples, (list, tuple)) or not samples:
+            return None, False
+
+        odometry = getattr(self, "odometry", None)
+        if odometry is not None:
+            for sample in samples:
+                if isinstance(sample, dict) and sample.get("extended") is True:
+                    try:
+                        odometry.ingest(
+                            sample, received_at=sample.get("received_at")
+                        )
+                    except Exception:
+                        self.runtime_logger.exception("Could not ingest Arduino ODOM1 telemetry")
+                        odometry.mark_discontinuity(
+                            "malformed encoder telemetry during physical lane control"
+                        )
+
+        latest = samples[-1]
+        received_at = latest.get("received_at") if isinstance(latest, dict) else None
+        try:
+            age = time.monotonic() - float(received_at)
+        except (TypeError, ValueError, OverflowError):
+            return latest, False
+        fresh = math.isfinite(age) and 0.0 <= age <= 0.5
+        self._last_firmware_motion_status = latest
+        self._last_firmware_motion_status_at = float(received_at)
+        return latest, fresh
+
+    def _reset_lane_loss_pulse_recovery(self, reason="lane recovery reset"):
+        recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+        if recovery is not None:
+            recovery.reset()
+        policy = getattr(self, "_physical_lane_policy", None)
+        if policy is not None:
+            policy.reset()
+        status = {
+            "state": "IDLE",
+            "reason": str(reason),
+            "progress_pulses": 0,
+            "target_pulses": int(
+                getattr(self.runtime_config, "LANE_LOSS_RECOVERY_PULSES", 20)
+            ),
+        }
+        setattr(self.runtime_config, "lane_loss_recovery_diagnostics", status)
+        self._set_mode_runtime_fault(
+            "lane_loss_pulse_recovery", False,
+            "Lane-loss pulse recovery was reset: " + str(reason),
+        )
+
+    def _advance_lane_loss_pulse_recovery(self, firmware_sample):
+        """Advance the encoder-bounded recovery and own actuation while it is active."""
+        from controller.lane_loss_recovery import PulseLaneLossRecovery
+        from controller.physical_lane_policy import (
+            handle_motor_command_result, stop_for_actuator_failure,
+        )
+
+        control = getattr(self, "control", None)
+        config = self.runtime_config
+        if control is None:
+            return {
+                "state": PulseLaneLossRecovery.FAILED,
+                "reason": "no robot controller is available",
+                "progress_pulses": 0,
+                "target_pulses": 0,
+                "steering_angle": None,
+            }
+
+        recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+        if recovery is None:
+            recovery = PulseLaneLossRecovery(config)
+            self._lane_loss_pulse_recovery = recovery
+
+        now = time.monotonic()
+        if recovery.state == PulseLaneLossRecovery.IDLE:
+            state = recovery.start(
+                firmware_sample,
+                last_acknowledged_angle=getattr(control, "last_angle", None),
+                now=now,
+            )
+        else:
+            state = recovery.update(firmware_sample, now=now)
+
+        result = {
+            "state": state,
+            "reason": recovery.reason,
+            "progress_pulses": recovery.progress_pulses,
+            "target_pulses": recovery.target_pulses,
+            "remaining_pulses": recovery.remaining_pulses,
+            "steering_angle": recovery.steering_angle,
+            "speed_pwm": recovery.speed_pwm,
+        }
+
+        if state == PulseLaneLossRecovery.ACTIVE:
+            if not self._report_control_progress():
+                stop_for_actuator_failure(
+                    self, config, "Lane-loss recovery control-progress watchdog"
+                )
+                recovery.reset()
+                self._maintain_perception_safety_stop()
+                result["state"] = PulseLaneLossRecovery.FAILED
+                result["reason"] = "Arduino control-progress lease could not be renewed"
+            elif not control.release_motion():
+                stop_for_actuator_failure(
+                    self, config, "Lane-loss recovery motion release"
+                )
+                recovery.reset()
+                self._maintain_perception_safety_stop()
+                result["state"] = PulseLaneLossRecovery.FAILED
+                result["reason"] = "Firmware did not confirm motion release"
+            else:
+                motor_ok = bool(control.set_speed(recovery.speed_pwm))
+                handled = handle_motor_command_result(self, config, motor_ok)
+                if not handled and getattr(control, "last_motor_interlock", None) != "front_sensor":
+                    recovery.reset()
+                    self._maintain_perception_safety_stop()
+                    result["state"] = PulseLaneLossRecovery.FAILED
+                    result["reason"] = "Arduino rejected the lane-loss recovery motor command"
+                else:
+                    config.lane_loss_recovery_diagnostics = dict(result)
+                    return result
+
+        if state == PulseLaneLossRecovery.HARD_CODE:
+            recovery.reset()
+            result["state"] = PulseLaneLossRecovery.HARD_CODE
+            config.lane_loss_recovery_diagnostics = dict(result)
+            return result
+
+        if state in {PulseLaneLossRecovery.COMPLETE, PulseLaneLossRecovery.FAILED}:
+            recovery.reset()
+            policy = getattr(self, "_physical_lane_policy", None)
+            if policy is not None:
+                policy.reset()
+            self._maintain_perception_safety_stop()
+            if state == PulseLaneLossRecovery.FAILED:
+                self._set_mode_runtime_fault(
+                    "lane_loss_pulse_recovery", True,
+                    "Lane-loss pulse recovery failed; motion remains stopped. "
+                    + str(result["reason"]),
+                )
+                self.runtime_logger.error(
+                    "Lane-loss pulse recovery failed at %s/%s pulses: %s",
+                    result["progress_pulses"], result["target_pulses"],
+                    result["reason"],
+                )
+            else:
+                self.runtime_logger.warning(
+                    "Lane-loss pulse target reached (%s pulses); motion is held until lane reacquisition.",
+                    result["target_pulses"],
+                )
+        config.lane_loss_recovery_diagnostics = dict(result)
+        return result
+
     def _observe_stop_result(self, stop_seen, detector_kind=None):
         """Update the mode-owned STOP state from a fresh detector observation."""
         if not hasattr(self, "stop_hold"):
