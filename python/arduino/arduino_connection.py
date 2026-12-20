@@ -67,6 +67,7 @@ class ArduinoConnection:
         self._confirmed_ack_local = threading.local()
         self._safety_recovery_lock = threading.Lock()
         self._front_sensor_config_lock = threading.Lock()
+        self._reverse_braking_config_lock = threading.Lock()
         self._firmware_fault_lock = threading.Lock()
         self._firmware_faults = set()
         self._reconnect_lock = threading.Lock()
@@ -637,6 +638,26 @@ class ArduinoConnection:
         finally:
             self._front_sensor_config_lock.release()
 
+    def configure_reverse_braking(self, enabled, timeout=0.75):
+        """Synchronize opt-in reverse braking with the MCU using a correlated ACK.
+
+        This is a configuration command, not a motion command. It remains
+        available while ordinary automatic Arduino commands are disabled.
+        """
+        if not isinstance(enabled, bool):
+            return False
+        if not self._reverse_braking_config_lock.acquire(timeout=0.25):
+            return False
+        try:
+            command = "set reverse braking" if enabled else "unset reverse braking"
+            expected = (
+                "REVERSE_BRAKING_ENABLED"
+                if enabled else "REVERSE_BRAKING_DISABLED"
+            )
+            return self._send_confirmed_command(command, expected, timeout)
+        finally:
+            self._reverse_braking_config_lock.release()
+
     @property
     def last_confirmed_acknowledgement(self):
         """Return this thread's most recent correlated command acknowledgement."""
@@ -719,9 +740,12 @@ class ArduinoConnection:
     def _is_safe_to_retry_confirmed_command(command):
         """Return whether a retry is an idempotent absolute command."""
         command = str(command).strip().lower()
-        if command == "stop":
+        if command == "stop" or command in {
+            "set reverse braking",
+            "unset reverse braking",
+        }:
             return True
-        return bool(re.fullmatch(r"(?:motor|servo)\s+-?\d+", command))
+        return bool(re.fullmatch(r"(?:motor|pwm|servo)\s+-?\d+", command))
 
     def _send_serial_command(self, command):
         if not self.enabled:
