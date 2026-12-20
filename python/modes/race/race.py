@@ -907,7 +907,7 @@ class Robot(
                     self._pace_control_loop()
                     continue
                 self.handle_debug_stream(result, frame, angle, status, sign_text)
-                motor_applied = self.control.set_speed(target_speed)
+                motor_applied = self.control.set_pwm(target_speed)
                 handle_motor_command_result(self, config_race, motor_applied)
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
