@@ -537,6 +537,7 @@ class PhysicalModeRuntimeMixin:
         return latest, fresh
 
     def _reset_lane_loss_pulse_recovery(self, reason="lane recovery reset"):
+        self._lane_loss_pulse_recovery_latched = False
         recovery = getattr(self, "_lane_loss_pulse_recovery", None)
         if recovery is not None:
             recovery.reset()
