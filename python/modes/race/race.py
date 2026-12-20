@@ -765,6 +765,31 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
+                if lane_state == "PULSE_RECOVERY":
+                    recovery_result = self._advance_lane_loss_pulse_recovery(
+                        firmware_status
+                    )
+                    recovery_angle = int(
+                        recovery_result.get("steering_angle")
+                        or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    result["steering_angle"] = recovery_angle
+                    recovery_status = (
+                        "LANE LOSS PULSE RECOVERY "
+                        f"· {recovery_result.get('progress_pulses', 0)}/"
+                        f"{recovery_result.get('target_pulses', 0)} pulses "
+                        f"· PWM {recovery_result.get('speed_pwm', 0)}"
+                        if recovery_result.get("state") == "ACTIVE"
+                        else "LANE LOSS STOP · " + str(recovery_result.get("reason", "recovery stopped"))
+                    )
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, recovery_angle,
+                            recovery_status, sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
                 angle = result.get("steering_angle")
                 
                 status = "running"
