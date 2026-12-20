@@ -111,6 +111,7 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 
 # --- Speed Config ---
 SPEED = 255  # [JSON] default Race lane-following motor PWM command (-255..255)
+REVERSE_BRAKING_ENABLED = False  # [JSON] opt-in counter-torque stop method; disabled by default
 MOTOR_COMMAND_REFRESH_INTERVAL = 0.0  # Send requested motor PWM on every Race control-loop iteration
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
