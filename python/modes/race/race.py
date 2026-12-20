@@ -775,12 +775,6 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                # A perception STOP may only be released after this cycle has
-                # produced an accepted, fresh lane-policy result.
-                if not self._release_perception_safety_stop():
-                    self._pace_control_loop()
-                    continue
-
                 if lane_state == "PULSE_RECOVERY":
                     recovery_result = self._advance_lane_loss_pulse_recovery(
                         firmware_status
