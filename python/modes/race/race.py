@@ -709,7 +709,10 @@ class Robot(
                     )
                     if not lane_missing:
                         recovery = getattr(self, "_lane_loss_pulse_recovery", None)
-                        if recovery is not None and recovery.state != "IDLE":
+                        if recovery is not None and (
+                            recovery.state != "IDLE"
+                            or bool(getattr(self, "_lane_loss_pulse_recovery_latched", False))
+                        ):
                             self._reset_lane_loss_pulse_recovery(
                                 "fresh lane geometry reacquired"
                             )
