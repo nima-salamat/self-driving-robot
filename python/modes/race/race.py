@@ -777,7 +777,7 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                if lane_state == "HARD_CODE_MOTION":
+                if lane_state in {"HARD_CODE_MOTION", "FIRMWARE_PULSE_MOTION"}:
                     hardcode_angle = int(
                         result.get("steering_angle")
                         or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)
@@ -785,7 +785,7 @@ class Robot(
                     if config_race.STREAM or config_race.DEBUG:
                         self.handle_debug_stream(
                             result, frame, hardcode_angle,
-                            "FIRMWARE HARD-CODE MOTION · lane policy suspended",
+                            self._format_firmware_motion_status(firmware_status),
                             sign_text,
                         )
                     self._pace_control_loop()
