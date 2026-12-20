@@ -677,14 +677,21 @@ uint32_t reverseBrakePendingCommandId = 0;
 uint8_t reverseBrakePendingAckKind = 0; // 1=STOPPED, 2=PWM_APPLIED
 unsigned long reverseBrakeStartedAtMs = 0;
 unsigned long reverseBrakeLastPulseAtMs = 0;
+unsigned long reverseBrakeQuietTimeoutMs = 600UL;
 long reverseBrakeLastRawCount = 0;
 int reverseBrakeAppliedPWM = 0;
+int reverseBrakeOriginalDirection = 1;
+
 const uint8_t REVERSE_BRAKE_PWM_PERCENT = 30;
 const int REVERSE_BRAKE_MIN_PWM = 20;
 const int REVERSE_BRAKE_MAX_PWM = 70;
 const unsigned long REVERSE_BRAKE_MIN_DURATION_MS = 80UL;
-const unsigned long REVERSE_BRAKE_ENCODER_QUIET_MS = 220UL;
-const unsigned long REVERSE_BRAKE_MAX_DURATION_MS = 420UL;
+const unsigned long REVERSE_BRAKE_DEFAULT_QUIET_MS = 600UL;
+const unsigned long REVERSE_BRAKE_MIN_QUIET_MS = 220UL;
+const unsigned long REVERSE_BRAKE_MAX_QUIET_MS = 1200UL;
+const unsigned long REVERSE_BRAKE_MAX_DURATION_MS = 1800UL;
+const float REVERSE_BRAKE_STOP_RPM = 4.0f;
+
 // Separate signed estimate; raw segment count remains resettable for PulseQueue.
 int64_t cumulativeSignedPulses = 0;
 long lastRawForOdometry = 0;
@@ -985,16 +992,6 @@ void synchronizeOdometry() {
 }
 
 void updateWheelRPM(unsigned long nowMs) {
-  // A single-channel encoder cannot tell whether the wheel is still coasting
-  // forward or has begun rotating backward under counter-torque. Do not publish
-  // a misleading signed RPM estimate during this short braking interval.
-  if (reverseBrakeActive) {
-    rpmLastRawCount = getPulseCount();
-    rpmLastSampleMs = nowMs;
-    currentWheelRPM = 0.0f;
-    rpmZeroWindows = 0;
-    return;
-  }
   const unsigned long elapsedMs = nowMs - rpmLastSampleMs;
   if (elapsedMs < RPM_SAMPLE_INTERVAL_MS) return;
 
@@ -1005,13 +1002,20 @@ void updateWheelRPM(unsigned long nowMs) {
   else if (delta < -30000L) delta += 65536L;
 
   if (delta != 0) {
-    const int direction = currentMotorSpeed < 0
-        ? -1
-        : (currentMotorSpeed > 0 ? 1 : motorDirection);
+    // Reverse braking applies counter-torque, but the single-channel encoder
+    // cannot report the wheel's instantaneous rotation direction. Preserve
+    // the direction recorded immediately before braking and continue reporting
+    // the measured RPM magnitude while the wheel decelerates.
+    const int direction = reverseBrakeActive
+        ? reverseBrakeOriginalDirection
+        : (currentMotorSpeed < 0
+            ? -1
+            : (currentMotorSpeed > 0 ? 1 : motorDirection));
     const float revolutions =
         (float)abs(delta) / (float)ENCODER_PULSES_PER_REVOLUTION;
     const float measuredRPM = revolutions * 60000.0f / (float)elapsedMs;
     const float signedRPM = measuredRPM * (float)direction;
+    if (reverseBrakeActive) reverseBrakeLastPulseAtMs = nowMs;
 
     if (currentWheelRPM == 0.0f ||
         ((currentWheelRPM < 0.0f) != (signedRPM < 0.0f))) {
@@ -1170,7 +1174,7 @@ bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement) {
       frontSensorFaultLatched || directMotorStartFaultLatched;
 
   if (reverseBrakeActive || !reverseBrakingEnabled || currentMotorSpeed == 0 ||
-      safetyLatched || hostAdaptiveMode) {
+      safetyLatched) {
     return false;
   }
 
@@ -1194,7 +1198,26 @@ bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement) {
   reverseBrakeStartedAtMs = millis();
   reverseBrakeLastPulseAtMs = reverseBrakeStartedAtMs;
   reverseBrakeLastRawCount = getPulseCount();
+  reverseBrakeOriginalDirection = previousSpeed > 0 ? 1 : -1;
+
+  // Estimate how long a pulse should take at the last measured wheel RPM.
+  // Wait for roughly two expected pulse periods before treating silence as
+  // a stop. If RPM is not yet available, use a conservative fixed window.
+  const float initialRPM = abs((int)currentWheelRPM);
+  if (initialRPM >= 1.0f) {
+    const float expectedPulseMs =
+        60000.0f / ((float)ENCODER_PULSES_PER_REVOLUTION * initialRPM);
+    unsigned long quietMs = (unsigned long)(expectedPulseMs * 2.5f);
+    if (quietMs < REVERSE_BRAKE_MIN_QUIET_MS) quietMs = REVERSE_BRAKE_MIN_QUIET_MS;
+    if (quietMs > REVERSE_BRAKE_MAX_QUIET_MS) quietMs = REVERSE_BRAKE_MAX_QUIET_MS;
+    reverseBrakeQuietTimeoutMs = quietMs;
+  } else {
+    reverseBrakeQuietTimeoutMs = REVERSE_BRAKE_DEFAULT_QUIET_MS;
+  }
+
   lastRawForOdometry = reverseBrakeLastRawCount;
+  rpmLastRawCount = reverseBrakeLastRawCount;
+  rpmLastSampleMs = reverseBrakeStartedAtMs;
   odometryEpoch++;
   if (odometryEpoch == 0) odometryEpoch = 1;
 
@@ -1222,6 +1245,7 @@ void finishReverseBrake(bool acknowledgePendingCommand) {
   reverseBrakePendingCommandId = 0;
   reverseBrakePendingAckKind = 0;
   reverseBrakeAppliedPWM = 0;
+  motorDirection = reverseBrakeOriginalDirection;
   movingByPulses = false;
   isPulsePaused = false;
   pulsePausedAt = 0;
@@ -1232,7 +1256,9 @@ void finishReverseBrake(bool acknowledgePendingCommand) {
   adaptiveDirectBoostPWM = 0;
   targetPulses = 0;
 
-  // Re-anchor RPM after the unobservable counter-torque transition.
+  // Re-anchor the RPM sampler at the end of the counter-torque interval.
+  // During braking, RPM remains a measured magnitude tagged with the original
+  // direction; post-stop residual coasting is not extrapolated across epochs.
   rpmLastRawCount = getPulseCount();
   rpmLastSampleMs = millis();
   currentWheelRPM = 0.0f;
@@ -1252,7 +1278,16 @@ void updateReverseBrake() {
   // Encoder.h stores a signed 16-bit count on Mega 2560; repair natural wrap.
   if (delta > 30000L) delta -= 65536L;
   else if (delta < -30000L) delta += 65536L;
-  if (delta != 0) reverseBrakeLastPulseAtMs = nowMs;
+  if (delta != 0) {
+    if (elapsedMs >= REVERSE_BRAKE_MIN_DURATION_MS &&
+        nowMs - reverseBrakeLastPulseAtMs >= reverseBrakeQuietTimeoutMs) {
+      // A late encoder edge after a full quiet window can mean the wheel has
+      // started reversing. Do not sustain counter-torque into that motion.
+      finishReverseBrake(true);
+      return;
+    }
+    reverseBrakeLastPulseAtMs = nowMs;
+  }
 
   reverseBrakeLastRawCount = raw;
   lastRawForOdometry = raw;
@@ -1260,13 +1295,18 @@ void updateReverseBrake() {
   const unsigned long elapsedMs = nowMs - reverseBrakeStartedAtMs;
   const bool encoderQuiet =
       elapsedMs >= REVERSE_BRAKE_MIN_DURATION_MS &&
-      nowMs - reverseBrakeLastPulseAtMs >= REVERSE_BRAKE_ENCODER_QUIET_MS;
+      nowMs - reverseBrakeLastPulseAtMs >= reverseBrakeQuietTimeoutMs;
+  const bool rpmNearZero =
+      abs((int)currentWheelRPM) <= (int)REVERSE_BRAKE_STOP_RPM;
   const bool maximumDurationReached = elapsedMs >= REVERSE_BRAKE_MAX_DURATION_MS;
 
-  // Lack of encoder edges is only a stopping estimate (8 pulses/rev, one
-  // channel); the hard time limit prevents sustained reverse drive if feedback
-  // is missing or the wheel turns too slowly to produce a fresh edge.
-  if (encoderQuiet || maximumDurationReached) {
+  // Encoder silence is the primary stop estimate. The quiet window is scaled
+  // from the RPM measured just before counter-torque, so slow wheel rotation
+  // is not mistaken for a stop after a single short sample. If a pulse arrives
+  // again after the full quiet window, the wheel may have crossed zero and
+  // started reversing; cut torque immediately instead of driving it farther.
+  if ((encoderQuiet && (rpmNearZero || elapsedMs >= REVERSE_BRAKE_MAX_DURATION_MS / 2)) ||
+      maximumDurationReached) {
     finishReverseBrake(true);
   }
 }
@@ -1899,7 +1939,7 @@ void loop() {
         sendCommandAck(commandId, "REVERSE_BRAKING_ENABLED");
       } else if (currentMotorSpeed != 0 || movingByPulses ||
                  isPulsePaused || queue.count() > 0 || emergencyStopActive ||
-                 hostAdaptiveMode || adaptiveEmergencyLatched ||
+                 adaptiveEmergencyLatched ||
                  adaptiveWatchdogLatched || hostWatchdogLatched ||
                  pulseFaultLatched || frontSensorFaultLatched ||
                  directMotorStartFaultLatched) {
