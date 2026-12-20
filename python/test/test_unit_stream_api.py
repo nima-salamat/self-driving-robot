@@ -519,7 +519,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("ext_motion_speed", motion_panel)
         self.assertIn("async function navigateToPaletteSetting(entry)", search_js)
 
-    def test_city_lane_loss_toggle_is_exposed_saved_and_city_only(self):
+    def test_city_lane_loss_continuation_is_deprecated_hidden_and_rejected(self):
         city = self.make_config()
         city.STREAM_ALLOW_CONTROL = True
         city.CITY_CONTINUE_ON_LANE_LOSS = True
@@ -539,16 +539,15 @@ class StreamApiTests(unittest.TestCase):
         city_client = WebStreamer(city).app.test_client()
 
         advanced = city_client.get("/get_advanced").get_json()["advanced"]
-        self.assertTrue(advanced["CITY_CONTINUE_ON_LANE_LOSS"])
+        self.assertNotIn("CITY_CONTINUE_ON_LANE_LOSS", advanced)
         self.assertFalse(advanced["CITY_FRONT_SENSOR_GUARD_ENABLED"])
 
-        changed = city_client.post(
+        rejected = city_client.post(
             "/set_advanced",
-            json={"CITY_CONTINUE_ON_LANE_LOSS": False},
+            json={"CITY_CONTINUE_ON_LANE_LOSS": True},
         )
-        self.assertEqual(changed.status_code, 200, changed.get_json())
-        self.assertFalse(city.CITY_CONTINUE_ON_LANE_LOSS)
-        self.assertFalse(changed.get_json()["advanced"]["CITY_CONTINUE_ON_LANE_LOSS"])
+        self.assertEqual(rejected.status_code, 409, rejected.get_json())
+        self.assertTrue(city.CITY_CONTINUE_ON_LANE_LOSS)
 
         sensor_changed = city_client.post(
             "/set_advanced",
@@ -574,10 +573,10 @@ class StreamApiTests(unittest.TestCase):
         workbench_js = (
             PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
         ).read_text(encoding="utf-8")
-        self.assertIn('id="ext_city_continue_on_lane_loss"', motion_panel)
+        self.assertNotIn('id="ext_city_continue_on_lane_loss"', motion_panel)
         self.assertIn('id="ext_city_front_sensor_guard_enabled"', motion_panel)
         self.assertIn("CITY_FRONT_SENSOR_GUARD_ENABLED", workbench_js)
-        self.assertIn("motion-lane-loss", settings_js)
+        self.assertNotIn("motion-lane-loss", settings_js)
 
         race = self.make_config()
         race.MODE = "race"
