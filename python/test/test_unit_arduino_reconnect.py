@@ -55,6 +55,10 @@ class StopAckSerial(FakeSerial):
                     status = "STOPPED"
                 elif body == "control lease enable":
                     status = "CONTROL_LEASE_ENABLED"
+                elif body == "set reverse braking":
+                    status = "REVERSE_BRAKING_ENABLED"
+                elif body == "unset reverse braking":
+                    status = "REVERSE_BRAKING_DISABLED"
                 else:
                     status = None
                 if status is not None:
@@ -146,6 +150,34 @@ class PwmControllerHarness(ControllerActuationMixin):
 
 
 class ArduinoReconnectTests(unittest.TestCase):
+    def test_reverse_braking_configuration_uses_correlated_startup_commands(self):
+        serial = StopAckSerial()
+        connection = ArduinoConnection(enabled=False, heartbeat_interval=1.0)
+        connection.serial_connection = serial
+        connection.enabled = True
+        connection._set_state(ArduinoConnection.CONNECTED)
+        try:
+            self.assertTrue(connection.configure_reverse_braking(True))
+            self.assertEqual(
+                connection.last_confirmed_acknowledgement["status"],
+                "REVERSE_BRAKING_ENABLED",
+            )
+            self.assertTrue(connection.configure_reverse_braking(False))
+            self.assertEqual(
+                connection.last_confirmed_acknowledgement["status"],
+                "REVERSE_BRAKING_DISABLED",
+            )
+            commands = [item.decode("ascii").strip().split(" ", 1)[1] for item in serial.writes]
+            self.assertEqual(commands, [
+                "set reverse braking",
+                "unset reverse braking",
+            ])
+        finally:
+            connection._stop_event.set()
+            if connection._reader_thread is not None:
+                connection._reader_thread.join(timeout=1.0)
+            serial.close()
+
     def test_front_sensor_block_ack_is_preserved_as_correlated_status(self):
         serial = FrontSensorBlockAckSerial()
         connection = ArduinoConnection(enabled=False, heartbeat_interval=1.0)
