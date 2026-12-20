@@ -492,6 +492,26 @@ class PhysicalPerceptionPipeline:
                 self.perception_node.cancel_frame(receipt.sequence)
                 self._staged_debug_sequences.discard(receipt.sequence)
                 raise RuntimeError("mode perception requests are deactivated")
+
+            # SENSOR_LATEST intentionally replaces queued old images. If a
+            # newer capture has already been published, the older receipt is
+            # no longer eligible to drive the physical controller. Reject it
+            # immediately instead of waiting for a result that cannot arrive
+            # and turning a dropped frame into a two-second control stall.
+            latest_sequence = (
+                next(reversed(self._published_sequences))
+                if self._published_sequences else receipt.sequence
+            )
+            if receipt.sequence < latest_sequence:
+                self._observations.pop(receipt.sequence, None)
+                self._observation_errors.pop(receipt.sequence, None)
+                self._staged_debug_sequences.discard(receipt.sequence)
+                self.perception_node.cancel_frame(receipt.sequence)
+                raise RuntimeError(
+                    f"frame {receipt.sequence} was not delivered; "
+                    f"newer frame {latest_sequence} superseded it"
+                )
+
             debug_was_staged = receipt.sequence in self._staged_debug_sequences
             self._staged_debug_sequences.discard(receipt.sequence)
         if debug_frame is not None and not debug_was_staged:
