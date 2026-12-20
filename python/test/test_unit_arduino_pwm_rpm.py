@@ -143,6 +143,24 @@ class ArduinoPwmRpmTests(unittest.TestCase):
         self.assertIn("Serial.println(ENCODER_PULSES_PER_REVOLUTION)", firmware)
         self.assertIn("PWM_APPLIED", firmware)
 
+    def test_reverse_braking_is_opt_in_for_forward_reverse_and_rpm_telemetry(self):
+        firmware = (
+            PYTHON_ROOT.parent / "arduino" / "main" / "main.ino"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("bool reverseBrakingEnabled = false;", firmware)
+        self.assertIn('else if (work == "set reverse braking")', firmware)
+        self.assertIn('else if (work == "unset reverse braking")', firmware)
+        self.assertIn('beginReverseBrake(commandId, false)', firmware)
+        self.assertIn('beginReverseBrake(commandId, true)', firmware)
+        self.assertIn("previousSpeed > 0 ? -brakePWM : brakePWM", firmware)
+        self.assertIn("reverseBrakeOriginalDirection", firmware)
+        self.assertIn("reverseBrakeQuietTimeoutMs", firmware)
+        self.assertIn("const bool maximumDurationReached", firmware)
+        self.assertIn("const int direction = reverseBrakeActive", firmware)
+        self.assertIn('else if (work == "rpm")', firmware)
+
+
 
 if __name__ == "__main__":
     unittest.main()
