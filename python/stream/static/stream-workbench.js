@@ -47,11 +47,14 @@ function hydrateAdvancedSettings(response){
   ['crosswalk_hough_max_gap','CROSSWALK_HOUGH_MAX_LINE_GAP'],
   ['read_sign_threshold','READ_SIGN_THRESHOLD'],['turn_right','TURN_RIGHT'],['turn_left','TURN_LEFT'],['straight','STRAIGHT'],['stop_lvl','STOP'],
   ['ext_motion_speed','SPEED'],['ext_motion_hardcode_speed','HARDCODE_SPEED'],['ext_motion_hardcode_speed_legacy','HARDCODE_SPEED'],
+  ['ext_lane_loss_recovery_pulses','LANE_LOSS_RECOVERY_PULSES'],['ext_lane_loss_recovery_speed','LANE_LOSS_RECOVERY_SPEED'],
+  ['ext_lane_loss_recovery_no_progress','LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S'],['ext_lane_loss_recovery_max_duration','LANE_LOSS_RECOVERY_MAX_DURATION_S'],
   ['ext_servo_center','SERVO_CENTER'],['ext_servo_direction_legacy','SERVO_DIRECTION'],['maneuver_hardcode_speed','HARDCODE_SPEED']
  ];
  fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
  if($('crosswalk_old_method'))$('crosswalk_old_method').checked=!!a.CW_OLD_METHOD;
-  if($('ext_city_front_sensor_guard_enabled'))$('ext_city_front_sensor_guard_enabled').checked=!!a.CITY_FRONT_SENSOR_GUARD_ENABLED;
+ if($('ext_lane_loss_recovery_enabled'))$('ext_lane_loss_recovery_enabled').checked=!!a.LANE_LOSS_PULSE_RECOVERY_ENABLED;
+ if($('ext_city_front_sensor_guard_enabled'))$('ext_city_front_sensor_guard_enabled').checked=!!a.CITY_FRONT_SENSOR_GUARD_ENABLED;
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
 }
@@ -199,19 +202,27 @@ async function applyAllRobotSettings(){
    markSaved(safeGroups);
   }catch(error){failed.push('Crosswalk / signs / hardcode default: '+error.message);}
  }
- const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-front-sensor','motion-servo'].indexOf(group)>=0;});
+ const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-front-sensor','motion-servo','motion-lane-loss'].indexOf(group)>=0;});
  if(motionGroups.length){
   try{
    const payload={};
    if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
-    if(motionGroups.indexOf('motion-front-sensor')>=0)payload.CITY_FRONT_SENSOR_GUARD_ENABLED=$('ext_city_front_sensor_guard_enabled').checked;
+   if(motionGroups.indexOf('motion-front-sensor')>=0)payload.CITY_FRONT_SENSOR_GUARD_ENABLED=$('ext_city_front_sensor_guard_enabled').checked;
    if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
+   if(motionGroups.indexOf('motion-lane-loss')>=0){
+    payload.LANE_LOSS_PULSE_RECOVERY_ENABLED=$('ext_lane_loss_recovery_enabled').checked;
+    payload.LANE_LOSS_RECOVERY_PULSES=numberValue('ext_lane_loss_recovery_pulses','Lane-loss encoder pulse target',true);
+    payload.LANE_LOSS_RECOVERY_SPEED=numberValue('ext_lane_loss_recovery_speed','Lane-loss recovery PWM',true);
+    payload.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S=numberValue('ext_lane_loss_recovery_no_progress','Encoder no-progress timeout',false);
+    payload.LANE_LOSS_RECOVERY_MAX_DURATION_S=numberValue('ext_lane_loss_recovery_max_duration','Maximum recovery duration',false);
+   }
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
    if(!result)throw new Error('The server rejected the motion settings. Check the value ranges and active-mode validation.');
    markSaved(motionGroups);
    if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
-    if(motionGroups.indexOf('motion-front-sensor')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The front ultrasonic interlock is '+(payload.CITY_FRONT_SENSOR_GUARD_ENABLED?'enabled':'disabled')+' in the active City firmware.';
+   if(motionGroups.indexOf('motion-front-sensor')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The front ultrasonic interlock is '+(payload.CITY_FRONT_SENSOR_GUARD_ENABLED?'enabled':'disabled')+' in the active City firmware.';
    if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
+   if(motionGroups.indexOf('motion-lane-loss')>=0&&$('ext_lane_loss_recovery_status'))$('ext_lane_loss_recovery_status').textContent='Saved. Keep the robot stopped and restart City/Race after changing the enable toggle so ODOM1 is initialized.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
  }
  if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
