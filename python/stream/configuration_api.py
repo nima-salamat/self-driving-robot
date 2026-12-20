@@ -527,10 +527,23 @@ class StreamConfigurationMixin:
             "LANE_LOSS_RECOVERY_MAX_DURATION_S",
             getattr(self.config, "LANE_LOSS_RECOVERY_MAX_DURATION_S", 30.0),
         ))
+        recovery_speed = int(advanced.get(
+            "LANE_LOSS_RECOVERY_SPEED",
+            getattr(self.config, "LANE_LOSS_RECOVERY_SPEED", 80),
+        ))
+        configured_speed = int(advanced.get(
+            "SPEED", getattr(self.config, "SPEED", 175)
+        ))
         if recovery_no_progress >= recovery_max_duration:
             raise ValueError(
                 "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S must be less than "
                 "LANE_LOSS_RECOVERY_MAX_DURATION_S"
+            )
+        if pulse_recovery_enabled and (
+            configured_speed <= 0 or recovery_speed > configured_speed
+        ):
+            raise ValueError(
+                "LANE_LOSS_RECOVERY_SPEED must be positive and no greater than the configured forward SPEED"
             )
 
         return {"schema_version": 1, "mode": self._mode_slug(), "values": values,
