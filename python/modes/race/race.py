@@ -654,20 +654,59 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                if self.odometry is not None:
-                    # Encoder mapping is independent of adaptive obstacle mode.
-                    # Consume extended records from the overlapping telemetry tail;
-                    # EncoderOdometry deduplicates by monotonic receive timestamp.
-                    for sample in self.control.encoder_telemetry(limit=8):
-                        if sample.get("extended"):
-                            self.odometry.ingest(
-                                sample, received_at=sample["received_at"]
+                firmware_status, firmware_status_fresh = (
+                    self._read_physical_motion_status()
+                )
+                if not getattr(self.control, "without_arduino", False):
+                    if not firmware_status_fresh:
+                        self._reset_lane_loss_pulse_recovery(
+                            "fresh Arduino motion-ownership telemetry unavailable"
+                        )
+                        self._maintain_perception_safety_stop()
+                        if config_race.STREAM or config_race.DEBUG:
+                            self.handle_debug_stream(
+                                result, frame,
+                                int(getattr(self.control, "last_angle", None)
+                                    or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+                                "Arduino motion status stale; STOP held", sign_text,
                             )
+                        self._pace_control_loop()
+                        continue
+                    if firmware_status.get("doing_hardcode") is True:
+                        # Do not mistake a lane-change pulse route (or the
+                        # pause between its queued segments) for lane loss.
+                        # The MCU owns steering/throttle until the queue ends.
+                        self._reset_lane_loss_pulse_recovery(
+                            "firmware-owned hardcode pulse motion"
+                        )
+                        if not self._report_control_progress():
+                            stop_for_actuator_failure(
+                                self, config_race, "Hardcode control-progress watchdog"
+                            )
+                        if config_race.STREAM or config_race.DEBUG:
+                            hardcode_angle = firmware_status.get(
+                                "servo",
+                                getattr(self.control, "last_angle", None)
+                                or getattr(config_race, "SERVO_CENTER", SERVO_CENTER),
+                            )
+                            self.handle_debug_stream(
+                                result, frame, int(hardcode_angle),
+                                "FIRMWARE HARD-CODE MOTION · lane policy suspended",
+                                sign_text,
+                            )
+                        self._pace_control_loop()
+                        continue
 
                 lane_missing = self._hold_last_steering_if_lane_missing(result)
                 lane_speed_limit, lane_state = apply_physical_lane_policy(
                     self, config_race, result, getattr(config_race, "SPEED", SPEED)
                 )
+                if not lane_missing:
+                    recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+                    if recovery is not None and recovery.state != "IDLE":
+                        self._reset_lane_loss_pulse_recovery(
+                            "fresh lane geometry reacquired"
+                        )
                 if lane_state == "SAFE_STOP":
                     if getattr(self, "obstacle_planner", None) is not None:
                         decision = self.obstacle_planner._safe("lane perception unavailable")
