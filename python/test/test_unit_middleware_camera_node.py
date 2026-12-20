@@ -7,6 +7,7 @@ import numpy as np
 from middleware import LifecycleState, MiddlewareContext, SENSOR_LATEST
 from middleware.adapters import CameraNode
 from middleware.messages import ImageFrame
+from middleware.messages.schemas import create_schema_subscription
 
 
 class FakeCamera:
@@ -46,11 +47,11 @@ class CameraNodeTests(unittest.TestCase):
         raw_frames = []
         resized_frames = []
         consumer = runtime.create_node("camera_consumer")
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/robot/camera/image_raw", ImageFrame, raw_frames.append,
             qos=SENSOR_LATEST,
         )
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/robot/camera/image_resized", ImageFrame, resized_frames.append,
             qos=SENSOR_LATEST,
         )
@@ -117,7 +118,7 @@ class CameraNodeTests(unittest.TestCase):
         runtime = MiddlewareContext()
         received = []
         consumer = runtime.create_node("consumer")
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
         )
         consumer.configure()
@@ -146,7 +147,7 @@ class CameraNodeTests(unittest.TestCase):
         runtime = MiddlewareContext()
         received = []
         consumer = runtime.create_node("consumer")
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
         )
         consumer.configure()
