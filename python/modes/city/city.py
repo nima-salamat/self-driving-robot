@@ -589,8 +589,12 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                                 )
 
                     lane_missing = result.get("lane_type") == "none"
-                    if firmware_hardcode_active:
-                        lane_state = "HARD_CODE_MOTION"
+                    if firmware_pulse_owned:
+                        lane_state = (
+                            "HARD_CODE_MOTION"
+                            if firmware_hardcode_active
+                            else "FIRMWARE_PULSE_MOTION"
+                        )
                         lane_speed_limit = abs(int(getattr(config_city, "SPEED", SPEED)))
                         result["steering_angle"] = int(
                             firmware_status.get(
