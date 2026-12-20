@@ -104,6 +104,7 @@ class PulseLaneLossRecovery:
         try:
             target = self.config.LANE_LOSS_RECOVERY_PULSES
             speed = self.config.LANE_LOSS_RECOVERY_SPEED
+            normal_speed = self.config.SPEED
             no_progress = float(self.config.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S)
             max_duration = float(self.config.LANE_LOSS_RECOVERY_MAX_DURATION_S)
         except (AttributeError, TypeError, ValueError, OverflowError):
