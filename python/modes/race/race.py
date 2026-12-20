@@ -707,6 +707,38 @@ class Robot(
                         self._reset_lane_loss_pulse_recovery(
                             "fresh lane geometry reacquired"
                         )
+                if lane_state == "PULSE_RECOVERY" and getattr(self, "obstacle_planner", None) is not None:
+                    # Adaptive obstacle planning is a separate actuator owner;
+                    # do not mix it with the fixed-distance lane-loss fallback.
+                    decision = self.obstacle_planner._safe(
+                        "lane-loss pulse recovery is incompatible with adaptive obstacle ownership"
+                    )
+                    self._latch_adaptive_obstacle_safe_stop(decision["reason"])
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame,
+                            int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+                            "adaptive obstacle safety stop",
+                            decision["reason"],
+                        )
+                    self._pace_control_loop()
+                    continue
+
+                finish_state = getattr(self, "race_finish", None)
+                if lane_state == "PULSE_RECOVERY" and bool(
+                    getattr(finish_state, "finishing", False)
+                ):
+                    self._maintain_perception_safety_stop()
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame,
+                            int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+                            "finish safety stop",
+                            "Lane loss during the finish phase; pulse recovery is inhibited.",
+                        )
+                    self._pace_control_loop()
+                    continue
+
                 if lane_state == "SAFE_STOP":
                     if getattr(self, "obstacle_planner", None) is not None:
                         decision = self.obstacle_planner._safe("lane perception unavailable")
