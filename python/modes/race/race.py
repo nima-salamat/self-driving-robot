@@ -688,7 +688,11 @@ class Robot(
                                 self, config_race, "Hardcode control-progress watchdog"
                             )
 
-                lane_missing = self._hold_last_steering_if_lane_missing(result)
+                lane_missing = (
+                    result.get("lane_type") == "none"
+                    if firmware_hardcode_active
+                    else self._hold_last_steering_if_lane_missing(result)
+                )
                 if firmware_hardcode_active:
                     lane_state = "HARD_CODE_MOTION"
                     lane_speed_limit = abs(int(getattr(config_race, "SPEED", SPEED)))
