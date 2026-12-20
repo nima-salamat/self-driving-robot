@@ -197,13 +197,15 @@ class PhysicalLanePolicy:
                 )
                 target = int(maximum * factor)
                 reason = "one observed boundary or lane pair reacquisition"
-        elif lane_type == "none" and (
-            (
-                self.last_good_at is not None
-                and getattr(control, "last_angle", None) is not None
-            )
-            or bool(getattr(self.config, "CITY_CONTINUE_ON_LANE_LOSS", False))
+        elif (
+            lane_type == "none"
+            and self.last_good_at is not None
+            and getattr(control, "last_angle", None) is not None
         ):
+            # A brief dropout may reuse the last acknowledged steering angle,
+            # but only while both the loss timer and last-good-frame age remain
+            # within their explicit bounds. Configuration must never turn this
+            # recovery window into indefinite open-loop driving.
             if self.loss_started_at is None:
                 self.loss_started_at = now
             loss_limit = self._bounded_float(
@@ -213,53 +215,24 @@ class PhysicalLanePolicy:
             diagnostics["lane_loss_age_ms"] = round(
                 (now - self.loss_started_at) * 1000.0, 2
             )
-            has_last_steering = getattr(control, "last_angle", None) is not None
-            if self.last_good_at is not None:
-                diagnostics["last_good_age_ms"] = round(
-                    (now - self.last_good_at) * 1000.0, 2
-                )
-            else:
-                diagnostics["last_good_age_ms"] = None
-            diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
-            continue_on_lane_loss = bool(
-                getattr(self.config, "CITY_CONTINUE_ON_LANE_LOSS", False)
+            diagnostics["last_good_age_ms"] = round(
+                (now - self.last_good_at) * 1000.0, 2
             )
+            diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
             within_bounded_recovery = (
-                self.last_good_at is not None
-                and has_last_steering
-                and now - self.loss_started_at <= loss_limit
+                now - self.loss_started_at <= loss_limit
                 and now - self.last_good_at <= max_age
             )
-            if continue_on_lane_loss or within_bounded_recovery:
-                if continue_on_lane_loss:
-                    state = (
-                        "CONTINUE_LAST_STEERING"
-                        if has_last_steering
-                        else "CONTINUE_WITH_CENTER_STEERING"
-                    )
-                else:
-                    state = "SHORT_TEMPORARY_LOSS"
+            if within_bounded_recovery:
+                state = "SHORT_TEMPORARY_LOSS"
                 factor = self._bounded_float(
                     getattr(self.config, "LANE_LOSS_SPEED_FACTOR", 0.25),
                     0.25, 0.0, 1.0,
                 )
                 target = int(maximum * factor)
-                if continue_on_lane_loss and has_last_steering:
-                    reason = (
-                        "lane markings unavailable; continuing with the last acknowledged "
-                        "steering angle at reduced speed"
-                    )
-                elif continue_on_lane_loss:
-                    reason = (
-                        "no lane has been detected yet; continuing at servo center and "
-                        "reduced speed until lane geometry appears"
-                    )
-                else:
-                    reason = "brief lane dropout; retaining acknowledged steering at reduced speed"
-                diagnostics["lane_loss_unbounded"] = continue_on_lane_loss
-                diagnostics["steering_fallback"] = (
-                    "last_acknowledged" if has_last_steering else "servo_center"
-                )
+                reason = "brief lane dropout; retaining acknowledged steering at reduced speed"
+                diagnostics["lane_loss_unbounded"] = False
+                diagnostics["steering_fallback"] = "last_acknowledged"
             else:
                 return safe_stop("lane loss exceeded its bounded recovery interval")
         else:
@@ -456,7 +429,7 @@ def maintain_camera_obscured_state(robot, config, frame):
 
     if first_frame:
         logger.warning(
-            "Camera view is nearly black; holding motion until the image recovers"
+            "Camera view is near-black or featureless; holding motion until image information recovers"
         )
         robot._camera_obscured_stop_attempt_at = now
         try:
