@@ -216,7 +216,7 @@ class RobotController(
         deadline = time.monotonic() + max(0.0, float(timeout))
         while time.monotonic() < deadline:
             if any(record["received_at"] >= started and
-                   "ENCODER TELEMETRY ODOM1 ON" in record["line"]
+                   "ENCODER TELEMETRY ODOM2 ON" in record["line"]
                    for record in self.connection.telemetry_records()):
                 self._encoder_telemetry_ready = True
                 return True
