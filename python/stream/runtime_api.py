@@ -438,8 +438,17 @@ class StreamRuntimeMixin:
                 getattr(robot, "_firmware_safety_recovery_pending", False)
             ) if robot is not None else False
             firmware_operator_ack_required = bool(firmware_faults) or firmware_recovery_pending
+            motion_status = getattr(
+                self.config, "firmware_motion_status", None
+            )
+            if motion_status is None and robot is not None:
+                motion_status = getattr(
+                    getattr(robot, "runtime_config", None),
+                    "firmware_motion_status", None,
+                )
             return jsonify(
                 controls_enabled=self._control_allowed(),
+                arduino_motion_status=motion_status,
                 run_level=level,
                 software_stop_active=level == "STOP",
                 obstacle_state=obstacle_state,
