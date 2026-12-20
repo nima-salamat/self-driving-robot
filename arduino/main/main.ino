@@ -720,6 +720,8 @@ int adaptiveDirectBoostPWM = 0;   // learned extra PWM above the current request
 /* =========================
 PULSE QUEUE
 ========================= */
+long getPulseCount();
+
 PulseQueue queue(16);
 
 // Hardcode route progress is kept independently from the pulse queue's live count.
