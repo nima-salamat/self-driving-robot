@@ -695,11 +695,15 @@ class Robot(
 
                 lane_missing = (
                     result.get("lane_type") == "none"
-                    if firmware_hardcode_active
+                    if firmware_pulse_owned
                     else self._hold_last_steering_if_lane_missing(result)
                 )
-                if firmware_hardcode_active:
-                    lane_state = "HARD_CODE_MOTION"
+                if firmware_pulse_owned:
+                    lane_state = (
+                        "HARD_CODE_MOTION"
+                        if firmware_hardcode_active
+                        else "FIRMWARE_PULSE_MOTION"
+                    )
                     lane_speed_limit = abs(int(getattr(config_race, "SPEED", SPEED)))
                     result["steering_angle"] = int(
                         firmware_status.get(
