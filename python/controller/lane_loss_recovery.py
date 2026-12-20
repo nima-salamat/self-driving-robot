@@ -115,6 +115,15 @@ class PulseLaneLossRecovery:
         if isinstance(speed, bool) or not isinstance(speed, int) or not 1 <= speed <= 255:
             return self._fail("lane-loss recovery PWM must be an integer from 1 to 255")
         if (
+            isinstance(normal_speed, bool)
+            or not isinstance(normal_speed, int)
+            or normal_speed <= 0
+            or speed > normal_speed
+        ):
+            return self._fail(
+                "lane-loss recovery PWM must be positive and no greater than the configured forward SPEED"
+            )
+        if (
             not math.isfinite(no_progress)
             or not math.isfinite(max_duration)
             or not 0.5 <= no_progress <= 20.0
