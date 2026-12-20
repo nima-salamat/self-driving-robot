@@ -167,7 +167,7 @@ class ControllerActuationMixin:
 
     def stop(self, reason=None):
         """Stop the robot and optionally record whether firmware confirmed it."""
-        self.current_speed = 0
+        self.current_pwm = 0
         self._motion_release_required = True
         self.last_angle = None
         self.current_angle = None
@@ -216,19 +216,6 @@ class ControllerActuationMixin:
             self.last_angle = None
             self.current_angle = None
         return success
-
-    def set_speed(self, speed: int):
-        return self.motor(speed)
-
-    def forward(self, speed: int = None):
-        if speed is None:
-            speed = self.current_speed if self.current_speed > 0 else 150
-        return self.motor(abs(speed))
-
-    def backward(self, speed: int = None):
-        if speed is None:
-            speed = self.current_speed if self.current_speed < 0 else -150
-        return self.motor(-abs(speed))
 
     def forward_pulse(self, s, event="forward_pulse", metadata=None):
         self._sync_connection_state()
