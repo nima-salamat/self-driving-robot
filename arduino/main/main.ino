@@ -1217,7 +1217,12 @@ void sendStatus() {
   Serial.print(' ');
   Serial.print(loopHz);
   Serial.print(' ');
-  Serial.print(movingByPulses ? 1 : 0);
+  // This flag describes actuator ownership, not only the instant a wheel is
+  // turning. A queued route owns the servos/motor between pulse segments too.
+  const bool pulseMotionOwned =
+      movingByPulses || isPulsePaused || pulseStartupRetryPending ||
+      hardcodeSequenceActive || queue.count() > 0;
+  Serial.print(pulseMotionOwned ? 1 : 0);
   if (encoderTelemetryEnabled) {
     synchronizeOdometry();
     Serial.print(" ODOM1 ");
