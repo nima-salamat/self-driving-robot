@@ -199,7 +199,7 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual(limit, 20)
         self.assertIsNotNone(policy.last_diagnostics["lane_loss_age_ms"])
 
-    def test_city_option_continues_after_lane_loss_exceeds_legacy_timeout(self):
+    def test_city_legacy_continue_option_cannot_bypass_lane_loss_timeout(self):
         config = make_config(
             CITY_CONTINUE_ON_LANE_LOSS=True,
             LANE_LOSS_SPEED_FACTOR=0.25,
@@ -216,8 +216,8 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         with patch("controller.physical_lane_policy.time.monotonic", return_value=first_now):
             policy.evaluate(valid_lane_result(), camera, control, 175)
 
-        # The camera keeps publishing fresh frames, but lane geometry remains absent
-        # well beyond both the 200 ms transient window and 250 ms frame-age window.
+        # Fresh camera frames do not make absent lane geometry safe. The legacy
+        # City setting must not extend operation beyond the bounded recovery.
         loss_now = first_now + 2.0
         camera.last_capture_at = loss_now - 0.005
         camera.frame_sequence = 2
@@ -233,30 +233,11 @@ class PhysicalLanePolicyTests(unittest.TestCase):
                 175,
             )
 
-        self.assertEqual(state, "CONTINUE_LAST_STEERING")
-        self.assertGreater(limit, 0)
-        self.assertEqual(policy.last_diagnostics["target_speed_limit"], 43)
-        self.assertTrue(policy.last_diagnostics["lane_loss_unbounded"])
-        self.assertIn("last acknowledged steering", reason)
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+        self.assertEqual(reason, "lane loss exceeded its bounded recovery interval")
+        self.assertFalse(policy.last_diagnostics.get("lane_loss_unbounded", False))
 
-        later_now = first_now + 12.0
-        camera.last_capture_at = later_now - 0.005
-        camera.frame_sequence = 3
-        with patch("controller.physical_lane_policy.time.monotonic", return_value=later_now):
-            later_limit, later_state, _ = policy.evaluate(
-                {
-                    "lane_type": "none",
-                    "perception_valid": False,
-                    "observed_lane_boundaries": 0,
-                },
-                camera,
-                control,
-                175,
-            )
-        self.assertEqual(later_state, "CONTINUE_LAST_STEERING")
-        self.assertGreater(later_limit, 0)
-
-    def test_city_option_before_first_lane_uses_servo_center_at_reduced_speed(self):
+    def test_city_legacy_continue_option_cannot_start_without_first_lane(self):
         config = make_config(CITY_CONTINUE_ON_LANE_LOSS=True)
         policy = PhysicalLanePolicy(config)
         control = SimpleNamespace(last_angle=None, current_angle=95)
@@ -278,11 +259,8 @@ class PhysicalLanePolicyTests(unittest.TestCase):
             175,
         )
 
-        self.assertEqual(state, "CONTINUE_WITH_CENTER_STEERING")
-        self.assertGreater(limit, 0)
-        self.assertEqual(policy.last_diagnostics["steering_fallback"], "servo_center")
-        self.assertEqual(policy.last_diagnostics["target_speed_limit"], 43)
-        self.assertIn("servo center", reason)
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+        self.assertEqual(reason, "lane geometry is unavailable or untrusted")
 
     def test_city_lane_loss_option_off_keeps_bounded_safe_stop(self):
         config = make_config(CITY_CONTINUE_ON_LANE_LOSS=False)
