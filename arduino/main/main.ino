@@ -654,7 +654,9 @@ void printFrontSensorDiagnostic() {
 MOTOR STATE
 ========================= */
 bool movingByPulses = false;
-long targetPulses = 0;
+long targetPulses = 0; // Remaining pulses consumed by the active firmware step.
+long activePulseStepTargetPulses = 0; // Original target, preserved across obstacle pauses.
+long activePulseStepProgressBase = 0; // Progress accumulated before the current raw-counter epoch.
 int currentMotorSpeed = 0;
 int motorDirection = 1;
 // Separate signed estimate; raw segment count remains resettable for PulseQueue.
@@ -749,6 +751,7 @@ void completeHardcodeStep() {
   if (hardcodeSequenceCompletedSteps < hardcodeSequenceTotalSteps) {
     hardcodeSequenceCompletedSteps++;
   }
+  activePulseStepProgressBase = activePulseStepTargetPulses;
   hardcodeSequenceCurrentStep = 0;
 }
 
@@ -762,8 +765,17 @@ void finishHardcodeSequence() {
 }
 
 void abortHardcodeSequence() {
-  if (hardcodeSequenceState == 1) hardcodeSequenceState = 3;
-  hardcodeSequenceCurrentStep = 0;
+  if (hardcodeSequenceState == 1) {
+    if (movingByPulses && hardcodeSequenceCurrentStep > 0) {
+      long progress = activePulseStepProgressBase + abs(getPulseCount());
+      if (progress > activePulseStepTargetPulses) {
+        progress = activePulseStepTargetPulses;
+      }
+      activePulseStepProgressBase = progress;
+    }
+    hardcodeSequenceState = 3;
+  }
+  // Retain currentStep and partial pulse progress for post-STOP diagnostics.
   hardcodeSequenceActive = false;
 }
 
@@ -1073,6 +1085,10 @@ void pausePulseMotor() {
 
   // Track ONLY the remaining distance.
   long pulsesTravelled = abs(getPulseCount());
+  activePulseStepProgressBase += pulsesTravelled;
+  if (activePulseStepProgressBase > activePulseStepTargetPulses) {
+    activePulseStepProgressBase = activePulseStepTargetPulses;
+  }
   targetPulses = targetPulses - pulsesTravelled;
   if (targetPulses < 0) targetPulses = 0;
 
@@ -1111,6 +1127,8 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
   interrupts();
 
   targetPulses = pulses;
+  activePulseStepTargetPulses = pulses;
+  activePulseStepProgressBase = 0;
   movingByPulses = true;
   if (hardcodeSequenceActive && hardcodeSequenceState == 1) {
     hardcodeSequenceCurrentStep = hardcodeSequenceCompletedSteps + 1;
@@ -1329,10 +1347,17 @@ void sendStatus() {
     Serial.print(' ');
     Serial.print(queue.count());
     Serial.print(' ');
-    Serial.print((pulseMotionOwned && movingByPulses) ? targetPulses : 0);
+    const bool reportActiveStep =
+        (pulseMotionOwned && movingByPulses) ||
+        (hardcodeSequenceState == 3 && hardcodeSequenceCurrentStep > 0);
+    Serial.print(reportActiveStep ? activePulseStepTargetPulses : 0);
     Serial.print(' ');
-    long activeProgress = (pulseMotionOwned && movingByPulses) ? abs(getPulseCount()) : 0;
-    if (activeProgress > targetPulses) activeProgress = targetPulses;
+    long activeProgress = reportActiveStep
+        ? activePulseStepProgressBase + (movingByPulses ? abs(getPulseCount()) : 0)
+        : 0;
+    if (activeProgress > activePulseStepTargetPulses) {
+      activeProgress = activePulseStepTargetPulses;
+    }
     Serial.print(activeProgress);
   }
   Serial.println();
