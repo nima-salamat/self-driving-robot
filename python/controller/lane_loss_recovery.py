@@ -60,7 +60,7 @@ class PulseLaneLossRecovery:
         ):
             return None, "firmware pulse motion owns the actuators"
         if sample.get("extended") is not True or sample.get("valid") is not True:
-            return None, "ODOM1 encoder telemetry is unavailable or invalid"
+            return None, "ODOM2 encoder telemetry is unavailable or invalid"
 
         pulses = sample.get("signed_pulses")
         epoch = sample.get("epoch")
