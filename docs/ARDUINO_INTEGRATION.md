@@ -72,7 +72,7 @@ Manual serial transmission reports the host-side write only. It does not confirm
 
 ## Telemetry and odometry
 
-The default status output is the legacy seven-field line consumed by the Python controller. The explicit `encoder telemetry on` command enables the optional `ODOM1` extension. This contains a cumulative signed pulse estimate, raw segment counter, last servo command, counter epoch and ultrasonic validity/sample-age metadata.
+The default status output is the legacy seven-field line consumed by the Python controller. The explicit `encoder telemetry on` command enables the optional `ODOM2` extension. It preserves the prior cumulative signed pulse estimate, raw segment counter, last servo command, counter epoch and ultrasonic validity/sample-age metadata, and appends hardcode route progress (sequence ID/state, total/completed/current/queued steps and active-step pulse target/progress). The legacy seventh field reports any pulse-motion ownership; the ODOM2 hardcode state distinguishes a queued hardcode route from an autonomous single-step pulse maneuver. The cumulative total is emitted as a signed 64-bit decimal value; raw segment count remains a resettable 16-bit counter.
 
 The signed pulse estimate uses the commanded motor direction at synchronization boundaries. It is not quadrature direction sensing; wheel slip, coast, reversal, missed encoder edges and host disconnection remain sources of uncertainty. Likewise, the servo field is the last command sent to the servo, not physical angle feedback.
 
