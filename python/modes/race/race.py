@@ -195,7 +195,11 @@ class Robot(
         )
         config_race.processing_rate_controller = self.processing_rate
         
-        if getattr(config_race, "ENCODER_MAP_ENABLED", False) or getattr(config_race, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False):
+        if (
+            getattr(config_race, "ENCODER_MAP_ENABLED", False)
+            or getattr(config_race, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)
+            or getattr(config_race, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False)
+        ):
             self.odometry = EncoderOdometry(
                 config_race.ENCODER_PULSE_DISTANCE_CM,
                 wheelbase_cm=config_race.ENCODER_WHEELBASE_CM,
