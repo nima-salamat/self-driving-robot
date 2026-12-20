@@ -658,6 +658,7 @@ class Robot(
                     self._read_physical_motion_status()
                 )
                 firmware_hardcode_active = False
+                firmware_pulse_owned = False
                 if not getattr(self.control, "without_arduino", False):
                     if not firmware_status_fresh:
                         self._reset_lane_loss_pulse_recovery(
