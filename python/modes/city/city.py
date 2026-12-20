@@ -882,7 +882,21 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         )
                     self._pace_control_loop()
                     continue
-                
+
+                if lane_state == "HARD_CODE_MOTION":
+                    hardcode_angle = int(
+                        result.get("steering_angle")
+                        or getattr(config_city, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    if config_city.STREAM or config_city.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, hardcode_angle, False,
+                            "FIRMWARE HARD-CODE MOTION · lane policy suspended",
+                            sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
                 if lane_state == "PULSE_RECOVERY":
                     recovery_result = self._advance_lane_loss_pulse_recovery(
                         firmware_status
