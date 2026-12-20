@@ -534,7 +534,57 @@ class PhysicalModeRuntimeMixin:
         fresh = math.isfinite(age) and 0.0 <= age <= 0.5
         self._last_firmware_motion_status = latest
         self._last_firmware_motion_status_at = float(received_at)
+
+        sequence_state = int(latest.get("sequence_state", 0) or 0)
+        state_names = {
+            0: "IDLE",
+            1: "ACTIVE",
+            2: "COMPLETED",
+            3: "ABORTED",
+        }
+        motion_snapshot = {
+            "fresh": bool(fresh),
+            "sample_age_s": round(max(0.0, age), 3) if math.isfinite(age) else None,
+            "pulse_motion_owned": bool(latest.get("pulse_motion_owned", latest.get("doing_hardcode", False))),
+            "doing_hardcode": bool(latest.get("doing_hardcode", False)),
+            "sequence_id": latest.get("sequence_id"),
+            "sequence_state": state_names.get(sequence_state, "UNKNOWN"),
+            "sequence_state_code": sequence_state,
+            "total_steps": latest.get("hardcode_total_steps"),
+            "completed_steps": latest.get("hardcode_completed_steps"),
+            "current_step": latest.get("hardcode_current_step"),
+            "queued_steps": latest.get("hardcode_queued_steps"),
+            "remaining_steps": latest.get("hardcode_remaining_steps"),
+            "active_step_target_pulses": latest.get("active_step_target_pulses"),
+            "active_step_progress_pulses": latest.get("active_step_progress_pulses"),
+            "active_step_remaining_pulses": latest.get("active_step_remaining_pulses"),
+            "signed_pulses": latest.get("signed_pulses"),
+            "raw_count": latest.get("raw_count"),
+            "servo_command": latest.get("servo"),
+        }
+        setattr(self.runtime_config, "firmware_motion_status", motion_snapshot)
         return latest, fresh
+
+    def _format_firmware_motion_status(self, sample):
+        """Format live pulse ownership and hardcode progress for the video overlay."""
+        if not isinstance(sample, dict):
+            return "FIRMWARE PULSE MOTION · status unavailable"
+        if sample.get("doing_hardcode") is True:
+            completed = int(sample.get("hardcode_completed_steps", 0) or 0)
+            total = int(sample.get("hardcode_total_steps", 0) or 0)
+            current = int(sample.get("hardcode_current_step", 0) or 0)
+            queued = int(sample.get("hardcode_queued_steps", 0) or 0)
+            pulse_progress = int(sample.get("active_step_progress_pulses", 0) or 0)
+            pulse_target = int(sample.get("active_step_target_pulses", 0) or 0)
+            sequence_id = sample.get("sequence_id", "—")
+            return (
+                f"HARDCODE #{sequence_id} · completed {completed}/{total}"
+                f" · current step {current}/{total} · queued {queued}"
+                f" · step pulses {pulse_progress}/{pulse_target}"
+            )
+        progress = int(sample.get("active_step_progress_pulses", 0) or 0)
+        target = int(sample.get("active_step_target_pulses", 0) or 0)
+        return f"FIRMWARE PULSE MOTION · {progress}/{target} pulses"
 
     def _reset_lane_loss_pulse_recovery(self, reason="lane recovery reset"):
         self._lane_loss_pulse_recovery_latched = False
