@@ -139,6 +139,8 @@ class ArduinoPwmRpmTests(unittest.TestCase):
         )
         self.assertIn('else if (work == "rpm")', firmware)
         self.assertIn('else if (work.startsWith("pwm ") || work.startsWith("motor "))', firmware)
+        self.assertIn("(float)abs(delta) / (float)ENCODER_PULSES_PER_REVOLUTION", firmware)
+        self.assertIn("Serial.print(ENCODER_PULSES_PER_REVOLUTION)", firmware)
         self.assertIn("PWM_APPLIED", firmware)
 
 
