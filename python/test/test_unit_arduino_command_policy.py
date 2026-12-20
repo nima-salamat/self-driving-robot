@@ -92,6 +92,15 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
             config.arduino_connection = connection
         return WebStreamer(config), config
 
+    def test_firmware_hardcode_status_covers_the_entire_queued_pulse_owner(self):
+        firmware = (
+            PYTHON_ROOT / "arduino" / "main" / "main.ino"
+        ).read_text(encoding="utf-8")
+        self.assertIn("const bool pulseMotionOwned", firmware)
+        self.assertIn("movingByPulses || isPulsePaused || pulseStartupRetryPending", firmware)
+        self.assertIn("hardcodeSequenceActive || queue.count() > 0", firmware)
+        self.assertIn("Serial.print(pulseMotionOwned ? 1 : 0);", firmware)
+
     def test_python_defaults_and_json_defaults_match_in_both_modes(self):
         for config, json_name in (
             (config_city, "city.json"),
