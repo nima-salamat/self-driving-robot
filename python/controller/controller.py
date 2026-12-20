@@ -147,7 +147,7 @@ class RobotController(
         return True
 
     def encoder_telemetry(self, limit=5):
-        """Return newest valid ODOM1 status records and receive timestamps."""
+        """Return newest parsed ODOM1/ODOM2 status records and receive timestamps."""
         records = self.connection.telemetry_records(limit=limit)
         parsed = []
         for record in records:
