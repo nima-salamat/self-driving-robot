@@ -800,6 +800,12 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
+                # Normal lane-following may release a prior perception STOP;
+                # pulse recovery deliberately must not clear a latched STOP.
+                if not self._release_perception_safety_stop():
+                    self._pace_control_loop()
+                    continue
+
                 angle = result.get("steering_angle")
                 
                 status = "running"
