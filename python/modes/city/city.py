@@ -687,7 +687,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         self._pace_control_loop()
                         continue
 
-                    if lane_missing:
+                    if lane_missing and not firmware_hardcode_active:
                         held_angle = self.control.last_angle
                         if held_angle is None:
                             held_angle = self.control.current_angle
@@ -695,7 +695,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                             held_angle = int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER))
                         result["steering_angle"] = int(held_angle)
                         self._log_lane_detection_state(True, held_angle)
-                    else:
+                    elif not firmware_hardcode_active:
                         self._log_lane_detection_state(False)
 
                     angle = result.get("steering_angle")
