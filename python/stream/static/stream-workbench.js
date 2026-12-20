@@ -55,6 +55,7 @@ function hydrateAdvancedSettings(response){
  if($('crosswalk_old_method'))$('crosswalk_old_method').checked=!!a.CW_OLD_METHOD;
  if($('ext_lane_loss_recovery_enabled'))$('ext_lane_loss_recovery_enabled').checked=!!a.LANE_LOSS_PULSE_RECOVERY_ENABLED;
  if($('ext_city_front_sensor_guard_enabled'))$('ext_city_front_sensor_guard_enabled').checked=!!a.CITY_FRONT_SENSOR_GUARD_ENABLED;
+ if($('ext_reverse_braking_enabled'))$('ext_reverse_braking_enabled').checked=!!a.REVERSE_BRAKING_ENABLED;
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
 }
@@ -202,12 +203,13 @@ async function applyAllRobotSettings(){
    markSaved(safeGroups);
   }catch(error){failed.push('Crosswalk / signs / hardcode default: '+error.message);}
  }
- const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-front-sensor','motion-servo','motion-lane-loss'].indexOf(group)>=0;});
+ const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-front-sensor','motion-reverse-braking','motion-servo','motion-lane-loss'].indexOf(group)>=0;});
  if(motionGroups.length){
   try{
    const payload={};
    if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
    if(motionGroups.indexOf('motion-front-sensor')>=0)payload.CITY_FRONT_SENSOR_GUARD_ENABLED=$('ext_city_front_sensor_guard_enabled').checked;
+   if(motionGroups.indexOf('motion-reverse-braking')>=0)payload.REVERSE_BRAKING_ENABLED=$('ext_reverse_braking_enabled').checked;
    if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
    if(motionGroups.indexOf('motion-lane-loss')>=0){
     payload.LANE_LOSS_PULSE_RECOVERY_ENABLED=$('ext_lane_loss_recovery_enabled').checked;
@@ -221,6 +223,7 @@ async function applyAllRobotSettings(){
    markSaved(motionGroups);
    if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
    if(motionGroups.indexOf('motion-front-sensor')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The front ultrasonic interlock is '+(payload.CITY_FRONT_SENSOR_GUARD_ENABLED?'enabled':'disabled')+' in the active City firmware.';
+   if(motionGroups.indexOf('motion-reverse-braking')>=0&&$('ext_reverse_braking_status'))$('ext_reverse_braking_status').textContent='Saved and acknowledged by Arduino. The option will be synchronized again at the next City/Race startup.';
    if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
    if(motionGroups.indexOf('motion-lane-loss')>=0&&$('ext_lane_loss_recovery_status'))$('ext_lane_loss_recovery_status').textContent='Saved. Keep the robot stopped and restart City/Race after changing the enable toggle so ODOM1 is initialized.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
