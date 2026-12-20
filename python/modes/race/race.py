@@ -210,7 +210,7 @@ class Robot(
                 road_angle_max_deg=config_race.ENCODER_ROAD_ANGLE_MAX_DEG,
             )
             if not self.control.request_encoder_telemetry():
-                raise RuntimeError("Selected firmware did not acknowledge encoder telemetry ODOM1")
+                raise RuntimeError("Selected firmware did not acknowledge encoder telemetry ODOM2")
             self.control._encoder_telemetry_ready = True
             config_race.encoder_odometry = self.odometry
         else:
