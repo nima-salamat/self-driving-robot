@@ -72,7 +72,9 @@ class RobotController(
             if startup_wait and not self.connection.wait_until_connected(startup_wait):
                 print("Arduino not connected during startup; recovery continues in background.")
         self.current_angle = self.servo_center
-        self.current_speed = 0
+        self.current_pwm = 0
+        self.current_rpm = None
+        self.encoder_pulses_per_revolution = None
         self.last_motor_interlock = None
         self._last_motor_interlock_attempt_at = None
         self._last_command_deferred = False
@@ -156,6 +158,34 @@ class RobotController(
                 sample["received_at"] = record["received_at"]
                 parsed.append(sample)
         return parsed
+
+    def read_rpm(self):
+        """Query the Arduino's current signed wheel-RPM estimate; never commands motion."""
+        if self.without_arduino or not bool(getattr(self.connection, "connected", False)):
+            return None
+
+        started = time.monotonic()
+        if not self._send_command("rpm", expected_ack="RPM_REPORTED"):
+            return None
+
+        for record in reversed(self.connection.telemetry_records()):
+            try:
+                received_at = float(record.get("received_at", 0.0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if received_at < started:
+                break
+            reading = self.parse_rpm_line(record.get("line", ""))
+            if reading is None:
+                continue
+            self.current_rpm = reading["rpm"]
+            self.encoder_pulses_per_revolution = reading["pulses_per_revolution"]
+            return self.current_rpm
+        return None
+
+    def get_rpm(self):
+        """Alias for read_rpm()."""
+        return self.read_rpm()
 
     def firmware_safety_faults(self):
         snapshot = getattr(self.connection, "firmware_faults_snapshot", None)
