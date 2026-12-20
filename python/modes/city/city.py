@@ -551,6 +551,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     firmware_status, firmware_status_fresh = (
                         self._read_physical_motion_status()
                     )
+                    firmware_hardcode_active = False
                     if not getattr(self.control, "without_arduino", False):
                         if not firmware_status_fresh:
                             self._reset_lane_loss_pulse_recovery(
@@ -566,11 +567,14 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                                 )
                             self._pace_control_loop()
                             continue
-                        if firmware_status.get("doing_hardcode") is True:
+                        firmware_hardcode_active = (
+                            firmware_status.get("doing_hardcode") is True
+                        )
+                        if firmware_hardcode_active:
                             # The MCU owns the actuators for the entire queued
                             # pulse route, including the gaps between segments.
-                            # No lane-loss state or host steering/throttle may
-                            # run until that ownership has been released.
+                            # Keep sign/crosswalk perception alive, but suspend
+                            # lane-loss policy and host steering/throttle.
                             self._reset_lane_loss_pulse_recovery(
                                 "firmware-owned hardcode pulse motion"
                             )
@@ -578,30 +582,28 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                                 stop_for_actuator_failure(
                                     self, config_city, "Hardcode control-progress watchdog"
                                 )
-                            if config_city.STREAM or config_city.DEBUG:
-                                hardcode_angle = firmware_status.get(
-                                    "servo",
-                                    getattr(self.control, "last_angle", None)
-                                    or getattr(config_city, "SERVO_CENTER", SERVO_CENTER),
-                                )
-                                self.handle_debug_stream(
-                                    result, frame, int(hardcode_angle), False,
-                                    "FIRMWARE HARD-CODE MOTION · lane policy suspended",
-                                    sign_text,
-                                )
-                            self._pace_control_loop()
-                            continue
 
-                    lane_speed_limit, lane_state = apply_physical_lane_policy(
-                        self, config_city, result, getattr(config_city, "SPEED", SPEED)
-                    )
                     lane_missing = result.get("lane_type") == "none"
-                    if not lane_missing:
-                        recovery = getattr(self, "_lane_loss_pulse_recovery", None)
-                        if recovery is not None and recovery.state != "IDLE":
-                            self._reset_lane_loss_pulse_recovery(
-                                "fresh lane geometry reacquired"
+                    if firmware_hardcode_active:
+                        lane_state = "HARD_CODE_MOTION"
+                        lane_speed_limit = abs(int(getattr(config_city, "SPEED", SPEED)))
+                        result["steering_angle"] = int(
+                            firmware_status.get(
+                                "servo",
+                                getattr(self.control, "last_angle", None)
+                                or getattr(config_city, "SERVO_CENTER", SERVO_CENTER),
                             )
+                        )
+                    else:
+                        lane_speed_limit, lane_state = apply_physical_lane_policy(
+                            self, config_city, result, getattr(config_city, "SPEED", SPEED)
+                        )
+                        if not lane_missing:
+                            recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+                            if recovery is not None and recovery.state != "IDLE":
+                                self._reset_lane_loss_pulse_recovery(
+                                    "fresh lane geometry reacquired"
+                                )
                     publish_vision_debug(config_city, result)
                     self.fps.update()
                     if getattr(self, "metrics", None) is not None:
