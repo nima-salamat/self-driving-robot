@@ -1006,7 +1006,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_city.speed_decision = {"target": target_speed, "reason": reason}
-                motor_applied = self.control.set_speed(target_speed)
+                motor_applied = self.control.set_pwm(target_speed)
                 handle_motor_command_result(self, config_city, motor_applied)
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
