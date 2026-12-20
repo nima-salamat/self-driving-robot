@@ -8,6 +8,7 @@ from middleware import (
     MiddlewareContext, QoSProfile, ReliabilityPolicy, SENSOR_LATEST,
 )
 from middleware.adapters import CameraFramePublisher
+from middleware.messages.schemas import create_schema_subscription
 
 
 class CameraFramePublisherTests(unittest.TestCase):
@@ -20,13 +21,13 @@ class CameraFramePublisherTests(unittest.TestCase):
 
         received_raw = []
         received_resized = []
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/sensors/camera/image_raw",
             ImageFrame,
             received_raw.append,
             qos=SENSOR_LATEST,
         )
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/sensors/camera/image_resized",
             ImageFrame,
             received_resized.append,
@@ -65,8 +66,8 @@ class CameraFramePublisherTests(unittest.TestCase):
         adapter = CameraFramePublisher(camera)
         received_raw = []
         received_resized = []
-        consumer.create_subscription("/camera/image_raw", ImageFrame, received_raw.append, qos=SENSOR_LATEST)
-        consumer.create_subscription("/camera/image_resized", ImageFrame, received_resized.append, qos=SENSOR_LATEST)
+        create_schema_subscription(consumer,"/camera/image_raw", ImageFrame, received_raw.append, qos=SENSOR_LATEST)
+        create_schema_subscription(consumer,"/camera/image_resized", ImageFrame, received_resized.append, qos=SENSOR_LATEST)
         camera.configure()
         consumer.configure()
         camera.activate()
@@ -83,7 +84,7 @@ class CameraFramePublisherTests(unittest.TestCase):
         consumer = context.create_node("consumer")
         adapter = CameraFramePublisher(camera)
         received = []
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
         )
         camera.configure()
@@ -114,10 +115,10 @@ class CameraFramePublisherTests(unittest.TestCase):
         camera = context.create_node("camera")
         consumer = context.create_node("consumer")
         adapter = CameraFramePublisher(camera, qos=qos)
-        raw_subscription = consumer.create_subscription(
+        raw_subscription = create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, lambda _: None, qos=qos
         )
-        resized_subscription = consumer.create_subscription(
+        resized_subscription = create_schema_subscription(consumer,
             "/camera/image_resized", ImageFrame, lambda _: None, qos=qos
         )
         camera.configure()
@@ -215,10 +216,10 @@ class CameraFramePublisherTests(unittest.TestCase):
             retained.append(frame.retain())
             self.assertFalse(frame.data.flags.writeable)
 
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, hold_raw, qos=SENSOR_LATEST
         )
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_resized", ImageFrame, received_resized.append,
             qos=SENSOR_LATEST,
         )
@@ -252,7 +253,7 @@ class CameraFramePublisherTests(unittest.TestCase):
             camera, copy_payload=False, on_buffer_released=released.append
         )
         received = []
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
         )
         camera.configure()
@@ -292,7 +293,7 @@ class CameraFramePublisherTests(unittest.TestCase):
         self.assertEqual(released, [])
 
         received = []
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, received.append, qos=qos
         )
         consumer.configure()
@@ -314,7 +315,7 @@ class CameraFramePublisherTests(unittest.TestCase):
             camera, qos=qos, copy_payload=False,
             on_buffer_released=released.append,
         )
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, lambda _frame: None, qos=qos
         )
         camera.configure()
@@ -336,7 +337,7 @@ class CameraFramePublisherTests(unittest.TestCase):
         consumer = context.create_node("consumer")
         received = []
         adapter = CameraFramePublisher(camera)
-        consumer.create_subscription(
+        create_schema_subscription(consumer,
             "/camera/image_raw", ImageFrame, received.append, qos=SENSOR_LATEST
         )
         camera.configure()
