@@ -25,6 +25,12 @@ def make_config(**overrides):
         "LANE_LOSS_SPEED_FACTOR": 0.25,
         "LANE_RECOVERY_SPEED_STEP": 10,
         "CITY_CONTINUE_ON_LANE_LOSS": False,
+        "LANE_LOSS_PULSE_RECOVERY_ENABLED": False,
+        "LANE_LOSS_RECOVERY_PULSES": 20,
+        "LANE_LOSS_RECOVERY_SPEED": 80,
+        "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": 3.0,
+        "LANE_LOSS_RECOVERY_MAX_DURATION_S": 30.0,
+        "SPEED": 175,
         "STOP_COMMAND_REFRESH_INTERVAL": 0.25,
         "RUN_LVL": "MOVE",
     }
@@ -198,6 +204,61 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual(state, "SHORT_TEMPORARY_LOSS")
         self.assertEqual(limit, 20)
         self.assertIsNotNone(policy.last_diagnostics["lane_loss_age_ms"])
+
+    def test_pulse_recovery_uses_encoder_distance_and_last_acknowledged_angle(self):
+        config = make_config(LANE_LOSS_PULSE_RECOVERY_ENABLED=True)
+        policy = PhysicalLanePolicy(config)
+        control = SimpleNamespace(last_angle=104)
+        first_now = 100.0
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=first_now - 0.005,
+            frame_sequence=1,
+        )
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=first_now):
+            policy.evaluate(valid_lane_result(), camera, control, 175)
+
+        loss_now = 100.3
+        camera.last_capture_at = loss_now - 0.005
+        camera.frame_sequence = 2
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=loss_now):
+            limit, state, reason = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                control,
+                175,
+            )
+
+        self.assertEqual((limit, state), (80, "PULSE_RECOVERY"))
+        self.assertIn("last acknowledged steering angle", reason)
+        self.assertEqual(policy.last_diagnostics["steering_fallback"], "last_acknowledged")
+        self.assertEqual(policy.last_diagnostics["pulse_recovery_target"], 20)
+
+    def test_pulse_recovery_never_starts_before_first_valid_lane(self):
+        config = make_config(LANE_LOSS_PULSE_RECOVERY_ENABLED=True)
+        policy = PhysicalLanePolicy(config)
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=100.0,
+            frame_sequence=1,
+        )
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=100.01):
+            limit, state, reason = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                SimpleNamespace(last_angle=95),
+                175,
+            )
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+        self.assertIn("lane geometry is unavailable", reason)
 
     def test_city_legacy_continue_option_cannot_bypass_lane_loss_timeout(self):
         config = make_config(
