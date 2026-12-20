@@ -431,7 +431,7 @@ Enable the map and Stream server with:
 python main.py --mode race --stream --encoder-map
 ~~~
 
-The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` emits the `ODOM1` extension when requested.
+The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` emits the `ODOM2` extension when requested.
 
 ## Classical BLSF lane detection — City beta
 
