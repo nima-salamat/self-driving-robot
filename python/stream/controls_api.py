@@ -322,6 +322,34 @@ class StreamControlsMixin:
                 success=False,
                 message="Use the Camera Calibration Profile controls to validate and apply calibration files.",
             ), 409
+        lane_loss_recovery_keys = {
+            "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+            "LANE_LOSS_RECOVERY_PULSES",
+            "LANE_LOSS_RECOVERY_SPEED",
+            "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
+            "LANE_LOSS_RECOVERY_MAX_DURATION_S",
+        }
+        if any(key in data for key in lane_loss_recovery_keys):
+            target_run_level = str(
+                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="Lane-loss pulse recovery settings may only be changed while RUN_LVL=STOP.",
+                ), 409
+            if (
+                data.get(
+                    "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+                    getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False),
+                )
+                and bool(getattr(self.config, "WITHOUT_ARDUINO", False))
+            ):
+                return jsonify(
+                    success=False,
+                    message="Lane-loss pulse recovery requires a physical Arduino with ODOM1 encoder telemetry.",
+                ), 409
+
         if (
             str(getattr(self.config, "RUN_LVL", "MOVE")).upper() == "STOP"
             and data.get("RUN_LVL", "STOP") != "STOP"
