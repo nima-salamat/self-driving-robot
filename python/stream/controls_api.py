@@ -18,6 +18,8 @@ class StreamControlsMixin:
         res = {}
         active_mode = str(getattr(self.config, "MODE", "mode")).lower()
         for k, default_v in ADVANCED_VARS.items():
+            if k == "CITY_CONTINUE_ON_LANE_LOSS":
+                continue
             if active_mode != "city" and k in CITY_ONLY_ADVANCED_VARS:
                 continue
             val = getattr(self.config, k, default_v)
@@ -170,6 +172,14 @@ class StreamControlsMixin:
                 data = request.form.to_dict()
             if not isinstance(data, dict):
                 return jsonify(success=False, message="request body must be an object"), 400
+            if "CITY_CONTINUE_ON_LANE_LOSS" in data:
+                return jsonify(
+                    success=False,
+                    message=(
+                        "CITY_CONTINUE_ON_LANE_LOSS is deprecated. "
+                        "Lane-loss recovery is always time-bounded and this setting cannot be changed."
+                    ),
+                ), 409
 
             # Validate the entire request before changing any runtime value.
             updated = {}
