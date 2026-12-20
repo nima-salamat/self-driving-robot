@@ -78,7 +78,7 @@ class RetryableAckSerial(FakeSerial):
             if self.command_writes >= 2:
                 command_id = data.decode("ascii").strip().split(maxsplit=1)[0][1:]
                 self._read_buffer.extend(
-                    f"ACK {command_id} MOTOR_APPLIED\n".encode("ascii")
+                    f"ACK {command_id} PWM_APPLIED\n".encode("ascii")
                 )
         return written
 
@@ -92,7 +92,7 @@ class FrontSensorBlockAckSerial(FakeSerial):
             command = data.decode("ascii").strip()
             if command.startswith("@"):
                 command_id, body = command.split(maxsplit=1)
-                if body.startswith("motor "):
+                if body.startswith(("pwm ", "motor ")):
                     self._read_buffer.extend(
                         f"ACK {command_id[1:]} FRONT_SENSOR_BLOCKED\n".encode("ascii")
                     )
@@ -118,7 +118,7 @@ class AckSequenceConnection:
         return status == expected_status
 
 
-class MotorControllerHarness(ControllerActuationMixin):
+class PwmControllerHarness(ControllerActuationMixin):
     def __init__(self, statuses):
         self.motion_inhibited = False
         self._motion_release_required = False
@@ -128,7 +128,7 @@ class MotorControllerHarness(ControllerActuationMixin):
             MOTOR_FRONT_SENSOR_RETRY_INTERVAL=0.25,
         )
         self.connection = AckSequenceConnection(statuses)
-        self.current_speed = 0
+        self.current_pwm = 0
         self.min_servo_angle = 55
         self.max_servo_angle = 125
         self.current_angle = 95
@@ -154,11 +154,11 @@ class ArduinoReconnectTests(unittest.TestCase):
         connection._set_state(ArduinoConnection.CONNECTED)
         try:
             self.assertFalse(
-                connection.send_confirmed_command("motor 10", "MOTOR_APPLIED")
+                connection.send_confirmed_command("pwm 10", "PWM_APPLIED")
             )
             acknowledgement = connection.last_confirmed_acknowledgement
             self.assertIsNotNone(acknowledgement)
-            self.assertEqual(acknowledgement["command"], "motor 10")
+            self.assertEqual(acknowledgement["command"], "pwm 10")
             self.assertEqual(acknowledgement["status"], "FRONT_SENSOR_BLOCKED")
         finally:
             connection._stop_event.set()
@@ -175,7 +175,7 @@ class ArduinoReconnectTests(unittest.TestCase):
         try:
             self.assertTrue(
                 connection.send_confirmed_command(
-                    "motor 10", "MOTOR_APPLIED", timeout=0.02
+                    "pwm 10", "PWM_APPLIED", timeout=0.02
                 )
             )
             self.assertEqual(len(serial.writes), 2)
@@ -189,7 +189,7 @@ class ArduinoReconnectTests(unittest.TestCase):
             serial.close()
 
     def test_servo_command_is_deferred_without_updating_cached_angle(self):
-        controller = MotorControllerHarness(["BUSY_SEQUENCE"])
+        controller = PwmControllerHarness(["BUSY_SEQUENCE"])
 
         self.assertTrue(controller.set_angle(110))
 
@@ -198,46 +198,46 @@ class ArduinoReconnectTests(unittest.TestCase):
         self.assertIsNone(controller.last_angle)
         self.assertEqual(controller.current_angle, 95)
 
-    def test_motor_sequence_busy_is_deferred_without_becoming_a_fault(self):
-        controller = MotorControllerHarness(["BUSY_SEQUENCE"])
+    def test_pwm_sequence_busy_is_deferred_without_becoming_a_fault(self):
+        controller = PwmControllerHarness(["BUSY_SEQUENCE"])
 
-        self.assertTrue(controller.motor(100))
-        self.assertEqual(controller.connection.sent, ["motor 100"])
+        self.assertTrue(controller.set_pwm(100))
+        self.assertEqual(controller.connection.sent, ["pwm 100"])
         self.assertTrue(controller._last_command_deferred)
-        self.assertEqual(controller.current_speed, 0)
+        self.assertEqual(controller.current_pwm, 0)
         self.assertIsNone(controller.last_motor_interlock)
 
-    def test_zero_throttle_is_not_an_emergency_stop(self):
-        controller = MotorControllerHarness(["MOTOR_APPLIED"])
-        controller.current_speed = 120
+    def test_zero_pwm_is_neutral_not_an_emergency_stop(self):
+        controller = PwmControllerHarness(["PWM_APPLIED"])
+        controller.current_pwm = 120
 
-        self.assertTrue(controller.motor(0))
+        self.assertTrue(controller.set_pwm(0))
 
-        self.assertEqual(controller.connection.sent, ["motor 0"])
+        self.assertEqual(controller.connection.sent, ["pwm 0"])
         self.assertFalse(controller._motion_release_required)
-        self.assertEqual(controller.current_speed, 0)
+        self.assertEqual(controller.current_pwm, 0)
 
     def test_motor_front_sensor_retry_is_rate_limited_then_recovers(self):
-        controller = MotorControllerHarness(
-            ["FRONT_SENSOR_BLOCKED", "MOTOR_APPLIED"]
+        controller = PwmControllerHarness(
+            ["FRONT_SENSOR_BLOCKED", "PWM_APPLIED"]
         )
         with patch(
             "controller.actuation.time.monotonic",
             side_effect=[10.0, 10.1, 10.3, 10.31],
         ):
-            self.assertFalse(controller.motor(100))
+            self.assertFalse(controller.set_pwm(100))
             self.assertEqual(controller.last_motor_interlock, "front_sensor")
             # A rapid retry is suppressed locally; it does not flood serial.
-            self.assertFalse(controller.motor(100))
-            self.assertEqual(controller.connection.sent, ["motor 100"])
+            self.assertFalse(controller.set_pwm(100))
+            self.assertEqual(controller.connection.sent, ["pwm 100"])
             # After the retry window, the same motor command is sent again.
-            self.assertTrue(controller.motor(100))
+            self.assertTrue(controller.set_pwm(100))
 
         self.assertEqual(
             controller.connection.sent,
-            ["motor 100", "motor 100"],
+            ["pwm 100", "pwm 100"],
         )
-        self.assertEqual(controller.current_speed, 100)
+        self.assertEqual(controller.current_pwm, 100)
         self.assertIsNone(controller.last_motor_interlock)
 
     def test_ordinary_command_waits_for_priority_heartbeat_writer(self):
@@ -269,13 +269,13 @@ class ArduinoReconnectTests(unittest.TestCase):
         started = time.monotonic()
         try:
             self.assertTrue(
-                connection._send_serial_command(b"@42 motor 10\n")
+                connection._send_serial_command(b"@42 pwm 10\n")
             )
             self.assertTrue(priority_finished.is_set())
             self.assertGreaterEqual(time.monotonic() - started, 0.015)
             self.assertEqual(
                 serial.writes,
-                [b"heartbeat\n", b"@42 motor 10\n"],
+                [b"heartbeat\n", b"@42 pwm 10\n"],
             )
         finally:
             worker.join(timeout=1.0)
