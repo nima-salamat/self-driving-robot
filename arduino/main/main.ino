@@ -1641,7 +1641,7 @@ void loop() {
     else if (work == "encoder telemetry on") {
       encoderTelemetryEnabled = true;
       synchronizeOdometry();
-      Serial.println("ENCODER TELEMETRY ODOM1 ON");
+      Serial.println("ENCODER TELEMETRY ODOM2 ON");
     }
     else if (work == "encoder telemetry off") {
       encoderTelemetryEnabled = false;
