@@ -53,7 +53,7 @@ The default status line preserves the seven-field format used by the Python City
 <lane> <motion> <right_cm> <left_cm> <side_cm> <loop_hz> <pulse_active>
 ```
 
-Sending `encoder telemetry on` enables the optional `ODOM1` extension with cumulative signed pulse estimate, raw segment count, last servo command, odometry epoch, and ultrasonic sample validity/age. This is an estimate based on commanded motor direction, not true quadrature direction sensing or physical servo feedback.
+Sending `encoder telemetry on` enables the optional `ODOM2` extension. It preserves the ODOM1 fields (cumulative signed pulse estimate, raw segment count, last servo command, odometry epoch, and ultrasonic sample validity/age) and adds a 64-bit decimal pulse total plus hardcode sequence progress: sequence ID/state, total steps, completed steps, current step, queued steps, active-step pulse target/progress, and pulse-motion ownership. State values are 0=idle/other pulse motion, 1=active hardcode route, 2=completed, and 3=aborted/faulted. The base `pulse_active` field reports any pulse-motion ownership; `doing_hardcode` is derived separately from the sequence state in Python. Direction is estimated from commanded motor direction, not quadrature sensing, and servo is the last command rather than physical feedback.
 
 ### Ultrasonic range and diagnostics
 
