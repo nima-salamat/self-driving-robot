@@ -21,7 +21,9 @@ def make_config(**overrides):
 def sample(now, pulses=100, epoch=7, servo=95, doing_hardcode=False, **overrides):
     value = {
         "doing_hardcode": doing_hardcode,
+        "pulse_motion_owned": False,
         "extended": True,
+        "telemetry_version": 2,
         "valid": True,
         "signed_pulses": pulses,
         "epoch": epoch,
