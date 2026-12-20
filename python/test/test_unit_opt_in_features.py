@@ -154,15 +154,28 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertEqual(config.ENCODER_ROAD_ANGLE_MAX_DEG, 20.0)
         _validate_opt_in_features(config, override_args)
 
-    def test_selected_fix_firmware_reports_cumulative_pulses_and_servo_command(self):
+    def test_selected_fix_firmware_reports_cumulative_pulses_and_hardcode_progress(self):
         firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(encoding="utf-8")
         for required in (
             'work == "encoder telemetry on"',
             'if (encoderTelemetryEnabled)',
-            'Serial.print(" ODOM1 ")',
-            'Serial.print(cumulativeSignedPulses)',
+            'Serial.print(" ODOM2 ")',
+            'printSignedPulseTotal(cumulativeSignedPulses)',
+            'int64_t cumulativeSignedPulses',
+            'Serial.print(hardcodeSequenceId)',
+            'Serial.print(hardcodeSequenceTotalSteps)',
+            'Serial.print(hardcodeSequenceCompletedSteps)',
+            'Serial.print(hardcodeSequenceCurrentStep)',
+            'Serial.print(queue.count())',
+            'Serial.print(activeProgress)',
+            'beginHardcodeSequence()',
+            'completeHardcodeStep()',
+            'abortHardcodeSequence()',
             'Serial.print(getPulseCount())',
             'Serial.print(servoCurrent)',
+            'delta > 30000L',
+            'delta -= 65536L',
+            'delta += 65536L',
         ):
             with self.subTest(required=required):
                 self.assertIn(required, firmware)
@@ -172,12 +185,38 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertEqual(old["right_ultrasonic_dist"], 25)
         self.assertEqual(old["left_ultrasonic_dist"], -1)
         self.assertFalse(old["extended"])
-        ext = RobotController.parse_status_line(
+        odom1 = RobotController.parse_status_line(
             "R F 25 -1 30 1000 0 ODOM1 12 2 95 1 1 4 10 0 2 180"
         )
-        self.assertTrue(ext["extended"])
-        self.assertTrue(ext["front_valid"])
-        self.assertFalse(ext["side_valid"])
+        self.assertTrue(odom1["extended"])
+        self.assertEqual(odom1["telemetry_version"], 1)
+        self.assertTrue(odom1["front_valid"])
+        self.assertFalse(odom1["side_valid"])
+
+        odom2 = RobotController.parse_status_line(
+            "R F 25 -1 30 1000 1 ODOM2 123456789012345 2 95 1 1 4 10 0 2 180 "
+            "42 1 5 2 3 2 100 48"
+        )
+        self.assertTrue(odom2["extended"])
+        self.assertEqual(odom2["telemetry_version"], 2)
+        self.assertEqual(odom2["signed_pulses"], 123456789012345)
+        self.assertTrue(odom2["pulse_motion_owned"])
+        self.assertTrue(odom2["doing_hardcode"])
+        self.assertEqual(odom2["sequence_id"], 42)
+        self.assertEqual(odom2["hardcode_total_steps"], 5)
+        self.assertEqual(odom2["hardcode_completed_steps"], 2)
+        self.assertEqual(odom2["hardcode_current_step"], 3)
+        self.assertEqual(odom2["hardcode_queued_steps"], 2)
+        self.assertEqual(odom2["hardcode_remaining_steps"], 3)
+        self.assertEqual(odom2["active_step_remaining_pulses"], 52)
+
+        side_pass = RobotController.parse_status_line(
+            "R F 25 -1 30 1000 1 ODOM2 123456789012345 2 95 1 1 4 10 0 2 180 "
+            "42 0 5 5 0 0 10 4"
+        )
+        self.assertTrue(side_pass["pulse_motion_owned"])
+        self.assertFalse(side_pass["doing_hardcode"])
+        self.assertEqual(side_pass["sequence_state"], 0)
         self.assertIsNone(RobotController.parse_status_line("R F nope -1 30 1000 0"))
 
     def test_odometry_counts_signed_distance_gaps_and_calibrated_path(self):
