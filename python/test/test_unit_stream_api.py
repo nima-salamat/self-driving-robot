@@ -556,6 +556,76 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(persisted["LANE_LOSS_RECOVERY_PULSES"], 35)
         self.assertEqual(persisted["LANE_LOSS_RECOVERY_SPEED"], 90)
 
+    def test_reverse_braking_is_mode_specific_stopped_only_and_synced(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.WITHOUT_ARDUINO = False
+        config.REVERSE_BRAKING_ENABLED = False
+
+        class FakeReverseBrakingController:
+            def __init__(self):
+                self.sync_calls = []
+
+            def sync_reverse_braking(self, force=False):
+                self.sync_calls.append((bool(config.REVERSE_BRAKING_ENABLED), force))
+                return True
+
+        config.robot_controller = FakeReverseBrakingController()
+        client = WebStreamer(config).app.test_client()
+        self.assertFalse(client.get("/get_advanced").get_json()["advanced"]["REVERSE_BRAKING_ENABLED"])
+
+        moving_edit = client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": True},
+        )
+        self.assertEqual(moving_edit.status_code, 409)
+        self.assertFalse(config.REVERSE_BRAKING_ENABLED)
+        self.assertEqual(config.robot_controller.sync_calls, [])
+
+        config.RUN_LVL = "STOP"
+        enabled = client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": True},
+        )
+        self.assertEqual(enabled.status_code, 200, enabled.get_json())
+        self.assertTrue(config.REVERSE_BRAKING_ENABLED)
+        self.assertEqual(config.robot_controller.sync_calls[-1], (True, True))
+
+        persisted_city = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted_city["REVERSE_BRAKING_ENABLED"])
+
+        disabled = client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": False},
+        )
+        self.assertEqual(disabled.status_code, 200, disabled.get_json())
+        self.assertFalse(config.REVERSE_BRAKING_ENABLED)
+        self.assertEqual(config.robot_controller.sync_calls[-1], (False, True))
+
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "STOP"
+        race.WITHOUT_ARDUINO = False
+        race.REVERSE_BRAKING_ENABLED = False
+        race.robot_controller = FakeReverseBrakingController()
+        race_client = WebStreamer(race).app.test_client()
+        self.assertFalse(
+            race_client.get("/get_advanced").get_json()["advanced"]["REVERSE_BRAKING_ENABLED"]
+        )
+        race_enabled = race_client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": True},
+        )
+        self.assertEqual(race_enabled.status_code, 200, race_enabled.get_json())
+        persisted_race = json.loads(
+            (Path(self._stream_test_directory.name) / "race.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted_race["REVERSE_BRAKING_ENABLED"])
+
     def test_lane_speed_change_requires_software_stop(self):
         config = self.make_config()
         config.STREAM_ALLOW_CONTROL = True
@@ -584,6 +654,10 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("HARDCODE_SPEED", maneuver_js)
         self.assertIn("pwm:maneuverHardcodeSpeed", maneuver_js)
         self.assertIn("ext_motion_speed", motion_panel)
+        self.assertIn('id="ext_reverse_braking_enabled"', motion_panel)
+        self.assertIn("ext_reverse_braking_enabled:", settings_center)
+        self.assertIn("motion-reverse-braking", workbench)
+        self.assertIn("REVERSE_BRAKING_ENABLED", workbench)
         self.assertIn("async function navigateToPaletteSetting(entry)", search_js)
 
         lane_loss_panel = (
