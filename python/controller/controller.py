@@ -445,11 +445,14 @@ class RobotController(
             )
             if self._adaptive_mode_ready:
                 self.config.adaptive_reconnected = True
-        if connected and (getattr(self.config, "ENCODER_MAP_ENABLED", False) or
-                          getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)) and not getattr(self, "_encoder_telemetry_ready", False):
+        encoder_telemetry_required = (
+            getattr(self.config, "ENCODER_MAP_ENABLED", False)
+            or getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)
+            or getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False)
+        )
+        if connected and encoder_telemetry_required and not getattr(self, "_encoder_telemetry_ready", False):
             self._encoder_telemetry_ready = self.request_encoder_telemetry()
-        if connected and (getattr(self.config, "ENCODER_MAP_ENABLED", False) or
-                          getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)) and not self._encoder_telemetry_ready:
+        if connected and encoder_telemetry_required and not self._encoder_telemetry_ready:
             raise RuntimeError("Encoder telemetry ODOM1 was not acknowledged after serial reconnect")
         if connected and getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False) and not self._adaptive_mode_ready:
             raise RuntimeError("Adaptive lane mode was not acknowledged after serial reconnect")
