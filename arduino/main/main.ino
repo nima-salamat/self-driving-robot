@@ -3,6 +3,7 @@
 #include <PulseQueue.h>
 #include "Encoder.h"
 #include <EEPROM.h>
+#include <stdint.h>
 // The header is used for normal repository builds. Keep this fallback so the
 // sketch also compiles when a user copies only main.ino into another sketch
 // folder (for example, Arduino IDE's default "blink" sketch).
