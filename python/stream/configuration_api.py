@@ -490,20 +490,34 @@ class StreamConfigurationMixin:
             "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
             "LANE_LOSS_RECOVERY_MAX_DURATION_S",
         }
-        if recovery_keys.intersection(raw_advanced):
+        changed_recovery_settings = any(
+            key in advanced
+            and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in recovery_keys
+        )
+        if changed_recovery_settings:
             target_run_level = str(
-                raw_advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+                advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
             ).upper()
             if target_run_level != "STOP":
                 raise ValueError(
                     "Lane-loss pulse recovery settings may only be changed while RUN_LVL=STOP"
                 )
-        if advanced.get(
+        pulse_recovery_enabled = bool(advanced.get(
             "LANE_LOSS_PULSE_RECOVERY_ENABLED",
             getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False),
-        ) and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+        ))
+        if pulse_recovery_enabled and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
             raise ValueError(
                 "Lane-loss pulse recovery requires a physical Arduino with ODOM1 encoder telemetry"
+            )
+        adaptive_obstacle_enabled = bool(advanced.get(
+            "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False),
+        ))
+        if pulse_recovery_enabled and adaptive_obstacle_enabled:
+            raise ValueError(
+                "Lane-loss pulse recovery cannot be combined with adaptive obstacle actuator ownership"
             )
         recovery_no_progress = float(advanced.get(
             "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
