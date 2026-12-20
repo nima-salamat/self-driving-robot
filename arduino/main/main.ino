@@ -872,7 +872,7 @@ void safeMotorDirectionChange(int speed);
 void initiateAdaptiveStartup(int targetSpeed, bool isPulse);
 void setMotorSpeed(int speed);
 void stopMotor();
-bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement);
+bool beginReverseBrake(unsigned long commandId, uint8_t acknowledgementKind);
 void updateReverseBrake();
 void finishReverseBrake(bool acknowledgePendingCommand);
 void pausePulseMotor();
@@ -1167,7 +1167,7 @@ void setMotorSpeed(int speed) {
   safeMotorDirectionChange(requestedPositive ? effectivePWM : -effectivePWM);
 }
 
-bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement) {
+bool beginReverseBrake(unsigned long commandId, uint8_t acknowledgementKind) {
   const bool safetyLatched =
       emergencyStopActive || hostWatchdogLatched || adaptiveWatchdogLatched ||
       adaptiveEmergencyLatched || pulseFaultLatched ||
@@ -1194,7 +1194,7 @@ bool beginReverseBrake(unsigned long commandId, bool pwmAcknowledgement) {
 
   reverseBrakeActive = true;
   reverseBrakePendingCommandId = commandId;
-  reverseBrakePendingAckKind = pwmAcknowledgement ? 2 : 1;
+  reverseBrakePendingAckKind = acknowledgementKind;
   reverseBrakeStartedAtMs = millis();
   reverseBrakeLastPulseAtMs = reverseBrakeStartedAtMs;
   reverseBrakeLastRawCount = getPulseCount();
@@ -1265,7 +1265,9 @@ void finishReverseBrake(bool acknowledgePendingCommand) {
   rpmZeroWindows = 0;
 
   if (acknowledgePendingCommand && commandId != 0) {
-    sendCommandAck(commandId, acknowledgementKind == 2 ? "PWM_APPLIED" : "STOPPED");
+    sendCommandAck(commandId,
+        acknowledgementKind == 3 ? "MOTOR_APPLIED" :
+        (acknowledgementKind == 2 ? "PWM_APPLIED" : "STOPPED"));
   }
 }
 
@@ -2027,7 +2029,7 @@ void loop() {
       pulseStartupRetryPending = false;
       startServoMoveImmediate(SERVO_CENTER);
       panel.setStop();
-      if (!beginReverseBrake(commandId, false)) {
+      if (!beginReverseBrake(commandId, 1)) {
         stopMotor();
         sendCommandAck(commandId, "STOPPED");
       }
@@ -2122,7 +2124,7 @@ void loop() {
       if (requestedPWM == 0) {
         // Neutral PWM may use the same bounded counter-torque sequence. It
         // does not latch hostStopRequested; explicit STOP remains distinct.
-        const bool brakeStarted = beginReverseBrake(commandId, true);
+        const bool brakeStarted = beginReverseBrake(commandId, legacyMotorCommand ? 3 : 2);
         if (!brakeStarted) {
           stopMotor();
           if (!hostStopRequested) panel.clearPanel();
