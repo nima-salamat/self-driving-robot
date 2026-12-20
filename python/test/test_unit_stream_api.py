@@ -489,6 +489,73 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(persisted["SPEED"], 184)
         self.assertEqual(persisted["HARDCODE_SPEED"], 205)
 
+    def test_lane_loss_pulse_recovery_settings_are_stopped_only_and_bounded(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.SPEED = 175
+        config.WITHOUT_ARDUINO = False
+        config.LANE_LOSS_PULSE_RECOVERY_ENABLED = False
+        config.LANE_LOSS_RECOVERY_PULSES = 20
+        config.LANE_LOSS_RECOVERY_SPEED = 80
+        config.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S = 3.0
+        config.LANE_LOSS_RECOVERY_MAX_DURATION_S = 30.0
+        client = WebStreamer(config).app.test_client()
+
+        settings = client.get("/get_advanced").get_json()["advanced"]
+        self.assertFalse(settings["LANE_LOSS_PULSE_RECOVERY_ENABLED"])
+        self.assertEqual(settings["LANE_LOSS_RECOVERY_PULSES"], 20)
+        self.assertEqual(settings["LANE_LOSS_RECOVERY_SPEED"], 80)
+
+        moving_edit = client.post(
+            "/set_advanced",
+            json={"LANE_LOSS_PULSE_RECOVERY_ENABLED": True},
+        )
+        self.assertEqual(moving_edit.status_code, 409)
+        self.assertFalse(config.LANE_LOSS_PULSE_RECOVERY_ENABLED)
+
+        config.RUN_LVL = "STOP"
+        accepted = client.post(
+            "/set_advanced",
+            json={
+                "LANE_LOSS_PULSE_RECOVERY_ENABLED": True,
+                "LANE_LOSS_RECOVERY_PULSES": 35,
+                "LANE_LOSS_RECOVERY_SPEED": 90,
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": 4.0,
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S": 25.0,
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.get_json())
+        self.assertTrue(config.LANE_LOSS_PULSE_RECOVERY_ENABLED)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_PULSES, 35)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_SPEED, 90)
+
+        too_fast = client.post(
+            "/set_advanced",
+            json={"LANE_LOSS_RECOVERY_SPEED": 176},
+        )
+        self.assertEqual(too_fast.status_code, 400)
+        self.assertIn("no greater than", too_fast.get_json()["message"])
+        self.assertEqual(config.LANE_LOSS_RECOVERY_SPEED, 90)
+
+        invalid_watchdogs = client.post(
+            "/set_advanced",
+            json={
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": 10.0,
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S": 5.0,
+            },
+        )
+        self.assertEqual(invalid_watchdogs.status_code, 400)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S, 4.0)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_MAX_DURATION_S, 25.0)
+
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted["LANE_LOSS_PULSE_RECOVERY_ENABLED"])
+        self.assertEqual(persisted["LANE_LOSS_RECOVERY_PULSES"], 35)
+        self.assertEqual(persisted["LANE_LOSS_RECOVERY_SPEED"], 90)
+
     def test_lane_speed_change_requires_software_stop(self):
         config = self.make_config()
         config.STREAM_ALLOW_CONTROL = True
@@ -518,6 +585,30 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("pwm:maneuverHardcodeSpeed", maneuver_js)
         self.assertIn("ext_motion_speed", motion_panel)
         self.assertIn("async function navigateToPaletteSetting(entry)", search_js)
+
+        lane_loss_panel = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_motion.html"
+        ).read_text(encoding="utf-8")
+        workbench = (
+            PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
+        ).read_text(encoding="utf-8")
+        settings_center = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "js"
+            / "_settings_center.js"
+        ).read_text(encoding="utf-8")
+        for control_id in (
+            "ext_lane_loss_recovery_enabled",
+            "ext_lane_loss_recovery_pulses",
+            "ext_lane_loss_recovery_speed",
+            "ext_lane_loss_recovery_no_progress",
+            "ext_lane_loss_recovery_max_duration",
+        ):
+            with self.subTest(control_id=control_id):
+                self.assertIn(f'id="{control_id}"', lane_loss_panel)
+                self.assertIn(f"{control_id}:", settings_center)
+        self.assertIn("motion-lane-loss", workbench)
+        self.assertIn("LANE_LOSS_RECOVERY_PULSES", workbench)
 
     def test_city_lane_loss_continuation_is_deprecated_hidden_and_rejected(self):
         city = self.make_config()
