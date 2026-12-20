@@ -1,7 +1,27 @@
-"""Parsing contracts for status, encoder, and pulse-route telemetry from the MCU."""
+"""Parsing contracts for status, encoder, pulse-route, and RPM telemetry from the MCU."""
+
+import math
 
 
 class ControllerProtocolMixin:
+    @staticmethod
+    def parse_rpm_line(line):
+        fields = str(line).split()
+        if len(fields) != 4 or fields[0] != "RPM" or fields[2] != "PPR":
+            return None
+        try:
+            rpm = float(fields[1])
+            pulses_per_revolution = int(fields[3])
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(rpm) or pulses_per_revolution <= 0:
+            return None
+        return {
+            "rpm": rpm,
+            "pulses_per_revolution": pulses_per_revolution,
+        }
+
+
     @staticmethod
     def parse_status_line(line):
         fields = str(line).split()
