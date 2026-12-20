@@ -542,10 +542,12 @@ class PhysicalModeRuntimeMixin:
         current_pulse_owned = bool(
             latest.get("pulse_motion_owned", latest.get("doing_hardcode", False))
         )
-        if current_pulse_owned or previous_pulse_owned:
+        if current_pulse_owned or previous_pulse_owned or getattr(control, "last_angle", None) is None:
             # Firmware pulse routes can change the servo without a Python
             # set_angle ACK. Synchronize the controller's remembered angle
-            # from the MCU's last servo command as ownership starts/ends.
+            # from the MCU's last servo command as ownership starts/ends. The
+            # first fresh ODOM2 sample is also a valid fallback when no host
+            # steering acknowledgement has ever been recorded.
             reported_servo = latest.get("servo")
             if (
                 isinstance(reported_servo, int)
