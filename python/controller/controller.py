@@ -110,10 +110,16 @@ class RobotController(
         )
         setattr(self.config, "motion_history", self.motion_history)
         self._front_sensor_guard_sync = None
+        self._reverse_braking_sync = None
         if self.connection.connected and not self.sync_front_sensor_guard(force=True):
             logger.error(
                 "Arduino did not acknowledge the active front-sensor guard setting; "
                 "forward motion will remain unavailable until it is synchronized."
+            )
+        if self.connection.connected and not self.sync_reverse_braking(force=True):
+            logger.error(
+                "Arduino did not acknowledge the reverse-braking setting; "
+                "motor commands will remain unavailable until it is synchronized."
             )
 
     def sync_front_sensor_guard(self, force=False):
@@ -146,6 +152,34 @@ class RobotController(
         if not enabled and getattr(self, "last_motor_interlock", None) == "front_sensor":
             self.last_motor_interlock = None
             self._last_motor_interlock_attempt_at = None
+        return True
+
+    def sync_reverse_braking(self, force=False):
+        """Synchronize the persisted mode setting with the current MCU session."""
+        if self.without_arduino:
+            return not bool(getattr(self.config, "REVERSE_BRAKING_ENABLED", False))
+        connection = self.connection
+        if not bool(getattr(connection, "connected", False)):
+            return True
+
+        enabled = bool(getattr(self.config, "REVERSE_BRAKING_ENABLED", False))
+        generation = getattr(connection, "connection_generation", None)
+        signature = (generation, enabled)
+        if not force and getattr(self, "_reverse_braking_sync", None) == signature:
+            return True
+
+        sender = getattr(connection, "configure_reverse_braking", None)
+        if not callable(sender):
+            logger.error("Arduino transport does not support reverse-braking configuration.")
+            return False
+        if not sender(enabled):
+            logger.error(
+                "Arduino did not acknowledge reverse braking (%s).",
+                "enabled" if enabled else "disabled",
+            )
+            return False
+
+        self._reverse_braking_sync = signature
         return True
 
     def encoder_telemetry(self, limit=5):
@@ -469,6 +503,11 @@ class RobotController(
             if not connected or generation_changed:
                 self._adaptive_mode_ready = False
                 self._encoder_telemetry_ready = False
+            if connected:
+                if not self.sync_front_sensor_guard(force=True):
+                    raise RuntimeError("Front-sensor guard was not acknowledged after serial reconnect")
+                if not self.sync_reverse_braking(force=True):
+                    raise RuntimeError("Reverse-braking setting was not acknowledged after serial reconnect")
         if connected and getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False) and not getattr(self, "_adaptive_mode_ready", False):
             self._adaptive_mode_ready = self.request_adaptive_lane_mode(
                 getattr(self.config, "OBSTACLE_STOP_DISTANCE_CM", 4.0)
