@@ -354,6 +354,23 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             store.set("controller/max_pwm", 60)
         self.assertEqual(store.get("controller/max_pwm"), 90)
 
+    def test_invalid_lane_worker_shutdown_timeout_uses_safe_default(self):
+        pipeline = PhysicalPerceptionPipeline(
+            FakeLaneProcessor(),
+            mode="city",
+            config=SimpleNamespace(
+                DEBUG=False,
+                STREAM=False,
+                MIDDLEWARE_WORKER_SHUTDOWN_TIMEOUT_S="not-a-number",
+            ),
+        )
+
+        errors = pipeline.shutdown()
+
+        self.assertEqual(errors, ())
+        self.assertTrue(pipeline.closed)
+        self.assertTrue(pipeline.context.closed)
+
     def test_shutdown_is_idempotent_and_does_not_own_camera_hardware(self):
         pipeline, _ = self.make_pipeline()
         self.assertEqual(pipeline.shutdown(), ())
