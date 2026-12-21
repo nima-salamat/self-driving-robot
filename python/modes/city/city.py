@@ -446,6 +446,11 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             while not self._shutdown_requested():
                 self.fps.loop_update()
                 self.fps.maybe_log_performance()
+                if self._consume_middleware_runtime_fault():
+                    # Stop before traffic-light, crosswalk, race-gate, or
+                    # lane-loss branches can submit another motor command.
+                    self._pace_control_loop()
+                    continue
                 if self.stop_hold.active:
                     # STOP-sign holds supersede traffic-light permission; discard
                     # any prior green history so it cannot release this crossing.
