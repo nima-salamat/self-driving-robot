@@ -21,6 +21,18 @@ class MiddlewareDiagnosticsApiTests(unittest.TestCase):
         context = MiddlewareContext()
         context.create_node("diagnostics")
         context.metrics.increment("safety.validator_rejected", 2)
+        context.state.update({
+            "safety/status": {
+                "motion_inhibited": True,
+                "actuator_ready": False,
+            },
+            "state/odometry": {
+                "valid": True,
+                "x_cm": 42.0,
+                "y_cm": 7.0,
+            },
+            "application/private_state": {"not_exposed": True},
+        })
         context.journal.record(
             "runtime_fault",
             node="/perception/city/lane_detector",
@@ -34,6 +46,19 @@ class MiddlewareDiagnosticsApiTests(unittest.TestCase):
 
         payload = response.get_json()
         self.assertTrue(payload["available"])
+        self.assertEqual(payload["world_state"]["version"], 1)
+        self.assertEqual(payload["world_state"]["key_count"], 3)
+        self.assertTrue(
+            payload["world_state"]["values"]["safety/status"]["motion_inhibited"]
+        )
+        self.assertEqual(
+            payload["world_state"]["values"]["state/odometry"]["x_cm"],
+            42.0,
+        )
+        self.assertNotIn(
+            "application/private_state",
+            payload["world_state"]["values"],
+        )
         self.assertEqual(
             payload["metrics"]["counters"]["safety.validator_rejected"],
             2,
