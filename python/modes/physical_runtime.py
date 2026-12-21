@@ -427,7 +427,34 @@ class PhysicalModeRuntimeMixin:
 
         try:
             result = self._detect_lane(frame, debug_frame)
+            safety_context = (
+                result.pop("_middleware_safety_context", None)
+                if isinstance(result, dict) else None
+            )
+            control = getattr(self, "control", None)
+            context_setter = getattr(control, "set_motion_safety_context", None)
+            if callable(context_setter):
+                if not context_setter(safety_context):
+                    self._set_mode_runtime_fault(
+                        "motion_source_context",
+                        True,
+                        "The lane observation did not contain valid motion-safety provenance; motion remains held.",
+                    )
+                    self._maintain_perception_safety_stop()
+                    return None
+            elif safety_context is not None:
+                self._set_mode_runtime_fault(
+                    "motion_source_context",
+                    True,
+                    "Controller cannot accept middleware perception provenance; motion remains held.",
+                )
+                self._maintain_perception_safety_stop()
+                return None
         except (RuntimeError, TimeoutError) as exc:
+            control = getattr(self, "control", None)
+            context_setter = getattr(control, "set_motion_safety_context", None)
+            if callable(context_setter):
+                context_setter(None)
             if self._consume_middleware_runtime_fault():
                 return None
             if not (
@@ -447,8 +474,17 @@ class PhysicalModeRuntimeMixin:
             return None
 
         if self._consume_middleware_runtime_fault():
+            control = getattr(self, "control", None)
+            context_setter = getattr(control, "set_motion_safety_context", None)
+            if callable(context_setter):
+                context_setter(None)
             return None
 
+        self._set_mode_runtime_fault(
+            "motion_source_context",
+            False,
+            "Lane observation provenance is valid for actuator freshness checks.",
+        )
         self._set_mode_runtime_fault(
             "perception_request_timeout",
             False,
