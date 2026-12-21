@@ -4,6 +4,8 @@ City and Race deliberately keep their maneuver/perception strategies in their
 own modules. This mixin contains only the stable physical-runtime primitives
 that both modes implement identically.
 """
+import threading
+
 
 import logging
 import math
@@ -250,6 +252,7 @@ class PhysicalModeRuntimeMixin:
             request_timeout_s=getattr(
                 self.runtime_config, "MIDDLEWARE_REQUEST_TIMEOUT_S", 2.0
             ),
+            runtime_fault_handler=self._queue_middleware_runtime_fault,
         )
         self._perception_middleware = pipeline
         self._last_camera_publish_receipt = None
@@ -319,6 +322,82 @@ class PhysicalModeRuntimeMixin:
         component = detector.localize(frame, mask)
         return detected, percent, component
 
+
+    def _queue_middleware_runtime_fault(self, node_name, reason, affected=()):
+        """Record a graph fault for the owning physical control thread.
+
+        Supervisor and executor callbacks must never write to the Arduino.
+        They only publish a bounded fault record and wake the mode loop.
+        """
+        lock = getattr(self, "_middleware_fault_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._middleware_fault_lock = lock
+        with lock:
+            self._middleware_pending_fault = (
+                str(node_name),
+                str(reason),
+                tuple(str(name) for name in affected),
+            )
+            event = getattr(self, "_middleware_fault_event", None)
+            if event is None:
+                event = threading.Event()
+                self._middleware_fault_event = event
+            event.set()
+
+    def _consume_middleware_runtime_fault(self):
+        """Latch a graph failure and perform the physical STOP on the mode thread."""
+        event = getattr(self, "_middleware_fault_event", None)
+        latched = bool(getattr(self, "_middleware_runtime_fault_latched", False))
+        if event is not None and event.is_set():
+            lock = getattr(self, "_middleware_fault_lock", None)
+            if lock is None:
+                pending = getattr(self, "_middleware_pending_fault", None)
+            else:
+                with lock:
+                    pending = getattr(self, "_middleware_pending_fault", None)
+                    event.clear()
+            self._middleware_runtime_fault_latched = True
+            if pending is None:
+                pending = ("middleware", "critical_runtime_deactivation", ())
+            node_name, reason, affected = pending
+            self._set_mode_runtime_fault(
+                "middleware_critical_fault",
+                True,
+                (
+                    f"Critical middleware runtime fault at {node_name}: {reason}; "
+                    "physical motion is being stopped until the graph is explicitly restarted."
+                ),
+            )
+            latched = True
+
+        if latched:
+            pipeline = getattr(self, "_perception_middleware", None)
+            context = getattr(pipeline, "context", None)
+            supervisor = getattr(context, "supervisor", None)
+            snapshot = supervisor.snapshot() if supervisor is not None else {}
+            graph_restarted = (
+                snapshot.get("started") is True
+                and not bool(getattr(pipeline, "_requests_cancelled", True))
+                and not bool(getattr(pipeline, "closed", True))
+            )
+            if graph_restarted:
+                # A deliberate context.start() reactivated the whole dependency
+                # graph. Keep the existing perception STOP latch until a fresh
+                # lane result reaches the mode's normal release path.
+                self._middleware_runtime_fault_latched = False
+                self._set_mode_runtime_fault(
+                    "middleware_critical_fault",
+                    False,
+                    "Middleware graph restarted; waiting for a fresh lane result before motion release.",
+                )
+                return False
+            self._maintain_perception_safety_stop()
+            return True
+
+        return False
+
+
     def _detect_lane_or_hold(self, frame, debug_frame=None):
         """Turn a transient middleware deadline into a confirmed safe hold.
 
@@ -326,9 +405,14 @@ class PhysicalModeRuntimeMixin:
         runtime. The next fresh frame may recover perception, but motion remains
         inhibited until the existing fresh-lane release path confirms recovery.
         """
+        if self._consume_middleware_runtime_fault():
+            return None
+
         try:
             result = self._detect_lane(frame, debug_frame)
         except (RuntimeError, TimeoutError) as exc:
+            if self._consume_middleware_runtime_fault():
+                return None
             if not (
                 isinstance(exc, TimeoutError)
                 or "request timed out" in str(exc).lower()
@@ -343,6 +427,9 @@ class PhysicalModeRuntimeMixin:
                 ),
             )
             self._maintain_perception_safety_stop()
+            return None
+
+        if self._consume_middleware_runtime_fault():
             return None
 
         self._set_mode_runtime_fault(
