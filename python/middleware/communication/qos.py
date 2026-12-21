@@ -125,11 +125,21 @@ def qos_compatibility(offered: QoSProfile, requested: QoSProfile):
     return not reasons, tuple(reasons)
 
 
+# Image samples are disposable sensor data, not durable commands. Bound
+# both source age and time spent waiting in a queue; QoS deadline/liveliness
+# remain separate producer-health signals and are not freshness substitutes.
 SENSOR_LATEST = QoSProfile(
-    depth=1, enforce_sequence=True, reliability=ReliabilityPolicy.BEST_EFFORT
+    depth=1,
+    max_age_ns=250_000_000,
+    max_queue_age_ns=100_000_000,
+    enforce_sequence=True,
+    reliability=ReliabilityPolicy.BEST_EFFORT,
 )
 PERCEPTION_LATEST = QoSProfile(
-    depth=2, max_age_ns=250_000_000, enforce_sequence=True,
+    depth=2,
+    max_age_ns=250_000_000,
+    max_queue_age_ns=100_000_000,
+    enforce_sequence=True,
     reliability=ReliabilityPolicy.BEST_EFFORT,
 )
 STATE_BOUNDED = QoSProfile(
