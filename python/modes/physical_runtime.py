@@ -378,10 +378,12 @@ class PhysicalModeRuntimeMixin:
                 True,
                 (
                     f"Critical middleware runtime fault at {node_name}: {reason}; "
-                    "physical motion is being stopped until the graph is explicitly restarted."
+                    "physical motion is inhibited until a STOP is confirmed and the graph is restarted."
                 ),
             )
-            latched = True
+            # Never clear a newly-arrived graph fault in the same control cycle.
+            self._maintain_perception_safety_stop()
+            return True
 
         if latched:
             pipeline = getattr(self, "_perception_middleware", None)
@@ -393,15 +395,18 @@ class PhysicalModeRuntimeMixin:
                 and not bool(getattr(pipeline, "_requests_cancelled", True))
                 and not bool(getattr(pipeline, "closed", True))
             )
-            if graph_restarted:
-                # A deliberate context.start() reactivated the whole dependency
-                # graph. Keep the existing perception STOP latch until a fresh
-                # lane result reaches the mode's normal release path.
+            stop_confirmed = bool(
+                getattr(self, "_perception_safety_stop_confirmed", False)
+            )
+            if graph_restarted and stop_confirmed:
+                # A deliberate context.start() reactivated the full graph, and
+                # the MCU has confirmed STOP. Keep the perception STOP latch
+                # until a fresh lane result reaches the mode's normal release path.
                 self._middleware_runtime_fault_latched = False
                 self._set_mode_runtime_fault(
                     "middleware_critical_fault",
                     False,
-                    "Middleware graph restarted; waiting for a fresh lane result before motion release.",
+                    "Middleware graph restarted with a confirmed STOP; waiting for a fresh lane result.",
                 )
                 return False
             self._maintain_perception_safety_stop()
