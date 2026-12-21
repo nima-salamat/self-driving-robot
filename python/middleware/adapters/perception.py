@@ -655,10 +655,40 @@ class PhysicalPerceptionPipeline:
             self._condition.notify_all()
 
     def _receive_hardware_telemetry(self, message):
+        header = getattr(message, "header", None)
+        now_ns = self.context.clock.now_ns()
+        if (
+            header is None
+            or not bool(getattr(header, "valid", False))
+            or isinstance(getattr(header, "timestamp_ns", None), bool)
+            or not isinstance(getattr(header, "timestamp_ns", None), int)
+            or header.timestamp_ns > now_ns
+            or now_ns - header.timestamp_ns > 1_000_000_000
+            or isinstance(getattr(header, "sequence", None), bool)
+            or not isinstance(getattr(header, "sequence", None), int)
+        ):
+            self.context.metrics.try_increment("hardware.telemetry_rejected")
+            return
+
         with self._lock:
-            self._hardware_telemetry[message.header.sequence] = message
+            latest = (
+                next(reversed(self._hardware_telemetry.values()))
+                if self._hardware_telemetry else None
+            )
+            if (
+                latest is not None
+                and latest.header.source_epoch == header.source_epoch
+                and header.sequence <= latest.header.sequence
+            ):
+                self.context.metrics.try_increment("hardware.telemetry_replayed")
+                return
+            self._hardware_telemetry[header.sequence] = message
             while len(self._hardware_telemetry) > 64:
                 self._hardware_telemetry.popitem(last=False)
+        self.context.metrics.try_increment("hardware.telemetry_received")
+        self.context.metrics.try_set_gauge(
+            "hardware.telemetry_age_ns", now_ns - header.timestamp_ns
+        )
 
     def latest_hardware_telemetry(self):
         with self._lock:
