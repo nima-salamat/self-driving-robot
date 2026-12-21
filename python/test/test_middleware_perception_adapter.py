@@ -238,8 +238,13 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             "received_at": received_at,
         })
         pipeline.telemetry_node._publish_new_records()
+        pipeline.runner.wake()
 
+        deadline = time.monotonic() + 0.5
         message = pipeline.latest_hardware_telemetry()
+        while message is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+            message = pipeline.latest_hardware_telemetry()
         self.assertIsNotNone(message)
         self.assertEqual(
             message.received_at_ns,
