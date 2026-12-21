@@ -1,5 +1,54 @@
 let lastFirmwareMotionRefreshAt=0;
 let firmwareMotionRefreshInFlight=false;
+let lastMiddlewareGraphRefreshAt=0;
+let middlewareGraphRefreshInFlight=false;
+let latestRuntimeHealthPayload=null;
+let latestMiddlewareGraph=null;
+
+function renderRuntimeDiagnosticsDetails(){
+  const target=$('ext_runtime_details');
+  if(!target)return;
+  target.textContent=JSON.stringify({
+    health:latestRuntimeHealthPayload,
+    middleware:latestMiddlewareGraph||{available:false,state:'not_loaded'}
+  },null,2);
+}
+
+async function refreshMiddlewareGraph(){
+  if(middlewareGraphRefreshInFlight
+    ||Date.now()-lastMiddlewareGraphRefreshAt<2000)return;
+  middlewareGraphRefreshInFlight=true;
+  lastMiddlewareGraphRefreshAt=Date.now();
+  try{
+    const response=await nativeFetch('/api/middleware/graph',{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
+    latestMiddlewareGraph={
+      available:!!data.available,
+      hardware_telemetry:data.hardware_telemetry||null,
+      active_nodes:data.active_nodes||[],
+      supervisor:data.supervisor||{},
+      world_state:data.world_state||{},
+      transforms:data.transforms||{},
+      metrics:data.metrics||{},
+      journal:data.journal?{
+        latest_sequence:data.journal.latest_sequence,
+        dropped:data.journal.dropped,
+        events:(data.journal.events||[]).slice(-10)
+      }:null
+    };
+  }catch(error){
+    latestMiddlewareGraph={
+      available:false,
+      state:'diagnostics_error',
+      message:String(error&&error.message||error)
+    };
+  }finally{
+    middlewareGraphRefreshInFlight=false;
+    renderRuntimeDiagnosticsDetails();
+  }
+}
+
 async function refreshFirmwareMotionStatus(){
   const target=$('ext_firmware_motion_status');
   if(!target||firmwareMotionRefreshInFlight||Date.now()-lastFirmwareMotionRefreshAt<750)return;
@@ -53,7 +102,9 @@ function refreshRuntime(snapshot){
     const fps=Number(rate.achieved_fps)||Number(m.avg_fps)||0;extRuntimeSample.push({fps:fps,loop:Number(loop.mean_ms)||0,perception:Number(perception.mean_ms)||0});extRuntimeSample=extRuntimeSample.slice(-60);
     drawSparkline('ext_fps_chart',extRuntimeSample.map(function(v){return v.fps;}));drawSparkline('ext_latency_chart',extRuntimeSample.map(function(v){return v.loop;}));drawSparkline('ext_perception_chart',extRuntimeSample.map(function(v){return v.perception;}));
     const faults=h.faults||{};const faultNames=Object.keys(faults);$('ext_health_summary').textContent='State: '+(h.state||h.lifecycle||'UNKNOWN')+' · FPS: '+fps.toFixed(1)+' · Faults: '+faultNames.length;
-    $('ext_runtime_details').textContent=JSON.stringify({health:h,metrics:m,processing_rate:rate,control:health.control,camera:health.camera,stream:health.stream},null,2);
+    latestRuntimeHealthPayload={health:h,metrics:m,processing_rate:rate,control:health.control,camera:health.camera,stream:health.stream};
+    renderRuntimeDiagnosticsDetails();
+    refreshMiddlewareGraph();
     $('ext_sign_status').textContent=JSON.stringify(health.sign_detector||((h.resources||{}).sign_detector)||{active:false},null,2);
     $('ext_confidence_status').textContent=JSON.stringify({perception_confidence:health.perception_confidence,speed_decision:health.speed_decision},null,2);
     $('ext_obstacle_status').textContent=JSON.stringify(health.obstacle_diagnostics||null,null,2);
