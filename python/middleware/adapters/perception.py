@@ -243,18 +243,43 @@ class LanePerceptionNode(Node):
 
     def _worker_loop(self):
         while True:
+            heartbeat_idle = False
             with self._worker_condition:
                 while self._pending_frame is None and not self._worker_stop:
-                    self._worker_condition.wait()
+                    notified = self._worker_condition.wait(timeout=0.1)
+                    if (
+                        not notified
+                        and self._worker_active
+                        and not self._stopping
+                    ):
+                        # Node liveness is independent of sensor traffic. A
+                        # healthy idle worker must not be reported as a failed
+                        # lane detector just because City/Race is stopped.
+                        heartbeat_idle = True
+                        break
                 if self._worker_stop:
                     return
-                if not self._worker_active or self._stopping:
+                if heartbeat_idle:
+                    image = None
+                    debug_frame = None
+                    sequence = None
+                elif not self._worker_active or self._stopping:
                     self._pending_frame = None
                     continue
-                image, debug_frame = self._pending_frame
-                self._pending_frame = None
-                sequence = image.header.sequence
-                self._processing_sequence = sequence
+                else:
+                    image, debug_frame = self._pending_frame
+                    self._pending_frame = None
+                    sequence = image.header.sequence
+                    self._processing_sequence = sequence
+
+            if heartbeat_idle:
+                try:
+                    self.heartbeat()
+                except RuntimeError:
+                    # Deactivation/fault handling may race an idle heartbeat.
+                    # The Supervisor owns that lifecycle decision.
+                    pass
+                continue
 
             try:
                 self._process_frame(image, debug_frame)
