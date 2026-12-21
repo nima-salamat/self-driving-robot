@@ -223,9 +223,13 @@ class LanePerceptionNode(Node):
         if thread is not None and thread.is_alive():
             if threading.current_thread() is thread:
                 raise RuntimeError("Lane perception worker cannot join itself")
-            timeout = float(getattr(
+            raw_timeout = getattr(
                 self.config, "MIDDLEWARE_WORKER_SHUTDOWN_TIMEOUT_S", 0.5
-            ))
+            )
+            try:
+                timeout = float(raw_timeout)
+            except (TypeError, ValueError, OverflowError):
+                timeout = 0.5
             if not math.isfinite(timeout) or timeout <= 0:
                 timeout = 0.5
             thread.join(timeout)
