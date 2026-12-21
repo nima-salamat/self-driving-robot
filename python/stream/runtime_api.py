@@ -1006,6 +1006,23 @@ class StreamRuntimeMixin:
             nodes = graph.get("nodes", ())
             supervisor = graph.get("supervisor", {})
             journal = graph.get("journal", ())
+            journal_events = context.journal.tail(limit=64)
+            journal_payload = [
+                {
+                    "sequence": event.sequence,
+                    "timestamp_ns": event.timestamp_ns,
+                    "event_type": event.event_type,
+                    "node": event.node,
+                    "topic": event.topic,
+                    "schema": event.schema,
+                    "schema_version": event.schema_version,
+                    "source_sequence": event.source_sequence,
+                    "config_version": event.config_version,
+                    "trace_id": event.trace_id,
+                    "details": dict(event.details),
+                }
+                for event in journal_events
+            ]
             robot = getattr(self.config, "runtime_robot", None)
             pipeline = getattr(robot, "_perception_middleware", None)
             latest_telemetry = (
@@ -1016,8 +1033,23 @@ class StreamRuntimeMixin:
             )
             hardware_telemetry = None
             if latest_telemetry is not None:
+                now_ns = context.clock.now_ns()
+                telemetry_timestamp_ns = latest_telemetry.header.timestamp_ns
+                telemetry_age_ns = (
+                    now_ns - telemetry_timestamp_ns
+                    if telemetry_timestamp_ns <= now_ns else None
+                )
                 hardware_telemetry = {
                     "sequence": latest_telemetry.header.sequence,
+                    "timestamp_ns": telemetry_timestamp_ns,
+                    "age_ms": (
+                        telemetry_age_ns / 1_000_000
+                        if telemetry_age_ns is not None else None
+                    ),
+                    "fresh": (
+                        telemetry_age_ns is not None
+                        and telemetry_age_ns <= 500_000_000
+                    ),
                     "received_at_ns": latest_telemetry.received_at_ns,
                     "parsed_status": (
                         dict(latest_telemetry.parsed_status)
@@ -1049,8 +1081,10 @@ class StreamRuntimeMixin:
                     "edges": graph.get("transforms", ()),
                 },
                 journal={
-                    "entries_in_snapshot": len(journal),
+                    "entries_in_snapshot": len(journal_events),
+                    "latest_sequence": context.journal.latest_sequence,
                     "dropped": graph.get("journal_dropped", 0),
+                    "events": journal_payload,
                 },
             )
         except Exception:
