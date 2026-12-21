@@ -75,7 +75,13 @@ class LanePerceptionNode(Node):
         self._debug_results = OrderedDict()
         self._cancelled_sequences = OrderedDict()
         self._state_lock = threading.RLock()
+        self._worker_condition = threading.Condition(self._state_lock)
         self._stopping = False
+        self._worker_active = False
+        self._worker_stop = False
+        self._worker_thread = None
+        self._pending_frame = None
+        self._processing_sequence = None
         self._callback_error_handler = None
         self.last_processed_sequence = None
         self.last_error_sequence = None
@@ -124,34 +130,161 @@ class LanePerceptionNode(Node):
 
     def is_cancelled(self, sequence):
         with self._state_lock:
-            return self._stopping or sequence in self._cancelled_sequences
+            return (
+                self._stopping
+                or not self._worker_active
+                or sequence in self._cancelled_sequences
+            )
 
     def cancel_pending(self):
-        with self._state_lock:
+        with self._worker_condition:
             self._stopping = True
             self._debug_frames.clear()
             self._debug_results.clear()
-            self._cancelled_sequences.clear()
+            if self._pending_frame is not None:
+                pending_sequence = self._pending_frame[0].header.sequence
+                self._cancelled_sequences[pending_sequence] = True
+                self._pending_frame = None
+            if self._processing_sequence is not None:
+                self._cancelled_sequences[self._processing_sequence] = True
+            self._worker_condition.notify_all()
 
     def reopen(self):
-        with self._state_lock:
+        with self._worker_condition:
             self._stopping = False
+            # A detector call from the previous lifecycle generation may still
+            # be returning. Keep that one sequence cancelled across reactivation.
+            active_sequence = self._processing_sequence
             self._cancelled_sequences.clear()
+            if active_sequence is not None:
+                self._cancelled_sequences[active_sequence] = True
+            self._worker_condition.notify_all()
 
     def take_debug_result(self, sequence):
         with self._state_lock:
             return self._debug_results.pop(sequence, None)
 
+    def on_activate(self):
+        self._start_worker()
+
+    def on_deactivate(self):
+        self._worker_active = False
+        self._clear_pending()
+
+    def on_cleanup(self):
+        self._stop_worker()
+        self._clear_pending()
+        self.result_publisher = None
+        self._frame_subscription = None
+
+    def on_shutdown(self):
+        self._stop_worker()
+
+    def _start_worker(self):
+        with self._worker_condition:
+            self._worker_stop = False
+            self._worker_active = True
+            thread = self._worker_thread
+            if thread is None or not thread.is_alive():
+                thread = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"lane-perception-{self.mode_name if hasattr(self, 'mode_name') else self.name}",
+                    daemon=True,
+                )
+                self._worker_thread = thread
+                try:
+                    thread.start()
+                except Exception:
+                    self._worker_thread = None
+                    self._worker_active = False
+                    raise
+            self._worker_condition.notify_all()
+
+    def _stop_worker(self):
+        with self._worker_condition:
+            self._worker_stop = True
+            self._worker_active = False
+            if self._pending_frame is not None:
+                pending_sequence = self._pending_frame[0].header.sequence
+                self._cancelled_sequences[pending_sequence] = True
+                self._pending_frame = None
+            if self._processing_sequence is not None:
+                self._cancelled_sequences[self._processing_sequence] = True
+            self._worker_condition.notify_all()
+            thread = self._worker_thread
+
+        if thread is not None and thread.is_alive():
+            if threading.current_thread() is thread:
+                raise RuntimeError("Lane perception worker cannot join itself")
+            timeout = float(getattr(
+                self.config, "MIDDLEWARE_WORKER_SHUTDOWN_TIMEOUT_S", 0.5
+            ))
+            if not math.isfinite(timeout) or timeout <= 0:
+                timeout = 0.5
+            thread.join(timeout)
+            if thread.is_alive():
+                raise RuntimeError(
+                    "Lane perception worker shutdown timed out; detector callback may be blocked"
+                )
+        with self._worker_condition:
+            if self._worker_thread is thread:
+                self._worker_thread = None
+
+    def _worker_loop(self):
+        while True:
+            with self._worker_condition:
+                while self._pending_frame is None and not self._worker_stop:
+                    self._worker_condition.wait()
+                if self._worker_stop:
+                    return
+                if not self._worker_active or self._stopping:
+                    self._pending_frame = None
+                    continue
+                image, debug_frame = self._pending_frame
+                self._pending_frame = None
+                sequence = image.header.sequence
+                self._processing_sequence = sequence
+
+            try:
+                self._process_frame(image, debug_frame)
+            except Exception:
+                logger.exception(
+                    "Lane perception worker failed for frame %s", sequence
+                )
+            finally:
+                with self._worker_condition:
+                    self._cancelled_sequences.pop(sequence, None)
+                    if self._processing_sequence == sequence:
+                        self._processing_sequence = None
+                    self._worker_condition.notify_all()
+
     def _on_frame(self, image):
         sequence = image.header.sequence
+        with self._worker_condition:
+            if self.is_cancelled(sequence) or not self._worker_active:
+                self._cancelled_sequences[sequence] = True
+                return
+
+            debug_frame = self._debug_frames.pop(sequence, None)
+            if self._pending_frame is not None:
+                dropped_sequence = self._pending_frame[0].header.sequence
+                self._cancelled_sequences[dropped_sequence] = True
+                self._debug_frames.pop(dropped_sequence, None)
+                if self.metrics is not None:
+                    self.metrics.try_increment("perception.worker_dropped_frames")
+            self._pending_frame = (image, debug_frame)
+            self._worker_condition.notify()
+
+    def _process_frame(self, image, debug_frame=None):
+        sequence = image.header.sequence
         if self.is_cancelled(sequence):
+            with self._state_lock:
+                self._cancelled_sequences.pop(sequence, None)
             return
         started_ns = time.monotonic_ns()
         try:
             # Give the stateful legacy processor a writable working array.
             working_frame = np.array(image.data, copy=True, order="C")
-            with self._state_lock:
-                debug_frame = self._debug_frames.pop(sequence, None)
             if debug_frame is None and (
                 bool(getattr(self.config, "DEBUG", False))
                 or bool(getattr(self.config, "STREAM", False))
@@ -171,7 +304,14 @@ class LanePerceptionNode(Node):
                 source_epoch=self.source_epoch,
             )
             observation = LanePerception.from_result(message_header, result)
-            matched = self.result_publisher.publish(observation)
+            with self._state_lock:
+                if (
+                    self._stopping
+                    or not self._worker_active
+                    or sequence in self._cancelled_sequences
+                ):
+                    return
+                matched = self.result_publisher.publish(observation)
             if matched < 1:
                 raise RuntimeError(f"no active subscriber accepted {self.result_topic}")
             with self._state_lock:
@@ -211,14 +351,6 @@ class LanePerceptionNode(Node):
                 )
             raise
 
-    def on_deactivate(self):
-        self._clear_pending()
-
-    def on_cleanup(self):
-        self._clear_pending()
-        self.result_publisher = None
-        self._frame_subscription = None
-
     def on_error(self, error):
         self.last_error = error
         logger.error(
@@ -227,10 +359,16 @@ class LanePerceptionNode(Node):
         )
 
     def _clear_pending(self):
-        with self._state_lock:
+        with self._worker_condition:
             self._debug_frames.clear()
             self._debug_results.clear()
-            self._cancelled_sequences.clear()
+            if self._pending_frame is not None:
+                pending_sequence = self._pending_frame[0].header.sequence
+                self._cancelled_sequences[pending_sequence] = True
+                self._pending_frame = None
+            if self._processing_sequence is not None:
+                self._cancelled_sequences[self._processing_sequence] = True
+            self._worker_condition.notify_all()
 
 
 class PhysicalPerceptionPipeline:
