@@ -108,6 +108,35 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
             [("stop", "runtime_shutdown"), ("middleware", None)],
         )
 
+    def test_middleware_fault_latches_host_gate_without_background_serial_stop(self):
+        calls = []
+
+        class Control:
+            def set_motion_inhibited(self, inhibited, reason=None):
+                calls.append(("inhibit", inhibited, reason))
+                return True
+
+            def stop(self, reason=None):
+                calls.append(("stop", reason))
+                return True
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace()
+        runtime.control = Control()
+
+        runtime._queue_middleware_runtime_fault(
+            "/perception/city/lane_detector",
+            "heartbeat_timeout",
+            ("/modes/city/runtime",),
+        )
+
+        self.assertEqual(
+            calls,
+            [("inhibit", True, "middleware_critical_fault")],
+        )
+        self.assertTrue(runtime._middleware_fault_event.is_set())
+        self.assertFalse(any(call[0] == "stop" for call in calls))
+
     def test_shutdown_without_pipeline_is_a_noop(self):
         runtime = _Runtime()
         runtime.config = SimpleNamespace()
