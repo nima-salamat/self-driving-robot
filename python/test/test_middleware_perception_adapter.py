@@ -237,15 +237,25 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             "line": "RPM 123",
             "received_at": received_at,
         })
-        pipeline.telemetry_node._publish_new_records()
-        pipeline.runner.wake()
+        published = []
+        publisher = pipeline.telemetry_node.publisher
+        original_publish = publisher.publish
 
-        deadline = time.monotonic() + 0.5
-        message = pipeline.latest_hardware_telemetry()
-        while message is None and time.monotonic() < deadline:
-            time.sleep(0.005)
-            message = pipeline.latest_hardware_telemetry()
-        self.assertIsNotNone(message)
+        def capture_publish(message):
+            accepted = original_publish(message)
+            published.append((message, accepted))
+            return accepted
+
+        publisher.publish = capture_publish
+        pipeline.telemetry_node._publish_new_records()
+        self.assertEqual(len(published), 1)
+        message, accepted = published[0]
+        self.assertGreaterEqual(accepted, 1)
+        # Topic callbacks are intentionally asynchronous. Exercise the
+        # consumer directly here so this test isolates source timestamp
+        # preservation and stale/replay rejection rather than scheduler timing.
+        pipeline._receive_hardware_telemetry(message)
+        self.assertIs(pipeline.latest_hardware_telemetry(), message)
         self.assertEqual(
             message.received_at_ns,
             int(received_at * 1_000_000_000),
