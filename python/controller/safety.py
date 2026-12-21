@@ -194,13 +194,16 @@ class ControllerSafetyMixin:
         reason = str(reason or "traffic_stop")
 
         if inhibited:
+            # Publish the gate first so concurrent actuator calls fail closed
+            # before any bookkeeping or PID cleanup runs.
+            was_inhibited = self.motion_inhibited
+            self.motion_inhibited = True
             self._motion_release_required = True
-            if not self.motion_inhibited:
+            self.motion_inhibit_reason = reason
+            if not was_inhibited:
                 self.current_pwm = 0
                 self._last_motor_command_at = None
                 self.pid.reset()
-            self.motion_inhibited = True
-            self.motion_inhibit_reason = reason
             return True
 
         if not self.motion_inhibited and not self._motion_release_required:
