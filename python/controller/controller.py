@@ -434,6 +434,28 @@ class RobotController(
             }
             return False
 
+        if expected_ack in {"PWM_APPLIED", "SERVO_APPLIED", "PULSE_ACCEPTED"}:
+            authorize = getattr(self, "_authorize_actuator_command", None)
+            if not callable(authorize) or not authorize(command, expected_ack):
+                validation = getattr(self, "last_motion_validation", None)
+                reason = getattr(validation, "reason", None)
+                if reason is None and isinstance(validation, dict):
+                    reason = validation.get("reason")
+                reason = reason or "middleware_validator_unavailable"
+                now = time.monotonic()
+                self.command_sequence += 1
+                self.last_command = {
+                    "sequence": self.command_sequence,
+                    "command": command,
+                    "success": False,
+                    "blocked": True,
+                    "blocked_reason": reason,
+                    "generated_at": now,
+                    "transmitted_at": None,
+                    "latency_ms": 0.0,
+                }
+                return False
+
         started = time.monotonic()
         if expected_ack is not None:
             sender = getattr(self.connection, "send_confirmed_command", None)
