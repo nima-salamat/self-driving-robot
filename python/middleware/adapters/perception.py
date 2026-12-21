@@ -250,7 +250,6 @@ class LanePerceptionNode(Node):
                     if (
                         not notified
                         and self._worker_active
-                        and not self._stopping
                     ):
                         # Node liveness is independent of sensor traffic. A
                         # healthy idle worker must not be reported as a failed
