@@ -153,6 +153,28 @@ class RuntimeSupervisionTests(unittest.TestCase):
             node.set_parameter("max_speed", 80)
         context.shutdown()
 
+    def test_safety_critical_parameters_fail_closed_without_disarmed_guard(self):
+        context = MiddlewareContext()
+        node = context.create_node("controller")
+        node.declare_parameter(
+            "max_pwm",
+            100,
+            descriptor=ParameterDescriptor(requires_disarmed=True),
+        )
+        with self.assertRaises(PermissionError):
+            context.parameters.set("controller/max_pwm", 120)
+        self.assertEqual(context.parameters.get("controller/max_pwm"), 100)
+
+        context.parameters.set_safety_guard(lambda name, value, descriptor: False)
+        with self.assertRaises(PermissionError):
+            context.parameters.set("controller/max_pwm", 120)
+        self.assertEqual(context.parameters.get("controller/max_pwm"), 100)
+
+        context.parameters.set_safety_guard(lambda name, value, descriptor: True)
+        context.parameters.set("controller/max_pwm", 120)
+        self.assertEqual(context.parameters.get("controller/max_pwm"), 120)
+        context.shutdown()
+
     def test_node_timer_runs_only_while_active_and_closes_on_cleanup(self):
         clock = ManualClock(100)
         context = MiddlewareContext(clock)
