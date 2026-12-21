@@ -4,7 +4,7 @@ Synchronous detectors execute on the managed cooperative Executor and return a
 typed observation for the same frame. The sign adapter preserves the existing
 latest-frame async/process worker and moves its requests/results across topics.
 """
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import logging
 import math
 import threading
@@ -40,11 +40,13 @@ def _header(node, sequence, epoch):
 
 
 class _SynchronousDetectorNode(Node):
-    """Common request dispatch contract for one synchronous image detector."""
+    """Bounded request facade with detector inference isolated from Executor."""
 
     detector_kind = ""
     result_message_type = object
     result_topic_default = ""
+    REQUEST_QUEUE_DEPTH = 8
+    WORKER_SHUTDOWN_TIMEOUT_S = 0.5
 
     def __init__(
         self, name, bus, *, detector, request_topic, result_topic=None,
@@ -63,6 +65,12 @@ class _SynchronousDetectorNode(Node):
         self._debug_results = OrderedDict()
         self._cancelled_requests = OrderedDict()
         self._request_lock = threading.RLock()
+        self._request_condition = threading.Condition(self._request_lock)
+        self._pending_requests = deque()
+        self._processing_sequence = None
+        self._worker_active = False
+        self._worker_stop = False
+        self._worker_thread = None
         self._request_error_handler = None
         self.last_error = None
 
@@ -75,29 +83,163 @@ class _SynchronousDetectorNode(Node):
             self._on_request, qos=STATE_BOUNDED,
         )
 
+    def on_activate(self):
+        self._start_worker()
+
+    def on_deactivate(self):
+        self._cancel_pending_requests("detector node deactivated")
+
+    def on_cleanup(self):
+        self._stop_worker()
+        with self._request_condition:
+            self._debug_results.clear()
+            self._cancelled_requests.clear()
+        self.result_publisher = None
+        self._request_subscription = None
+
+    def on_shutdown(self):
+        self._stop_worker()
+
+    def _start_worker(self):
+        with self._request_condition:
+            self._worker_stop = False
+            self._worker_active = True
+            thread = self._worker_thread
+            if thread is None or not thread.is_alive():
+                thread = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"detector-{self.detector_kind}-{self.name}",
+                    daemon=True,
+                )
+                self._worker_thread = thread
+                try:
+                    thread.start()
+                except Exception:
+                    self._worker_thread = None
+                    self._worker_active = False
+                    raise
+            self._request_condition.notify_all()
+
+    def _mark_cancelled_locked(self, sequence):
+        self._cancelled_requests[sequence] = True
+        active_sequence = self._processing_sequence
+        if active_sequence in self._cancelled_requests:
+            self._cancelled_requests.move_to_end(active_sequence)
+        while len(self._cancelled_requests) > 32:
+            self._cancelled_requests.popitem(last=False)
+
+    def _notify_request_error(self, sequence, error):
+        self.last_error = f"{type(error).__name__}: {error}"
+        handler = self._request_error_handler
+        if handler is not None:
+            try:
+                handler(sequence, error)
+            except Exception:
+                logger.exception(
+                    "%s request error callback failed for sequence %s",
+                    self.detector_kind,
+                    sequence,
+                )
+        if self.metrics is not None:
+            self.metrics.try_increment(f"perception.{self.detector_kind}.errors")
+
     def _on_request(self, request):
         sequence = request.header.sequence
-        if self._is_cancelled(sequence):
-            with self._request_lock:
-                self._cancelled_requests.pop(sequence, None)
-            return
         if request.detector != self.detector_kind:
-            raise ValueError(
-                f"{self.fully_qualified_name} cannot process {request.detector!r}"
+            self._notify_request_error(
+                sequence,
+                ValueError(
+                    f"{self.fully_qualified_name} cannot process {request.detector!r}"
+                ),
             )
+            return
+
+        with self._request_condition:
+            if (
+                not self._worker_active
+                or self._worker_stop
+                or sequence in self._cancelled_requests
+            ):
+                rejected = RuntimeError(
+                    f"{self.detector_kind} detector worker is not active"
+                )
+            elif len(self._pending_requests) >= self.REQUEST_QUEUE_DEPTH:
+                rejected = RuntimeError(
+                    f"{self.detector_kind} detector queue is full "
+                    f"(limit {self.REQUEST_QUEUE_DEPTH})"
+                )
+                if self.metrics is not None:
+                    self.metrics.try_increment(
+                        f"perception.{self.detector_kind}.queue_rejected"
+                    )
+            else:
+                rejected = None
+                self._pending_requests.append(request)
+                if self.metrics is not None:
+                    self.metrics.try_set_gauge(
+                        f"perception.{self.detector_kind}.queue_depth",
+                        len(self._pending_requests),
+                    )
+                self._request_condition.notify()
+
+        if rejected is not None:
+            self._notify_request_error(sequence, rejected)
+
+    def _worker_loop(self):
+        while True:
+            with self._request_condition:
+                while (
+                    not self._pending_requests or not self._worker_active
+                ) and not self._worker_stop:
+                    self._request_condition.wait()
+                if self._worker_stop:
+                    return
+                request = self._pending_requests.popleft()
+                sequence = request.header.sequence
+                self._processing_sequence = sequence
+                if self.metrics is not None:
+                    self.metrics.try_set_gauge(
+                        f"perception.{self.detector_kind}.queue_depth",
+                        len(self._pending_requests),
+                    )
+
+            try:
+                self._process_request(request)
+            except Exception:
+                # The request caller receives a correlated error through the
+                # client callback. Worker failures must not kill this thread.
+                logger.exception(
+                    "%s detector worker failed for request %s",
+                    self.detector_kind,
+                    sequence,
+                )
+            finally:
+                with self._request_condition:
+                    self._cancelled_requests.pop(sequence, None)
+                    if self._processing_sequence == sequence:
+                        self._processing_sequence = None
+                    self._request_condition.notify_all()
+
+    def _process_request(self, request):
+        sequence = request.header.sequence
+        if self._is_cancelled(sequence):
+            return
         started_ns = time.monotonic_ns()
         try:
             observation, debug_frame = self.process(request)
-            if self._is_cancelled(sequence):
-                with self._request_lock:
-                    self._cancelled_requests.pop(sequence, None)
-                return
-            accepted = self.result_publisher.publish(observation)
+            with self._request_condition:
+                if (
+                    not self._worker_active
+                    or self._worker_stop
+                    or sequence in self._cancelled_requests
+                ):
+                    return
+                accepted = self.result_publisher.publish(observation)
             if accepted < 1:
                 raise RuntimeError(
                     f"no active result subscriber for {self.result_topic}"
                 )
-            with self._request_lock:
+            with self._request_condition:
                 self._debug_results[sequence] = debug_frame
                 while len(self._debug_results) > 4:
                     self._debug_results.popitem(last=False)
@@ -110,52 +252,92 @@ class _SynchronousDetectorNode(Node):
                 )
             self.heartbeat()
         except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
-            if self._request_error_handler is not None:
-                try:
-                    self._request_error_handler(sequence, exc)
-                except Exception:
-                    pass
+            self._notify_request_error(sequence, exc)
             if self.metrics is not None:
-                self.metrics.try_increment(f"perception.{self.detector_kind}.errors")
-            raise
+                self.metrics.try_observe_ns(
+                    f"perception.{self.detector_kind}.duration_ns",
+                    time.monotonic_ns() - started_ns,
+                )
+
+    def _cancel_pending_requests(self, reason):
+        error = RuntimeError(f"{self.detector_kind} detector request cancelled: {reason}")
+        with self._request_condition:
+            self._worker_active = False
+            pending_sequences = []
+            while self._pending_requests:
+                request = self._pending_requests.popleft()
+                pending_sequences.append(request.header.sequence)
+                self._mark_cancelled_locked(request.header.sequence)
+            if self._processing_sequence is not None:
+                pending_sequences.append(self._processing_sequence)
+                self._mark_cancelled_locked(self._processing_sequence)
+            self._debug_results.clear()
+            self._request_condition.notify_all()
+        for sequence in pending_sequences:
+            self._notify_request_error(sequence, error)
+        return tuple(pending_sequences)
+
+    def _stop_worker(self):
+        self._cancel_pending_requests("detector worker is shutting down")
+        with self._request_condition:
+            self._worker_stop = True
+            self._request_condition.notify_all()
+            thread = self._worker_thread
+
+        if thread is not None and thread.is_alive():
+            if threading.current_thread() is thread:
+                raise RuntimeError("Detector worker cannot join itself")
+            thread.join(self.WORKER_SHUTDOWN_TIMEOUT_S)
+            if thread.is_alive():
+                raise RuntimeError(
+                    f"{self.detector_kind} detector worker shutdown timed out; "
+                    "detector callback may be blocked"
+                )
+        with self._request_condition:
+            if self._worker_thread is thread:
+                self._worker_thread = None
 
     def take_debug_result(self, sequence):
         with self._request_lock:
             return self._debug_results.pop(sequence, None)
 
     def set_request_error_handler(self, callback):
-        self._request_error_handler = callback
+        if callback is not None and not callable(callback):
+            raise TypeError("request error handler must be callable or None")
+        with self._request_lock:
+            self._request_error_handler = callback
 
     def cancel_request(self, sequence):
-        with self._request_lock:
-            self._cancelled_requests[sequence] = True
-            while len(self._cancelled_requests) > 32:
-                self._cancelled_requests.popitem(last=False)
+        with self._request_condition:
+            self._mark_cancelled_locked(sequence)
+            if self._pending_requests:
+                self._pending_requests = deque(
+                    request for request in self._pending_requests
+                    if request.header.sequence != sequence
+                )
             self._debug_results.pop(sequence, None)
+            self._request_condition.notify_all()
         if self._request_subscription is not None:
             self._request_subscription.discard_sequence(sequence)
 
     def _is_cancelled(self, sequence):
         with self._request_lock:
-            return sequence in self._cancelled_requests
-
-    def on_deactivate(self):
-        with self._request_lock:
-            self._debug_results.clear()
-            self._cancelled_requests.clear()
+            return (
+                not self._worker_active
+                or self._worker_stop
+                or sequence in self._cancelled_requests
+            )
 
     def reopen(self):
-        with self._request_lock:
+        with self._request_condition:
+            active_sequence = self._processing_sequence
+            self._pending_requests.clear()
             self._debug_results.clear()
             self._cancelled_requests.clear()
-
-    def on_cleanup(self):
-        with self._request_lock:
-            self._debug_results.clear()
-            self._cancelled_requests.clear()
-        self.result_publisher = None
-        self._request_subscription = None
+            if active_sequence is not None:
+                self._mark_cancelled_locked(active_sequence)
+            self._worker_stop = False
+            self._request_condition.notify_all()
 
 
 class AprilTagDetectionNode(_SynchronousDetectorNode):
