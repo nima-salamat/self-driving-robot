@@ -1,10 +1,15 @@
 """Publish read-only snapshots from the existing odometry and safety owners."""
+import logging
+import math
 import time
 
 from ..communication import OverflowPolicy, QoSProfile, ReliabilityPolicy
 from ..core.node import Node
 from ..messages import MessageHeader, OdometrySnapshot, SafetyStatus
 from ..messages.schemas import create_schema_publisher
+
+
+logger = logging.getLogger(__name__)
 
 
 SNAPSHOT_QOS = QoSProfile(
@@ -23,6 +28,7 @@ class RuntimeStateSnapshotNode(Node):
         self.odometry = odometry
         self._sequence = 0
         self._epoch = f"{self.fully_qualified_name}:{time.monotonic_ns()}"
+        self._last_transform_timestamp_ns = None
 
     def on_configure(self):
         self.safety_publisher = create_schema_publisher(
@@ -41,6 +47,139 @@ class RuntimeStateSnapshotNode(Node):
         )
         self._sequence += 1
         return header
+
+    def _update_odometry_transform(self, snapshot):
+        """Publish a fresh calibrated odom -> base_link pose, or remove stale TF."""
+        transforms = getattr(self.context, "transforms", None)
+        if transforms is None:
+            return False
+
+        def invalidate():
+            remove = getattr(transforms, "remove_dynamic_transform", None)
+            if callable(remove):
+                remove("odom", "base_link")
+            self._last_transform_timestamp_ns = None
+            if self.metrics is not None:
+                self.metrics.try_increment("world_model.tf_invalidated")
+            return False
+
+        if not isinstance(snapshot, dict):
+            return invalidate()
+
+        valid = snapshot.get("valid") is True
+        calibrated = snapshot.get("trajectory_available") is True
+        age = snapshot.get("sample_age_s")
+        timestamp_ns = snapshot.get("sample_timestamp_ns")
+        pose = (snapshot.get("x_cm"), snapshot.get("y_cm"), snapshot.get("heading_rad"))
+        if (
+            not valid
+            or not calibrated
+            or isinstance(age, bool)
+            or not isinstance(age, (int, float))
+            or not math.isfinite(float(age))
+            or age < 0
+            or age > float(getattr(self.odometry, "max_sample_age_s", 0.5))
+            or isinstance(timestamp_ns, bool)
+            or not isinstance(timestamp_ns, int)
+            or timestamp_ns < 0
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                for value in pose
+            )
+        ):
+            return invalidate()
+
+        now_ns = self.bus.clock.now_ns()
+        if timestamp_ns > now_ns:
+            return invalidate()
+        if (
+            self._last_transform_timestamp_ns is not None
+            and timestamp_ns <= self._last_transform_timestamp_ns
+        ):
+            # A repeated snapshot does not constitute a new odometry sample.
+            return False
+
+        x_cm, y_cm, heading_rad = (float(value) for value in pose)
+        half_heading = heading_rad * 0.5
+        try:
+            transforms.set_transform(
+                "odom",
+                "base_link",
+                timestamp_ns,
+                translation=(x_cm / 100.0, y_cm / 100.0, 0.0),
+                rotation_xyzw=(0.0, 0.0, math.sin(half_heading), math.cos(half_heading)),
+            )
+        except Exception:
+            logger.exception("Could not update odometry transform")
+            return invalidate()
+
+        self._last_transform_timestamp_ns = timestamp_ns
+        if self.metrics is not None:
+            self.metrics.try_increment("world_model.tf_updates")
+            self.metrics.try_set_gauge(
+                "world_model.odometry_age_ns", max(0, now_ns - timestamp_ns)
+            )
+        return True
+
+    def _update_world_state(self, safety, odometry):
+        """Atomically publish small safety and odometry snapshots to StateStore."""
+        state_store = getattr(self, "state_store", None)
+        if state_store is None:
+            return None
+
+        safety_state = {
+            "valid": bool(safety.header.valid),
+            "timestamp_ns": safety.header.timestamp_ns,
+            "arduino_enabled": safety.arduino_enabled,
+            "arduino_connected": safety.arduino_connected,
+            "actuator_ready": safety.actuator_ready,
+            "firmware_faults": tuple(safety.firmware_faults),
+            "motion_inhibited": safety.motion_inhibited,
+            "inhibit_reason": safety.inhibit_reason,
+            "stop_acknowledged": safety.stop_acknowledged,
+            "connection_generation": safety.connection_generation,
+        }
+        if odometry is None:
+            odometry_state = {
+                "available": False,
+                "valid": False,
+                "reason": "odometry_unavailable",
+            }
+        else:
+            odometry_state = {
+                "available": True,
+                "valid": odometry.valid,
+                "reason": odometry.reason,
+                "timestamp_ns": odometry.header.timestamp_ns,
+                "sample_timestamp_ns": getattr(
+                    self, "_latest_odometry_sample_timestamp_ns", None
+                ),
+                "trajectory_available": odometry.trajectory_available,
+                "signed_pulses": odometry.signed_pulses,
+                "travel_cm": odometry.travel_cm,
+                "signed_distance_cm": odometry.signed_distance_cm,
+                "x_cm": odometry.x_cm,
+                "y_cm": odometry.y_cm,
+                "heading_rad": odometry.heading_rad,
+                "sample_age_s": odometry.sample_age_s,
+            }
+        try:
+            version = state_store.update({
+                "safety/status": safety_state,
+                "state/odometry": odometry_state,
+            })
+        except Exception:
+            logger.exception("Could not update Middleware world state")
+            if self.metrics is not None:
+                self.metrics.try_increment("world_model.state_update_errors")
+            return None
+
+        if self.metrics is not None:
+            self.metrics.try_increment("world_model.state_updates")
+            self.metrics.try_set_gauge("world_model.state_version", version)
+        return version
 
     def _publish_snapshots(self, _event=None):
         controller = self.controller
@@ -69,25 +208,42 @@ class RuntimeStateSnapshotNode(Node):
         )
         self.safety_publisher.publish(status)
 
+        odometry_message = None
+        odometry_source_timestamp_ns = None
+        odometry_snapshot = None
         if self.odometry_publisher is not None:
             try:
-                snapshot = self.odometry.snapshot()
-                message = OdometrySnapshot(
-                    header=self._header(bool(snapshot.get("valid", False))),
-                    valid=bool(snapshot.get("valid", False)),
-                    reason=str(snapshot.get("reason") or "unknown"),
-                    trajectory_available=bool(snapshot.get("trajectory_available", False)),
-                    signed_pulses=snapshot.get("signed_pulses"),
-                    travel_cm=snapshot["travel_cm"],
-                    signed_distance_cm=snapshot["signed_distance_cm"],
-                    x_cm=snapshot.get("x_cm"), y_cm=snapshot.get("y_cm"),
-                    heading_rad=snapshot.get("heading_rad"),
-                    sample_age_s=snapshot.get("sample_age_s"),
+                odometry_snapshot = self.odometry.snapshot()
+                odometry_source_timestamp_ns = odometry_snapshot.get(
+                    "sample_timestamp_ns"
                 )
-                self.odometry_publisher.publish(message)
+                odometry_message = OdometrySnapshot(
+                    header=self._header(bool(odometry_snapshot.get("valid", False))),
+                    valid=bool(odometry_snapshot.get("valid", False)),
+                    reason=str(odometry_snapshot.get("reason") or "unknown"),
+                    trajectory_available=bool(
+                        odometry_snapshot.get("trajectory_available", False)
+                    ),
+                    signed_pulses=odometry_snapshot.get("signed_pulses"),
+                    travel_cm=odometry_snapshot["travel_cm"],
+                    signed_distance_cm=odometry_snapshot["signed_distance_cm"],
+                    x_cm=odometry_snapshot.get("x_cm"),
+                    y_cm=odometry_snapshot.get("y_cm"),
+                    heading_rad=odometry_snapshot.get("heading_rad"),
+                    sample_age_s=odometry_snapshot.get("sample_age_s"),
+                )
+                self.odometry_publisher.publish(odometry_message)
+                self._update_odometry_transform(odometry_snapshot)
             except Exception:
-                # Invalid/unavailable odometry must not interfere with control.
-                pass
+                # State/TF publication is diagnostic and must not interfere with control.
+                logger.exception("Could not publish odometry snapshot")
+                self._update_odometry_transform(None)
+                if self.metrics is not None:
+                    self.metrics.try_increment("world_model.odometry_publish_errors")
+                odometry_message = None
+
+        self._latest_odometry_sample_timestamp_ns = odometry_source_timestamp_ns
+        self._update_world_state(status, odometry_message)
         self.heartbeat()
 
     def on_cleanup(self):
