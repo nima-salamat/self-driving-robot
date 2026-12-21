@@ -40,8 +40,10 @@ class ArduinoTelemetryNode(Node):
             received_at = latest[-1].get("received_at")
             if isinstance(line, str) and isinstance(received_at, (int, float)) and not isinstance(received_at, bool):
                 self._last_record_key = (float(received_at), line)
+        # Use the hardware namespace topic, not a node-private name:
+        # the physical mode subscribes to /hardware/arduino/telemetry.
         self.publisher = create_schema_publisher(
-            self, "~/telemetry", ArduinoTelemetry, qos=HARDWARE_TELEMETRY_QOS
+            self, "telemetry", ArduinoTelemetry, qos=HARDWARE_TELEMETRY_QOS
         )
         self.create_timer(100_000_000, self._publish_new_records)
 
