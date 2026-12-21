@@ -12,6 +12,7 @@ class ParameterDescriptor:
     description: str = ""
     read_only: bool = False
     additional_constraints: str = ""
+    requires_disarmed: bool = False
 
     def __post_init__(self):
         for name in ("description", "additional_constraints"):
@@ -19,6 +20,8 @@ class ParameterDescriptor:
                 raise TypeError(name + " must be a string")
         if not isinstance(self.read_only, bool):
             raise TypeError("read_only must be bool")
+        if not isinstance(self.requires_disarmed, bool):
+            raise TypeError("requires_disarmed must be bool")
 
 
 @dataclass(frozen=True)
@@ -45,11 +48,24 @@ class ParameterStore:
         self._version = 0
         self.listener_errors = deque(maxlen=listener_error_limit)
         self._events = deque(maxlen=event_history_limit)
+        self._safety_guard = None
 
     @property
     def version(self):
         with self._lock:
             return self._version
+
+    def set_safety_guard(self, guard):
+        """Install the runtime predicate for parameters marked requires_disarmed.
+
+        The callback receives (name, proposed_value, descriptor) and must return
+        exactly True only when the hardware is confirmed disarmed. A missing,
+        failing, or non-True callback result rejects the entire parameter update.
+        """
+        if guard is not None and not callable(guard):
+            raise TypeError("safety guard must be callable or None")
+        with self._lock:
+            self._safety_guard = guard
 
     def declare(self, name, default, validator=None, *, descriptor=None):
         self._validate_name(name)
@@ -81,8 +97,25 @@ class ParameterStore:
                 self._validate_name(name)
                 if name not in self._values:
                     raise KeyError(f"Undeclared parameter: {name}")
-                if self._descriptors[name].read_only:
+                descriptor = self._descriptors[name]
+                if descriptor.read_only:
                     raise PermissionError(f"Parameter is read-only: {name}")
+                if descriptor.requires_disarmed:
+                    guard = self._safety_guard
+                    if guard is None:
+                        raise PermissionError(
+                            f"Parameter requires a disarmed runtime: {name}"
+                        )
+                    try:
+                        allowed = guard(name, deepcopy(value), descriptor)
+                    except Exception as exc:
+                        raise PermissionError(
+                            f"Could not verify disarmed state for parameter: {name}"
+                        ) from exc
+                    if allowed is not True:
+                        raise PermissionError(
+                            f"Parameter can only change while hardware is disarmed: {name}"
+                        )
                 validator = self._validators[name]
                 if validator is not None and not validator(deepcopy(value)):
                     raise ValueError(f"Invalid value for parameter: {name}")
