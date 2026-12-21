@@ -552,7 +552,51 @@ class RobotController(
             raise RuntimeError("Adaptive lane mode was not acknowledged after serial reconnect")
 
     def hardware_ready(self):
-        return self.without_arduino or self.connection.connected
+        """Return whether the current MCU session completed every required safety handshake."""
+        if self.without_arduino:
+            return True
+
+        connection = getattr(self, "connection", None)
+        if connection is None or not bool(getattr(connection, "connected", False)):
+            return False
+        if not bool(getattr(connection, "enabled", True)):
+            return False
+
+        generation = getattr(connection, "connection_generation", None)
+        expected_front_guard = (
+            generation,
+            bool(getattr(self.config, "CITY_FRONT_SENSOR_GUARD_ENABLED", True)),
+        )
+        expected_reverse_braking = (
+            generation,
+            bool(getattr(self.config, "REVERSE_BRAKING_ENABLED", False)),
+        )
+        if getattr(self, "_front_sensor_guard_sync", None) != expected_front_guard:
+            return False
+        if getattr(self, "_reverse_braking_sync", None) != expected_reverse_braking:
+            return False
+        if not bool(getattr(connection, "last_stop_acknowledged", False)):
+            return False
+
+        try:
+            if self.firmware_safety_faults():
+                return False
+        except Exception:
+            return False
+
+        encoder_required = (
+            bool(getattr(self.config, "ENCODER_MAP_ENABLED", False))
+            or bool(getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False))
+            or bool(getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False))
+        )
+        if encoder_required and not bool(getattr(self, "_encoder_telemetry_ready", False)):
+            return False
+        if (
+            bool(getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False))
+            and not bool(getattr(self, "_adaptive_mode_ready", False))
+        ):
+            return False
+        return True
 
     def signal_left(self):
         self._send_command("left")
