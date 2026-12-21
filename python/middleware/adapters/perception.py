@@ -318,13 +318,15 @@ class LanePerceptionNode(Node):
                     or sequence in self._cancelled_sequences
                 ):
                     return
-                matched = self.result_publisher.publish(observation)
-            if matched < 1:
-                raise RuntimeError(f"no active subscriber accepted {self.result_topic}")
-            with self._state_lock:
                 self._debug_results[sequence] = result.get("debug")
                 while len(self._debug_results) > 4:
                     self._debug_results.popitem(last=False)
+                matched = self.result_publisher.publish(observation)
+                if matched < 1:
+                    self._debug_results.pop(sequence, None)
+                    raise RuntimeError(
+                        f"no active subscriber accepted {self.result_topic}"
+                    )
             self.last_processed_sequence = sequence
             self.last_error_sequence = None
             self.last_error = None
