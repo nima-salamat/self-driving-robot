@@ -1068,6 +1068,11 @@ class StreamRuntimeMixin:
                 services=graph.get("services", {}),
                 actions=graph.get("actions", {}),
                 runner=graph.get("runner", {}),
+                world_state=graph.get("state", {
+                    "version": 0,
+                    "key_count": 0,
+                    "values": {},
+                }),
                 supervisor={
                     "started": bool(supervisor.get("started", False)),
                     "nodes": supervisor.get("nodes", {}),
