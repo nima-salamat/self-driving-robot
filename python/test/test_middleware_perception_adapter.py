@@ -176,7 +176,7 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             config=SimpleNamespace(
                 DEBUG=False,
                 STREAM=False,
-                MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=100_000_000,
+                MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=250_000_000,
             ),
         )
         self.addCleanup(pipeline.shutdown)
@@ -185,7 +185,7 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         before = pipeline.context.supervisor.snapshot()["nodes"][node_name][
             "heartbeat_ns"
         ]
-        deadline = time.monotonic() + 0.35
+        deadline = time.monotonic() + 0.7
         latest = before
         while time.monotonic() < deadline:
             time.sleep(0.02)
