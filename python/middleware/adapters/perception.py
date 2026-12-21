@@ -371,10 +371,10 @@ class LanePerceptionNode(Node):
             self._debug_results.clear()
             if self._pending_frame is not None:
                 pending_sequence = self._pending_frame[0].header.sequence
-                self._cancelled_sequences[pending_sequence] = True
+                self._mark_cancelled_locked(pending_sequence)
                 self._pending_frame = None
             if self._processing_sequence is not None:
-                self._cancelled_sequences[self._processing_sequence] = True
+                self._mark_cancelled_locked(self._processing_sequence)
             self._worker_condition.notify_all()
 
 
