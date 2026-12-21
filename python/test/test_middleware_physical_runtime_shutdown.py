@@ -137,6 +137,62 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertTrue(runtime._middleware_fault_event.is_set())
         self.assertFalse(any(call[0] == "stop" for call in calls))
 
+    def test_graph_restart_cannot_release_motion_before_confirmed_stop(self):
+        class Supervisor:
+            started = False
+
+            def snapshot(self):
+                return {"started": self.started}
+
+        class Control:
+            def set_motion_inhibited(self, inhibited, reason=None):
+                return True
+
+        class Runtime(_Runtime):
+            def __init__(self):
+                self.config = SimpleNamespace()
+                self.control = Control()
+                self._perception_safety_stop_confirmed = False
+                self.stop_confirmed = False
+                self.stop_calls = 0
+
+            def _set_mode_runtime_fault(self, name, active, message):
+                setattr(self, "_fault_" + name, bool(active))
+
+            def _maintain_perception_safety_stop(self):
+                self.stop_calls += 1
+                self._perception_safety_stop_confirmed = self.stop_confirmed
+                return self.stop_confirmed
+
+        runtime = Runtime()
+        supervisor = Supervisor()
+        pipeline = SimpleNamespace(
+            context=SimpleNamespace(supervisor=supervisor),
+            _requests_cancelled=True,
+            closed=False,
+        )
+        runtime._perception_middleware = pipeline
+        runtime._queue_middleware_runtime_fault(
+            "/perception/city/lane_detector",
+            "heartbeat_timeout",
+            ("/modes/city/runtime",),
+        )
+
+        self.assertTrue(runtime._consume_middleware_runtime_fault())
+        self.assertTrue(runtime._middleware_runtime_fault_latched)
+        self.assertFalse(runtime._perception_safety_stop_confirmed)
+
+        supervisor.started = True
+        pipeline._requests_cancelled = False
+        self.assertTrue(runtime._consume_middleware_runtime_fault())
+        self.assertTrue(runtime._middleware_runtime_fault_latched)
+
+        runtime.stop_confirmed = True
+        self.assertTrue(runtime._consume_middleware_runtime_fault())
+        self.assertTrue(runtime._middleware_runtime_fault_latched)
+        self.assertFalse(runtime._consume_middleware_runtime_fault())
+        self.assertFalse(runtime._middleware_runtime_fault_latched)
+
     def test_shutdown_without_pipeline_is_a_noop(self):
         runtime = _Runtime()
         runtime.config = SimpleNamespace()
