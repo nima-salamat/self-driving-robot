@@ -96,6 +96,25 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
         finally:
             controller.connection.close()
 
+    def test_stale_camera_observation_is_rejected_without_serial_write(self):
+        controller = self.make_controller()
+        try:
+            controller.set_motion_safety_context({
+                "timestamp_ns": __import__("time").monotonic_ns() - 250_000_000,
+                "sequence": 12,
+                "source_node": "/perception/city/lane_detector",
+                "source_epoch": "camera-epoch-1",
+            })
+            self.assertFalse(controller.set_pwm(120))
+            self.assertEqual(controller.connection.commands, [])
+            self.assertFalse(controller.last_motion_validation.accepted)
+            self.assertEqual(
+                controller.last_motion_validation.reason,
+                "source_stale",
+            )
+        finally:
+            controller.connection.close()
+
     def test_out_of_range_pwm_is_rejected_without_motor_write(self):
         controller = self.make_controller()
         try:
