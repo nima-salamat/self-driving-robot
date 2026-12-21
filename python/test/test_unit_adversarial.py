@@ -159,6 +159,10 @@ class FakeControllerConnection:
         self.front_sensor_guard_enabled = bool(enabled)
         return bool(self.result)
 
+    def configure_reverse_braking(self, enabled):
+        self.reverse_braking_enabled = bool(enabled)
+        return bool(self.result)
+
     def set_print_telemetry(self, enabled):
         self.print_telemetry = enabled
 
