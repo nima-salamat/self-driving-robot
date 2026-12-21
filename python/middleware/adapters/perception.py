@@ -246,7 +246,7 @@ class LanePerceptionNode(Node):
             heartbeat_idle = False
             with self._worker_condition:
                 while self._pending_frame is None and not self._worker_stop:
-                    notified = self._worker_condition.wait(timeout=0.1)
+                    notified = self._worker_condition.wait(timeout=0.05)
                     if (
                         not notified
                         and self._worker_active
