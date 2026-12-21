@@ -109,6 +109,19 @@ class EventJournal:
             self._events.append(event)
             return event
 
+    @property
+    def latest_sequence(self):
+        """Highest event sequence allocated so far, including dropped-old entries."""
+        with self._lock:
+            return self._next_sequence - 1
+
+    def tail(self, *, limit=64):
+        """Return the newest bounded metadata events for live diagnostics."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        with self._lock:
+            return tuple(list(self._events)[-limit:])
+
     def snapshot(self, *, after_sequence=0, limit=None):
         if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
             raise ValueError("after_sequence must be a non-negative integer")
