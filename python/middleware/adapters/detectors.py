@@ -234,15 +234,15 @@ class _SynchronousDetectorNode(Node):
                     or sequence in self._cancelled_requests
                 ):
                     return
-                accepted = self.result_publisher.publish(observation)
-            if accepted < 1:
-                raise RuntimeError(
-                    f"no active result subscriber for {self.result_topic}"
-                )
-            with self._request_condition:
                 self._debug_results[sequence] = debug_frame
                 while len(self._debug_results) > 4:
                     self._debug_results.popitem(last=False)
+                accepted = self.result_publisher.publish(observation)
+                if accepted < 1:
+                    self._debug_results.pop(sequence, None)
+                    raise RuntimeError(
+                        f"no active result subscriber for {self.result_topic}"
+                    )
             self.last_error = None
             if self.metrics is not None:
                 self.metrics.try_increment(f"perception.{self.detector_kind}.processed")
