@@ -1,4 +1,5 @@
 """Tests for independently owned synchronous and asynchronous perception nodes."""
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -274,6 +275,63 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertEqual(component["bbox_px"][0], 12)
         self.assertEqual(component["centroid_px"][1], 25)
         self.assertEqual(self.objects.calls, 1)
+
+    def test_slow_traffic_light_detector_does_not_block_executor_dispatch(self):
+        class BlockingTrafficLightDetector(FakeTrafficLightDetector):
+            def __init__(self):
+                super().__init__()
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def detect(self, frame):
+                self.started.set()
+                if not self.release.wait(1.0):
+                    raise RuntimeError("test traffic-light detector release timed out")
+                return super().detect(frame)
+
+        detector = BlockingTrafficLightDetector()
+        pipeline = PhysicalPerceptionPipeline(
+            FakeLane(),
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            traffic_light_detector=detector,
+            request_timeout_s=1.5,
+        )
+        self.addCleanup(pipeline.shutdown)
+        frame = np.zeros((14, 18, 3), dtype=np.uint8)
+        outcome = []
+        errors = []
+        before = pipeline.runner.snapshot()["dispatch_count"]
+
+        def request_detection():
+            try:
+                outcome.append(pipeline.detect_traffic_light(frame))
+            except Exception as exc:
+                errors.append(exc)
+
+        caller = threading.Thread(target=request_detection, daemon=True)
+        caller.start()
+        try:
+            self.assertTrue(detector.started.wait(0.5))
+            deadline = time.monotonic() + 0.25
+            while (
+                pipeline.runner.snapshot()["dispatch_count"] <= before + 1
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.005)
+            self.assertGreater(
+                pipeline.runner.snapshot()["dispatch_count"],
+                before + 1,
+                "executor dispatch must continue while traffic-light inference is blocked",
+            )
+        finally:
+            detector.release.set()
+
+        caller.join(1.0)
+        self.assertFalse(caller.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(outcome[0][0], "GREEN")
+        self.assertEqual(detector.calls, 1)
 
     def test_sign_worker_is_kept_behind_request_result_topics(self):
         worker = FakeSignWorker()
