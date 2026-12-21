@@ -501,6 +501,11 @@ class Robot(
             while not self._shutdown_requested():
                 self.fps.loop_update()
                 self.fps.maybe_log_performance()
+                if self._consume_middleware_runtime_fault():
+                    # Stop before traffic-light, crosswalk, race-gate, or
+                    # lane-loss branches can submit another motor command.
+                    self._pace_control_loop()
+                    continue
                 start_gate = getattr(self, "race_start_gate", None)
                 if (
                     start_gate is not None
