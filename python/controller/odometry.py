@@ -180,6 +180,10 @@ class EncoderOdometry:
                     "wheelbase_cm": self.wheelbase_cm,
                     "max_wheel_angle_deg": self.max_wheel_angle_deg,
                     "sample_age_s": age,
+                    "sample_timestamp_ns": (
+                        None if self._last_at is None
+                        else int(round(self._last_at * 1_000_000_000))
+                    ),
                     "history": list(self.history)}
 
     def reset_display_origin(self):
