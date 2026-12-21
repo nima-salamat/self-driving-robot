@@ -300,6 +300,15 @@ class TransformBuffer:
                 result = step.compose(result)
             return result
 
+    def remove_dynamic_transform(self, parent_frame, child_frame):
+        """Remove one dynamic edge when its source estimate becomes invalid."""
+        parent = _frame(parent_frame)
+        child = _frame(child_frame)
+        if parent == child:
+            raise ValueError("parent and child frames must differ")
+        with self._lock:
+            return self._dynamic.pop((parent, child), None) is not None
+
     def frames(self):
         with self._lock:
             return tuple(sorted({frame for pair in (*self._static.keys(), *self._dynamic.keys()) for frame in pair}))
