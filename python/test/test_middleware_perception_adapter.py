@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from middleware import ParameterDescriptor
 from middleware.adapters import PhysicalPerceptionPipeline
 
 
@@ -162,6 +163,52 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertFalse(pipeline.context.supervisor.snapshot()["nodes"][
             "/perception/city/lane_detector"
         ]["state"] == "active")
+
+    def test_safety_critical_parameter_updates_require_confirmed_disarmed_controller(self):
+        class Controller:
+            without_arduino = True
+            current_pwm = 0
+            motion_inhibited = True
+            _motion_release_required = True
+
+            def hardware_ready(self):
+                return True
+
+        controller = Controller()
+        processor = FakeLaneProcessor()
+        pipeline = PhysicalPerceptionPipeline(
+            processor,
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            controller=controller,
+        )
+        self.addCleanup(pipeline.shutdown)
+        store = pipeline.context.parameters
+        store.declare(
+            "controller/max_pwm",
+            100,
+            descriptor=ParameterDescriptor(requires_disarmed=True),
+        )
+
+        store.set("controller/max_pwm", 90)
+        self.assertEqual(store.get("controller/max_pwm"), 90)
+
+        controller.motion_inhibited = False
+        with self.assertRaises(PermissionError):
+            store.set("controller/max_pwm", 80)
+        self.assertEqual(store.get("controller/max_pwm"), 90)
+
+        controller.motion_inhibited = True
+        controller.current_pwm = 5
+        with self.assertRaises(PermissionError):
+            store.set("controller/max_pwm", 70)
+        self.assertEqual(store.get("controller/max_pwm"), 90)
+
+        controller.current_pwm = 0
+        controller._motion_release_required = False
+        with self.assertRaises(PermissionError):
+            store.set("controller/max_pwm", 60)
+        self.assertEqual(store.get("controller/max_pwm"), 90)
 
     def test_shutdown_is_idempotent_and_does_not_own_camera_hardware(self):
         pipeline, _ = self.make_pipeline()
