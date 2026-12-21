@@ -168,6 +168,34 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             "/perception/city/lane_detector"
         ]["state"] == "active")
 
+    def test_idle_lane_worker_keeps_supervisor_heartbeat_alive(self):
+        processor = FakeLaneProcessor()
+        pipeline = PhysicalPerceptionPipeline(
+            processor,
+            mode="city",
+            config=SimpleNamespace(
+                DEBUG=False,
+                STREAM=False,
+                MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=100_000_000,
+            ),
+        )
+        self.addCleanup(pipeline.shutdown)
+
+        node_name = "/perception/city/lane_detector"
+        before = pipeline.context.supervisor.snapshot()["nodes"][node_name][
+            "heartbeat_ns"
+        ]
+        deadline = time.monotonic() + 0.35
+        latest = before
+        while time.monotonic() < deadline:
+            time.sleep(0.02)
+            snapshot = pipeline.context.supervisor.snapshot()
+            latest = snapshot["nodes"][node_name]["heartbeat_ns"]
+            self.assertTrue(snapshot["started"])
+            self.assertEqual(snapshot["nodes"][node_name]["state"], "active")
+
+        self.assertGreater(latest, before)
+
     def test_slow_lane_detector_does_not_block_executor_dispatch(self):
         class BlockingProcessor:
             def __init__(self):
