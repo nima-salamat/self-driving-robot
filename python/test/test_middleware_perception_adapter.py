@@ -1,8 +1,11 @@
 """Hardware-free tests for the physical camera-to-perception middleware path."""
 from types import SimpleNamespace
+import time
 import unittest
 
 import numpy as np
+
+from middleware import ArduinoTelemetry, MessageHeader
 
 from middleware import ParameterDescriptor
 from middleware.adapters import PhysicalPerceptionPipeline
@@ -163,6 +166,84 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertFalse(pipeline.context.supervisor.snapshot()["nodes"][
             "/perception/city/lane_detector"
         ]["state"] == "active")
+
+    def test_arduino_telemetry_preserves_receive_time_and_rejects_stale_records(self):
+        class FakeTelemetryConnection:
+            enabled = True
+
+            def __init__(self):
+                self.records = []
+
+            def telemetry_records(self, limit=1):
+                return self.records[-limit:] if limit else list(self.records)
+
+        connection = FakeTelemetryConnection()
+        pipeline = PhysicalPerceptionPipeline(
+            FakeLaneProcessor(),
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            arduino_connection=connection,
+            telemetry_parser=lambda line: {"rpm": 123} if line.startswith("RPM") else None,
+        )
+        self.addCleanup(pipeline.shutdown)
+
+        received_at = time.monotonic() - 0.25
+        connection.records.append({
+            "line": "RPM 123",
+            "received_at": received_at,
+        })
+        pipeline.telemetry_node._publish_new_records()
+
+        message = pipeline.latest_hardware_telemetry()
+        self.assertIsNotNone(message)
+        self.assertEqual(
+            message.received_at_ns,
+            int(received_at * 1_000_000_000),
+        )
+        age_ns = time.monotonic_ns() - message.header.timestamp_ns
+        self.assertGreaterEqual(age_ns, 200_000_000)
+        self.assertLess(age_ns, 400_000_000)
+        self.assertEqual(dict(message.parsed_status), {"rpm": 123})
+
+        stale = ArduinoTelemetry(
+            header=MessageHeader(
+                timestamp_ns=max(0, pipeline.context.clock.now_ns() - 1_500_000_000),
+                sequence=message.header.sequence + 1,
+                source_node=message.header.source_node,
+                source_epoch=message.header.source_epoch,
+            ),
+            received_at_ns=message.received_at_ns,
+            line="RPM 1",
+            parsed_status={"rpm": 1},
+        )
+        pipeline._receive_hardware_telemetry(stale)
+        self.assertIs(pipeline.latest_hardware_telemetry(), message)
+        self.assertEqual(
+            pipeline.context.metrics.snapshot()["counters"].get(
+                "hardware.telemetry_rejected", 0
+            ),
+            1,
+        )
+
+        replay = ArduinoTelemetry(
+            header=MessageHeader(
+                timestamp_ns=pipeline.context.clock.now_ns(),
+                sequence=message.header.sequence,
+                source_node=message.header.source_node,
+                source_epoch=message.header.source_epoch,
+            ),
+            received_at_ns=message.received_at_ns,
+            line="RPM 2",
+            parsed_status={"rpm": 2},
+        )
+        pipeline._receive_hardware_telemetry(replay)
+        self.assertIs(pipeline.latest_hardware_telemetry(), message)
+        self.assertEqual(
+            pipeline.context.metrics.snapshot()["counters"].get(
+                "hardware.telemetry_replayed", 0
+            ),
+            1,
+        )
 
     def test_safety_critical_parameter_updates_require_confirmed_disarmed_controller(self):
         class Controller:
