@@ -2,6 +2,187 @@
 
 
 class ControllerSafetyMixin:
+
+    def _authorize_actuator_command(self, command, expected_ack):
+        """Apply the middleware safety validator at the final host actuation boundary.
+
+        Emergency STOP and zero-PWM requests deliberately bypass this ordinary
+        motion gate. The MCU watchdog, interlocks and correlated STOP protocol
+        remain authoritative and are never replaced by this host-side check.
+        """
+        from middleware import (
+            CommandSafetyState,
+            MessageHeader,
+            MotionCommand,
+            MotionCommandLimits,
+            MotionCommandValidator,
+        )
+        from utils.json_config import validate_pulse_sequence
+
+        command = str(command).strip()
+        requests = []
+        if expected_ack == "PWM_APPLIED":
+            fields = command.split()
+            if len(fields) != 2 or fields[0].lower() != "pwm":
+                return self._record_motion_validation_rejection("malformed_pwm_command")
+            try:
+                pwm = int(fields[1])
+            except (TypeError, ValueError, OverflowError):
+                return self._record_motion_validation_rejection("malformed_pwm_command")
+            if pwm == 0:
+                return True
+            steering = getattr(self, "current_angle", None)
+            if steering is None:
+                steering = getattr(self, "servo_center", 95)
+            requests.append((
+                steering,
+                abs(pwm),
+                "forward" if pwm > 0 else "reverse",
+            ))
+        elif expected_ack == "SERVO_APPLIED":
+            fields = command.split()
+            if len(fields) != 2 or fields[0].lower() != "servo":
+                return self._record_motion_validation_rejection("malformed_servo_command")
+            try:
+                steering = int(fields[1])
+                speed = abs(float(getattr(self, "current_pwm", 0)))
+            except (TypeError, ValueError, OverflowError):
+                return self._record_motion_validation_rejection("malformed_servo_command")
+            requests.append((steering, speed, "steering"))
+        elif expected_ack == "PULSE_ACCEPTED":
+            try:
+                sequence = validate_pulse_sequence("motion_command", command)
+            except ValueError:
+                return self._record_motion_validation_rejection("malformed_pulse_sequence")
+            parts = sequence.split()
+            for offset in range(0, len(parts), 4):
+                direction, raw_pwm, _raw_pulses, raw_servo = parts[offset:offset + 4]
+                requests.append((
+                    int(raw_servo),
+                    int(raw_pwm),
+                    "forward" if direction == "f" else "reverse",
+                ))
+        else:
+            return True
+
+        if not requests:
+            return True
+
+        try:
+            without_arduino = getattr(self, "without_arduino", False) is True
+            mode = "simulation" if without_arduino else "physical"
+            connection = getattr(self, "connection", None)
+            generation = getattr(connection, "connection_generation", None)
+            source = "robot_controller"
+            epoch = f"controller-{id(self):x}-generation-{generation!r}"
+
+            validator = getattr(self, "_motion_command_validator", None)
+            if validator is None:
+                limits = MotionCommandLimits(
+                    steering_min=float(self.min_servo_angle),
+                    steering_max=float(self.max_servo_angle),
+                    target_speed_min=0.0,
+                    target_speed_max=255.0,
+                    brake_min=0.0,
+                    brake_max=1.0,
+                    stop_target_speed=0.0,
+                    minimum_stop_brake=1.0,
+                    max_validity_ns=100_000_000,
+                    max_source_age_ns=100_000_000,
+                    max_safety_state_age_ns=100_000_000,
+                )
+                validator = MotionCommandValidator(
+                    limits,
+                    allowed_sources=(source,),
+                    mode=mode,
+                )
+                self._motion_command_validator = validator
+                self._motion_validation_epoch = None
+                self._motion_validation_sequence = 0
+
+            if getattr(self, "_motion_validation_epoch", None) != epoch:
+                validator.register_source_epoch(source, epoch)
+                self._motion_validation_epoch = epoch
+                self._motion_validation_sequence = 0
+
+            now_ns = time.monotonic_ns()
+            validity_ns = validator.limits.max_validity_ns
+            faults_reader = getattr(self, "firmware_safety_faults", None)
+            firmware_faults = tuple(faults_reader()) if callable(faults_reader) else ()
+            ready = (
+                True
+                if without_arduino
+                else bool(
+                    connection is not None
+                    and getattr(connection, "connected", False) is True
+                    and getattr(connection, "last_stop_acknowledged", False) is True
+                )
+            )
+            state = CommandSafetyState(
+                mode=mode,
+                timestamp_ns=now_ns,
+                valid_until_ns=now_ns + validity_ns,
+                armed=(
+                    not bool(getattr(self, "motion_inhibited", True))
+                    and not bool(getattr(self, "_motion_release_required", True))
+                ),
+                motion_inhibited=bool(getattr(self, "motion_inhibited", True)),
+                emergency_stop_latched=bool(firmware_faults),
+                actuator_ready=ready,
+            )
+
+            for steering, target_speed, direction in requests:
+                self._motion_validation_sequence += 1
+                header = MessageHeader(
+                    timestamp_ns=now_ns,
+                    sequence=self._motion_validation_sequence,
+                    source_node=source,
+                    source_epoch=epoch,
+                    valid=True,
+                )
+                motion = MotionCommand(
+                    header=header,
+                    steering=float(steering),
+                    target_speed=float(target_speed),
+                    brake=0.0,
+                    reason=f"{expected_ack.lower()}:{direction}",
+                    valid_until_ns=now_ns + validity_ns,
+                    is_stop=False,
+                )
+                result = validator.validate(motion, state, now_ns=now_ns)
+                self.last_motion_validation = result
+                if not result.accepted:
+                    logger.warning(
+                        "Middleware rejected actuator command (%s): %s",
+                        expected_ack,
+                        result.reason,
+                    )
+                    return False
+
+            return True
+        except Exception as exc:
+            self.last_motion_validation = {
+                "accepted": False,
+                "reason": f"middleware_validator_error:{type(exc).__name__}",
+            }
+            logger.exception(
+                "Middleware motion validation failed closed before actuator write"
+            )
+            return False
+
+    def _record_motion_validation_rejection(self, reason):
+        try:
+            from middleware import CommandValidationResult
+            self.last_motion_validation = CommandValidationResult(
+                False, str(reason), False, None
+            )
+        except Exception:
+            self.last_motion_validation = {
+                "accepted": False,
+                "reason": str(reason),
+            }
+        return False
+
     def set_motion_inhibited(self, inhibited, reason=None):
         """Latch actuator commands off until an explicit successful release."""
         inhibited = bool(inhibited)
