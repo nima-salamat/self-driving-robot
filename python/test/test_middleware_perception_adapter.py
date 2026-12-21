@@ -118,6 +118,43 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             0,
         )
 
+    def test_lane_detector_is_critical_and_reports_runtime_deactivation(self):
+        faults = []
+        processor = FakeLaneProcessor()
+        config = SimpleNamespace(
+            DEBUG=False,
+            STREAM=False,
+            MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=350_000_000,
+        )
+        pipeline = PhysicalPerceptionPipeline(
+            processor,
+            mode="city",
+            config=config,
+            runtime_fault_handler=lambda node, reason, affected: faults.append(
+                (node, reason, tuple(affected))
+            ),
+        )
+        self.addCleanup(pipeline.shutdown)
+
+        policy = pipeline.context.supervisor.snapshot()["nodes"][
+            "/perception/city/lane_detector"
+        ]
+        self.assertTrue(policy["critical"])
+        self.assertEqual(policy["heartbeat_timeout_ns"], 350_000_000)
+
+        self.assertTrue(
+            pipeline.context.supervisor.report_fault(
+                "/perception/city/lane_detector", "synthetic lane heartbeat fault"
+            )
+        )
+        self.assertFalse(pipeline.context.supervisor.snapshot()["started"])
+        self.assertTrue(faults)
+        self.assertEqual(faults[0][0], "/modes/city/runtime")
+        self.assertEqual(faults[0][1], "mode bridge deactivated")
+        self.assertFalse(pipeline.context.supervisor.snapshot()["nodes"][
+            "/perception/city/lane_detector"
+        ]["state"] == "active")
+
     def test_shutdown_is_idempotent_and_does_not_own_camera_hardware(self):
         pipeline, _ = self.make_pipeline()
         self.assertEqual(pipeline.shutdown(), ())
