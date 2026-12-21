@@ -270,7 +270,11 @@ class PhysicalPerceptionPipeline:
 
         self.mode = mode
         self.config = config
+        self.controller = controller
         self.context = MiddlewareContext()
+        self.context.parameters.set_safety_guard(
+            self._safety_parameter_change_allowed
+        )
         self.closed = False
         self.request_timeout_s = float(request_timeout_s)
         self.runtime_fault_handler = runtime_fault_handler
@@ -457,6 +461,29 @@ class PhysicalPerceptionPipeline:
                 logger.error("Middleware startup cleanup reported: %s", error)
             self.closed = True
             raise
+
+    def _safety_parameter_change_allowed(self, name, value, descriptor):
+        """Permit protected parameter updates only after a confirmed safe hold."""
+        controller = self.controller
+        if controller is None:
+            return False
+        if getattr(controller, "current_pwm", None) != 0:
+            return False
+        if getattr(controller, "motion_inhibited", False) is not True:
+            return False
+        if getattr(controller, "_motion_release_required", False) is not True:
+            return False
+
+        ready = getattr(controller, "hardware_ready", None)
+        if not callable(ready):
+            return False
+        try:
+            return ready() is True
+        except Exception:
+            logger.exception(
+                "Could not verify hardware readiness for safety parameter %s", name
+            )
+            return False
 
     def _notify_runtime_fault(self, node_name, reason, affected=()):
         """Notify the owning mode without crossing into the hardware thread."""
