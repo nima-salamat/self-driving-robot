@@ -326,8 +326,8 @@ class PhysicalModeRuntimeMixin:
     def _queue_middleware_runtime_fault(self, node_name, reason, affected=()):
         """Record a graph fault for the owning physical control thread.
 
-        Supervisor and executor callbacks must never write to the Arduino.
-        They only publish a bounded fault record and wake the mode loop.
+        Supervisor and executor callbacks never write to the Arduino. They
+        latch the host command gate and wake the mode thread, which owns STOP.
         """
         lock = getattr(self, "_middleware_fault_lock", None)
         if lock is None:
