@@ -53,12 +53,19 @@ class RuntimeWorldStateTests(unittest.TestCase):
         context = MiddlewareContext()
         controller = _FakeController()
         odometry = _FakeOdometry()
+        published_odometry = []
         node = context.create_node(
             "state_snapshot",
             node_class=RuntimeStateSnapshotNode,
             node_options={"controller": controller, "odometry": odometry},
         )
         context.start()
+        original_publish = node.odometry_publisher.publish
+        node.odometry_publisher.publish = lambda message: (
+            published_odometry.append(message),
+            original_publish(message),
+        )[1]
+        node._test_published_odometry = published_odometry
         self.addCleanup(context.shutdown)
         return context, node, odometry
 
@@ -66,6 +73,17 @@ class RuntimeWorldStateTests(unittest.TestCase):
         context, node, odometry = self.make_runtime()
 
         node._publish_snapshots()
+
+        self.assertEqual(len(node._test_published_odometry), 1)
+        message = node._test_published_odometry[0]
+        self.assertEqual(
+            message.sample_timestamp_ns,
+            odometry.value["sample_timestamp_ns"],
+        )
+        self.assertGreater(
+            message.header.timestamp_ns,
+            message.sample_timestamp_ns,
+        )
 
         version, state = context.state.snapshot()
         self.assertEqual(version, 1)
