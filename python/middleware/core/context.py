@@ -145,6 +145,14 @@ class MiddlewareContext:
         return node
 
     def graph(self):
+        state_version, state_values = self.state.snapshot()
+        # The diagnostics graph exposes only the two middleware-owned world
+        # snapshots. Arbitrary application state is deliberately not serialized.
+        world_state_values = {
+            key: state_values[key]
+            for key in ("safety/status", "state/odometry")
+            if key in state_values
+        }
         return {
             "nodes": self.nodes.snapshot(),
             "topics": self.bus.describe(),
@@ -152,6 +160,11 @@ class MiddlewareContext:
             "actions": self.actions.describe(),
             "parameter_version": self.parameters.version,
             "parameter_descriptors": dict(self.parameters.describe()),
+            "state": {
+                "version": state_version,
+                "key_count": len(state_values),
+                "values": world_state_values,
+            },
             "metrics": self.metrics.snapshot(),
             "schemas": self.schemas.describe(),
             "transforms": self.transforms.describe(),
