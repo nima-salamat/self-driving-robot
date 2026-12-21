@@ -345,6 +345,18 @@ class PhysicalModeRuntimeMixin:
                 self._middleware_fault_event = event
             event.set()
 
+        # Latch the controller's host-side gate immediately. This method never
+        # writes to Serial; the mode loop owns the correlated firmware STOP.
+        control = getattr(self, "control", None)
+        inhibit = getattr(control, "set_motion_inhibited", None)
+        if callable(inhibit):
+            try:
+                inhibit(True, reason="middleware_critical_fault")
+            except Exception:
+                self.runtime_logger.exception(
+                    "Could not latch host motion gate after middleware fault"
+                )
+
     def _consume_middleware_runtime_fault(self):
         """Latch a graph failure and perform the physical STOP on the mode thread."""
         event = getattr(self, "_middleware_fault_event", None)
