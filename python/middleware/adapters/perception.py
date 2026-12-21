@@ -1,6 +1,7 @@
 """Middleware lane-perception node and synchronous physical-mode bridge."""
 from collections import OrderedDict
 import logging
+import math
 import threading
 import time
 import uuid
@@ -188,7 +189,7 @@ class LanePerceptionNode(Node):
             if thread is None or not thread.is_alive():
                 thread = threading.Thread(
                     target=self._worker_loop,
-                    name=f"lane-perception-{self.mode_name if hasattr(self, 'mode_name') else self.name}",
+                    name=f"lane-perception-{self.name}",
                     daemon=True,
                 )
                 self._worker_thread = thread
