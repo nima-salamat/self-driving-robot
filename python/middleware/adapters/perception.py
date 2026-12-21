@@ -24,12 +24,14 @@ class _PhysicalModeBridgeNode(Node):
         self.pipeline = pipeline
 
     def on_deactivate(self):
-        self.pipeline._cancel_pending_requests("mode node deactivated")
+        # Notify the mode thread before waking any blocked synchronous detect()
+        # call, so the control loop can issue STOP before returning to actuation.
         self.pipeline._notify_runtime_fault(
             self.fully_qualified_name,
             "mode bridge deactivated",
             (self.fully_qualified_name,),
         )
+        self.pipeline._cancel_pending_requests("mode node deactivated")
 
     def on_activate(self):
         self.pipeline._reactivate_pending_requests()
@@ -549,6 +551,7 @@ class PhysicalPerceptionPipeline:
                 receipt.sequence not in self._observations
                 and receipt.sequence not in self._observation_errors
                 and not self.closed
+                and not self._requests_cancelled
             ):
                 remaining = min(
                     (deadline_ns - clock.now_ns()) / 1_000_000_000,
@@ -568,7 +571,11 @@ class PhysicalPerceptionPipeline:
                 f"{type(error).__name__}: {error}"
             ) from error
         if observation is None:
-            reason = "pipeline is shutting down" if self.closed else "request timed out"
+            reason = (
+                "pipeline is shutting down" if self.closed
+                else "mode perception requests are deactivated" if self._requests_cancelled
+                else "request timed out"
+            )
             raise RuntimeError(
                 f"{self.mode} lane detector {reason} for frame {receipt.sequence} "
                 f"after {self.request_timeout_s:.3f}s"
