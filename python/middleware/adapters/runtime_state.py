@@ -231,6 +231,7 @@ class RuntimeStateSnapshotNode(Node):
                     y_cm=odometry_snapshot.get("y_cm"),
                     heading_rad=odometry_snapshot.get("heading_rad"),
                     sample_age_s=odometry_snapshot.get("sample_age_s"),
+                    sample_timestamp_ns=odometry_source_timestamp_ns,
                 )
                 self.odometry_publisher.publish(odometry_message)
                 self._update_odometry_transform(odometry_snapshot)
