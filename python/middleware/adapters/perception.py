@@ -25,6 +25,11 @@ class _PhysicalModeBridgeNode(Node):
 
     def on_deactivate(self):
         self.pipeline._cancel_pending_requests("mode node deactivated")
+        self.pipeline._notify_runtime_fault(
+            self.fully_qualified_name,
+            "mode bridge deactivated",
+            (self.fully_qualified_name,),
+        )
 
     def on_activate(self):
         self.pipeline._reactivate_pending_requests()
@@ -240,7 +245,7 @@ class PhysicalPerceptionPipeline:
         self, processor, *, mode, config, sign_worker=None,
         apriltag_detector=None, traffic_light_detector=None, object_detector=None,
         arduino_connection=None, telemetry_parser=None, controller=None, odometry=None,
-        request_timeout_s=2.0,
+        request_timeout_s=2.0, runtime_fault_handler=None,
     ):
         if mode not in {"city", "race"}:
             raise ValueError("mode must be 'city' or 'race'")
@@ -250,6 +255,8 @@ class PhysicalPerceptionPipeline:
             raise ValueError("mode config is required")
         if isinstance(request_timeout_s, bool) or not isinstance(request_timeout_s, (int, float)) or request_timeout_s <= 0:
             raise ValueError("request_timeout_s must be positive")
+        if runtime_fault_handler is not None and not callable(runtime_fault_handler):
+            raise TypeError("runtime_fault_handler must be callable or None")
 
         from ..core.context import MiddlewareContext
         from .detectors import (
@@ -264,6 +271,7 @@ class PhysicalPerceptionPipeline:
         self.context = MiddlewareContext()
         self.closed = False
         self.request_timeout_s = float(request_timeout_s)
+        self.runtime_fault_handler = runtime_fault_handler
         self._observations = OrderedDict()
         self._observation_errors = OrderedDict()
         self._staged_debug_sequences = set()
@@ -300,6 +308,10 @@ class PhysicalPerceptionPipeline:
                     "result_topic": self.result_topic,
                 },
                 dependencies=(self.camera_node.fully_qualified_name,),
+                heartbeat_timeout_ns=getattr(
+                    config, "MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS", 500_000_000
+                ),
+                critical=True,
             )
 
             self.sign_node = self.context.create_node(
@@ -443,6 +455,15 @@ class PhysicalPerceptionPipeline:
                 logger.error("Middleware startup cleanup reported: %s", error)
             self.closed = True
             raise
+
+    def _notify_runtime_fault(self, node_name, reason, affected=()):
+        """Notify the owning mode without crossing into the hardware thread."""
+        callback = self.runtime_fault_handler
+        if callback is not None:
+            try:
+                callback(node_name, reason, affected)
+            except Exception:
+                logger.exception("Physical mode fault notification failed")
 
     def attach_sign_worker(self, worker):
         if self.closed:
