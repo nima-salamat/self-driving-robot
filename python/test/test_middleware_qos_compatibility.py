@@ -9,6 +9,15 @@ from middleware import (
 
 
 class QoSCompatibilityTests(unittest.TestCase):
+    def test_sensor_qos_bounds_source_and_queue_age_without_deadline_aliasing(self):
+        from middleware.communication.qos import PERCEPTION_LATEST, SENSOR_LATEST
+
+        for profile in (SENSOR_LATEST, PERCEPTION_LATEST):
+            self.assertEqual(profile.max_age_ns, 250_000_000)
+            self.assertEqual(profile.max_queue_age_ns, 100_000_000)
+            self.assertIsNone(profile.deadline_ns)
+            self.assertIsNone(profile.liveliness_lease_duration_ns)
+
     def test_reliability_request_vs_offer_matrix(self):
         reliable = QoSProfile(reliability=ReliabilityPolicy.RELIABLE)
         best_effort = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT)
