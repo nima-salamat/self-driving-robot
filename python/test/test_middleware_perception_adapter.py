@@ -1,5 +1,6 @@
 """Hardware-free tests for the physical camera-to-perception middleware path."""
 from types import SimpleNamespace
+import threading
 import time
 import unittest
 
@@ -166,6 +167,50 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertFalse(pipeline.context.supervisor.snapshot()["nodes"][
             "/perception/city/lane_detector"
         ]["state"] == "active")
+
+    def test_slow_lane_detector_does_not_block_executor_dispatch(self):
+        class BlockingProcessor:
+            def __init__(self):
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def detect(self, frame, debug_frame=None):
+                self.started.set()
+                if not self.release.wait(1.0):
+                    raise RuntimeError("test detector release timed out")
+                return FakeLaneProcessor().detect(frame, debug_frame)
+
+        processor = BlockingProcessor()
+        pipeline = PhysicalPerceptionPipeline(
+            processor,
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            request_timeout_s=1.5,
+        )
+        self.addCleanup(pipeline.shutdown)
+        frame = np.zeros((8, 10, 3), dtype=np.uint8)
+        before = pipeline.runner.snapshot()["dispatch_count"]
+        receipt = pipeline.publish_capture(frame, frame.copy())
+
+        try:
+            self.assertTrue(processor.started.wait(0.5))
+            deadline = time.monotonic() + 0.25
+            while (
+                pipeline.runner.snapshot()["dispatch_count"] <= before + 1
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.005)
+            self.assertGreater(
+                pipeline.runner.snapshot()["dispatch_count"],
+                before + 1,
+                "executor dispatch must continue while lane inference is blocked",
+            )
+        finally:
+            processor.release.set()
+
+        result = pipeline.detect(receipt)
+        self.assertTrue(result["perception_valid"])
+        self.assertEqual(pipeline.perception_node.last_processed_sequence, receipt.sequence)
 
     def test_arduino_telemetry_preserves_receive_time_and_rejects_stale_records(self):
         class FakeTelemetryConnection:
