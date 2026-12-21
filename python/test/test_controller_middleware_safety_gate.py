@@ -31,7 +31,7 @@ class FakeConnection:
         return True
 
     def send_confirmed_command(self, command, expected_status, timeout=0.5):
-        self.commands.append(command + "\\n")
+        self.commands.append(command + "\n")
         self.confirmed.append((command, expected_status))
         if expected_status == "STOPPED":
             self.last_stop_acknowledged = True
@@ -91,7 +91,7 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
         controller = self.make_controller()
         try:
             self.assertTrue(controller.set_pwm(120))
-            self.assertEqual(controller.connection.commands, ["pwm 120\\n"])
+            self.assertEqual(controller.connection.commands, ["pwm 120\n"])
             self.assertTrue(controller.last_motion_validation.accepted)
         finally:
             controller.connection.close()
@@ -135,7 +135,7 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
             self.assertTrue(controller.forward_pulse("f 180 10 90"))
             self.assertEqual(
                 controller.connection.commands,
-                ["f 180 10 90\\n"],
+                ["f 180 10 90\n"],
             )
             self.assertTrue(controller.last_motion_validation.accepted)
         finally:
@@ -168,7 +168,7 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
         try:
             controller.motion_inhibited = True
             self.assertTrue(controller.stop(reason="test_emergency_stop"))
-            self.assertIn("stop\\n", controller.connection.commands)
+            self.assertIn("stop\n", controller.connection.commands)
             self.assertIn(("stop", "STOPPED"), controller.connection.confirmed)
         finally:
             controller.connection.close()
