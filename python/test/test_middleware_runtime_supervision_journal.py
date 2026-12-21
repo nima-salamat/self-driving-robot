@@ -142,6 +142,23 @@ class RuntimeSupervisionTests(unittest.TestCase):
         self.assertNotIn("ready", repr(publish_event))
         context.shutdown()
 
+    def test_journal_tail_returns_newest_bounded_metadata_events(self):
+        context = MiddlewareContext(clock=ManualClock(100))
+        for index in range(5):
+            context.journal.record(
+                "diagnostic_event",
+                node="/runtime",
+                details={"index": index},
+            )
+
+        tail = context.journal.tail(limit=2)
+        self.assertEqual([event.sequence for event in tail], [4, 5])
+        self.assertEqual([dict(event.details)["index"] for event in tail], [3, 4])
+        self.assertEqual(context.journal.latest_sequence, 5)
+        with self.assertRaises(ValueError):
+            context.journal.tail(limit=0)
+        context.shutdown()
+
     def test_read_only_parameter_descriptor_is_enforced(self):
         context = MiddlewareContext()
         node = context.create_node("controller")
