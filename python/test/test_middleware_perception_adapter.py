@@ -61,6 +61,14 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertEqual(result["error"], -3.0)
         self.assertEqual(result["lane_type"], "both")
         self.assertTrue(result["perception_valid"])
+        safety_context = result["_middleware_safety_context"]
+        self.assertEqual(safety_context["sequence"], receipt.sequence)
+        self.assertEqual(
+            safety_context["source_node"],
+            "/perception/city/lane_detector",
+        )
+        self.assertTrue(safety_context["source_epoch"])
+        self.assertGreater(safety_context["timestamp_ns"], 0)
         self.assertEqual(result["perception_quality"], 0.91)
         self.assertEqual(result["line_tracking"], {"state": "TRACKED", "track_id": 7})
         self.assertEqual(
