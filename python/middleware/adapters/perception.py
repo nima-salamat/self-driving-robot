@@ -581,6 +581,14 @@ class PhysicalPerceptionPipeline:
                 f"after {self.request_timeout_s:.3f}s"
             )
         result = observation.to_dict()
+        # Carry the original camera-frame provenance to the final actuator
+        # validator. A fresh control timestamp must not disguise stale vision.
+        result["_middleware_safety_context"] = {
+            "timestamp_ns": observation.header.timestamp_ns,
+            "sequence": observation.header.sequence,
+            "source_node": observation.header.source_node,
+            "source_epoch": observation.header.source_epoch,
+        }
         result["debug"] = self.perception_node.take_debug_result(receipt.sequence)
         return result
 
