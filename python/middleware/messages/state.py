@@ -18,6 +18,7 @@ class OdometrySnapshot:
     y_cm: float | None
     heading_rad: float | None
     sample_age_s: float | None
+    sample_timestamp_ns: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.header, MessageHeader):
@@ -30,6 +31,12 @@ class OdometrySnapshot:
             isinstance(self.signed_pulses, bool) or not isinstance(self.signed_pulses, int)
         ):
             raise TypeError("signed_pulses must be an integer or None")
+        if self.sample_timestamp_ns is not None and (
+            isinstance(self.sample_timestamp_ns, bool)
+            or not isinstance(self.sample_timestamp_ns, int)
+            or self.sample_timestamp_ns < 0
+        ):
+            raise ValueError("sample_timestamp_ns must be a non-negative integer or None")
         for name in ("travel_cm", "signed_distance_cm", "x_cm", "y_cm", "heading_rad", "sample_age_s"):
             value = getattr(self, name)
             if value is not None and (
