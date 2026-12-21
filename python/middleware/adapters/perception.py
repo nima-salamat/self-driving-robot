@@ -103,7 +103,7 @@ class LanePerceptionNode(Node):
         if debug_frame is None:
             return
         with self._state_lock:
-            if self._stopping:
+            if self._stopping or not self._worker_active:
                 return
             self._debug_frames[sequence] = debug_frame
             while len(self._debug_frames) > 4:
@@ -112,11 +112,17 @@ class LanePerceptionNode(Node):
     def set_callback_error_handler(self, callback):
         self._callback_error_handler = callback
 
+    def _mark_cancelled_locked(self, sequence):
+        self._cancelled_sequences[sequence] = True
+        active_sequence = self._processing_sequence
+        if active_sequence in self._cancelled_sequences:
+            self._cancelled_sequences.move_to_end(active_sequence)
+        while len(self._cancelled_sequences) > 32:
+            self._cancelled_sequences.popitem(last=False)
+
     def cancel_frame(self, sequence):
         with self._state_lock:
-            self._cancelled_sequences[sequence] = True
-            while len(self._cancelled_sequences) > 32:
-                self._cancelled_sequences.popitem(last=False)
+            self._mark_cancelled_locked(sequence)
             self._debug_frames.pop(sequence, None)
             self._debug_results.pop(sequence, None)
 
@@ -144,10 +150,10 @@ class LanePerceptionNode(Node):
             self._debug_results.clear()
             if self._pending_frame is not None:
                 pending_sequence = self._pending_frame[0].header.sequence
-                self._cancelled_sequences[pending_sequence] = True
+                self._mark_cancelled_locked(pending_sequence)
                 self._pending_frame = None
             if self._processing_sequence is not None:
-                self._cancelled_sequences[self._processing_sequence] = True
+                self._mark_cancelled_locked(self._processing_sequence)
             self._worker_condition.notify_all()
 
     def reopen(self):
@@ -158,7 +164,7 @@ class LanePerceptionNode(Node):
             active_sequence = self._processing_sequence
             self._cancelled_sequences.clear()
             if active_sequence is not None:
-                self._cancelled_sequences[active_sequence] = True
+                self._mark_cancelled_locked(active_sequence)
             self._worker_condition.notify_all()
 
     def take_debug_result(self, sequence):
@@ -263,13 +269,13 @@ class LanePerceptionNode(Node):
         sequence = image.header.sequence
         with self._worker_condition:
             if self.is_cancelled(sequence) or not self._worker_active:
-                self._cancelled_sequences[sequence] = True
+                self._mark_cancelled_locked(sequence)
                 return
 
             debug_frame = self._debug_frames.pop(sequence, None)
             if self._pending_frame is not None:
                 dropped_sequence = self._pending_frame[0].header.sequence
-                self._cancelled_sequences[dropped_sequence] = True
+                self._mark_cancelled_locked(dropped_sequence)
                 self._debug_frames.pop(dropped_sequence, None)
                 if self.metrics is not None:
                     self.metrics.try_increment("perception.worker_dropped_frames")
