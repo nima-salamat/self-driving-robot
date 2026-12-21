@@ -12,6 +12,7 @@ from ..messages.schemas import create_schema_publisher
 HARDWARE_TELEMETRY_QOS = QoSProfile(
     depth=1, overflow=OverflowPolicy.DROP_OLDEST,
     max_queue_age_ns=500_000_000,
+    lifespan_ns=1_000_000_000,
     reliability=ReliabilityPolicy.BEST_EFFORT,
 )
 
@@ -59,8 +60,10 @@ class ArduinoTelemetryNode(Node):
             key = (float(received_at), line)
             if self._last_record_key is not None and key <= self._last_record_key:
                 continue
-            age = time.monotonic() - float(received_at)
-            if len(line) > 512 or age < 0.0 or age > 1.0:
+            received_at_ns = int(float(received_at) * 1_000_000_000)
+            now_monotonic_ns = time.monotonic_ns()
+            age_ns = now_monotonic_ns - received_at_ns
+            if len(line) > 512 or age_ns < 0 or age_ns > 1_000_000_000:
                 continue
             status = self.parser(line)
             if isinstance(status, dict):
@@ -74,8 +77,13 @@ class ArduinoTelemetryNode(Node):
                 )
                 if not safe_status:
                     status = None
+            # Convert the serial owner's monotonic receive time into the
+            # middleware clock domain. With SystemClock this is the original
+            # receive timestamp; injected clocks preserve the same measured age.
+            middleware_now_ns = self.bus.clock.now_ns()
+            source_timestamp_ns = max(0, middleware_now_ns - age_ns)
             header = MessageHeader(
-                timestamp_ns=self.bus.clock.now_ns(),
+                timestamp_ns=source_timestamp_ns,
                 sequence=self._sequence,
                 frame_id="",
                 source_node=self.fully_qualified_name,
@@ -84,7 +92,7 @@ class ArduinoTelemetryNode(Node):
             )
             message = ArduinoTelemetry(
                 header=header,
-                received_at_ns=int(float(received_at) * 1_000_000_000),
+                received_at_ns=received_at_ns,
                 line=line,
                 parsed_status=status if isinstance(status, dict) else None,
             )
