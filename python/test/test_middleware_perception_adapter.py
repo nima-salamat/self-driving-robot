@@ -196,6 +196,22 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
 
         self.assertGreater(latest, before)
 
+        # Intentional frame cancellation suspends perception input but does not
+        # terminate the active worker thread or its Supervisor liveness.
+        pipeline.perception_node.cancel_pending()
+        before_cancel = pipeline.context.supervisor.snapshot()["nodes"][node_name][
+            "heartbeat_ns"
+        ]
+        deadline = time.monotonic() + 0.35
+        latest_cancel = before_cancel
+        while time.monotonic() < deadline:
+            time.sleep(0.02)
+            snapshot = pipeline.context.supervisor.snapshot()
+            latest_cancel = snapshot["nodes"][node_name]["heartbeat_ns"]
+            self.assertTrue(snapshot["started"])
+            self.assertEqual(snapshot["nodes"][node_name]["state"], "active")
+        self.assertGreater(latest_cancel, before_cancel)
+
     def test_slow_lane_detector_does_not_block_executor_dispatch(self):
         class BlockingProcessor:
             def __init__(self):
