@@ -1,8 +1,8 @@
 """Independent middleware adapters for the physical robot's perception detectors.
 
-Synchronous detectors execute on the managed cooperative Executor and return a
-typed observation for the same frame. The sign adapter preserves the existing
-latest-frame async/process worker and moves its requests/results across topics.
+The cooperative Executor only admits detector requests; bounded per-detector
+workers run image inference and return typed observations on correlated topics.
+The sign adapter preserves the existing latest-frame async/process worker.
 """
 from collections import OrderedDict, deque
 import logging
