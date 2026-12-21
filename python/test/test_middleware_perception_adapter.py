@@ -251,11 +251,14 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertEqual(len(published), 1)
         message, accepted = published[0]
         self.assertGreaterEqual(accepted, 1)
-        # Topic callbacks are intentionally asynchronous. Exercise the
-        # consumer directly here so this test isolates source timestamp
-        # preservation and stale/replay rejection rather than scheduler timing.
-        pipeline._receive_hardware_telemetry(message)
-        self.assertIs(pipeline.latest_hardware_telemetry(), message)
+        pipeline.runner.wake()
+
+        deadline = time.monotonic() + 0.5
+        received = pipeline.latest_hardware_telemetry()
+        while received is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+            received = pipeline.latest_hardware_telemetry()
+        self.assertIs(received, message)
         self.assertEqual(
             message.received_at_ns,
             int(received_at * 1_000_000_000),
