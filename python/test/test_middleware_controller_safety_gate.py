@@ -7,6 +7,7 @@ from unittest.mock import patch
 class FakeConnection:
     def __init__(self, *args, **kwargs):
         self.connected = True
+        self.enabled = True
         self.connection_generation = 1
         self.last_stop_acknowledged = True
         self.automatic_commands_enabled = True
@@ -179,6 +180,33 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
                 controller.last_motion_validation.reason,
                 "motion_inhibited",
             )
+        finally:
+            controller.connection.close()
+
+    def test_hardware_ready_requires_current_mcu_safety_handshakes(self):
+        controller = self.make_controller()
+        try:
+            self.assertTrue(controller.hardware_ready())
+
+            controller.connection.last_stop_acknowledged = False
+            self.assertFalse(controller.hardware_ready())
+            controller.connection.last_stop_acknowledged = True
+
+            controller.connection.connection_generation += 1
+            self.assertFalse(controller.hardware_ready())
+            self.assertTrue(controller.sync_front_sensor_guard(force=True))
+            self.assertTrue(controller.sync_reverse_braking(force=True))
+            self.assertTrue(controller.hardware_ready())
+
+            controller.connection.faults = ["host_watchdog"]
+            self.assertFalse(controller.hardware_ready())
+            controller.connection.faults.clear()
+
+            controller.config.ENCODER_MAP_ENABLED = True
+            controller._encoder_telemetry_ready = False
+            self.assertFalse(controller.hardware_ready())
+            controller._encoder_telemetry_ready = True
+            self.assertTrue(controller.hardware_ready())
         finally:
             controller.connection.close()
 
