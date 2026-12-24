@@ -648,6 +648,8 @@ class SignDetectionNode(Node):
         self._command_completion_handler = None
         self.last_submitted_id = None
         self.last_error = None
+        self._commands_enabled = False
+        self._discard_through_request_id = 0
 
     def set_worker(self, worker):
         if worker is None:
@@ -657,7 +659,13 @@ class SignDetectionNode(Node):
         if self.worker is not worker:
             self.worker = worker
             self._last_published_request_id = 0
+            self.last_submitted_id = None
+            self._discard_through_request_id = 0
             self._debug_results.clear()
+
+    @staticmethod
+    def _valid_request_id(value):
+        return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
     def on_configure(self):
         self.result_publisher = create_schema_publisher(
@@ -670,56 +678,62 @@ class SignDetectionNode(Node):
 
     def _on_command(self, command):
         command_id = command.header.sequence
-        if self._is_command_cancelled(command_id):
-            with self._command_lock:
-                self._cancelled_commands.pop(command_id, None)
-            return
-        worker = self.worker
         operation = command.operation
         outcome = None
         failure = None
-        try:
-            if worker is None:
-                raise RuntimeError("sign detector has not been configured")
-            if operation == "submit":
-                options = {}
-                if command.confidence_threshold is not None:
-                    options["confidence_threshold"] = command.confidence_threshold
-                if command.target_sign_types is not None:
-                    options["target_sign_types"] = command.target_sign_types
-                options["frame_captured_at"] = command.frame_captured_at
-                self.last_submitted_id = worker.submit(
-                    command.frame, command.debug_frame, **options
-                )
-                outcome = self.last_submitted_id
-            elif operation == "poll":
-                outcome = self._publish_latest(command.max_age_s)
-            elif operation == "pause":
-                worker.pause()
-            elif operation == "resume":
-                worker.resume()
-            elif operation == "pause_requests":
-                pause = getattr(worker, "pause_requests", None)
-                if callable(pause):
-                    pause()
-                else:
-                    worker.pause()
-            elif operation == "resume_requests":
-                resume = getattr(worker, "resume_requests", None)
-                if callable(resume):
-                    resume()
-                else:
-                    worker.resume()
-        except Exception as exc:
-            failure = exc
-            self.last_error = f"{type(exc).__name__}: {exc}"
-        finally:
-            handler = self._command_completion_handler
-            if handler is not None:
+        with self._command_lock:
+            if command_id in self._cancelled_commands:
+                self._cancelled_commands.pop(command_id, None)
+                return
+            if not self._commands_enabled:
+                failure = RuntimeError("sign detector node is not active")
+            else:
+                worker = self.worker
                 try:
-                    handler(command_id, operation, outcome, failure)
-                except Exception:
-                    pass
+                    if worker is None:
+                        raise RuntimeError("sign detector has not been configured")
+                    if operation == "submit":
+                        options = {}
+                        if command.confidence_threshold is not None:
+                            options["confidence_threshold"] = command.confidence_threshold
+                        if command.target_sign_types is not None:
+                            options["target_sign_types"] = command.target_sign_types
+                        options["frame_captured_at"] = command.frame_captured_at
+                        request_id = worker.submit(
+                            command.frame, command.debug_frame, **options
+                        )
+                        if self._valid_request_id(request_id):
+                            self.last_submitted_id = request_id
+                        outcome = request_id
+                    elif operation == "poll":
+                        outcome = self._publish_latest(command.max_age_s)
+                    elif operation == "pause":
+                        worker.pause()
+                    elif operation == "resume":
+                        worker.resume()
+                    elif operation == "pause_requests":
+                        pause = getattr(worker, "pause_requests", None)
+                        if callable(pause):
+                            pause()
+                        else:
+                            worker.pause()
+                    elif operation == "resume_requests":
+                        resume = getattr(worker, "resume_requests", None)
+                        if callable(resume):
+                            resume()
+                        else:
+                            worker.resume()
+                except Exception as exc:
+                    failure = exc
+                    self.last_error = f"{type(exc).__name__}: {exc}"
+            handler = self._command_completion_handler
+
+        # A lifecycle transition waits for submit/poll to leave this lock.
+        if handler is not None:
+            try:
+                handler(command_id, operation, outcome, failure)
+            except Exception:
+                pass
         if failure is not None:
             raise failure
 
@@ -744,54 +758,63 @@ class SignDetectionNode(Node):
             return command_id in self._cancelled_commands
 
     def _publish_latest(self, max_age_s=None):
-        latest = self.worker.latest(max_age_s=max_age_s)
-        if latest is None:
-            return None
-        if not isinstance(latest, (tuple, list)) or len(latest) < 4:
-            raise TypeError("sign worker latest() returned an invalid result tuple")
-        request_id = latest[0]
-        if isinstance(request_id, bool) or not isinstance(request_id, int):
-            raise TypeError("sign worker request id must be an integer")
-        if request_id <= self._last_published_request_id:
-            return None
-        result = dict(latest[1])
-        debug_frame = result.pop("debug_frame", None)
-        captured_at = (
-            latest[4] if len(latest) >= 5 and latest[4] is not None else latest[2]
-        )
-        submitted_at = float(latest[2])
-        completed_at = float(latest[3])
-        observation = SignDetectionObservation(
-            header=MessageHeader(
-                timestamp_ns=self.bus.clock.now_ns(),
-                sequence=request_id,
-                frame_id="camera_optical_frame",
-                source_node=self.fully_qualified_name,
-                valid=True,
-                source_epoch="sign-worker",
-            ),
-            request_id=request_id,
-            result=result,
-            submitted_at=submitted_at,
-            completed_at=completed_at,
-            frame_captured_at=float(captured_at),
-        )
-        accepted = self.result_publisher.publish(observation)
-        if accepted < 1:
-            raise RuntimeError(f"no active subscriber for {self.result_topic}")
         with self._command_lock:
+            latest = self.worker.latest(max_age_s=max_age_s)
+            if latest is None:
+                return None
+            if not isinstance(latest, (tuple, list)) or len(latest) < 4:
+                raise TypeError("sign worker latest() returned an invalid result tuple")
+            request_id = latest[0]
+            if isinstance(request_id, bool) or not isinstance(request_id, int):
+                raise TypeError("sign worker request id must be an integer")
+            if request_id <= self._last_published_request_id:
+                return None
+            if request_id <= self._discard_through_request_id:
+                # A request already handed to Async/Process may finish after
+                # Node deactivation. Its result belongs to the old runtime
+                # generation and must never be republished after recovery.
+                self._last_published_request_id = request_id
+                if self.metrics is not None:
+                    self.metrics.try_increment("perception.sign.stale_lifecycle_results")
+                return None
+
+            result = dict(latest[1])
+            debug_frame = result.pop("debug_frame", None)
+            captured_at = (
+                latest[4] if len(latest) >= 5 and latest[4] is not None else latest[2]
+            )
+            submitted_at = float(latest[2])
+            completed_at = float(latest[3])
+            observation = SignDetectionObservation(
+                header=MessageHeader(
+                    timestamp_ns=self.bus.clock.now_ns(),
+                    sequence=request_id,
+                    frame_id="camera_optical_frame",
+                    source_node=self.fully_qualified_name,
+                    valid=True,
+                    source_epoch="sign-worker",
+                ),
+                request_id=request_id,
+                result=result,
+                submitted_at=submitted_at,
+                completed_at=completed_at,
+                frame_captured_at=float(captured_at),
+            )
+            accepted = self.result_publisher.publish(observation)
+            if accepted < 1:
+                raise RuntimeError(f"no active subscriber for {self.result_topic}")
             self._debug_results[request_id] = debug_frame
             while len(self._debug_results) > 8:
                 self._debug_results.popitem(last=False)
-        self._last_published_request_id = request_id
-        if self.metrics is not None:
-            self.metrics.try_increment("perception.sign.results_published")
-            self.metrics.try_observe_ns(
-                "perception.sign.result_age_ns",
-                max(0, time.monotonic_ns() - int(float(captured_at) * 1_000_000_000)),
-            )
-        self.last_error = None
-        return observation
+            self._last_published_request_id = request_id
+            if self.metrics is not None:
+                self.metrics.try_increment("perception.sign.results_published")
+                self.metrics.try_observe_ns(
+                    "perception.sign.result_age_ns",
+                    max(0, time.monotonic_ns() - int(float(captured_at) * 1_000_000_000)),
+                )
+            self.last_error = None
+            return observation
 
     def worker_diagnostics(self):
         """Report the wrapped thread/process sign worker without owning it."""
@@ -828,8 +851,22 @@ class SignDetectionNode(Node):
             except Exception:
                 alive = None
 
-        if alive is True:
+        with self._command_lock:
+            commands_enabled = self._commands_enabled
+            node_state = getattr(self.state, "value", str(self.state))
+        worker_paused = status.get("paused") is True
+        requests_enabled = status.get("requests_enabled", True) is not False
+        accepting = (
+            alive is True
+            and commands_enabled
+            and node_state == "active"
+            and not worker_paused
+            and requests_enabled
+        )
+        if alive is True and accepting:
             state = "running"
+        elif alive is True:
+            state = "paused"
         elif alive is False:
             state = "stopped"
         else:
@@ -854,7 +891,9 @@ class SignDetectionNode(Node):
 
         status.update({
             "state": state,
-            "available": alive is True,
+            "available": accepting,
+            "accepting": accepting,
+            "node_state": node_state,
             "worker_alive": alive,
             "worker": worker_info,
             "last_error": (
@@ -869,17 +908,45 @@ class SignDetectionNode(Node):
         with self._command_lock:
             return self._debug_results.pop(request_id, None)
 
+    def on_activate(self):
+        with self._command_lock:
+            worker = self.worker
+            if worker is not None:
+                try:
+                    latest = worker.latest()
+                except Exception:
+                    latest = None
+                    logger.debug(
+                        "Could not inspect previous sign result at activation",
+                        exc_info=True,
+                    )
+                if (
+                    isinstance(latest, (tuple, list))
+                    and latest
+                    and self._valid_request_id(latest[0])
+                ):
+                    self._discard_through_request_id = max(
+                        self._discard_through_request_id, latest[0]
+                    )
+            self._commands_enabled = True
+
     def on_deactivate(self):
         with self._command_lock:
+            self._commands_enabled = False
+            if self._valid_request_id(self.last_submitted_id):
+                self._discard_through_request_id = max(
+                    self._discard_through_request_id, self.last_submitted_id
+                )
             self._debug_results.clear()
             self._cancelled_commands.clear()
 
     def on_cleanup(self):
-        with self._command_lock:
-            self._debug_results.clear()
-            self._cancelled_commands.clear()
+        self.on_deactivate()
         self.result_publisher = None
         self._command_subscription = None
+
+    def on_shutdown(self):
+        self.on_deactivate()
 
 
 class SignDetectionClient:

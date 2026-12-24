@@ -354,6 +354,36 @@ class DetectorAdapterTests(unittest.TestCase):
                 self.assertEqual(by_name[name]["state"], "running")
                 self.assertIsNone(by_name[name]["details"]["last_error"])
 
+    def test_sign_worker_does_not_republish_pre_deactivation_result(self):
+        worker = FakeSignWorker()
+        pipeline = self.make_pipeline(sign_worker=worker, april=False, traffic=False, objects=False)
+        node = pipeline.sign_node
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+
+        old_id = worker.submit(
+            frame, frame_captured_at=time.monotonic() - 0.05
+        )
+        node.last_submitted_id = old_id
+
+        node.deactivate()
+        self.assertFalse(node._commands_enabled)
+        self.assertEqual(node._discard_through_request_id, old_id)
+        self.assertIsNone(node._publish_latest())
+        self.assertEqual(node._last_published_request_id, old_id)
+        self.assertEqual(
+            pipeline.context.metrics.snapshot()["counters"].get(
+                "perception.sign.stale_lifecycle_results", 0
+            ),
+            1,
+        )
+
+        node.activate()
+        new_id = worker.submit(frame, frame_captured_at=time.monotonic())
+        node.last_submitted_id = new_id
+        observation = node._publish_latest()
+        self.assertIsNotNone(observation)
+        self.assertEqual(observation.request_id, new_id)
+
     def test_sign_worker_is_kept_behind_request_result_topics(self):
         worker = FakeSignWorker()
         pipeline = self.make_pipeline(sign_worker=worker, april=False, traffic=False, objects=False)
