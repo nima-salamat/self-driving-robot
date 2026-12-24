@@ -1,12 +1,15 @@
 """Hardware-free tests for the traffic-sign dataset workspace and trainer."""
 
+import io
 import json
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -34,6 +37,7 @@ from train_sign_detector.dataset_store import SignDatasetStore
 from traffic_sign_detector.svm_detector import TrafficSignDetector
 from train_sign_detector.workspace import (
     SignDatasetWorkspaceServer,
+    _workspace_access_urls,
     normalize_bbox,
 )
 
@@ -326,6 +330,87 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             )
             self.assertEqual(blocked.status_code, 403, blocked.get_json())
             workspace.stop()
+
+    def test_wildcard_bind_lists_loopback_and_lan_access_urls(self):
+        class RouteProbe:
+            def connect(self, _target):
+                pass
+
+            def getsockname(self):
+                return ("192.168.1.42", 49152)
+
+            def close(self):
+                pass
+
+        local_addresses = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.42", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.10.2", 0)),
+        ]
+        with mock.patch(
+            "train_sign_detector.workspace.socket.getaddrinfo",
+            return_value=local_addresses,
+        ), mock.patch(
+            "train_sign_detector.workspace.socket.gethostname",
+            return_value="robot",
+        ), mock.patch(
+            "train_sign_detector.workspace.socket.socket",
+            return_value=RouteProbe(),
+        ):
+            urls = _workspace_access_urls("0.0.0.0", 5052)
+
+        self.assertEqual(
+            urls,
+            [
+                "http://127.0.0.1:5052",
+                "http://192.168.1.42:5052",
+            ],
+        )
+
+    def test_explicit_bind_host_is_formatted_as_a_browser_url(self):
+        self.assertEqual(
+            _workspace_access_urls("192.168.1.42", 5052),
+            ["http://192.168.1.42:5052"],
+        )
+        self.assertEqual(
+            _workspace_access_urls("::1", 5052),
+            ["http://[::1]:5052"],
+        )
+
+    def test_startup_prints_access_urls_and_bind_port(self):
+        class FakeHttpServer:
+            def serve_forever(self):
+                pass
+
+            def shutdown(self):
+                pass
+
+            def server_close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            output = io.StringIO()
+            fake_server = FakeHttpServer()
+            with mock.patch(
+                "train_sign_detector.workspace.make_server",
+                return_value=fake_server,
+            ), mock.patch.object(
+                workspace, "start"
+            ), mock.patch.object(
+                workspace, "stop"
+            ), mock.patch(
+                "train_sign_detector.workspace._workspace_access_urls",
+                return_value=[
+                    "http://127.0.0.1:5052",
+                    "http://192.168.1.42:5052",
+                ],
+            ), redirect_stdout(output):
+                workspace.serve_forever()
+
+            self.assertIn("http://127.0.0.1:5052", output.getvalue())
+            self.assertIn("http://192.168.1.42:5052", output.getvalue())
+            self.assertIn("127.0.0.1:5052", output.getvalue())
 
     def test_rectangle_is_checked_in_source_frame_coordinates(self):
         shape = (60, 80, 3)
