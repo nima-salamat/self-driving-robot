@@ -522,7 +522,11 @@ def _stratified_split(labels, groups=None, test_fraction=0.2, seed=42):
                 max(0, amount - max(0, targets[class_id] - test_by_class[class_id]))
                 for class_id, amount in counts.items()
             )
-            score = float(gain) - (0.25 * float(overshoot))
+            # Prefer any group that advances a class toward holdout while
+            # gently penalizing groups that contain already-satisfied classes.
+            # A hard penalty can make a valid mixed-class frame impossible to
+            # select even when keeping two training examples per class is safe.
+            score = float(gain) / (1.0 + (0.05 * float(overshoot)))
             if score > best_score:
                 best_score = score
                 best_group = group_id
