@@ -189,6 +189,88 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .footer-note{color:#697c95;font-size:10px;text-align:center;margin:14px 0}
 @media(max-width:980px){.workspace-grid{grid-template-columns:1fr}.side-panel{display:grid;grid-template-columns:1fr 1fr;align-items:start}.side-panel .side-title,.side-panel .step-line,.side-panel .save-button,.side-panel .selection-info{grid-column:1/-1}}
 @media(max-width:700px){.model-status{align-items:flex-start}.model-toolbar{width:100%}.model-toolbar button{flex:1}.gallery-path{align-items:flex-start}.topbar{padding:0 12px}.top-meta .top-extra{display:none}.page{width:calc(100% - 20px);margin-top:12px}.side-panel{display:flex}.gallery-head{align-items:flex-start;flex-direction:column}.gallery-layout{grid-template-columns:1fr}.folder-rail{border-right:0;border-bottom:1px solid var(--line);display:flex;overflow:auto;gap:5px;padding:8px}.rail-caption{display:none}.folder-row{width:auto;flex:0 0 auto}.folder-row .folder-count{display:none}.gallery-main{padding:12px}.gallery-toolbar{width:100%}.gallery-toolbar input{flex:1;width:auto}.modal-body{grid-template-columns:1fr}.modal-meta{grid-template-columns:1fr 1fr}.sample-list-row{grid-template-columns:minmax(130px,1fr) 90px}.sample-list-row .wide-col{display:none}}
+/* Compact first-screen capture workspace */
+.page{margin:12px auto 42px}
+.workspace-grid{grid-template-columns:minmax(0,1.7fr) minmax(320px,.82fr);gap:12px;align-items:stretch}
+.panel-head{padding:10px 14px;min-height:46px}
+.panel-title{font-size:13px}
+.panel-sub{font-size:10px;margin-top:1px}
+.camera-panel{display:flex;flex-direction:column;min-width:0}
+.model-status{padding:7px 12px;gap:9px;min-height:43px;flex-wrap:nowrap}
+.model-status-main{flex:1 1 0}
+.model-status-copy strong{font-size:10px}
+.model-status-copy small{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:440px}
+.model-metrics{gap:9px;white-space:nowrap;font-size:9px}
+.camera-panel>.panel-head[style]{min-height:38px;padding:6px 13px!important}
+.camera-panel>.panel-head[style] .panel-sub{display:none}
+.camera-stage{padding:8px}
+.frame-shell{height:clamp(220px,43vh,440px);min-height:0;max-height:none;border-radius:9px}
+.camera-foot{padding:8px 10px;gap:8px;align-items:center}
+.camera-stats{gap:10px;font-size:9px;white-space:nowrap}
+.camera-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:nowrap;min-width:0}
+.camera-actions button{min-height:29px;padding:5px 8px;font-size:10px;white-space:nowrap}
+.camera-actions #train_model{min-width:78px}
+.camera-actions #test_mode{min-width:106px}
+.camera-actions #clear_selection{min-width:86px}
+.camera-actions #refresh_gallery{min-width:62px}
+.hint{padding:0 12px 8px;font-size:9px;line-height:1.3}
+.side-panel{padding:11px 12px;gap:9px;display:flex;flex-direction:column;justify-content:flex-start}
+.side-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;min-height:20px}
+.side-shortcuts{font-size:9px;color:var(--muted);font-weight:500;white-space:nowrap}
+.compact-field{min-width:0}
+.side-panel label{font-size:10px;margin-bottom:4px}
+.label-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:5px}
+.label-choice{min-height:42px;padding:5px 8px;gap:1px;border-radius:7px}
+.label-choice strong{font-size:10px}
+.label-choice span{font-size:9px}
+.two-fields{gap:8px}
+.context-fields{margin-top:0}
+.context-fields select{min-height:33px;padding:5px 8px;font-size:10px}
+.secondary-fields{align-items:end}
+.padding-field{min-width:0}
+.padding-field .range-line{margin-bottom:0;font-size:9px}
+.padding-field input[type=range]{height:20px}
+.note-field{min-width:0}
+.note-field textarea{min-height:38px;height:38px;padding:6px 8px;font-size:10px;line-height:1.3;resize:none}
+.selection-info{padding:7px 9px;font-size:10px;line-height:1.3;border-radius:7px}
+.selection-actions{grid-template-columns:minmax(0,1fr) 38px;gap:6px}
+.save-button{min-height:36px;font-size:11px}
+.cancel-crop-button{min-height:36px;font-size:20px}
+.gallery-panel{margin-top:14px}
+@media(max-height:780px) and (min-width:981px){
+ .page{margin-top:8px}
+ .frame-shell{height:clamp(190px,39vh,330px)}
+ .side-panel{padding:9px 11px;gap:7px}
+ .label-choice{min-height:38px}
+ .note-field textarea{min-height:34px;height:34px}
+ .camera-foot{padding-top:6px;padding-bottom:6px}
+ .hint{padding-bottom:6px}
+}
+@media(max-width:1180px) and (min-width:981px){
+ .workspace-grid{grid-template-columns:minmax(0,1.45fr) minmax(300px,.9fr)}
+ .camera-actions button{padding-left:6px;padding-right:6px;font-size:9px}
+ .camera-actions #test_mode{min-width:94px}
+ .camera-actions #clear_selection{min-width:78px}
+ .camera-stats{gap:7px;font-size:8px}
+}
+@media(max-width:980px){
+ .workspace-grid{grid-template-columns:1fr}
+ .frame-shell{height:clamp(240px,48vh,420px)}
+ .side-panel{display:grid;grid-template-columns:1fr 1fr;align-items:start}
+ .side-panel .side-title,.side-panel .compact-field,.side-panel .note-field,.side-panel .selection-info,.side-panel .selection-actions{grid-column:1/-1}
+ .side-shortcuts{font-size:9px}
+}
+@media(max-width:700px){
+ .camera-foot{align-items:flex-start;flex-direction:column}
+ .camera-actions{width:100%;justify-content:space-between;flex-wrap:wrap}
+ .camera-actions button{flex:1}
+ .model-status{align-items:flex-start;flex-wrap:wrap}
+ .model-status-main{flex-basis:100%}
+ .model-metrics{width:100%}
+ .side-panel{display:flex}
+ .frame-shell{height:clamp(220px,42vh,360px)}
+ .side-title{align-items:flex-start;flex-direction:column}
+}
 </style>
 </head>
 <body>
@@ -204,11 +286,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  <section class="workspace-grid">
   <article class="panel camera-panel">
    <div class="panel-head">
-    <div><div class="panel-title">Live camera & sign recognition</div><div class="panel-sub">Select a sign crop, train the classifier, then inspect live detections</div></div>
-    <div class="model-toolbar">
-     <button id="train_model" class="primary" type="button">Train SVM</button>
-     <button id="test_mode" type="button" disabled>Start Test Mode</button>
-    </div>
+    <div><div class="panel-title">Live camera & sign recognition</div><div class="panel-sub">Drag around a sign to capture a labelled crop</div></div>
    </div>
    <div class="model-status">
     <div class="model-status-main">
@@ -234,17 +312,21 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
    </div>
    <div class="camera-foot">
     <div class="camera-stats"><span>Resolution <b id="frame_dimensions">—</b></span><span>Frame <b id="frame_sequence">—</b></span><span>FPS <b id="camera_fps">—</b></span></div>
-    <div class="camera-actions"><button id="clear_selection">Clear selection</button><button id="refresh_gallery">Refresh gallery</button></div>
+    <div class="camera-actions">
+     <button id="train_model" class="primary" type="button">Train SVM</button>
+     <button id="test_mode" type="button" disabled>Start Test Mode</button>
+     <button id="clear_selection" type="button">Clear selection</button>
+     <button id="refresh_gallery" type="button" title="Refresh dataset gallery">Gallery ↻</button>
+    </div>
    </div>
    <div class="hint">Tip: include the complete sign border, but avoid large areas of the background. The crop is saved in its original color.</div>
   </article>
   <aside class="panel side-panel">
-   <div class="side-title">Create labelled sample</div>
-   <div class="step-line"><span class="step-no">1</span> Select a rectangle on the live frame</div>
-   <div>
+   <div class="side-title"><span>Create labelled sample</span><span class="side-shortcuts">0–5 class · Enter save · Esc clear</span></div>
+   <div class="compact-field">
     <label>Traffic-sign class</label>
     <div class="label-grid" id="label_grid">
-     <button class="label-choice" data-label="0"><strong>0 · ERROR</strong><span>Background / hard negative</span></button>
+     <button class="label-choice" data-label="0"><strong>0 · ERROR</strong><span>Hard negative</span></button>
      <button class="label-choice active" data-label="1"><strong>1 · STOP</strong><span>Stop sign</span></button>
      <button class="label-choice" data-label="2"><strong>2 · TURN RIGHT</strong><span>Right direction</span></button>
      <button class="label-choice" data-label="3"><strong>3 · TURN LEFT</strong><span>Left direction</span></button>
@@ -252,23 +334,23 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
      <button class="label-choice" data-label="5"><strong>5 · PARK</strong><span>Parking sign</span></button>
     </div>
    </div>
-   <div class="step-line"><span class="step-no">2</span> Add sample context</div>
-   <div class="two-fields">
+   <div class="two-fields context-fields">
     <div><label for="technique">Capture technique</label><select id="technique" class="select-large"><option value="natural">Natural capture</option><option value="hard_negative">Hard negative</option><option value="far_range">Far range</option><option value="motion_blur">Motion blur</option><option value="partial_occlusion">Partial occlusion</option><option value="oblique_view">Oblique view</option></select></div>
     <div><label for="lighting">Lighting</label><select id="lighting" class="select-large"><option value="unknown">Not specified</option><option value="daylight">Daylight</option><option value="shadow">Shadow</option><option value="overcast">Overcast</option><option value="low_light">Low light</option><option value="artificial">Artificial light</option><option value="backlight">Backlight</option></select></div>
    </div>
-   <div class="field"><label for="view_angle">View angle</label><select id="view_angle"><option value="unknown">Not specified</option><option value="front">Front</option><option value="oblique">Oblique</option><option value="tilted">Tilted</option></select></div>
-   <div class="field">
-    <div class="range-line"><label for="padding">Crop padding</label><span id="padding_value">5%</span></div>
-    <input id="padding" type="range" min="0" max="25" step="1" value="5">
+   <div class="two-fields context-fields secondary-fields">
+    <div><label for="view_angle">View angle</label><select id="view_angle"><option value="unknown">Not specified</option><option value="front">Front</option><option value="oblique">Oblique</option><option value="tilted">Tilted</option></select></div>
+    <div class="padding-field">
+     <div class="range-line"><label for="padding">Crop padding</label><span id="padding_value">5%</span></div>
+     <input id="padding" type="range" min="0" max="25" step="1" value="5">
+    </div>
    </div>
-   <div class="field"><label for="note">Note (optional)</label><textarea id="note" maxlength="240" placeholder="e.g. deep shadow, far away, partly covered..."></textarea></div>
+   <div class="note-field"><label for="note">Note (optional)</label><textarea id="note" maxlength="240" placeholder="e.g. deep shadow, far away, partly covered..."></textarea></div>
    <div class="selection-info" id="selection_info">No selection yet. Drag on the frame to create a crop.</div>
    <div class="selection-actions">
-    <button id="save_sample" class="primary save-button" disabled>Save selected crop <span>↗</span></button>
+    <button id="save_sample" class="primary save-button" disabled>Save crop <span>↗</span></button>
     <button id="cancel_crop" class="cancel-crop-button" type="button" aria-label="Cancel crop and return to live stream" title="Cancel crop and return to live stream">×</button>
    </div>
-   <div class="step-line">Shortcuts: <b>0–5</b> class · <b>Enter</b> save · <b>Esc</b> clear</div>
   </aside>
  </section>
 
@@ -438,7 +520,8 @@ function syncCanvasRect(){
  const image=$("camera_frame"),shell=$("frame_shell"),canvas=$("selection_canvas");
  const sourceWidth=frameWidth||image.naturalWidth,sourceHeight=frameHeight||image.naturalHeight;
  if(!sourceWidth||!sourceHeight)return;
- const scale=Math.min(shell.clientWidth/sourceWidth,690/sourceHeight);
+ const availableHeight=Math.max(1,shell.clientHeight-12);
+ const scale=Math.min(shell.clientWidth/sourceWidth,availableHeight/sourceHeight);
  const displayWidth=sourceWidth*scale,displayHeight=sourceHeight*scale;
  image.style.width=displayWidth+"px";image.style.height=displayHeight+"px";
  const imageRect=image.getBoundingClientRect(),shellRect=shell.getBoundingClientRect();
