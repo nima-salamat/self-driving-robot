@@ -7,6 +7,7 @@ import collections
 import ipaddress
 import json
 import logging
+import socket
 import threading
 import time
 import uuid
@@ -67,6 +68,51 @@ def _is_loopback_bind_host(host):
         return ipaddress.ip_address(normalized).is_loopback
     except ValueError:
         return False
+
+
+def _workspace_access_urls(bind_host, port):
+    """Return usable browser URLs for the configured workspace bind address."""
+    bind_host = str(bind_host or "127.0.0.1").strip()
+    port = int(port)
+
+    def format_host(host):
+        return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+    if bind_host not in {"0.0.0.0", "::", ""}:
+        return [f"http://{format_host(bind_host)}:{port}"]
+
+    addresses = {"127.0.0.1"}
+
+    try:
+        for info in socket.getaddrinfo(
+            socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM
+        ):
+            address = info[4][0]
+            parsed = ipaddress.ip_address(address)
+            if not (parsed.is_loopback or parsed.is_link_local or parsed.is_unspecified):
+                addresses.add(address)
+    except OSError:
+        logger.debug("Could not enumerate local IPv4 addresses", exc_info=True)
+
+    # A UDP connect selects the outbound interface without sending a packet.
+    probe = None
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect(("192.0.2.1", 80))
+        address = probe.getsockname()[0]
+        parsed = ipaddress.ip_address(address)
+        if not (parsed.is_loopback or parsed.is_link_local or parsed.is_unspecified):
+            addresses.add(address)
+    except OSError:
+        logger.debug("Could not determine the active LAN address", exc_info=True)
+    finally:
+        if probe is not None:
+            probe.close()
+
+    return [
+        f"http://{address}:{port}"
+        for address in sorted(addresses, key=lambda item: (item != "127.0.0.1", item))
+    ]
 
 
 def normalize_bbox(value, frame_shape, minimum_size=8):
@@ -1242,6 +1288,16 @@ class SignDatasetWorkspaceServer:
         http_server = make_server(self.host, self.port, self.create_app(), threaded=True)
         try:
             self.start()
+            access_urls = _workspace_access_urls(self.host, self.port)
+            print("Traffic-sign Dataset Studio is ready. Open one of these URLs:", flush=True)
+            for url in access_urls:
+                print(f"  {url}", flush=True)
+            if self.host in {"0.0.0.0", "::", ""}:
+                print(
+                    f"  Bind address: {self.host or '0.0.0.0'}:{self.port} "
+                    "(listen on all interfaces; not a browser URL)",
+                    flush=True,
+                )
             logger.info("Traffic-sign dataset workspace listening on %s:%s", self.host, self.port)
             http_server.serve_forever()
         finally:
