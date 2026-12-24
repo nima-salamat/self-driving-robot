@@ -43,6 +43,10 @@ class FakeDetector:
         self.model = object()
         self.model_type = "svm"
         self.feature_version = "hs-hist-hog-clahe-v2"
+        self.hide_rejected_debug = False
+
+    def set_debug_overlay_options(self, *, hide_rejected=False):
+        self.hide_rejected_debug = bool(hide_rejected)
 
     def process_frame(self, frame, debug_frame=None):
         target = debug_frame if debug_frame is not None else frame.copy()
@@ -359,6 +363,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     'id="train_model"',
                     'id="test_mode"',
                     'id="test_diagnostics"',
+                    'id="test_hide_reject_error"',
                     'id="test_candidate_list"',
                     'id="gallery_home"',
                     'id="gallery_content"',
@@ -396,6 +401,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('"/api/test/frame.jpg"', scripts[0])
                 self.assertIn('"/api/test/save-negative"', scripts[0])
                 self.assertIn("renderTestCandidateDiagnostics(test)", scripts[0])
+                self.assertIn('post("/api/test/debug-options"', scripts[0])
+                self.assertIn("visibleCandidates=hideRejected?", scripts[0])
                 self.assertIn("data-save-negative", scripts[0])
                 self.assertIn("test-candidate-thumb", scripts[0])
                 self.assertIn("/api/test/candidate/", scripts[0])
@@ -669,6 +676,22 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             workspace._publish(np.zeros((60, 80, 3), dtype=np.uint8))
             client = workspace.create_app().test_client()
 
+            invalid_options = client.post(
+                "/api/test/debug-options",
+                json={"hide_reject_error": "true"},
+                base_url="http://localhost",
+            )
+            self.assertEqual(invalid_options.status_code, 400)
+            self.assertIn("boolean", invalid_options.get_json()["message"])
+
+            options = client.post(
+                "/api/test/debug-options",
+                json={"hide_reject_error": True},
+                base_url="http://localhost",
+            )
+            self.assertEqual(options.status_code, 200, options.get_json())
+            self.assertTrue(options.get_json()["hide_reject_error"])
+
             started = client.post(
                 "/api/test/start", json={}, base_url="http://localhost"
             )
@@ -702,6 +725,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 "/api/test/status", base_url="http://localhost"
             ).get_json()["test"]
             self.assertTrue(status["enabled"])
+            self.assertTrue(status["hide_reject_error"])
+            self.assertTrue(workspace._test_detector.hide_rejected_debug)
             self.assertEqual(status["model_type"], "svm")
             self.assertEqual(status["detections"][0]["label"], "STOP")
             self.assertEqual(status["candidate_count"], 0)
