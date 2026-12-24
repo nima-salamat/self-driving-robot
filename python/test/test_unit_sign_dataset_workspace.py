@@ -1196,10 +1196,14 @@ class SignCandidateNmsTests(unittest.TestCase):
 
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
         cv2.rectangle(frame, (30, 30), (65, 65), (0, 0, 230), -1)
+        pending = detector.process_frame(frame)
+        self.assertEqual(pending["pending_count"], 1)
+        self.assertEqual(pending["detections"], [])
         result = detector.process_frame(frame, debug_frame=frame.copy())
 
         self.assertEqual(result["candidate_count"], 1)
         self.assertEqual(result["detections"][0]["sign_type"], 1)
+        self.assertTrue(result["candidate_diagnostics"][0]["temporal_confirmed"])
         diagnostic = result["candidate_diagnostics"][0]
         self.assertEqual(diagnostic["dominant_color"], "red")
         self.assertGreater(diagnostic["red_fraction"], diagnostic["blue_fraction"])
@@ -1299,7 +1303,11 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             report = json.loads(
                 Path(str(model_file) + ".report.json").read_text(encoding="utf-8")
             )
-            self.assertEqual(metadata["open_set_rejection"]["algorithm"], "class-knn-envelope-v1")
+            self.assertEqual(metadata["open_set_rejection"]["algorithm"], "class-prototype-envelope-v2")
+            self.assertLessEqual(
+                max(metadata["open_set_rejection"]["prototype_counts"].values()),
+                24,
+            )
             self.assertTrue(metadata["open_set_rejection"]["fingerprint"])
             self.assertEqual(report["validation_groups"], 4)
             self.assertEqual(report["training_groups"], 12)
@@ -1332,7 +1340,6 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
         features = np.vstack((class_zero, class_one))
         labels = np.asarray([0] * len(class_zero) + [1] * len(class_one), dtype=np.int32)
         calibration = calibrate_class_envelopes(features, labels)
-        calibration.update({"features": features, "labels": labels})
 
         known = classify_with_envelope(features[15] + 0.002, 1, calibration)
         self.assertTrue(known["accepted"], known)
@@ -1351,12 +1358,26 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
         features = np.vstack((class_zero, class_one))
         labels = np.asarray([0] * 8 + [1] * 8, dtype=np.int32)
         calibration = calibrate_class_envelopes(features, labels)
-        calibration.update({"features": features, "labels": labels})
 
         decision = classify_with_envelope(features[0], 1, calibration)
         self.assertFalse(decision["accepted"])
         self.assertEqual(decision["reason"], "neighbour_class_disagrees")
         self.assertEqual(decision["nearest_label"], 0)
+
+
+    def test_open_set_reference_count_is_bounded_for_large_datasets(self):
+        rng = np.random.default_rng(20261225)
+        features = rng.normal(size=(240, 580)).astype(np.float32)
+        labels = np.asarray([0] * 120 + [1] * 120, dtype=np.int32)
+
+        calibration = calibrate_class_envelopes(features, labels)
+
+        self.assertLessEqual(len(calibration["features"]), 48)
+        self.assertEqual(
+            calibration["prototype_counts"],
+            {"0": 24, "1": 24},
+        )
+        self.assertEqual(calibration["features"].shape[1], 580)
 
     def test_open_set_calibration_round_trips_without_pickle(self):
         rng = np.random.default_rng(21)
@@ -1366,16 +1387,21 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             model_file = Path(temporary) / "svm_model.xml"
             _artifact_path, fingerprint = save_calibration(
-                model_file, features, labels
+                model_file, calibration["features"], calibration["labels"]
             )
-            settings = {**calibration, "fingerprint": fingerprint}
+            settings = {
+                key: value
+                for key, value in calibration.items()
+                if key not in {"features", "labels"}
+            }
+            settings["fingerprint"] = fingerprint
             loaded = load_calibration(
                 model_file,
                 {"open_set_rejection": settings},
             )
             self.assertIsNotNone(loaded)
-            np.testing.assert_array_equal(loaded["features"], features)
-            np.testing.assert_array_equal(loaded["labels"], labels)
+            np.testing.assert_array_equal(loaded["features"], calibration["features"])
+            np.testing.assert_array_equal(loaded["labels"], calibration["labels"])
             self.assertEqual(loaded["algorithm"], calibration["algorithm"])
 
             mismatched = load_calibration(

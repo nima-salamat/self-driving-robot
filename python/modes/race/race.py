@@ -1125,20 +1125,25 @@ class Robot(
                     and math.isfinite(float(confidence))
                     and float(confidence) >= threshold
                 )
+                temporal_pending_stop = bool(
+                    sign_result.get("temporal_pending_stop", False)
+                )
                 detection_accepted = accepts_sign_detection(
                     sign_result,
                     enabled=getattr(config_race, "SIGN_AREA_FILTER_ENABLED", False),
                     targets=getattr(config_race, "SIGN_AREA_FILTER_TARGETS", []),
                     minimum_area_px2=getattr(config_race, "SIGN_AREA_MIN_PX2", 0),
-                )
+                ) and not temporal_pending_stop
                 stop_candidate = (
                     normalize_sign_name(sign_result.get("text", "")) == "STOP"
                 )
-                filtered_stop_candidate = stop_candidate and (
-                    not detection_accepted
-                    or (
-                        phase_only in {"start", "monitor"}
-                        and not confidence_ok
+                filtered_stop_candidate = temporal_pending_stop or (
+                    stop_candidate and (
+                        not detection_accepted
+                        or (
+                            phase_only in {"start", "monitor"}
+                            and not confidence_ok
+                        )
                     )
                 )
                 if not filtered_stop_candidate and (

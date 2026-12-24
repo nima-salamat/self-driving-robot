@@ -669,6 +669,32 @@ class StopHoldModeTests(unittest.TestCase):
                 self.assertEqual(robot.stop_hold.clear_observations, 0)
                 self.assertEqual(robot.last_sign_result_id, 2)
 
+    def test_temporal_pending_stop_does_not_count_as_clearance(self):
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                started = time.monotonic()
+                robot.stop_hold.observe(
+                    stop_present=True,
+                    fresh=True,
+                    observation_time=started,
+                    now=started,
+                )
+                robot.stop_hold_detector_kind = "sign"
+                item = self.fresh_result(result_id=2, submitted_at=started + 0.01)
+                pending = (
+                    item[0],
+                    {**item[1], "temporal_pending_stop": True},
+                    item[2],
+                    item[3],
+                )
+
+                self._handle_sign_result(mode_module, config, robot, pending)
+
+                self.assertTrue(robot.stop_hold.active)
+                self.assertEqual(robot.stop_hold.clear_observations, 0)
+                self.assertFalse(robot.last_sign_observation_fresh)
+
     def test_non_target_small_sign_still_triggers_and_apriltag_is_unfiltered(self):
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name, kind="sign"):

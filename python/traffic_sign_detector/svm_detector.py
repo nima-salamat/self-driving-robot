@@ -20,6 +20,7 @@ from train_sign_detector.classification import (
 )
 from train_sign_detector.labels import SIGN_LABELS, SIGN_NAMES
 from train_sign_detector.open_set import classify_with_envelope, load_calibration
+from traffic_sign_detector.temporal_tracker import TemporalSignTracker
 
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class TrafficSignDetector:
         self.rejection_enabled = False
         self.rejection_status = "legacy model: open-set rejection unavailable"
         self.hide_rejected_debug = False
+        self._temporal_tracker = TemporalSignTracker()
 
         if self.model_file.exists():
             try:
@@ -310,6 +312,12 @@ class TrafficSignDetector:
             return None, None
         return candidates[0]["crop"], candidates[0]["coordinate"]
 
+    def reset_temporal_tracking(self):
+        """Clear short-lived sign tracks after an explicit runtime reset."""
+        tracker = getattr(self, "_temporal_tracker", None)
+        if tracker is not None:
+            tracker.reset()
+
     def process_frame(
         self,
         original_image,
@@ -317,26 +325,25 @@ class TrafficSignDetector:
         confidence_threshold=None,
         target_sign_types=None,
     ):
-        """Classify every plausible proposal and expose all accepted detections.
+        """Classify proposals, reject novelties, then confirm persistent tracks.
 
-        OpenCV multi-class SVM decision values are not calibrated probabilities;
-        confidence_threshold is accepted for adapter compatibility but is not
-        falsely presented as a probability cutoff.
+        SVM decision values are not calibrated probabilities. Temporal tracking
+        uses only accepted boxes and a bounded 2-of-3 observation window.
         """
         self.count += 1
+        tracker = getattr(self, "_temporal_tracker", None)
+        if tracker is None:
+            tracker = TemporalSignTracker()
+            self._temporal_tracker = tracker
+
         empty_result = {
-            "coordinate": None,
-            "binary_mask": None,
-            "sign_type": -1,
-            "confidence": None,
-            "text": "",
-            "detections": [],
-            "candidate_count": 0,
-            "rejected_count": 0,
+            "coordinate": None, "binary_mask": None, "sign_type": -1,
+            "confidence": None, "text": "", "detections": [],
+            "candidate_count": 0, "rejected_count": 0, "pending_count": 0,
             "candidate_diagnostics": [],
-            "rejection_enabled": self.rejection_enabled,
-            "model_type": self.model_type,
-            "debug_frame": debug_frame,
+            "rejection_enabled": bool(getattr(self, "rejection_enabled", False)),
+            "temporal_tracking_enabled": True, "temporal_pending_stop": False,
+            "model_type": getattr(self, "model_type", None), "debug_frame": debug_frame,
         }
         if (
             original_image is None
@@ -344,42 +351,31 @@ class TrafficSignDetector:
             or getattr(original_image, "ndim", 0) != 3
             or original_image.shape[2] != 3
         ):
+            tracker.update([])
             return empty_result
 
         top_y, bottom_y = self.get_roi(original_image)
         roi_frame = original_image[top_y:bottom_y, :]
         if roi_frame.size == 0:
+            tracker.update([])
             return empty_result
 
         binary_mask = self.extract_color_and_edge_mask(roi_frame)
-        candidates = self.find_sign_candidates(
-            roi_frame, original_image, binary_mask, top_y
-        )
-        allowed = (
-            None if target_sign_types is None
-            else {int(value) for value in target_sign_types}
-        )
+        candidates = self.find_sign_candidates(roi_frame, original_image, binary_mask, top_y)
+        allowed = None if target_sign_types is None else {int(value) for value in target_sign_types}
 
-        detections = []
-        candidate_diagnostics = []
+        candidate_diagnostics, tracking_inputs = [], []
+        unconfirmed_stop_candidate = False
         for index, candidate in enumerate(candidates):
             raw_label, features = self._predict_features(candidate["crop"])
             predicted_text = SIGN_LABELS.get(raw_label, "UNKNOWN")
-
-            # Surface simple, interpretable crop colour statistics alongside
-            # the learned descriptor so a human can spot poor proposals.
             crop_hsv = cv2.cvtColor(candidate["crop"], cv2.COLOR_BGR2HSV)
             hue, saturation, value = cv2.split(crop_hsv)
             red_pixels = (
-                ((hue <= 12) | (hue >= 168))
-                & (saturation >= 45)
-                & (value >= 28)
+                ((hue <= 12) | (hue >= 168)) & (saturation >= 45) & (value >= 28)
             )
             blue_pixels = (
-                (hue >= 92)
-                & (hue <= 145)
-                & (saturation >= 45)
-                & (value >= 28)
+                (hue >= 92) & (hue <= 145) & (saturation >= 45) & (value >= 28)
             )
             pixel_count = max(1, int(hue.size))
             red_fraction = float(np.count_nonzero(red_pixels) / pixel_count)
@@ -393,91 +389,103 @@ class TrafficSignDetector:
             else:
                 dominant_color = "other"
 
-            if self.rejection_enabled and features is not None:
-                decision = classify_with_envelope(
-                    features,
-                    raw_label,
-                    self.rejection_calibration,
-                )
+            if getattr(self, "rejection_enabled", False) and features is not None:
+                decision = classify_with_envelope(features, raw_label, self.rejection_calibration)
             else:
                 decision = {
-                    "accepted": raw_label > 0,
-                    "reason": "calibration_unavailable",
-                    "nearest_label": None,
-                    "distance": None,
-                    "threshold": None,
+                    "accepted": raw_label > 0, "reason": "calibration_unavailable",
+                    "nearest_label": None, "distance": None, "threshold": None,
                     "distance_ratio": None,
                 }
 
             accepted = bool(decision["accepted"] and raw_label > 0)
             reason = decision["reason"]
             if raw_label == 0:
-                accepted = False
-                reason = "background_class"
+                accepted, reason = False, "background_class"
             elif allowed is not None and raw_label not in allowed:
-                accepted = False
-                reason = "filtered_by_target_sign_types"
+                accepted, reason = False, "filtered_by_target_sign_types"
 
             diagnostic = {
-                "index": int(index),
-                "coordinate": candidate["coordinate"],
-                "predicted_label": int(raw_label),
-                "predicted_text": predicted_text,
-                "accepted": accepted,
-                "rejection_reason": reason,
+                "index": int(index), "coordinate": candidate["coordinate"],
+                "predicted_label": int(raw_label), "predicted_text": predicted_text,
+                # accepted is the open-set decision; detections are temporally gated.
+                "accepted": accepted, "open_set_accepted": accepted,
+                "temporal_confirmed": False, "temporal_status": "not_tracked",
+                "temporal_hits": 0, "track_id": None, "rejection_reason": reason,
                 "nearest_label": decision["nearest_label"],
                 "nearest_text": (
                     SIGN_LABELS.get(int(decision["nearest_label"]), "UNKNOWN")
                     if decision["nearest_label"] is not None else None
                 ),
-                "distance": decision["distance"],
-                "threshold": decision["threshold"],
+                "distance": decision["distance"], "threshold": decision["threshold"],
                 "distance_ratio": decision["distance_ratio"],
-                "area": float(candidate["area"]),
-                "aspect_ratio": candidate["aspect_ratio"],
-                "solidity": candidate["solidity"],
-                "fill_ratio": candidate["fill_ratio"],
-                "dominant_color": dominant_color,
-                "red_fraction": red_fraction,
+                "area": float(candidate["area"]), "aspect_ratio": candidate["aspect_ratio"],
+                "solidity": candidate["solidity"], "fill_ratio": candidate["fill_ratio"],
+                "dominant_color": dominant_color, "red_fraction": red_fraction,
                 "blue_fraction": blue_fraction,
                 "mean_saturation": float(np.mean(saturation)),
                 "mean_value": float(np.mean(value)),
             }
             candidate_diagnostics.append(diagnostic)
-
             if accepted:
-                detections.append({
+                tracking_inputs.append({
                     "coordinate": candidate["coordinate"],
                     "sign_type": raw_label,
-                    "text": predicted_text,
-                    "area": candidate["area"],
-                    "novelty_ratio": decision["distance_ratio"],
+                    "diagnostic_index": index,
                 })
+            elif raw_label == 1:
+                unconfirmed_stop_candidate = True
 
-            if debug_frame is not None and (
-                accepted or not bool(getattr(self, "hide_rejected_debug", False))
-            ):
+        track_results = tracker.update(tracking_inputs)
+        detections, pending_count = [], 0
+        confirmed_stop = False
+        for item, state in zip(tracking_inputs, track_results):
+            diagnostic = candidate_diagnostics[item["diagnostic_index"]]
+            diagnostic.update({
+                "track_id": state["track_id"], "temporal_hits": state["hits"],
+                "temporal_confirmed": bool(state["confirmed"]),
+                "temporal_status": state["status"],
+            })
+            if not state["confirmed"]:
+                pending_count += 1
+                if item["sign_type"] == 1:
+                    unconfirmed_stop_candidate = True
+                continue
+            detections.append({
+                "coordinate": item["coordinate"], "sign_type": item["sign_type"],
+                "text": diagnostic["predicted_text"], "area": diagnostic["area"],
+                "novelty_ratio": diagnostic["distance_ratio"],
+                "track_id": state["track_id"], "temporal_hits": state["hits"],
+            })
+            if item["sign_type"] == 1:
+                confirmed_stop = True
+
+        temporal_pending_stop = unconfirmed_stop_candidate and not confirmed_stop
+
+        if debug_frame is not None:
+            for candidate, diagnostic in zip(candidates, candidate_diagnostics):
+                open_set_accepted = bool(diagnostic["open_set_accepted"])
+                temporal_confirmed = bool(diagnostic["temporal_confirmed"])
+                if not open_set_accepted and bool(getattr(self, "hide_rejected_debug", False)):
+                    continue
                 first, second = candidate["coordinate"]
-                color = (0, 210, 0) if accepted else (0, 165, 255)
-                detail = f"{'ACCEPT' if accepted else 'REJECT'} {predicted_text}"
-                ratio = decision["distance_ratio"]
+                if temporal_confirmed:
+                    color, detail = (0, 210, 0), f"ACCEPT {diagnostic['predicted_text']}"
+                elif open_set_accepted:
+                    color, detail = (0, 200, 255), f"PENDING {diagnostic['predicted_text']}"
+                else:
+                    color, detail = (0, 165, 255), f"REJECT {diagnostic['predicted_text']}"
+                ratio = diagnostic["distance_ratio"]
                 if ratio is not None:
                     detail += f" {float(ratio):.2f}x"
                 cv2.rectangle(debug_frame, first, second, color, 2)
                 cv2.putText(
-                    debug_frame,
-                    detail,
-                    (first[0], max(15, first[1] - 8)),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.48,
-                    color,
-                    2,
-                    cv2.LINE_AA,
+                    debug_frame, detail, (first[0], max(15, first[1] - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.48, color, 2, cv2.LINE_AA,
                 )
 
         full_mask = np.zeros(original_image.shape[:2], dtype=np.uint8)
         full_mask[top_y:bottom_y, :] = binary_mask
-
         primary = max(detections, key=lambda item: item["area"]) if detections else None
         return {
             "coordinate": primary["coordinate"] if primary else None,
@@ -487,11 +495,13 @@ class TrafficSignDetector:
             "text": primary["text"] if primary else "",
             "detections": detections,
             "candidate_count": len(candidates),
-            "rejected_count": sum(
-                1 for item in candidate_diagnostics if not item["accepted"]
-            ),
+            "rejected_count": sum(1 for item in candidate_diagnostics if not item["open_set_accepted"]),
+            "pending_count": pending_count,
             "candidate_diagnostics": candidate_diagnostics,
-            "rejection_enabled": self.rejection_enabled,
-            "model_type": self.model_type,
+            "rejection_enabled": bool(getattr(self, "rejection_enabled", False)),
+            "temporal_tracking_enabled": True,
+            "temporal_pending_stop": temporal_pending_stop,
+            "active_track_count": tracker.active_track_count,
+            "model_type": getattr(self, "model_type", None),
             "debug_frame": debug_frame,
         }

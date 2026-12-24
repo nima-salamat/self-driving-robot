@@ -656,10 +656,6 @@ def train_and_evaluate(
         features[train_indices],
         labels[train_indices],
     )
-    evaluation_rejector.update({
-        "features": features[train_indices],
-        "labels": labels[train_indices],
-    })
     open_predictions = []
     rejected_count = 0
     for sample_features, raw_label in zip(features[test_indices], predicted_labels):
@@ -683,6 +679,7 @@ def train_and_evaluate(
         "algorithm": evaluation_rejector["algorithm"],
         "accuracy": float(np.mean(open_predictions == open_true)),
         "rejected_samples": int(rejected_count),
+        "prototype_count": int(len(evaluation_rejector["features"])),
         "rejection_rate": float(rejected_count / len(open_predictions)),
         "accepted_samples": int(len(open_predictions) - rejected_count),
         "stop_precision": (
@@ -710,8 +707,8 @@ def train_and_evaluate(
     deployed_rejector = calibrate_class_envelopes(features, labels)
     _calibration_path, calibration_fingerprint = save_calibration(
         model_file,
-        features,
-        labels,
+        deployed_rejector["features"],
+        deployed_rejector["labels"],
     )
     model_file.parent.mkdir(parents=True, exist_ok=True)
     svm.save(str(model_file))
@@ -739,6 +736,8 @@ def train_and_evaluate(
             "neighbors": deployed_rejector["neighbors"],
             "thresholds": deployed_rejector["thresholds"],
             "class_counts": deployed_rejector["class_counts"],
+            "prototype_counts": deployed_rejector["prototype_counts"],
+            "max_prototypes_per_class": deployed_rejector["max_prototypes_per_class"],
             "artifact": model_file.name + ".rejection.npz",
             "fingerprint": calibration_fingerprint,
         },

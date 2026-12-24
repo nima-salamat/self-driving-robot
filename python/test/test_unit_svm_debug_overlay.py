@@ -66,11 +66,14 @@ class SvmDebugOverlayTests(unittest.TestCase):
                 side_effect=[
                     (1, np.zeros(8, dtype=np.float32)),
                     (0, np.zeros(8, dtype=np.float32)),
+                    (1, np.zeros(8, dtype=np.float32)),
+                    (0, np.zeros(8, dtype=np.float32)),
                 ],
             ),
             patch("traffic_sign_detector.svm_detector.cv2.rectangle") as rectangle,
             patch("traffic_sign_detector.svm_detector.cv2.putText") as put_text,
         ):
+            detector.process_frame(frame)
             result = detector.process_frame(frame, debug_frame=debug_frame)
 
         labels = [str(call.args[1]) for call in put_text.call_args_list]

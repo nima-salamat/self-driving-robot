@@ -1226,13 +1226,16 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     )
                 sign_result = latest_sign[1]
                 debug_frame = sign_result.get("debug_frame", debug_frame)
+                temporal_pending_stop = bool(
+                    sign_result.get("temporal_pending_stop", False)
+                )
                 detection_accepted = accepts_sign_detection(
                     sign_result,
                     enabled=getattr(config_city, "SIGN_AREA_FILTER_ENABLED", False),
                     targets=getattr(config_city, "SIGN_AREA_FILTER_TARGETS", []),
                     minimum_area_px2=getattr(config_city, "SIGN_AREA_MIN_PX2", 0),
-                )
-                filtered_stop_candidate = (
+                ) and not temporal_pending_stop
+                filtered_stop_candidate = temporal_pending_stop or (
                     normalize_sign_name(sign_result.get("text", "")) == "STOP"
                     and not detection_accepted
                 )
