@@ -51,13 +51,13 @@ Images are written as colour PNG crops into numeric class folders, compatible wi
 | 4 | STRAIGHT |
 | 5 | PARK |
 
-The browser workspace binds to loopback by default. It has no built-in authentication or TLS. Remote binding is refused unless you explicitly opt in on a trusted isolated network:
+The browser workspace binds to loopback by default, but remote binding is allowed directly. For example, to listen on every network interface:
 
-\`\`\`bash
-SIGN_DATASET_ALLOW_UNAUTHENTICATED_REMOTE=1 python -m train_sign_detector.workspace --host 0.0.0.0
-\`\`\`
+```bash
+python -m train_sign_detector.workspace --host 0.0.0.0 --port 5052 --camera-mode picam --fps 30
+```
 
-The opt-in does not add authentication or encryption; prefer an SSH tunnel or an authenticated HTTPS reverse proxy.
+**Security:** this service has no built-in authentication or TLS. Any client that can reach the port can view the camera, add/delete/move dataset samples and start training. Use this only on a trusted network and restrict port 5052 with your firewall; do not expose it directly to the public internet. Same-origin checks remain enabled for browser state-changing requests.
 
 ## Legacy full-frame collector
 
