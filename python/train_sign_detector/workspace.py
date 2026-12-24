@@ -20,6 +20,11 @@ from flask import Flask, Response, jsonify, render_template_string, request, sen
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.serving import make_server
 
+from calibration.asset_store import (
+    DEFAULT_CALIBRATION_REFERENCE,
+    calibration_path_from_reference,
+    validate_calibration_file,
+)
 from calibration.config import create_camera_config
 from utils.web_security import is_same_origin_request
 from vision.camera import Camera
@@ -159,7 +164,52 @@ class SignDatasetWorkspaceServer:
             )
 
         self.config = camera_config
-        setattr(self.config, "APPLY_CAMERA_CALIBRATION", False)
+        camera_mode = str(
+            getattr(self.config, "CAMERA_MODE", "opencv")
+        ).strip().lower()
+        self.camera_calibration_enabled = camera_mode == "picam"
+        calibration_reference = getattr(
+            self.config,
+            "CAMERA_CALIBRATION_FILE",
+            DEFAULT_CALIBRATION_REFERENCE,
+        )
+        setattr(self.config, "CAMERA_CALIBRATION_FILE", calibration_reference)
+        setattr(
+            self.config,
+            "APPLY_CAMERA_CALIBRATION",
+            self.camera_calibration_enabled,
+        )
+        self.camera_calibration_info = None
+        if self.camera_calibration_enabled:
+            try:
+                calibration_path = calibration_path_from_reference(
+                    calibration_reference,
+                    require_exists=True,
+                )
+                self.camera_calibration_info = validate_calibration_file(
+                    calibration_path
+                )
+            except (OSError, TypeError, ValueError, KeyError) as exc:
+                raise RuntimeError(
+                    "Picamera2 Dataset Studio requires a valid .npz camera "
+                    "calibration profile under python/assets/camera_calibrations/. "
+                    "Create/export a calibration profile first. "
+                    f"Details: {exc}"
+                ) from exc
+
+            image_size = self.camera_calibration_info.get("image_size")
+            profile_size = (
+                f"{image_size[0]}x{image_size[1]}"
+                if isinstance(image_size, (list, tuple)) and len(image_size) == 2
+                else "unspecified"
+            )
+            logger.info(
+                "Dataset Studio Picamera2 undistortion enabled with %s "
+                "(calibration resolution: %s)",
+                calibration_path.name,
+                profile_size,
+            )
+
         self.dataset_dir = Path(dataset_dir)
         self.store = SignDatasetStore(self.dataset_dir)
         self._capture_session_id = uuid.uuid4().hex
@@ -232,7 +282,6 @@ class SignDatasetWorkspaceServer:
             height=height,
             target_fps=fps,
         )
-        config.APPLY_CAMERA_CALIBRATION = False
         return cls(config, target_fps=fps, **kwargs)
 
     def _publish(self, frame):
