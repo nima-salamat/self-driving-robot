@@ -98,6 +98,44 @@ class SignDatasetStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.resolve(99, "000001_UNKNOWN.png")
 
+    def test_delete_many_removes_images_and_metadata_as_one_validated_batch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+            first = store.save(image, 1, {"note": "first"})
+            second = store.save(image, 2, {"note": "second"})
+            first_path = store.resolve(first["class_id"], first["filename"])
+            second_path = store.resolve(second["class_id"], second["filename"])
+
+            deleted = store.delete_many([
+                {"class_id": first["class_id"], "filename": first["filename"]},
+                {"class_id": second["class_id"], "filename": second["filename"]},
+            ])
+
+            self.assertEqual(len(deleted), 2)
+            self.assertFalse(first_path.exists())
+            self.assertFalse(first_path.with_suffix(".json").exists())
+            self.assertFalse(second_path.exists())
+            self.assertFalse(second_path.with_suffix(".json").exists())
+            self.assertEqual(store.count(), 0)
+
+    def test_delete_many_validates_all_samples_before_moving_any_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            sample = store.save(
+                np.full((24, 28, 3), 127, dtype=np.uint8), 1, {}
+            )
+            path = store.resolve(sample["class_id"], sample["filename"])
+
+            with self.assertRaises(FileNotFoundError):
+                store.delete_many([
+                    {"class_id": sample["class_id"], "filename": sample["filename"]},
+                    {"class_id": 1, "filename": "999999_STOP.png"},
+                ])
+
+            self.assertTrue(path.is_file())
+            self.assertEqual(store.count(), 1)
+
 
 class SignDatasetWorkspaceTests(unittest.TestCase):
     def create_workspace(self, dataset_dir):
@@ -181,6 +219,12 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     'id="test_mode"',
                     'id="gallery_home"',
                     'id="gallery_content"',
+                    'id="select_all_filtered"',
+                    'id="clear_file_selection"',
+                    'id="review_bulk_delete"',
+                    'id="delete_review_modal"',
+                    'id="delete_review_list"',
+                    'id="confirm_bulk_delete"',
                     'data-view="folders"',
                     'data-view="large"',
                     'data-view="details"',
@@ -199,6 +243,11 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('post("/api/test/start",{})', scripts[0])
                 self.assertIn('post("/api/test/stop",{})', scripts[0])
                 self.assertIn('$("gallery_home").onclick=goDatasetHome;', scripts[0])
+                self.assertIn('"/api/samples/bulk-delete"', scripts[0])
+                self.assertIn('event.shiftKey', scripts[0])
+                self.assertIn('event.ctrlKey||event.metaKey', scripts[0])
+                self.assertIn('selectAllFilteredSamples()', scripts[0])
+                self.assertIn('renderDeleteReview()', scripts[0])
                 self.assertIn('"/api/test/frame.jpg"', scripts[0])
                 self.assertIn('if(test.last_error)', scripts[0])
                 node = shutil.which("node")
@@ -220,6 +269,88 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 )
             finally:
                 workspace.stop()
+
+    def test_bulk_delete_api_removes_selected_samples_and_returns_deleted_items(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            first = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 1, {"note": "first"}
+            )
+            second = workspace.store.save(
+                np.full((24, 28, 3), 150, dtype=np.uint8), 2, {"note": "second"}
+            )
+            keep = workspace.store.save(
+                np.full((24, 28, 3), 210, dtype=np.uint8), 3, {"note": "keep"}
+            )
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/bulk-delete",
+                json={"samples": [
+                    {"class_id": first["class_id"], "filename": first["filename"]},
+                    {"class_id": second["class_id"], "filename": second["filename"]},
+                ]},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            payload = response.get_json()
+            self.assertEqual(payload["deleted_count"], 2)
+            self.assertEqual(
+                {item["filename"] for item in payload["deleted"]},
+                {first["filename"], second["filename"]},
+            )
+            self.assertEqual(workspace.store.count(), 1)
+            self.assertTrue(
+                workspace.store.resolve(keep["class_id"], keep["filename"]).is_file()
+            )
+            workspace.stop()
+
+    def test_bulk_delete_api_does_not_delete_anything_when_a_file_is_missing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 1, {}
+            )
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/bulk-delete",
+                json={"samples": [
+                    {"class_id": sample["class_id"], "filename": sample["filename"]},
+                    {"class_id": 1, "filename": "999999_STOP.png"},
+                ]},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertTrue(
+                workspace.store.resolve(sample["class_id"], sample["filename"]).is_file()
+            )
+            self.assertEqual(workspace.store.count(), 1)
+            workspace.stop()
+
+    def test_bulk_delete_api_refuses_to_mutate_samples_during_training(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 1, {}
+            )
+            workspace._training_thread = mock.Mock()
+            workspace._training_thread.is_alive.return_value = True
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/bulk-delete",
+                json={"samples": [
+                    {"class_id": sample["class_id"], "filename": sample["filename"]}
+                ]},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertTrue(
+                workspace.store.resolve(sample["class_id"], sample["filename"]).is_file()
+            )
+            workspace._training_thread = None
+            workspace.stop()
 
     def test_training_api_runs_in_background_and_publishes_report(self):
         with tempfile.TemporaryDirectory() as temporary:
