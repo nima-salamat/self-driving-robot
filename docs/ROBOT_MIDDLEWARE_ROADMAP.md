@@ -2,7 +2,7 @@
 
 > Audit snapshot: 2026-12-24  
 > Reviewed branch: `feat/robot-middleware-foundation`  
-> Reviewed HEAD: `91978b4ca87acdaf456a8b85c8a83be287750885`
+> Reviewed HEAD: `1d787f6eee613d9c00e7ee47ef3758ef055df953`
 
 This is a source-based engineering review of the current implementation, not a
 claim that the Raspberry Pi runtime or physical robot has been validated.
@@ -153,14 +153,16 @@ Run paired, repeated trials on the target device and retain the JSON reports.
 
 ### 5. The full hardware-free test suite is not green
 
-The CI run for audited HEAD `be84134` (run 51652215174) completed
-compile, JavaScript syntax, browser-state helper, Arduino reconnect,
-middleware regression, physical lane safety, and middleware component groups
-successfully. All 11 benchmark parser/validation tests passed, including
-central-log parsing and camera/sign backend liveness checks. The broad unit
-group ran 953 tests and ended with 29 failures and 14 errors. Nearby completed
-runs show the same failure/error totals, but that does not prove that every
-individual failure is unchanged. The compact crop-workspace commits after this benchmark fix have a newer CI run in progress at the time of this audit; do not treat that run as passed yet.
+The latest completed code CI run was on HEAD `91978b4` (run 51652517448).
+It completed compile, JavaScript syntax, browser-state helper, Arduino
+reconnect, middleware regression, physical lane safety, and middleware
+component groups successfully. All 11 benchmark parser/validation tests
+passed; the sign-dataset Store/API tests for staged bulk deletion and
+training/deletion exclusion passed; the crop workspace tests also passed.
+The broad unit group ran 953 tests and ended with 29 failures and 14 errors.
+The documentation-only follow-up on audited HEAD `1d787f6` has its own CI run
+in progress; the completed code run above is the validation evidence for the
+runtime and workspace code described here.
 Examples from the latest log include:
 - A test-side `UnboundLocalError` in
   `test_stream_settings_search_indexes_and_opens_modal_controls`.
