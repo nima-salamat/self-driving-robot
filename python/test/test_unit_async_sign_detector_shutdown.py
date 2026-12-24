@@ -18,7 +18,50 @@ class _BlockingDetector:
         return {"text": "STOP"}
 
 
+class _DebugPreferenceDetector:
+    def __init__(self):
+        self.hide_rejected = False
+        self.completed = []
+
+    def set_debug_overlay_options(self, *, hide_rejected=False):
+        self.hide_rejected = bool(hide_rejected)
+
+    def process_frame(self, frame, debug_frame=None, **kwargs):
+        self.completed.append((int(frame[0, 0, 0]), self.hide_rejected))
+        return {"text": "STOP", "debug_frame": debug_frame}
+
+
 class AsyncSignDetectorShutdownTests(unittest.TestCase):
+    def test_debug_overlay_preference_is_applied_per_worker_request(self):
+        detector_impl = _DebugPreferenceDetector()
+        worker = AsyncSignDetector(detector_impl)
+        try:
+            frame = np.zeros((4, 6, 3), dtype=np.uint8)
+            worker.set_debug_overlay_options(hide_rejected=True)
+            first_id = worker.submit(frame)
+            self.assertIsNotNone(first_id)
+
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline and len(detector_impl.completed) < 1:
+                time.sleep(0.005)
+            self.assertEqual(detector_impl.completed, [(0, True)])
+
+            worker.set_debug_overlay_options(hide_rejected=False)
+            frame.fill(1)
+            second_id = worker.submit(frame)
+            self.assertIsNotNone(second_id)
+
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline and len(detector_impl.completed) < 2:
+                time.sleep(0.005)
+            self.assertEqual(detector_impl.completed, [(0, True), (1, False)])
+            latest = worker.latest()
+            self.assertIsNotNone(latest)
+            self.assertEqual(latest[0], second_id)
+        finally:
+            self.assertTrue(worker.close(timeout_s=1.0))
+
+
     def test_close_reports_an_inference_thread_that_exceeds_timeout(self):
         detector_impl = _BlockingDetector()
         worker = AsyncSignDetector(detector_impl)
