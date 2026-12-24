@@ -133,7 +133,9 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
                 return super().detect(frame, debug_frame)
 
         processor = BlockingProcessor()
-        pipeline, _ = self.make_pipeline(processor, debug=False)
+        config = SimpleNamespace(DEBUG=False, STREAM=False, MIDDLEWARE_MAX_FRAME_AGE_MS=1000)
+        pipeline = PhysicalPerceptionPipeline(processor, mode="city", config=config)
+        self.addCleanup(pipeline.shutdown)
         first = pipeline.publish_capture(
             np.full((4, 6, 3), 1, dtype=np.uint8)
         )

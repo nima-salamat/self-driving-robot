@@ -280,7 +280,7 @@ class LanePerceptionNode(Node):
                 # Node liveness is independent of sensor traffic. A healthy
                 # idle worker still renews its heartbeat while ACTIVE.
                 with self._state_lock:
-                    heartbeat_idle = self._worker_active and not self._stopping
+                    heartbeat_idle = self._worker_active
                 if heartbeat_idle:
                     try:
                         self.heartbeat()
