@@ -304,6 +304,9 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  .camera-stage{flex:0 0 auto;display:block}
  .frame-shell{flex:none}
 }
+.test-debug-preferences{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 12px;border-bottom:1px solid var(--line);background:rgba(7,15,28,.48);min-width:0}
+.test-debug-preferences .test-debug-toggle{color:#c6d4e5;font-size:10px;flex:0 0 auto}
+.test-debug-preferences small{color:var(--muted);font-size:9px;text-align:right}
 .test-diagnostics{flex:0 0 auto;padding:7px 12px;background:rgba(7,15,28,.76);border-bottom:1px solid var(--line);min-width:0}
 .test-diagnostics[hidden]{display:none!important}
 .test-diagnostics-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px;font-size:10px}
@@ -324,6 +327,8 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .test-candidate-action:disabled{opacity:.55;cursor:default}
 .test-candidate-empty{padding:7px;color:var(--muted);font-size:9px}
 @media(max-width:700px){
+ .test-debug-preferences{align-items:flex-start;flex-direction:column;gap:3px}
+ .test-debug-preferences small{text-align:left}
  .test-diagnostics-head{align-items:flex-start;flex-direction:column;gap:2px}
  .test-diagnostics-head small{text-align:left}
  .test-candidate-row{grid-template-columns:42px minmax(0,1fr) auto}
@@ -356,10 +361,15 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
      <span id="test_summary">Test <b>off</b></span>
     </div>
    </div>
+   <div class="test-debug-preferences">
+    <label class="test-debug-toggle" for="test_hide_reject_error">
+     <input id="test_hide_reject_error" type="checkbox"> Hide REJECT / ERROR overlays
+    </label>
+    <small>Hides rejected candidate boxes and diagnostic rows; it does not change SVM decisions or robot control.</small>
+   </div>
    <div id="test_diagnostics" class="test-diagnostics" hidden>
     <div class="test-diagnostics-head">
      <strong>Candidate diagnostics</strong>
-     <label class="test-debug-toggle"><input id="test_hide_reject_error" type="checkbox"> Hide REJECT / ERROR in Test Debug</label>
      <small id="test_diagnostics_summary">Waiting for analysed candidates</small>
     </div>
     <div id="test_candidate_list" class="test-candidate-list">
