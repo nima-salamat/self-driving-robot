@@ -618,6 +618,14 @@ function updateFileSelectionToolbar(){
  $("review_bulk_delete").disabled=count===0||bulkDeleteBusy;
  $("select_all_filtered").disabled=filtered.length===0||filtered.every(item=>selectedSamples.has(sampleKey(item)));
 }
+function renderCurrentGalleryView(){
+ if(activeView==="folders"&&activeFolder===null){
+  renderFolderCards();
+  updateFileSelectionToolbar();
+ }else{
+  renderSamples();
+ }
+}
 function changeSampleSelection(item,checked,event){
  const key=sampleKey(item),filtered=filteredSamplesForSelection();
  const anchorIndex=selectionAnchorKey?filtered.findIndex(candidate=>sampleKey(candidate)===selectionAnchorKey):-1;
@@ -636,7 +644,7 @@ function changeSampleSelection(item,checked,event){
  }
  selectionAnchorKey=key;
  updateFileSelectionToolbar();
- renderSamples();
+ renderCurrentGalleryView();
 }
 function makeSampleCheckbox(item){
  const checkbox=document.createElement("input");
@@ -663,12 +671,12 @@ function selectAllFilteredSamples(){
  filtered.forEach(item=>selectedSamples.set(sampleKey(item),item));
  if(filtered.length)selectionAnchorKey=sampleKey(filtered[filtered.length-1]);
  updateFileSelectionToolbar();
- renderSamples();
+ renderCurrentGalleryView();
 }
 function clearFileSelection(){
  selectedSamples.clear();selectionAnchorKey=null;
  updateFileSelectionToolbar();
- renderSamples();
+ renderCurrentGalleryView();
 }
 function renderLarge(items){
  const grid=document.createElement("div");grid.className="sample-grid";
@@ -730,7 +738,7 @@ function renderDeleteReview(){
    selectedSamples.delete(sampleKey(item));
    updateFileSelectionToolbar();
    renderDeleteReview();
-   renderSamples();
+   renderCurrentGalleryView();
   };
   row.append(image,copy,remove);list.appendChild(row);
  });
