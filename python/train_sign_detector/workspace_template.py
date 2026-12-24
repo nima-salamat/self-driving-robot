@@ -46,7 +46,7 @@ label{display:block;color:#aab8ca;font-size:12px;font-weight:650;margin-bottom:6
 .camera-panel{min-width:0}
 .camera-stage{padding:14px;background:#070d17}
 .frame-shell{position:relative;width:100%;min-height:270px;max-height:690px;border-radius:11px;overflow:hidden;background:repeating-linear-gradient(135deg,#0d1726,#0d1726 12px,#101d2e 12px,#101d2e 24px);display:flex;align-items:center;justify-content:center;border:1px solid rgba(148,163,184,.16)}
-#camera_frame{display:block;width:100%;height:auto;max-height:690px;object-fit:contain;user-select:none;-webkit-user-drag:none}
+#camera_frame{display:block;width:auto;height:auto;max-width:none;max-height:none;object-fit:fill;user-select:none;-webkit-user-drag:none}
 #selection_canvas{position:absolute;inset:auto;touch-action:none;cursor:crosshair}
 .frame-placeholder{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);text-align:center;padding:24px;pointer-events:none}
 .frame-placeholder strong{display:block;color:#d4deed;margin-bottom:6px;font-size:13px}
@@ -313,10 +313,14 @@ async function pollFrame(){
 }
 function syncCanvasRect(){
  const image=$("camera_frame"),shell=$("frame_shell"),canvas=$("selection_canvas");
- if(!image.naturalWidth||!image.naturalHeight)return;
+ const sourceWidth=frameWidth||image.naturalWidth,sourceHeight=frameHeight||image.naturalHeight;
+ if(!sourceWidth||!sourceHeight)return;
+ const scale=Math.min(shell.clientWidth/sourceWidth,690/sourceHeight);
+ const displayWidth=sourceWidth*scale,displayHeight=sourceHeight*scale;
+ image.style.width=displayWidth+"px";image.style.height=displayHeight+"px";
  const imageRect=image.getBoundingClientRect(),shellRect=shell.getBoundingClientRect();
- canvas.style.left=(imageRect.left-shellRect.left)+"px";
- canvas.style.top=(imageRect.top-shellRect.top)+"px";
+ canvas.style.left=(imageRect.left-shellRect.left-shell.clientLeft)+"px";
+ canvas.style.top=(imageRect.top-shellRect.top-shell.clientTop)+"px";
  canvas.style.right="auto";canvas.style.bottom="auto";
  canvas.style.width=imageRect.width+"px";canvas.style.height=imageRect.height+"px";
  const targetWidth=frameWidth||image.naturalWidth,targetHeight=frameHeight||image.naturalHeight;
