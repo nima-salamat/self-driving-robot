@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 from modes.physical_runtime import PhysicalModeRuntimeMixin
+from middleware import WorkerRegistry
 
 
 class _Runtime(PhysicalModeRuntimeMixin):
@@ -192,6 +193,38 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertTrue(runtime._middleware_runtime_fault_latched)
         self.assertFalse(runtime._consume_middleware_runtime_fault())
         self.assertFalse(runtime._middleware_runtime_fault_latched)
+
+    def test_runtime_registry_reports_mode_owned_camera_process(self):
+        class CameraProcess:
+            name = "camera-capture"
+            pid = 4321
+
+            def is_alive(self):
+                return True
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace(
+            RUNTIME_EXECUTION_CONFIG=SimpleNamespace(camera_backend="process")
+        )
+        runtime.camera = SimpleNamespace(
+            _shared_capture=SimpleNamespace(_process=CameraProcess()),
+            frame_sequence=19,
+            measured_frame_rate=24.0,
+        )
+        pipeline = SimpleNamespace(worker_registry=WorkerRegistry())
+
+        runtime._register_runtime_worker_diagnostics(pipeline)
+
+        by_name = {
+            item["name"]: item
+            for item in pipeline.worker_registry.snapshot()["workers"]
+        }
+        camera = by_name["camera_capture"]
+        self.assertEqual(camera["state"], "running")
+        self.assertEqual(camera["backend"], "process")
+        self.assertEqual(camera["details"]["worker"]["pid"], 4321)
+        self.assertEqual(camera["details"]["frame_sequence"], 19)
+        self.assertEqual(by_name["stream_renderer"]["state"], "not_started")
 
     def test_shutdown_without_pipeline_is_a_noop(self):
         runtime = _Runtime()

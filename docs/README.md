@@ -8,6 +8,7 @@ This directory contains the architecture and engineering guides for the current 
 |---|---|
 | [Architecture](ARCHITECTURE.md) | You need the runtime lifecycle, data flow, mode boundaries, or extension points. |
 | [Robot Middleware](ROBOT_MIDDLEWARE.md) | You are reviewing the ROS 2-inspired communication foundation and its staged migration plan. |
+| [Worker Lifecycle Registry](WORKER_LIFECYCLE.md) | You need the unified read-only worker health snapshot, lifecycle ownership, or queue policy contracts. |
 | [Middleware Implementation Notes](MIDDLEWARE_IMPLEMENTATION_NOTES.md) | You need the implementation details and research mapping for metrics, command validation, and zero-copy buffer ownership. |
 | [Module Reference](MODULES.md) | You need to find the implementation responsible for a feature. |
 | [Perception Pipeline](PERCEPTION.md) | You are working on camera frames, lanes, signs, traffic lights, crosswalks, or AprilTags. |

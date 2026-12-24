@@ -59,26 +59,62 @@ function hydrateAdvancedSettings(response){
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
 }
-function renderRuntimeWorker(worker,prefix,backend){
- const state=$(prefix+'_state'),detail=$(prefix+'_detail');if(!state||!detail)return;
- const value=worker||{};
- const labels={running:'Running',stopped:'Stopped',not_started:'Not started',not_attached:'Not attached',not_initialized:'Not initialized',disabled:'Disabled',unavailable:'Unavailable',unknown:'Unknown'};
- state.textContent=labels[value.state]||String(value.state||'Unknown');
- const pieces=['Backend: '+(value.backend||backend||'unknown')];
- if(value.owner)pieces.push('Owner: '+value.owner);
- if(value.worker){
-  if(value.worker.pid!=null)pieces.push('PID '+value.worker.pid);
-  else if(value.worker.name)pieces.push(value.worker.name);
-  if(value.worker.ident!=null)pieces.push('Thread '+value.worker.ident);
+function renderRuntimeWorkerRegistry(registry,legacyWorkers,saved){
+ const root=$('runtime_worker_registry');if(!root)return;
+ const labels={running:'Running',paused:'Paused',stopping:'Stopping',stopped:'Stopped',not_started:'Not started',not_attached:'Not attached',not_initialized:'Not initialized',disabled:'Disabled',unavailable:'Unavailable',unknown:'Unknown',error:'Error'};
+ let workers=registry&&Array.isArray(registry.workers)?registry.workers:[];
+ if(!workers.length){
+  const legacy=legacyWorkers||{};
+  const fromLegacy=function(name,component,policy,backend){
+   const value=legacy[name]||{state:'unavailable',available:false,backend:backend};
+   return {
+    name:name,component:component,queue_policy:policy,
+    state:value.state||'unknown',available:value.available===true,
+    backend:value.backend||backend,owner:value.owner,
+    details:Object.assign({},value.details||{},{
+     worker:value.worker||null,frame_sequence:value.frame_sequence,
+     measured_fps:value.measured_fps,reason:value.reason
+    })
+   };
+  };
+  workers=[
+   fromLegacy('camera_capture','Camera capture','mode-loop',saved&&saved.camera_backend),
+   fromLegacy('sign_inference','Traffic-sign inference','latest-only',saved&&saved.sign_backend)
+  ];
  }
- if(value.frame_sequence!=null)pieces.push('Frame '+value.frame_sequence);
- if(value.measured_fps!=null)pieces.push(Number(value.measured_fps).toFixed(1)+' FPS');
- const details=value.details||{};
- if(details.queue_depth!=null)pieces.push('Queue '+details.queue_depth);
- if(details.last_latency_ms!=null)pieces.push(Number(details.last_latency_ms).toFixed(1)+' ms last inference');
- if(details.last_error)pieces.push('Error: '+details.last_error);
- if(value.reason)pieces.push(value.reason);
- detail.textContent=pieces.join(' · ');
+ root.replaceChildren();
+ if(!workers.length){
+  const empty=document.createElement('div');empty.className='settings-runtime-status-card';
+  const heading=document.createElement('span');heading.textContent='Worker registry';
+  const state=document.createElement('strong');state.textContent='No workers reported';
+  const detail=document.createElement('small');detail.textContent='The active mode has not attached a worker registry.';
+  empty.append(heading,state,detail);root.appendChild(empty);return;
+ }
+ workers.forEach(function(worker){
+  const card=document.createElement('div');card.className='settings-runtime-status-card';
+  const heading=document.createElement('span');heading.textContent=String(worker.component||worker.name||'Worker');
+  const state=document.createElement('strong');state.textContent=labels[worker.state]||String(worker.state||'Unknown');
+  const detail=document.createElement('small');
+  const pieces=[];
+  if(worker.backend)pieces.push('Backend: '+worker.backend);
+  if(worker.owner)pieces.push('Owner: '+worker.owner);
+  if(worker.queue_policy)pieces.push('Queue: '+worker.queue_policy);
+  const info=worker.details&&typeof worker.details==='object'?worker.details:{};
+  const child=info.worker&&typeof info.worker==='object'?info.worker:{};
+  if(child.pid!=null)pieces.push('PID '+child.pid);
+  else if(child.name)pieces.push(String(child.name));
+  if(child.ident!=null)pieces.push('Thread '+child.ident);
+  if(info.queue_depth!=null)pieces.push('Queue depth '+info.queue_depth+(info.queue_capacity!=null?'/'+info.queue_capacity:''));
+  else if(info.mailbox&&info.mailbox.pending!=null)pieces.push('Pending '+info.mailbox.pending+'/'+(info.mailbox.capacity==null?'?':info.mailbox.capacity));
+  if(info.in_flight===true||info.inference_in_flight===true)pieces.push('In flight');
+  if(info.frame_sequence!=null)pieces.push('Frame '+info.frame_sequence);
+  if(info.measured_fps!=null&&Number.isFinite(Number(info.measured_fps)))pieces.push(Number(info.measured_fps).toFixed(1)+' FPS');
+  if(info.dispatch_errors!=null)pieces.push('Dispatch errors '+info.dispatch_errors);
+  const error=info.last_error||info.last_shutdown_error||info.snapshot_error||info.status_error||info.reason;
+  if(error)pieces.push('Error: '+String(error));
+  detail.textContent=pieces.join(' · ')||'No additional diagnostics';
+  card.append(heading,state,detail);root.appendChild(card);
+ });
 }
 function updateRuntimeSignThreadControl(){
  const backend=$('runtime_sign_backend'),threads=$('runtime_sign_threads');
@@ -99,8 +135,7 @@ function hydrateRuntimeExecution(data,preserveDrafts){
  if(cameraProcess)cameraProcess.disabled=!cameraAvailable.includes('process');
  if(signProcess)signProcess.disabled=!signAvailable.includes('process');
  updateRuntimeSignThreadControl();
- renderRuntimeWorker(data.workers&&data.workers.camera_capture,'runtime_camera_worker',saved.camera_backend);
- renderRuntimeWorker(data.workers&&data.workers.sign_inference,'runtime_sign_worker',saved.sign_backend);
+ renderRuntimeWorkerRegistry(data.worker_registry,data.workers,saved);
  const notice=$('runtime_execution_restart_status');
  if(notice){
   notice.textContent=data.restart_required

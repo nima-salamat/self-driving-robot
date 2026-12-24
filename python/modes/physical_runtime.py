@@ -225,6 +225,126 @@ class PhysicalModeRuntimeMixin:
         return True
 
 
+    def _runtime_camera_capture_worker_diagnostics(self):
+        """Read camera execution health without taking ownership of capture."""
+        camera = getattr(self, "camera", None)
+        profile = getattr(
+            self.runtime_config, "RUNTIME_EXECUTION_CONFIG", None
+        )
+        backend = getattr(profile, "camera_backend", "in-process")
+        if camera is None:
+            return {
+                "state": "not_started",
+                "available": False,
+                "backend": backend,
+            }
+
+        if backend == "process":
+            shared = getattr(camera, "_shared_capture", None)
+            process = (
+                getattr(shared, "_process", None)
+                if shared is not None else None
+            )
+            if process is None:
+                return {
+                    "state": "not_attached",
+                    "available": False,
+                    "backend": backend,
+                    "owner": "camera-child",
+                }
+            try:
+                alive = bool(process.is_alive())
+            except Exception:
+                return {
+                    "state": "unknown",
+                    "available": False,
+                    "backend": backend,
+                    "owner": "camera-child",
+                }
+            return {
+                "state": "running" if alive else "stopped",
+                "available": alive,
+                "backend": backend,
+                "owner": "camera-child",
+                "worker": {
+                    "kind": "process",
+                    "name": str(getattr(process, "name", "") or "")[:100],
+                    "pid": getattr(process, "pid", None),
+                },
+                "frame_sequence": getattr(camera, "frame_sequence", None),
+                "measured_fps": getattr(camera, "measured_frame_rate", None),
+            }
+
+        initialized = bool(getattr(camera, "camera_initialized", False))
+        return {
+            "state": "running" if initialized else "not_initialized",
+            "available": initialized,
+            "backend": backend,
+            "owner": "mode-main",
+            "worker": (
+                {"kind": "mode-loop", "name": "main mode loop"}
+                if initialized else None
+            ),
+            "frame_sequence": getattr(camera, "frame_sequence", None),
+            "measured_fps": getattr(camera, "measured_frame_rate", None),
+        }
+
+    def _runtime_stream_renderer_worker_diagnostics(self):
+        """Read the City preview renderer state; never start or join it here."""
+        thread = getattr(self, "_stream_render_thread", None)
+        if thread is None:
+            return {
+                "state": "not_started",
+                "available": False,
+                "owner": "city-stream-runtime",
+            }
+        alive = bool(thread.is_alive())
+        return {
+            "state": "running" if alive else "stopped",
+            "available": alive,
+            "owner": "city-stream-runtime",
+            "worker": {
+                "kind": "thread",
+                "name": str(getattr(thread, "name", "") or "")[:100],
+                "ident": getattr(thread, "ident", None),
+            },
+        }
+
+    def _register_runtime_worker_diagnostics(self, pipeline):
+        """Attach mode-owned worker snapshots to the pipeline's read-only registry."""
+        registry = getattr(pipeline, "worker_registry", None)
+        if registry is None:
+            return
+
+        profile = getattr(
+            self.runtime_config, "RUNTIME_EXECUTION_CONFIG", None
+        )
+        camera_backend = getattr(profile, "camera_backend", "in-process")
+        registry.register(
+            "camera_capture",
+            self._runtime_camera_capture_worker_diagnostics,
+            component="Camera capture",
+            backend=camera_backend,
+            owner="mode-runtime",
+            queue_policy=(
+                "shared-memory-latest"
+                if camera_backend == "process" else "mode-loop"
+            ),
+            critical=True,
+        )
+        # City has an independent, preview-only latest-frame renderer. Race
+        # deliberately has no such worker; the same read-only report explains
+        # that it was not started without inventing a worker.
+        registry.register(
+            "stream_renderer",
+            self._runtime_stream_renderer_worker_diagnostics,
+            component="Stream renderer",
+            backend="thread",
+            owner="CityStreamRuntime",
+            queue_policy="latest-only",
+            critical=False,
+        )
+
     def _start_perception_middleware(self, processor, mode_name):
         """Start the physical camera-to-lane topic path."""
         # Unit/integration harnesses deliberately inject unittest.mock
@@ -262,6 +382,7 @@ class PhysicalModeRuntimeMixin:
             runtime_fault_handler=self._queue_middleware_runtime_fault,
         )
         self._perception_middleware = pipeline
+        self._register_runtime_worker_diagnostics(pipeline)
         self._last_camera_publish_receipt = None
         # The legacy API remains available, but sign requests/results now use
         # the dedicated middleware topics.

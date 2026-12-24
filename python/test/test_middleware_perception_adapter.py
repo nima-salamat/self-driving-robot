@@ -49,6 +49,24 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.addCleanup(pipeline.shutdown)
         return pipeline, processor
 
+    def test_worker_registry_reports_lane_sign_and_executor(self):
+        pipeline, _ = self.make_pipeline()
+        snapshot = pipeline.worker_registry.snapshot()
+        by_name = {item["name"]: item for item in snapshot["workers"]}
+
+        self.assertIn("lane_perception", by_name)
+        self.assertIn("sign_inference", by_name)
+        self.assertIn("middleware_executor", by_name)
+        self.assertEqual(by_name["lane_perception"]["queue_policy"], "latest-only")
+        self.assertTrue(by_name["lane_perception"]["critical"])
+        self.assertEqual(
+            by_name["lane_perception"]["details"]["mailbox"]["capacity"], 1
+        )
+        self.assertEqual(by_name["sign_inference"]["state"], "disabled")
+        self.assertEqual(by_name["middleware_executor"]["state"], "running")
+        health = pipeline.input_health()
+        self.assertGreaterEqual(health["worker_registry"]["worker_count"], 3)
+
     def test_camera_frame_flows_through_topics_and_returns_lane_observation(self):
         pipeline, processor = self.make_pipeline()
         raw = np.full((8, 10, 3), 17, dtype=np.uint8)

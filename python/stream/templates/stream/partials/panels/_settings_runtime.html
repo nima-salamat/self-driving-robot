@@ -35,11 +35,10 @@
 <h3>Active workers</h3>
 <p>This is a read-only snapshot of the workers created by the current run. “Not started” or “disabled” is not treated as a worker failure.</p>
 </header>
+<div id="runtime_worker_registry" class="settings-runtime-status-grid" aria-live="polite">
+<div class="settings-runtime-status-card"><span>Worker lifecycle registry</span><strong>Loading…</strong><small>Read-only worker snapshots are being collected.</small></div>
+</div>
 <div class="settings-runtime-status-grid">
-<div class="settings-runtime-status-card"><span>Camera capture</span><strong id="runtime_camera_worker_state">Loading…</strong><small id="runtime_camera_worker_detail">—</small></div>
-<div class="settings-runtime-status-card"><span>Traffic-sign inference</span><strong id="runtime_sign_worker_state">Loading…</strong><small id="runtime_sign_worker_detail">—</small></div>
-<div class="settings-runtime-status-card"><span>Lane perception</span><strong>Serial worker</strong><small>Single ordered latest-frame worker; no process backend exposed.</small></div>
-<div class="settings-runtime-status-card"><span>Middleware executor</span><strong>Single dispatcher</strong><small>Cooperative/event wake-up changes scheduling wake-up, not callback concurrency.</small></div>
 <div class="settings-runtime-status-card"><span>Motion control</span><strong>Main process</strong><small>PID, decisions, STOP and steering remain single-owner.</small></div>
 <div class="settings-runtime-status-card"><span>Arduino serial</span><strong>Main process</strong><small>Serial writes and STOP sequencing are never delegated to worker pools.</small></div>
 </div>

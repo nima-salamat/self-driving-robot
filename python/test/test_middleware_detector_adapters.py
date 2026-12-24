@@ -333,6 +333,26 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertEqual(outcome[0][0], "GREEN")
         self.assertEqual(detector.calls, 1)
 
+    def test_optional_detector_workers_register_as_bounded_fifo(self):
+        pipeline = self.make_pipeline()
+        by_name = {
+            item["name"]: item
+            for item in pipeline.worker_registry.snapshot()["workers"]
+        }
+
+        for name in (
+            "apriltag_detector",
+            "traffic_light_detector",
+            "object_detector",
+        ):
+            with self.subTest(worker=name):
+                self.assertIn(name, by_name)
+                self.assertEqual(by_name[name]["queue_policy"], "bounded-fifo")
+                self.assertEqual(
+                    by_name[name]["details"]["queue_capacity"], 8
+                )
+                self.assertEqual(by_name[name]["state"], "running")
+
     def test_sign_worker_is_kept_behind_request_result_topics(self):
         worker = FakeSignWorker()
         pipeline = self.make_pipeline(sign_worker=worker, april=False, traffic=False, objects=False)

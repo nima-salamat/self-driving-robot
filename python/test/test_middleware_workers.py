@@ -3,7 +3,80 @@ import threading
 import time
 import unittest
 
-from middleware import LatestFrameMailbox, WorkerManager
+from middleware import LatestFrameMailbox, WorkerManager, WorkerRegistry
+
+
+class WorkerRegistryTests(unittest.TestCase):
+    def test_snapshot_normalizes_worker_state_and_preserves_metadata(self):
+        registry = WorkerRegistry()
+        registry.register(
+            "lane",
+            lambda: {"thread_alive": True, "queue_depth": 1},
+            component="Lane perception",
+            backend="thread",
+            owner="LanePerceptionNode",
+            queue_policy="latest-only",
+            critical=True,
+        )
+
+        snapshot = registry.snapshot()
+
+        self.assertEqual(snapshot["schema_version"], 1)
+        self.assertEqual(snapshot["worker_count"], 1)
+        worker = snapshot["workers"][0]
+        self.assertEqual(worker["name"], "lane")
+        self.assertEqual(worker["state"], "running")
+        self.assertTrue(worker["available"])
+        self.assertEqual(worker["queue_policy"], "latest-only")
+        self.assertTrue(worker["critical"])
+        self.assertEqual(worker["details"]["queue_depth"], 1)
+
+    def test_provider_failure_is_isolated_from_other_workers(self):
+        registry = WorkerRegistry()
+
+        def broken():
+            raise RuntimeError("synthetic diagnostics failure")
+
+        registry.register("broken", broken)
+        registry.register("healthy", lambda: {"worker_alive": True})
+
+        snapshot = registry.snapshot()
+        by_name = {item["name"]: item for item in snapshot["workers"]}
+
+        self.assertEqual(by_name["broken"]["state"], "unknown")
+        self.assertFalse(by_name["broken"]["available"])
+        self.assertIn(
+            "synthetic diagnostics failure",
+            by_name["broken"]["details"]["snapshot_error"],
+        )
+        self.assertEqual(by_name["healthy"]["state"], "running")
+        self.assertTrue(by_name["healthy"]["available"])
+
+    def test_registration_is_idempotent_but_conflicts_are_rejected(self):
+        registry = WorkerRegistry()
+
+        def provider():
+            return {"state": "running"}
+
+        self.assertTrue(registry.register("camera", provider, backend="thread"))
+        self.assertFalse(registry.register("camera", provider, backend="thread"))
+        with self.assertRaisesRegex(ValueError, "already registered"):
+            registry.register("camera", lambda: {"state": "stopped"}, backend="thread")
+        self.assertEqual(registry.names(), ("camera",))
+        self.assertFalse(registry.unregister("camera", lambda: {}))
+        self.assertTrue(registry.unregister("camera", provider))
+        self.assertEqual(registry.names(), ())
+
+    def test_invalid_registration_contract_is_rejected(self):
+        registry = WorkerRegistry()
+        with self.assertRaises(ValueError):
+            registry.register("", lambda: {})
+        with self.assertRaises(TypeError):
+            registry.register("worker", None)
+        with self.assertRaises(ValueError):
+            registry.register("worker", lambda: {}, queue_policy=" ")
+        with self.assertRaises(TypeError):
+            registry.register("worker", lambda: {}, critical=1)
 
 
 class LatestFrameMailboxTests(unittest.TestCase):

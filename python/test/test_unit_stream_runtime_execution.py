@@ -106,6 +106,33 @@ class StreamRuntimeExecutionApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("physical city/race", response.get_json()["message"])
 
+    def test_runtime_execution_api_includes_worker_registry_snapshot(self):
+        class Registry:
+            def snapshot(self):
+                return {
+                    "schema_version": 1,
+                    "worker_count": 1,
+                    "workers": [{
+                        "name": "lane_perception",
+                        "state": "running",
+                        "available": True,
+                        "details": {"queue_policy": "latest-only"},
+                    }],
+                }
+
+        robot = SimpleNamespace(
+            _perception_middleware=SimpleNamespace(worker_registry=Registry())
+        )
+        client, _ = self.client(config_overrides={"runtime_robot": robot})
+
+        response = client.get("/api/runtime-execution")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json()["worker_registry"]["workers"][0]["name"],
+            "lane_perception",
+        )
+
     def test_worker_health_snapshot_reports_camera_and_sign_threads(self):
         class Worker:
             def __init__(self, name):

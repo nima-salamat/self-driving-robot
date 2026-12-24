@@ -3,6 +3,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
+from collections.abc import Mapping
 
 
 @dataclass(frozen=True)
@@ -287,3 +288,191 @@ class WorkerManager:
                 "last_started_at_ns": self._last_started_at_ns,
                 "last_stopped_at_ns": self._last_stopped_at_ns,
             }
+class WorkerRegistry:
+    """Read-only diagnostic registry; worker lifecycle remains component-owned.
+
+    Providers are invoked outside the registry lock. The registry never starts,
+    stops, joins, restarts, or replaces a worker and therefore cannot change
+    scheduling or command ownership.
+    """
+
+    SCHEMA_VERSION = 1
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._entries = {}
+
+    @staticmethod
+    def _valid_optional_text(value, field):
+        if value is not None and (
+            not isinstance(value, str) or not value.strip()
+        ):
+            raise ValueError(f"{field} must be a non-empty string or None")
+
+    @staticmethod
+    def _same_provider(left, right):
+        if left is right:
+            return True
+        left_owner = getattr(left, "__self__", None)
+        right_owner = getattr(right, "__self__", None)
+        left_function = getattr(left, "__func__", None)
+        right_function = getattr(right, "__func__", None)
+        return (
+            left_owner is not None
+            and left_owner is right_owner
+            and left_function is not None
+            and left_function is right_function
+        )
+
+    def register(
+        self,
+        name,
+        snapshot_provider,
+        *,
+        component=None,
+        backend=None,
+        owner=None,
+        queue_policy=None,
+        critical=False,
+    ):
+        """Register a side-effect-free snapshot provider under a stable name."""
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("worker name must be a non-empty string")
+        if not callable(snapshot_provider):
+            raise TypeError("snapshot_provider must be callable")
+        for field, value in (
+            ("component", component),
+            ("backend", backend),
+            ("owner", owner),
+            ("queue_policy", queue_policy),
+        ):
+            self._valid_optional_text(value, field)
+        if not isinstance(critical, bool):
+            raise TypeError("critical must be a boolean")
+
+        metadata = {
+            "component": component,
+            "backend": backend,
+            "owner": owner,
+            "queue_policy": queue_policy,
+            "critical": critical,
+        }
+        key = name.strip()
+        with self._lock:
+            existing = self._entries.get(key)
+            if existing is not None:
+                if (
+                    self._same_provider(
+                        existing["snapshot_provider"], snapshot_provider
+                    )
+                    and existing["metadata"] == metadata
+                ):
+                    return False
+                raise ValueError(f"worker {key!r} is already registered")
+            self._entries[key] = {
+                "snapshot_provider": snapshot_provider,
+                "metadata": metadata,
+            }
+        return True
+
+    def unregister(self, name, snapshot_provider=None):
+        """Remove a registration without touching the registered worker."""
+        with self._lock:
+            existing = self._entries.get(name)
+            if existing is None:
+                return False
+            if (
+                snapshot_provider is not None
+                and not self._same_provider(
+                    existing["snapshot_provider"], snapshot_provider
+                )
+            ):
+                return False
+            del self._entries[name]
+            return True
+
+    def names(self):
+        with self._lock:
+            return tuple(sorted(self._entries))
+
+    @staticmethod
+    def _normalize_state(snapshot):
+        state = snapshot.get("state")
+        if isinstance(state, str) and state.strip():
+            normalized = state.strip().lower()
+            aliases = {
+                "active": "running",
+                "inactive": "paused",
+                "failed": "error",
+            }
+            return aliases.get(normalized, normalized)
+
+        for key in ("worker_alive", "thread_alive", "alive", "running"):
+            value = snapshot.get(key)
+            if isinstance(value, bool):
+                if key == "running":
+                    return "running" if value else "stopped"
+                return "running" if value else "stopped"
+        return "unknown"
+
+    @classmethod
+    def _json_safe(cls, value, depth=0):
+        """Copy provider output into a bounded JSON-compatible snapshot."""
+        if depth > 8:
+            return "<max-depth>"
+        if value is None or isinstance(value, (str, bool, int)):
+            return value
+        if isinstance(value, float):
+            return value if math.isfinite(value) else None
+        if isinstance(value, Mapping):
+            return {
+                str(key)[:96]: cls._json_safe(item, depth + 1)
+                for key, item in list(value.items())[:256]
+            }
+        if isinstance(value, (tuple, list)):
+            return [
+                cls._json_safe(item, depth + 1)
+                for item in value[:256]
+            ]
+        return str(value)[:512]
+
+    def snapshot(self):
+        """Return a stable registry snapshot without holding locks in providers."""
+        with self._lock:
+            entries = tuple(
+                (name, entry["snapshot_provider"], dict(entry["metadata"]))
+                for name, entry in sorted(self._entries.items())
+            )
+
+        workers = []
+        for name, provider, metadata in entries:
+            try:
+                raw = provider()
+                if not isinstance(raw, Mapping):
+                    raise TypeError("worker snapshot provider must return a mapping")
+                raw_copy = dict(raw)
+                state = self._normalize_state(raw_copy)
+                details = self._json_safe(raw_copy)
+                available = raw_copy.get("available")
+                if not isinstance(available, bool):
+                    available = state in {"running", "stopping", "paused"}
+            except Exception as exc:
+                state = "unknown"
+                available = False
+                details = {
+                    "snapshot_error": f"{type(exc).__name__}: {exc}"[:512]
+                }
+
+            workers.append({
+                "name": name,
+                **metadata,
+                "state": state,
+                "available": available,
+                "details": details,
+            })
+
+        return {
+            "schema_version": self.SCHEMA_VERSION,
+            "worker_count": len(workers),
+            "workers": workers,
+        }

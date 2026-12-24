@@ -297,6 +297,41 @@ class _SynchronousDetectorNode(Node):
             if self._worker_thread is thread:
                 self._worker_thread = None
 
+    def worker_diagnostics(self):
+        """Report this node's bounded FIFO worker without changing its lifecycle."""
+        with self._request_condition:
+            thread = self._worker_thread
+            alive = bool(thread is not None and thread.is_alive())
+            node_state = getattr(self.state, "value", str(self.state))
+            if alive and self._worker_stop:
+                state = "stopping"
+            elif alive and self._worker_active:
+                state = "running"
+            elif alive:
+                state = "paused"
+            elif node_state in {"unconfigured", "inactive"}:
+                state = "not_started"
+            else:
+                state = "stopped"
+            worker = None
+            if thread is not None:
+                worker = {
+                    "kind": "thread",
+                    "name": thread.name,
+                    "ident": thread.ident,
+                }
+            return {
+                "state": state,
+                "available": alive and self._worker_active and not self._worker_stop,
+                "thread_alive": alive,
+                "worker": worker,
+                "node_state": node_state,
+                "queue_depth": len(self._pending_requests),
+                "queue_capacity": self.REQUEST_QUEUE_DEPTH,
+                "in_flight": self._processing_sequence is not None,
+                "last_error": str(self.last_error)[:300] or None,
+            }
+
     def take_debug_result(self, sequence):
         with self._request_lock:
             return self._debug_results.pop(sequence, None)
@@ -753,6 +788,76 @@ class SignDetectionNode(Node):
             )
         self.last_error = None
         return observation
+
+    def worker_diagnostics(self):
+        """Report the wrapped thread/process sign worker without owning it."""
+        worker = self.worker
+        if worker is None:
+            return {
+                "state": "disabled",
+                "available": False,
+                "worker_alive": False,
+                "queue_depth": 0,
+                "last_error": str(self.last_error)[:300] or None,
+                "reason": "sign detector is not configured",
+            }
+
+        status = {}
+        reader = getattr(worker, "status", None)
+        if callable(reader):
+            try:
+                result = reader()
+                if isinstance(result, dict):
+                    status.update(result)
+                else:
+                    status["status_error"] = "worker status returned a non-mapping value"
+            except Exception as exc:
+                status["status_error"] = f"{type(exc).__name__}: {exc}"[:300]
+
+        child = getattr(worker, "_worker", None)
+        if child is None:
+            child = getattr(worker, "_process", None)
+        alive = status.get("worker_alive")
+        if not isinstance(alive, bool) and child is not None:
+            try:
+                alive = bool(child.is_alive())
+            except Exception:
+                alive = None
+
+        if alive is True:
+            state = "running"
+        elif alive is False:
+            state = "stopped"
+        else:
+            state = "unknown"
+
+        worker_info = None
+        if child is not None:
+            is_process = hasattr(child, "pid")
+            worker_info = {
+                "kind": "process" if is_process else "thread",
+                "name": str(getattr(child, "name", "") or "")[:100] or None,
+                "pid": getattr(child, "pid", None) if is_process else None,
+                "ident": getattr(child, "ident", None) if not is_process else None,
+            }
+        else:
+            worker_kind = (
+                "process" if "process" in type(worker).__name__.lower()
+                else "thread" if "async" in type(worker).__name__.lower()
+                else "managed"
+            )
+            worker_info = {"kind": worker_kind, "name": type(worker).__name__}
+
+        status.update({
+            "state": state,
+            "available": alive is True,
+            "worker_alive": alive,
+            "worker": worker_info,
+            "last_error": (
+                str(status.get("last_error") or self.last_error)[:300] or None
+            ),
+        })
+        return status
 
     def take_debug_result(self, request_id):
         with self._command_lock:

@@ -1531,6 +1531,34 @@ class StreamRuntimeMixin:
                     "sign_inference", active.sign_backend
                 ),
             }
+            robot = getattr(self.config, "runtime_robot", None)
+            pipeline = (
+                getattr(robot, "_perception_middleware", None)
+                if robot is not None else None
+            )
+            registry = (
+                getattr(pipeline, "worker_registry", None)
+                if pipeline is not None else None
+            )
+            registry_reader = getattr(registry, "snapshot", None)
+            try:
+                worker_registry = (
+                    registry_reader()
+                    if callable(registry_reader)
+                    else {
+                        "schema_version": 1,
+                        "worker_count": 0,
+                        "workers": [],
+                    }
+                )
+            except Exception:
+                logger.exception("Could not read the worker lifecycle registry")
+                worker_registry = {
+                    "schema_version": 1,
+                    "worker_count": 0,
+                    "workers": [],
+                    "snapshot_error": "Worker lifecycle registry is unavailable.",
+                }
             return jsonify(
                 success=True,
                 schema_version=execution.RUNTIME_EXECUTION_SCHEMA_VERSION,
@@ -1540,6 +1568,7 @@ class StreamRuntimeMixin:
                 restart_required=saved != active,
                 capabilities=capabilities,
                 workers=workers,
+                worker_registry=worker_registry,
                 controls_enabled=self._control_allowed(),
                 apply_policy="next_start_only",
             )

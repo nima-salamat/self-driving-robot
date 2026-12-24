@@ -14,7 +14,7 @@ from ..core.node import Node
 from ..messages import ArduinoTelemetry, ImageFrame, LanePerception, MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from ..pipeline import FrameKey, FreshnessGuard, PipelineCoordinator
-from ..runtime import LatestFrameMailbox, WorkerManager
+from ..runtime import LatestFrameMailbox, WorkerManager, WorkerRegistry
 from ..runtime_options import MiddlewareRuntimeOptions
 from .camera import CameraFramePublisher
 
@@ -119,9 +119,28 @@ class LanePerceptionNode(Node):
         return self._worker_manager.thread
 
     def worker_diagnostics(self):
+        lifecycle = self._worker_manager.snapshot()
+        mailbox = self._worker_mailbox.snapshot()
+        thread = self._worker_manager.thread
+        alive = bool(lifecycle.get("thread_alive"))
+        with self._worker_condition:
+            in_flight = self._processing_sequence is not None
         return {
-            "lifecycle": self._worker_manager.snapshot(),
-            "mailbox": self._worker_mailbox.snapshot(),
+            "state": lifecycle.get("state", "unknown"),
+            "available": alive,
+            "thread_alive": alive,
+            "worker": {
+                "kind": "thread",
+                "name": getattr(thread, "name", self._worker_manager.name),
+                "ident": getattr(thread, "ident", None),
+            } if thread is not None else None,
+            "queue_depth": mailbox.get("pending", 0),
+            "queue_capacity": mailbox.get("capacity", 1),
+            "in_flight": in_flight,
+            "last_error": lifecycle.get("last_error"),
+            "last_shutdown_error": lifecycle.get("last_shutdown_error"),
+            "lifecycle": lifecycle,
+            "mailbox": mailbox,
         }
 
     def _worker_shutdown_timeout_s(self):
@@ -585,6 +604,7 @@ class PhysicalPerceptionPipeline:
         self.resized_topic = "/sensors/camera/image_resized"
         self.result_topic = f"/perception/{mode}/lane"
         self.detector_nodes = {}
+        self.worker_registry = WorkerRegistry()
         self.frame_qos = replace(
             SENSOR_LATEST,
             max_age_ns=options.max_frame_age_ns,
@@ -765,6 +785,7 @@ class PhysicalPerceptionPipeline:
                     if self.options.executor == "event-wakeup" else "polling"
                 ),
             )
+            self._register_worker_diagnostics()
         except Exception:
             cleanup_errors = self.context.shutdown()
             for error in cleanup_errors or ():
@@ -803,6 +824,82 @@ class PhysicalPerceptionPipeline:
                 callback(node_name, reason, affected)
             except Exception:
                 logger.exception("Physical mode fault notification failed")
+
+    def _executor_worker_diagnostics(self):
+        runner = getattr(self, "runner", None)
+        if runner is None:
+            return {"state": "not_started", "available": False}
+        snapshot = dict(runner.snapshot())
+        thread = getattr(runner, "_thread", None)
+        if snapshot.get("running") is True:
+            state = "running"
+        elif snapshot.get("shutdown_timed_out") is True:
+            state = "stopping"
+        elif snapshot.get("thread_alive") is False:
+            state = "stopped"
+        else:
+            state = "unknown"
+        snapshot["state"] = state
+        snapshot["available"] = bool(snapshot.get("thread_alive"))
+        snapshot["worker"] = {
+            "kind": "thread",
+            "name": getattr(thread, "name", "middleware-executor"),
+            "ident": getattr(thread, "ident", None),
+        } if thread is not None else None
+        return snapshot
+
+    def _register_worker_diagnostics(self):
+        self.worker_registry.register(
+            "lane_perception",
+            self.perception_node.worker_diagnostics,
+            component="Lane perception",
+            backend="thread",
+            owner="LanePerceptionNode",
+            queue_policy="latest-only",
+            critical=True,
+        )
+        sign_backend = (
+            "process"
+            if bool(getattr(self.config, "MULTIPROCESS_SIGN_DETECTOR", False))
+            else "thread"
+        )
+        self.worker_registry.register(
+            "sign_inference",
+            self.sign_node.worker_diagnostics,
+            component="Traffic-sign inference",
+            backend=sign_backend,
+            owner="SignDetectionNode",
+            queue_policy="latest-only",
+            critical=False,
+        )
+        labels = {
+            "apriltag": "AprilTag detection",
+            "traffic_light": "Traffic-light detection",
+            "object": "Object detection",
+        }
+        for name, node in self.detector_nodes.items():
+            if name == "sign":
+                continue
+            provider = getattr(node, "worker_diagnostics", None)
+            if callable(provider):
+                self.worker_registry.register(
+                    f"{name}_detector",
+                    provider,
+                    component=labels.get(name, name.replace("_", " ").title()),
+                    backend="thread",
+                    owner=type(node).__name__,
+                    queue_policy="bounded-fifo",
+                    critical=False,
+                )
+        self.worker_registry.register(
+            "middleware_executor",
+            self._executor_worker_diagnostics,
+            component="Middleware executor",
+            backend="thread",
+            owner="MiddlewareContext",
+            queue_policy="cooperative-dispatch",
+            critical=True,
+        )
 
     def attach_sign_worker(self, worker):
         if self.closed:
@@ -1155,7 +1252,7 @@ class PhysicalPerceptionPipeline:
             None if self._last_lane_result_at_ns is None
             else max(0, now_ns - self._last_lane_result_at_ns)
         )
-        lane_thread = getattr(self.perception_node, "_worker_thread", None)
+        lane_diagnostics = self.perception_node.worker_diagnostics()
         telemetry = self.latest_hardware_telemetry()
         telemetry_age = (
             None if telemetry is None
@@ -1163,25 +1260,14 @@ class PhysicalPerceptionPipeline:
         )
         optional_workers = {}
         for name, node in self.detector_nodes.items():
-            thread = getattr(node, "_worker_thread", None)
-            worker_alive = bool(thread is not None and thread.is_alive())
-            if name == "sign":
-                worker = getattr(node, "worker", None)
-                status = getattr(worker, "status", None)
-                if callable(status):
-                    try:
-                        worker_status = status()
-                    except Exception:
-                        worker_status = None
-                else:
-                    worker_status = None
-            else:
-                worker_status = None
+            diagnostics = node.worker_diagnostics()
             optional_workers[name] = {
                 "node_state": getattr(getattr(node, "state", None), "value", None),
-                "worker_alive": worker_alive if thread is not None else None,
-                "last_error": str(getattr(node, "last_error", ""))[:160] or None,
-                "worker_status": worker_status if isinstance(worker_status, (str, int, float, bool, type(None), dict)) else None,
+                "worker_alive": diagnostics.get(
+                    "worker_alive", diagnostics.get("thread_alive")
+                ),
+                "last_error": str(diagnostics.get("last_error") or "")[:160] or None,
+                "worker_status": diagnostics,
             }
         return {
             "camera_input": {
@@ -1190,14 +1276,14 @@ class PhysicalPerceptionPipeline:
                 "fresh": frame_age is not None and frame_age <= self.options.max_frame_age_ns,
             },
             "lane_worker": {
-                "thread_alive": bool(lane_thread is not None and lane_thread.is_alive()),
+                "thread_alive": lane_diagnostics["thread_alive"],
                 "last_result_at_ns": self._last_lane_result_at_ns,
                 "result_age_ns": lane_age,
                 "result_fresh": lane_age is not None and lane_age <= self.options.max_frame_age_ns,
                 "last_processed_sequence": self.perception_node.last_processed_sequence,
                 "last_error_sequence": self.perception_node.last_error_sequence,
-                "worker_manager": self.perception_node.worker_diagnostics()["lifecycle"],
-                "frame_mailbox": self.perception_node.worker_diagnostics()["mailbox"],
+                "worker_manager": lane_diagnostics["lifecycle"],
+                "frame_mailbox": lane_diagnostics["mailbox"],
             },
             "arduino_telemetry_source": {
                 "configured": self.telemetry_node is not None,
@@ -1206,6 +1292,7 @@ class PhysicalPerceptionPipeline:
                 "sequence": telemetry.header.sequence if telemetry is not None else None,
             },
             "optional_detectors": optional_workers,
+            "worker_registry": self.worker_registry.snapshot(),
         }
 
     def graph(self):
