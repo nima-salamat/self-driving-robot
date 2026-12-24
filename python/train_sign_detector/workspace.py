@@ -129,6 +129,10 @@ class SignDatasetWorkspaceServer:
 
         self._condition = threading.Condition()
         self._frames = collections.deque(maxlen=8)
+        # Keep a small, short-lived reference to frames actually delivered to
+        # the browser. A slow JPEG decode/network must not make the displayed
+        # frame disappear from the camera ring before the user can pin it.
+        self._served_frames = collections.OrderedDict()
         self._pinned_frames = {}
         self._frame_sequence = 0
         self._stop_event = threading.Event()
@@ -178,19 +182,45 @@ class SignDatasetWorkspaceServer:
             self._condition.notify_all()
 
     def _expire_pinned_frames_locked(self):
-        cutoff = time.monotonic() - 180.0
+        cutoff = time.monotonic() - 120.0
         for sequence, (pinned_at, _frame) in list(self._pinned_frames.items()):
             if pinned_at < cutoff:
                 self._pinned_frames.pop(sequence, None)
+
+    def _expire_served_frames_locked(self):
+        cutoff = time.monotonic() - 300.0
+        for sequence, (served_at, _frame) in list(self._served_frames.items()):
+            if served_at < cutoff:
+                self._served_frames.pop(sequence, None)
+
+    def _remember_served_frame(self, sequence, jpeg_bytes):
+        """Retain a compact copy of the exact JPEG delivered for later crop saves."""
+        with self._condition:
+            self._expire_served_frames_locked()
+            self._served_frames[sequence] = (time.monotonic(), bytes(jpeg_bytes))
+            self._served_frames.move_to_end(sequence)
+            while len(self._served_frames) > 24:
+                self._served_frames.popitem(last=False)
 
     def pin_frame(self, sequence):
         """Keep one displayed camera frame stable while the user labels its crop."""
         with self._condition:
             self._expire_pinned_frames_locked()
-            frame = next(
-                (frame for current, frame in self._frames if current == sequence),
-                None,
+            self._expire_served_frames_locked()
+            # Prefer the JPEG-backed snapshot actually delivered to the browser.
+            served = self._served_frames.get(sequence)
+            frame = (
+                cv2.imdecode(
+                    np.frombuffer(served[1], dtype=np.uint8),
+                    cv2.IMREAD_COLOR,
+                )
+                if served is not None else None
             )
+            if frame is None:
+                frame = next(
+                    (frame for current, frame in self._frames if current == sequence),
+                    None,
+                )
             if frame is None:
                 return False
             if sequence not in self._pinned_frames and len(self._pinned_frames) >= 4:
@@ -199,7 +229,10 @@ class SignDatasetWorkspaceServer:
                     key=lambda key: self._pinned_frames[key][0],
                 )
                 self._pinned_frames.pop(oldest, None)
-            self._pinned_frames[sequence] = (time.monotonic(), frame.copy())
+            # The pinned snapshot is immutable: it is never handed back to the
+            # camera producer, so retaining this reference avoids another full
+            # resolution frame copy on the Raspberry Pi.
+            self._pinned_frames[sequence] = (time.monotonic(), frame)
             return True
 
     def release_pinned_frame(self, sequence):
@@ -209,6 +242,7 @@ class SignDatasetWorkspaceServer:
     def _frame_by_sequence(self, sequence=None):
         with self._condition:
             self._expire_pinned_frames_locked()
+            self._expire_served_frames_locked()
             if sequence is None:
                 if not self._frames:
                     return None, None
@@ -217,14 +251,22 @@ class SignDatasetWorkspaceServer:
             pinned = self._pinned_frames.get(sequence)
             if pinned is not None:
                 return sequence, pinned[1].copy()
+            served = self._served_frames.get(sequence)
+            if served is not None:
+                decoded = cv2.imdecode(
+                    np.frombuffer(served[1], dtype=np.uint8),
+                    cv2.IMREAD_COLOR,
+                )
+                if decoded is not None and decoded.size:
+                    return sequence, decoded
             found = next(
                 ((seq, frame) for seq, frame in self._frames if seq == sequence),
                 None,
             )
-            if found is None:
-                return None, None
-            seq, frame = found
-            return seq, frame.copy()
+            if found is not None:
+                seq, frame = found
+                return seq, frame.copy()
+            return None, None
 
     def _camera_loop(self):
         next_tick = time.monotonic()
@@ -352,7 +394,12 @@ class SignDatasetWorkspaceServer:
                 return jsonify(success=False, message="Frame encoding failed."), 500
             if not ok:
                 return jsonify(success=False, message="Frame encoding failed."), 500
-            response = Response(encoded.tobytes(), mimetype="image/jpeg")
+            # Retain the exact JPEG served to the browser, not a second raw
+            # full-resolution copy. Save can decode it later using the same
+            # frame sequence even after the live ring has advanced.
+            jpeg_bytes = encoded.tobytes()
+            self._remember_served_frame(sequence, jpeg_bytes)
+            response = Response(jpeg_bytes, mimetype="image/jpeg")
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["X-Frame-Sequence"] = str(sequence)
             response.headers["X-Frame-Width"] = str(frame.shape[1])

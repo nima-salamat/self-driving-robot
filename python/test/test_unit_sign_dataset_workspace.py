@@ -157,6 +157,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 for marker in (
                     'id="selection_canvas"',
                     'id="label_grid"',
+                    'id="cancel_crop"',
                     'id="gallery_content"',
                     'data-view="folders"',
                     'data-view="large"',
@@ -167,6 +168,11 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
 
                 scripts = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
                 self.assertEqual(len(scripts), 1)
+                self.assertNotIn("framePinReady", scripts[0])
+                self.assertNotIn("/pin", scripts[0])
+                self.assertIn('$("cancel_crop").onclick=', scripts[0])
+                self.assertIn("resumeLiveStream();", scripts[0])
+                self.assertIn('const valid=w>=8&&h>=8&&Number.isInteger(selectionSequence)', scripts[0])
                 node = shutil.which("node")
                 if node is None:
                     self.skipTest("Node.js is unavailable; browser script syntax not checked.")
@@ -205,6 +211,62 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
 
             workspace.release_pinned_frame(1)
             self.assertIsNone(workspace._frame_by_sequence(1)[0])
+            workspace.stop()
+
+    def test_same_browser_frame_can_be_saved_twice_without_repinning(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            original = np.zeros((60, 80, 3), dtype=np.uint8)
+            original[8:34, 8:34] = (20, 100, 220)
+            original[8:34, 42:68] = (220, 100, 20)
+            workspace._publish(original)
+            client = workspace.create_app().test_client()
+
+            frame_response = client.get(
+                "/api/frame.jpg", base_url="http://localhost"
+            )
+            self.assertEqual(frame_response.status_code, 200)
+            sequence = int(frame_response.headers["X-Frame-Sequence"])
+            displayed = cv2.imdecode(
+                np.frombuffer(frame_response.data, dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            frame_response.close()
+
+            # The live frame does not need to change between crops. Advance
+            # the producer enough to evict the source from its short ring.
+            for value in range(10, 20):
+                workspace._publish(
+                    np.full((60, 80, 3), value, dtype=np.uint8)
+                )
+            self.assertFalse(any(seq == sequence for seq, _ in workspace._frames))
+
+            selections = (
+                (1, {"x1": 8, "y1": 8, "x2": 34, "y2": 34}, displayed[8:34, 8:34]),
+                (2, {"x1": 42, "y1": 8, "x2": 68, "y2": 34}, displayed[8:34, 42:68]),
+            )
+            for class_id, bbox, expected_crop in selections:
+                response = client.post(
+                    "/api/samples",
+                    json={
+                        "class_id": class_id,
+                        "frame_sequence": sequence,
+                        "bbox": bbox,
+                        "technique": "natural",
+                        "lighting": "unknown",
+                        "view_angle": "front",
+                        "padding_percent": 0,
+                        "note": "repeat crop from same displayed frame",
+                    },
+                    base_url="http://localhost",
+                )
+                self.assertEqual(response.status_code, 200, response.get_json())
+                filename = response.get_json()["sample"]["filename"]
+                saved_path = workspace.store.resolve(class_id, filename)
+                saved_crop = cv2.imread(str(saved_path), cv2.IMREAD_COLOR)
+                np.testing.assert_array_equal(saved_crop, expected_crop)
+
+            self.assertEqual(workspace.store.count(), 2)
             workspace.stop()
 
     def test_expired_frame_and_invalid_bbox_are_rejected(self):

@@ -72,8 +72,12 @@ label{display:block;color:#aab8ca;font-size:12px;font-weight:650;margin-bottom:6
 .range-line{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:11px;margin-bottom:4px}
 input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;accent-color:var(--cyan)}
 .save-button{width:100%;min-height:45px;font-size:13px;letter-spacing:.01em}
-.selection-info{border:1px dashed rgba(65,201,232,.28);background:rgba(65,201,232,.05);border-radius:9px;padding:10px;color:#9eb0c7;font-size:11px}
+.selection-info{border:1px dashed rgba(65,201,232,.28);background:rgba(65,201,232,.05);border-radius:9px;padding:10px;color:#9eb0c7;font-size:11px;min-width:0}
 .selection-info b{color:#dbe8f6}
+.selection-actions{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px;align-items:stretch}
+.cancel-crop-button{display:none;align-items:center;justify-content:center;min-height:45px;padding:0;font-size:25px;line-height:1;color:#ffd9df;border-color:rgba(244,119,135,.4);background:rgba(244,119,135,.1)}
+.cancel-crop-button.visible{display:flex}
+.cancel-crop-button:hover:not(:disabled){background:rgba(244,119,135,.2);border-color:rgba(244,119,135,.7)}
 .banner{display:none;margin:0 0 14px;padding:10px 13px;border:1px solid var(--line);border-radius:10px;font-size:12px}
 .banner.show{display:block}.banner.error{color:#ffdce1;border-color:rgba(244,119,135,.35);background:rgba(244,119,135,.08)}.banner.success{color:#c8f7df;border-color:rgba(66,211,146,.3);background:rgba(66,211,146,.07)}.banner.info{color:#c4edfa;background:rgba(65,201,232,.07)}
 .gallery-panel{margin-top:18px}
@@ -202,8 +206,11 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
     <input id="padding" type="range" min="0" max="25" step="1" value="5">
    </div>
    <div class="field"><label for="note">Note (optional)</label><textarea id="note" maxlength="240" placeholder="e.g. deep shadow, far away, partly covered..."></textarea></div>
-   <div class="selection-info" id="selection_info">No selection yet. <b>Drag on the frame</b> to create a crop.</div>
-   <button id="save_sample" class="primary save-button" disabled>Save selected crop <span>↗</span></button>
+   <div class="selection-info" id="selection_info">No selection yet. Drag on the frame to create a crop.</div>
+   <div class="selection-actions">
+    <button id="save_sample" class="primary save-button" disabled>Save selected crop <span>↗</span></button>
+    <button id="cancel_crop" class="cancel-crop-button" type="button" aria-label="Cancel crop and return to live stream" title="Cancel crop and return to live stream">×</button>
+   </div>
    <div class="step-line">Shortcuts: <b>0–5</b> class · <b>Enter</b> save · <b>Esc</b> clear</div>
   </aside>
  </section>
@@ -250,7 +257,6 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 const $ = (id) => document.getElementById(id);
 let frameSequence = null, frameWidth = 0, frameHeight = 0, frameBusy = false, frameTimer = null;
 let frameObjectUrl = null, drawing = false, dragStart = null, selection = null, selectionSequence = null;
-let framePinReady = false, framePinError = null, framePinPromise = null;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
 let pageIndex = 0, pageSize = 48, selectedSample = null, galleryLoading = false;
 
@@ -338,8 +344,11 @@ function drawSelection(){
  const canvas=$("selection_canvas"),ctx=canvas.getContext("2d");
  if(!ctx)return;
  ctx.clearRect(0,0,canvas.width,canvas.height);
+ const cancelButton=$("cancel_crop");
  if(!selection){
   $("save_sample").disabled=true;
+  cancelButton.classList.remove("visible");
+  cancelButton.disabled=true;
   $("selection_info").textContent="No selection yet. Drag on the frame to create a crop.";
   return;
  }
@@ -350,27 +359,25 @@ function drawSelection(){
  ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);
  const handles=[[x,y],[x+w,y],[x,y+h],[x+w,y+h]];
  ctx.fillStyle="#f5fbff";handles.forEach(([px,py])=>{ctx.beginPath();ctx.arc(px,py,Math.max(3,canvas.width/240),0,Math.PI*2);ctx.fill();});
- const valid=w>=8&&h>=8;
- $("save_sample").disabled=!valid||!selectionSequence||!framePinReady;
- $("selection_info").innerHTML=!valid
-  ? "Selection is too small. <b>Drag a larger rectangle.</b>"
-  : (framePinError
-      ? "<b>Frame pin failed:</b> "+framePinError
-      : (!framePinReady
-          ? "<b>Pinning frame…</b> Please wait."
-          : "<b>"+Math.round(w)+" × "+Math.round(h)+" px</b> selected · class "+selectedLabel+" · frame #"+selectionSequence));
+ const valid=w>=8&&h>=8&&Number.isInteger(selectionSequence)&&selectionSequence>0;
+ $("save_sample").disabled=!valid;
+ cancelButton.classList.add("visible");
+ cancelButton.disabled=false;
+ if(!valid){
+  $("selection_info").textContent="Selection is too small. Drag a larger rectangle (at least 8 × 8 source pixels).";
+ }else{
+  $("selection_info").textContent=Math.round(w)+" × "+Math.round(h)+
+   " px selected · "+(selectedLabel===0?"ERROR / hard negative":("Class "+selectedLabel))+
+   " · frame #"+selectionSequence;
+ }
 }
 $("selection_canvas").addEventListener("pointerdown",(event)=>{
- if(!frameWidth||!frameHeight)return;
+ if(!frameWidth||!frameHeight||!Number.isInteger(frameSequence)||frameSequence<=0)return;
  event.preventDefault();$("selection_canvas").setPointerCapture(event.pointerId);
  if(selection)clearSelection();
  drawing=true;dragStart=canvasPoint(event);selectionSequence=frameSequence;
- framePinReady=false;framePinError=null;
- framePinPromise=post("/api/frame/"+selectionSequence+"/pin",{}).then(()=>{
-  framePinReady=true;drawSelection();
- }).catch(error=>{
-  framePinError=error.message;drawSelection();banner(error.message,"error");
- });
+ // No asynchronous pin request is needed. The server keeps a small JPEG
+ // snapshot cache keyed by the exact frame sequence sent to this browser.
  selection={x1:dragStart.x,y1:dragStart.y,x2:dragStart.x,y2:dragStart.y};drawSelection();
 });
 $("selection_canvas").addEventListener("pointermove",(event)=>{
@@ -384,19 +391,24 @@ function finishSelection(event){
 }
 $("selection_canvas").addEventListener("pointerup",finishSelection);
 $("selection_canvas").addEventListener("pointercancel",finishSelection);
-function clearSelection(){
- const releaseSequence=selectionSequence;
- const releasePin=()=>{
-  if(releaseSequence!==null){
-   api("/api/frame/"+releaseSequence+"/pin",{method:"DELETE"}).catch(()=>{});
-  }
- };
- if(framePinPromise)framePinPromise.then(releasePin).catch(releasePin);
- else releasePin();
- framePinPromise=null;framePinReady=false;framePinError=null;
- drawing=false;dragStart=null;selection=null;selectionSequence=null;drawSelection();
+function resumeLiveStream(){
+ if(document.hidden)return;
+ clearTimeout(frameTimer);
+ pollFrame();
 }
-$("clear_selection").onclick=clearSelection;
+function clearSelection(){
+ drawing=false;dragStart=null;selection=null;selectionSequence=null;
+ drawSelection();
+}
+$("clear_selection").onclick=()=>{
+ clearSelection();
+ resumeLiveStream();
+};
+$("cancel_crop").onclick=()=>{
+ clearSelection();
+ banner("Crop cancelled. Live camera resumed.","info");
+ resumeLiveStream();
+};
 $("padding").addEventListener("input",()=>{$("padding_value").textContent=$("padding").value+"%";});
 function chooseLabel(value){
  selectedLabel=Number(value);
@@ -416,7 +428,7 @@ $("save_sample").onclick=async()=>{
    note:$("note").value
   });
   banner(result.message||"Sample saved.","success");$("note").value="";
-  clearSelection();await refreshGallery();
+  clearSelection();resumeLiveStream();await refreshGallery();
  }catch(error){banner(error.message,"error");}
  finally{button.innerHTML='Save selected crop <span>↗</span>';drawSelection();}
 };
@@ -594,7 +606,7 @@ async function refreshStatus(){
  catch(error){$("camera_state").textContent="Workspace unavailable";}
 }
 document.addEventListener("keydown",event=>{
- if(event.key==="Escape"){closeModal();clearSelection();return;}
+ if(event.key==="Escape"){closeModal();clearSelection();resumeLiveStream();return;}
  const tag=(event.target&&event.target.tagName||"").toLowerCase();
  if(["input","textarea","select"].includes(tag))return;
  if(/^[0-5]$/.test(event.key)){chooseLabel(event.key);return;}
