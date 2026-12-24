@@ -1076,8 +1076,8 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             )
             self.assertEqual(metadata["open_set_rejection"]["algorithm"], "class-knn-envelope-v1")
             self.assertTrue(metadata["open_set_rejection"]["fingerprint"])
-            self.assertEqual(report["validation_groups"], 2)
-            self.assertEqual(report["training_groups"], 14)
+            self.assertEqual(report["validation_groups"], 4)
+            self.assertEqual(report["training_groups"], 12)
             self.assertIn("open_set", report)
 
             detector = TrafficSignDetector(model_path=model_file)
