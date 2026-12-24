@@ -168,7 +168,7 @@ def _calibration_fingerprint(features, labels):
     return digest.hexdigest()
 
 
-def save_calibration(model_file, features, labels, calibration):
+def save_calibration(model_file, features, labels):
     """Atomically persist numeric references; never requires pickle loading.
 
     The fingerprint binds the sidecar to the metadata written for this model.
@@ -229,6 +229,13 @@ def load_calibration(model_file, metadata):
         or fingerprint != expected_fingerprint
         or fingerprint != _calibration_fingerprint(features, labels)
     ):
+        return None
+
+    try:
+        expected_feature_count = int(metadata.get("feature_count", features.shape[1]))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if expected_feature_count != features.shape[1]:
         return None
 
     if len(features) != len(labels):
