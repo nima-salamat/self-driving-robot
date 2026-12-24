@@ -150,11 +150,9 @@ class TemporalSignTracker:
                 continue
             track_id = matched_candidates.get(candidate_index)
             if track_id is None:
-                if len(self._tracks) >= self.max_tracks:
-                    evictable = [key for key in self._tracks if key not in matched_tracks]
-                    if evictable:
-                        oldest = min(evictable, key=lambda key: self._tracks[key]["last_seen_at"])
-                        self._tracks.pop(oldest, None)
+                # Do not evict a still-live, temporarily unmatched track just
+                # to admit another contour from this frame. Expired tracks are
+                # pruned above; the fixed budget safely bounds memory.
                 if len(self._tracks) >= self.max_tracks:
                     results.append({
                         "track_id": None, "hits": 1, "confirmed": False,

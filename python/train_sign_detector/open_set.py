@@ -107,9 +107,14 @@ def calibrate_class_envelopes(
         prototypes = _build_class_prototypes(
             class_features, maximum=max_prototypes_per_class
         )
-        nearest_distances = np.min(
-            _distance_matrix(class_features, prototypes), axis=1
-        )
+        prototype_distances = _distance_matrix(class_features, prototypes)
+        # When every sample is retained as its own prototype (small classes),
+        # exclude the identical sample itself, as in leave-one-out calibration.
+        if len(prototypes) == len(class_features) and np.array_equal(
+            prototypes, class_features
+        ):
+            np.fill_diagonal(prototype_distances, np.inf)
+        nearest_distances = np.min(prototype_distances, axis=1)
         median = float(np.median(nearest_distances))
         mad = float(np.median(np.abs(nearest_distances - median)))
         upper_quantile = float(np.percentile(nearest_distances, 95))
