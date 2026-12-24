@@ -361,6 +361,33 @@ class TrafficSignDetector:
             raw_label, features = self._predict_features(candidate["crop"])
             predicted_text = SIGN_LABELS.get(raw_label, "UNKNOWN")
 
+            # Surface simple, interpretable crop colour statistics alongside
+            # the learned descriptor so a human can spot poor proposals.
+            crop_hsv = cv2.cvtColor(candidate["crop"], cv2.COLOR_BGR2HSV)
+            hue, saturation, value = cv2.split(crop_hsv)
+            red_pixels = (
+                ((hue <= 12) | (hue >= 168))
+                & (saturation >= 45)
+                & (value >= 28)
+            )
+            blue_pixels = (
+                (hue >= 92)
+                & (hue <= 145)
+                & (saturation >= 45)
+                & (value >= 28)
+            )
+            pixel_count = max(1, int(hue.size))
+            red_fraction = float(np.count_nonzero(red_pixels) / pixel_count)
+            blue_fraction = float(np.count_nonzero(blue_pixels) / pixel_count)
+            if red_fraction >= 0.20 and red_fraction > blue_fraction * 1.25:
+                dominant_color = "red"
+            elif blue_fraction >= 0.20 and blue_fraction > red_fraction * 1.25:
+                dominant_color = "blue"
+            elif red_fraction >= 0.12 or blue_fraction >= 0.12:
+                dominant_color = "mixed"
+            else:
+                dominant_color = "other"
+
             if self.rejection_enabled and features is not None:
                 decision = classify_with_envelope(
                     features,
@@ -405,6 +432,11 @@ class TrafficSignDetector:
                 "aspect_ratio": candidate["aspect_ratio"],
                 "solidity": candidate["solidity"],
                 "fill_ratio": candidate["fill_ratio"],
+                "dominant_color": dominant_color,
+                "red_fraction": red_fraction,
+                "blue_fraction": blue_fraction,
+                "mean_saturation": float(np.mean(saturation)),
+                "mean_value": float(np.mean(value)),
             }
             candidate_diagnostics.append(diagnostic)
 
