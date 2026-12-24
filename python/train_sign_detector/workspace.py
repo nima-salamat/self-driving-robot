@@ -892,7 +892,14 @@ class SignDatasetWorkspaceServer:
         @app.delete("/api/samples/<int:class_id>/<path:filename>")
         def api_delete_sample(class_id, filename):
             try:
-                deleted = self.store.delete(class_id, filename)
+                with self._training_lock:
+                    training_thread = self._training_thread
+                    if training_thread is not None and training_thread.is_alive():
+                        return jsonify(
+                            success=False,
+                            message="Samples cannot be deleted while SVM training is running.",
+                        ), 409
+                    deleted = self.store.delete(class_id, filename)
             except ValueError as exc:
                 return jsonify(success=False, message=str(exc)), 400
             if not deleted:
@@ -913,14 +920,15 @@ class SignDatasetWorkspaceServer:
                     success=False,
                     message="A single deletion batch can contain at most 2,000 samples.",
                 ), 413
-            training_thread = self._training_thread
-            if training_thread is not None and training_thread.is_alive():
-                return jsonify(
-                    success=False,
-                    message="Samples cannot be deleted while SVM training is running.",
-                ), 409
             try:
-                deleted = self.store.delete_many(selected)
+                with self._training_lock:
+                    training_thread = self._training_thread
+                    if training_thread is not None and training_thread.is_alive():
+                        return jsonify(
+                            success=False,
+                            message="Samples cannot be deleted while SVM training is running.",
+                        ), 409
+                    deleted = self.store.delete_many(selected)
             except FileNotFoundError as exc:
                 return jsonify(success=False, message=str(exc)), 409
             except ValueError as exc:
