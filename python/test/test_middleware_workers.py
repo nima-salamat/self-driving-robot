@@ -1,4 +1,5 @@
 """Tests for latest-frame backpressure and managed worker lifecycle."""
+from collections.abc import Mapping
 import threading
 import time
 import unittest
@@ -51,6 +52,42 @@ class WorkerRegistryTests(unittest.TestCase):
         )
         self.assertEqual(by_name["healthy"]["state"], "running")
         self.assertTrue(by_name["healthy"]["available"])
+
+    def test_snapshot_bounds_strings_and_mapping_iteration(self):
+        class CountingMapping(Mapping):
+            def __init__(self):
+                self.iterated = 0
+
+            def __iter__(self):
+                for index in range(400):
+                    self.iterated += 1
+                    yield f"field_{index}"
+
+            def __len__(self):
+                return 400
+
+            def __getitem__(self, key):
+                if key.startswith("field_"):
+                    return key
+                if key == "worker_alive":
+                    return True
+                raise KeyError(key)
+
+        registry = WorkerRegistry()
+        mapping = CountingMapping()
+        registry.register("large", lambda: mapping)
+        registry.register("long_text", lambda: {
+            "state": "running",
+            "last_error": "x" * 10_000,
+        })
+
+        snapshot = registry.snapshot()
+        by_name = {item["name"]: item for item in snapshot["workers"]}
+
+        self.assertEqual(mapping.iterated, 256)
+        self.assertEqual(len(by_name["large"]["details"]), 256)
+        self.assertEqual(by_name["large"]["state"], "running")
+        self.assertEqual(len(by_name["long_text"]["details"]["last_error"]), 512)
 
     def test_registration_is_idempotent_but_conflicts_are_rejected(self):
         registry = WorkerRegistry()

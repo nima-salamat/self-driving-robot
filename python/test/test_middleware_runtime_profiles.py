@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
+from middleware.diagnostics.metrics import Metrics
 from middleware import (
     FrameKey,
     FreshnessGuard,
@@ -89,6 +90,41 @@ class TraceRecorderTests(unittest.TestCase):
         self.assertNotIn("array", snapshot["events"][-1]["details"])
         self.assertEqual(snapshot["events"][-1]["frame"]["sequence"], 4)
 
+    def test_jsonl_export_sanitizes_untrusted_metadata_for_strict_json(self):
+        class UnsafeFrameKey:
+            def as_dict(self):
+                return {
+                    "run_id": "r" * 200,
+                    "source_epoch": object(),
+                    "sequence": object(),
+                }
+
+        trace = TraceRecorder("detailed", capacity=4)
+        trace.record("frame_completed", frame_key=UnsafeFrameKey(), details={
+            "safe": 7,
+            "nan": float("nan"),
+            "positive_inf": float("inf"),
+            "negative_inf": float("-inf"),
+            "huge_integer": 10 ** 1000,
+        })
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "strict-trace.jsonl"
+            trace.export_jsonl(str(path))
+
+            def reject_nonstandard_constant(value):
+                raise ValueError(f"non-standard JSON constant: {value}")
+
+            rows = [
+                json.loads(line, parse_constant=reject_nonstandard_constant)
+                for line in path.read_text(encoding="utf-8").splitlines()
+            ]
+
+        frame = rows[0]["frame"]
+        self.assertEqual(frame["run_id"], "r" * 64)
+        self.assertIsNone(frame["source_epoch"])
+        self.assertIsNone(frame["sequence"])
+        self.assertEqual(rows[0]["details"], {"safe": 7})
+
     def test_jsonl_export_contains_only_retained_metadata(self):
         trace = TraceRecorder("summary", capacity=4)
         trace.record("frame_started", frame_key=FrameKey("run", "epoch", 1))
@@ -100,6 +136,20 @@ class TraceRecorderTests(unittest.TestCase):
             self.assertEqual(written, str(path))
             rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["event"] for row in rows], ["frame_started", "frame_completed"])
+
+
+class MetricsValidationTests(unittest.TestCase):
+    def test_non_finite_and_unrepresentably_large_values_are_isolated(self):
+        metrics = Metrics()
+
+        self.assertFalse(metrics.try_set_gauge("oversized_gauge", 10 ** 1000))
+        self.assertFalse(metrics.try_observe_ns("oversized_latency", 10 ** 1000))
+        with self.assertRaises(ValueError):
+            metrics.set_gauge("invalid_gauge", 10 ** 1000)
+        with self.assertRaises(ValueError):
+            metrics.observe_ns("invalid_latency", 10 ** 1000)
+
+        self.assertEqual(metrics.snapshot()["dropped_measurements"], 2)
 
 
 class FreshnessGuardTests(unittest.TestCase):

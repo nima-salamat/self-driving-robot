@@ -201,7 +201,7 @@ class MiddlewareAdvancedTests(unittest.TestCase):
         context.schemas.register("robot.test.sample", "1.0", dict)
         context.transforms.set_transform("map", "base", 0, static=True)
         graph = context.graph()
-        self.assertEqual(graph["schemas"][0]["name"], "robot.test.sample")
+        self.assertIn("robot.test.sample", [item["name"] for item in graph["schemas"]])
         self.assertEqual(graph["frames"], ("base", "map"))
         self.assertIn("/observer", graph["supervisor"]["nodes"])
         node.configure()

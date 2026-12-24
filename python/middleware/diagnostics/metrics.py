@@ -23,6 +23,13 @@ class Metrics:
         self._max_series = max_series
         self._dropped_measurements = 0
 
+    @staticmethod
+    def _is_finite_number(value):
+        try:
+            return math.isfinite(value)
+        except (OverflowError, TypeError, ValueError):
+            return False
+
     def _ensure_series(self, name):
         if name not in self._counters and name not in self._samples and name not in self._gauges:
             series = set(self._counters) | set(self._samples) | set(self._gauges)
@@ -44,7 +51,7 @@ class Metrics:
         if (
             isinstance(value_ns, bool)
             or not isinstance(value_ns, (int, float))
-            or not math.isfinite(value_ns)
+            or not self._is_finite_number(value_ns)
             or value_ns < 0
         ):
             raise ValueError("latency sample must be a finite non-negative number")
@@ -58,7 +65,7 @@ class Metrics:
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
-            or not math.isfinite(value)
+            or not self._is_finite_number(value)
         ):
             raise ValueError("gauge value must be a finite number")
         with self._lock:
@@ -71,7 +78,7 @@ class Metrics:
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
-            or not math.isfinite(value)
+            or not self._is_finite_number(value)
         ):
             raise ValueError("gauge value must be a finite number")
         with self._lock:
@@ -82,7 +89,7 @@ class Metrics:
         try:
             method(*args, **kwargs)
             return True
-        except (TypeError, ValueError, RuntimeError):
+        except (TypeError, ValueError, RuntimeError, OverflowError):
             with self._lock:
                 self._dropped_measurements += 1
             return False

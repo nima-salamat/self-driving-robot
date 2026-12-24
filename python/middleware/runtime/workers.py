@@ -4,6 +4,7 @@ import threading
 import time
 from dataclasses import dataclass
 from collections.abc import Mapping
+from itertools import islice
 
 
 @dataclass(frozen=True)
@@ -420,14 +421,16 @@ class WorkerRegistry:
         """Copy provider output into a bounded JSON-compatible snapshot."""
         if depth > 8:
             return "<max-depth>"
-        if value is None or isinstance(value, (str, bool, int)):
+        if value is None or isinstance(value, (bool, int)):
             return value
+        if isinstance(value, str):
+            return value[:512]
         if isinstance(value, float):
             return value if math.isfinite(value) else None
         if isinstance(value, Mapping):
             return {
                 str(key)[:96]: cls._json_safe(item, depth + 1)
-                for key, item in list(value.items())[:256]
+                for key, item in islice(value.items(), 256)
             }
         if isinstance(value, (tuple, list)):
             return [
@@ -450,10 +453,9 @@ class WorkerRegistry:
                 raw = provider()
                 if not isinstance(raw, Mapping):
                     raise TypeError("worker snapshot provider must return a mapping")
-                raw_copy = dict(raw)
-                state = self._normalize_state(raw_copy)
-                details = self._json_safe(raw_copy)
-                available = raw_copy.get("available")
+                state = self._normalize_state(raw)
+                details = self._json_safe(raw)
+                available = raw.get("available")
                 if not isinstance(available, bool):
                     available = state in {"running", "stopping", "paused"}
             except Exception as exc:

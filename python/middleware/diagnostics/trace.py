@@ -4,7 +4,10 @@ No image, tensor, NumPy array, or arbitrary object payload is accepted into the
 trace. The recorder is deliberately independent of the control decision path.
 """
 from collections import deque
+from collections.abc import Mapping
+from itertools import islice
 import json
+import math
 from pathlib import Path
 import threading
 import time
@@ -41,12 +44,18 @@ class TraceRecorder:
         if not isinstance(details, dict):
             raise TypeError("trace details must be a dictionary of scalar values")
         result = {}
-        for key, value in list(details.items())[:16]:
+        for key, value in islice(details.items(), 16):
             if not isinstance(key, str):
                 continue
+            if isinstance(value, str):
+                value = value[:160]
+            elif isinstance(value, float):
+                if not math.isfinite(value):
+                    continue
+            elif isinstance(value, int) and not isinstance(value, bool):
+                if value.bit_length() > 63:
+                    continue
             if value is None or isinstance(value, (str, int, float, bool)):
-                if isinstance(value, str):
-                    value = value[:160]
                 result[key[:64]] = value
         return result
 
@@ -54,15 +63,26 @@ class TraceRecorder:
     def _frame_key_value(frame_key):
         if frame_key is None:
             return None
-        if callable(getattr(frame_key, "as_dict", None)):
-            return frame_key.as_dict()
-        if isinstance(frame_key, dict):
+        data = frame_key
+        as_dict = getattr(frame_key, "as_dict", None)
+        if callable(as_dict):
+            try:
+                data = as_dict()
+            except Exception:
+                return None
+        if isinstance(data, Mapping):
+            run_id = data.get("run_id")
+            source_epoch = data.get("source_epoch")
+            sequence = data.get("sequence")
             return {
-                "run_id": str(frame_key.get("run_id", ""))[:64],
-                "source_epoch": str(frame_key.get("source_epoch", ""))[:64],
-                "sequence": frame_key.get("sequence"),
+                "run_id": run_id[:64] if isinstance(run_id, str) else None,
+                "source_epoch": source_epoch[:64] if isinstance(source_epoch, str) else None,
+                "sequence": sequence if isinstance(sequence, int) and not isinstance(sequence, bool) and sequence >= 0 else None,
             }
-        return {"value": str(frame_key)[:160]}
+        try:
+            return {"value": str(frame_key)[:160]}
+        except Exception:
+            return None
 
     def record(
         self,
@@ -87,10 +107,10 @@ class TraceRecorder:
                 if self.clock is not None and callable(getattr(self.clock, "now_ns", None))
                 else time.monotonic_ns()
             )
-        if isinstance(timestamp_ns, bool) or not isinstance(timestamp_ns, int) or timestamp_ns < 0:
+        if isinstance(timestamp_ns, bool) or not isinstance(timestamp_ns, int) or timestamp_ns < 0 or timestamp_ns.bit_length() > 63:
             raise ValueError("timestamp_ns must be a non-negative integer")
         if duration_ns is not None and (
-            isinstance(duration_ns, bool) or not isinstance(duration_ns, int) or duration_ns < 0
+            isinstance(duration_ns, bool) or not isinstance(duration_ns, int) or duration_ns < 0 or duration_ns.bit_length() > 63
         ):
             raise ValueError("duration_ns must be a non-negative integer or None")
 
@@ -138,6 +158,6 @@ class TraceRecorder:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("w", encoding="utf-8", newline="\n") as stream:
             for event in snapshot["events"]:
-                stream.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")))
+                stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
                 stream.write("\n")
         return str(target)
