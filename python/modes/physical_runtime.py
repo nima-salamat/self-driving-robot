@@ -599,10 +599,7 @@ class PhysicalModeRuntimeMixin:
             frame_rejected = (
                 getattr(exc, "recoverable_perception_frame", False) is True
             )
-            request_timed_out = (
-                isinstance(exc, TimeoutError)
-                or getattr(exc, "recoverable_perception_timeout", False) is True
-            )
+            request_timed_out = isinstance(exc, PerceptionRequestTimeout)
             if not (request_timed_out or frame_rejected):
                 raise
 

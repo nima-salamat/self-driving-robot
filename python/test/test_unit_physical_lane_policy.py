@@ -422,6 +422,18 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         self.assertEqual(control.stop_calls, [])
         self.assertFalse(control.motion_inhibited)
 
+    def test_untyped_timeout_error_is_not_downgraded_to_middleware_timeout(self):
+        runtime, control = self.make_runtime()
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(TimeoutError("camera read timeout"))
+        )
+
+        with self.assertRaisesRegex(TimeoutError, "camera read timeout"):
+            runtime._detect_lane_or_hold(object())
+
+        self.assertEqual(control.stop_calls, [])
+        self.assertFalse(control.motion_inhibited)
+
     def test_unexpected_runtime_error_is_not_downgraded_to_frame_rejection(self):
         runtime, _control = self.make_runtime()
         runtime._detect_lane = lambda _frame, _debug=None: (
