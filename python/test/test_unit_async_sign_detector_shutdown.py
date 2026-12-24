@@ -1,5 +1,6 @@
 """Shutdown guarantees for the thread-based sign detector."""
 import threading
+import time
 import unittest
 
 import numpy as np
