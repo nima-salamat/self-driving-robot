@@ -1025,6 +1025,11 @@ class StreamRuntimeMixin:
             ]
             robot = getattr(self.config, "runtime_robot", None)
             pipeline = getattr(robot, "_perception_middleware", None)
+            pipeline_snapshot = (
+                pipeline.graph()
+                if pipeline is not None and callable(getattr(pipeline, "graph", None))
+                else {}
+            )
             latest_telemetry = (
                 pipeline.latest_hardware_telemetry()
                 if pipeline is not None
@@ -1081,6 +1086,10 @@ class StreamRuntimeMixin:
                 },
                 metrics=graph.get("metrics", {}),
                 schemas=graph.get("schemas", ()),
+                runtime_options=pipeline_snapshot.get("options", {}),
+                pipeline=pipeline_snapshot.get("pipeline", {}),
+                input_health=pipeline_snapshot.get("input_health", {}),
+                trace=graph.get("trace", {}),
                 transforms={
                     "frames": graph.get("transform_frames", ()),
                     "edges": graph.get("transforms", ()),

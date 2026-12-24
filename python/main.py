@@ -79,6 +79,14 @@ def _apply_cli_overrides(config, args):
             else 2
         ) if getattr(args, "multiprocess_camera", False) else None,
         "CITY_LANE_DETECTOR": getattr(args, "city_lane_detector", None),
+        "MIDDLEWARE_ENABLED": getattr(args, "middleware_enabled", None),
+        "MIDDLEWARE_PROFILE": getattr(args, "middleware_profile", None),
+        "MIDDLEWARE_EXECUTOR": getattr(args, "middleware_executor", None),
+        "MIDDLEWARE_TRACE": getattr(args, "middleware_trace", None),
+        "MIDDLEWARE_TRACE_FILE": getattr(args, "middleware_trace_file", None),
+        "MIDDLEWARE_MAX_FRAME_AGE_MS": getattr(args, "middleware_max_frame_age_ms", None),
+        "MIDDLEWARE_REQUEST_TIMEOUT_MS": getattr(args, "middleware_request_timeout_ms", None),
+        "MIDDLEWARE_TELEMETRY_ENABLED": getattr(args, "middleware_telemetry_enabled", None),
         "STREAM_HOST": getattr(args, "stream_host", None),
         # Request access logs are a strict CLI opt-in. An omitted flag must
         # suppress noisy HTTP polling logs even if stale JSON sets it true.
@@ -339,6 +347,22 @@ if __name__ == "__main__":
         ):
             if hasattr(config, name):
                 setattr(config, name, False)
+    middleware_cli_names = (
+        "middleware_enabled", "middleware_profile", "middleware_executor",
+        "middleware_trace", "middleware_trace_file",
+        "middleware_max_frame_age_ms", "middleware_request_timeout_ms",
+        "middleware_telemetry_enabled",
+    )
+    middleware_cli_used = any(getattr(args, name, None) is not None for name in middleware_cli_names)
+    if spec.runtime_kind == "simulation" and middleware_cli_used:
+        raise SystemExit("--middleware-* options apply only to physical city/race modes")
+    if spec.runtime_kind != "simulation":
+        from middleware.runtime_options import MiddlewareRuntimeOptions
+        try:
+            MiddlewareRuntimeOptions.from_config(config)
+        except (TypeError, ValueError) as exc:
+            raise SystemExit(f"Invalid middleware configuration: {exc}") from None
+
     _validate_opt_in_features(config, args)
     _validate_selected_config(config)
 

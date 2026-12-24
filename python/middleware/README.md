@@ -258,3 +258,52 @@ compatibility is declared. Odometry and safety status remain outside middleware
 until their stateful mode-owned update paths have explicit contracts. The authenticated Stream API exposes a
 read-only, bounded diagnostics snapshot at `/api/middleware/graph` while the
 physical perception context is available.
+
+
+## Runtime profiles, freshness and tracing
+
+Physical City/Race can select a validated middleware profile before hardware
+startup:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--middleware` / `--no-middleware` | enabled | Select the process-local middleware path or the legacy direct perception path. |
+| `--middleware-profile` | `balanced` | `balanced`, `low-latency`, or `diagnostic`. |
+| `--middleware-executor` | profile-defined | `cooperative` or `event-wakeup`. |
+| `--middleware-trace` | profile-defined | `off`, `summary`, or `detailed`. |
+| `--middleware-trace-file PATH` | unset | Export the retained metadata trace as JSONL on shutdown. Requires tracing. |
+| `--middleware-max-frame-age-ms` | 250 | Maximum capture-to-consumption age for the required lane frame/result. |
+| `--middleware-request-timeout-ms` | 2000 | Maximum wall/clock budget for a lane result. |
+| `--no-middleware-telemetry` | enabled | Disable the optional read-only Arduino telemetry node. |
+
+The `balanced` profile preserves the cooperative dispatcher and disables trace
+collection. `low-latency` enables event notifications from TopicBus to the
+managed runner, but dispatch remains single-owner and cooperative; it is not a
+preemptive EventsExecutor and makes no latency guarantee. `diagnostic` enables
+a bounded detailed trace. All profiles retain copy-mode frame ownership.
+
+Each captured frame is identified by `(run_id, source_epoch, sequence)`.
+The bounded `PipelineCoordinator` tracks capture, lane queue, lane inference
+and mode-result wait stages. `FreshnessGuard` rejects future timestamps,
+expired pipeline deadlines and source ages beyond the configured bound before
+a lane result is returned to City/Race. A rejected or timed-out required lane
+result still travels through the existing physical-mode SAFE_STOP path.
+
+The trace is metadata-only: it does not store images, tensors or arbitrary
+callback objects. The runtime graph exposes recent trace events, bounded
+per-frame stage timings, and separate camera/lane/telemetry input freshness
+alongside Node/worker execution liveness. Arduino telemetry freshness is
+diagnostic only and does not change motor policy.
+
+Example:
+
+```bash
+python main.py --mode city --middleware-profile diagnostic \
+  --middleware-trace-file output/middleware-trace.jsonl
+```
+
+The `low-latency` and `event-wakeup` names describe a selectable experimental
+wakeup strategy, not an asserted performance improvement. Compare it against
+`balanced` under the same Raspberry Pi workload before adopting it as a
+default. `FrameLease` remains an API-level opt-in; the physical runtime keeps
+safe copy mode until a measured buffer-pool/release contract is introduced.

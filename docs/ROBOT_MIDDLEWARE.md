@@ -470,3 +470,26 @@ status. The odometry and safety topics are diagnostic snapshots, not new state
 authorities. Controller methods are separated behind mixins, while PID timing and
 actuation remain on the existing mode control path. The motion validator remains infrastructure-only and is not connected
 to Arduino commands.
+
+
+## Runtime controls added on feat/robot-middleware-foundation
+
+The physical middleware path now resolves an immutable `MiddlewareRuntimeOptions`
+object before creating the perception graph. See
+[`python/middleware/README.md`](../python/middleware/README.md) for all CLI flags.
+The initial implementation deliberately keeps the following constraints:
+
+- The `balanced` profile is behavior-compatible: cooperative dispatch, copy-mode
+  camera frames, no trace file, and the current detector adapter semantics.
+- `low-latency` is an event-wakeup notification mode over the existing fair,
+  cooperative single-thread dispatcher. It does not create worker callback
+  concurrency or preempt blocking callbacks.
+- `diagnostic` enables a bounded metadata-only TraceRecorder and JSONL export.
+- Frame identity is `(run_id, source_epoch, sequence)`; pipeline freshness and
+  the lane-result deadline are checked before the mode consumes a result.
+- Runtime graph health separates execution liveness from camera, lane-result,
+  and buffered Arduino telemetry freshness. Telemetry freshness is not a new
+  motor interlock.
+- `--no-middleware` intentionally selects the legacy direct lane path. It does
+  not modify City/Race behavior, controller ownership, Arduino serial ownership,
+  firmware watchdog or E-stop behavior.

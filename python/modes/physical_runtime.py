@@ -233,6 +233,14 @@ class PhysicalModeRuntimeMixin:
         if getattr(type(processor), "__module__", "") == "unittest.mock":
             return None
 
+        from middleware.runtime_options import MiddlewareRuntimeOptions
+        options = MiddlewareRuntimeOptions.from_config(self.runtime_config)
+        if not options.enabled:
+            self.runtime_logger.info(
+                "Middleware disabled; using the legacy direct perception path."
+            )
+            return None
+
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed:
             return pipeline
@@ -249,9 +257,8 @@ class PhysicalModeRuntimeMixin:
             telemetry_parser=getattr(getattr(self, "control", None), "parse_status_line", None),
             controller=getattr(self, "control", None),
             odometry=getattr(self, "odometry", None),
-            request_timeout_s=getattr(
-                self.runtime_config, "MIDDLEWARE_REQUEST_TIMEOUT_S", 2.0
-            ),
+            request_timeout_s=options.request_timeout_s,
+            options=options,
             runtime_fault_handler=self._queue_middleware_runtime_fault,
         )
         self._perception_middleware = pipeline

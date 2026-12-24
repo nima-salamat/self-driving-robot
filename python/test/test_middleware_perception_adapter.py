@@ -228,7 +228,10 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         pipeline = PhysicalPerceptionPipeline(
             processor,
             mode="city",
-            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            config=SimpleNamespace(
+                DEBUG=False, STREAM=False,
+                MIDDLEWARE_MAX_FRAME_AGE_MS=1000,
+            ),
             request_timeout_s=1.5,
         )
         self.addCleanup(pipeline.shutdown)

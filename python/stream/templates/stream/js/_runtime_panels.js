@@ -31,6 +31,10 @@ async function refreshMiddlewareGraph(){
       world_state:data.world_state||{},
       transforms:data.transforms||{},
       metrics:data.metrics||{},
+      runtime_options:data.runtime_options||{},
+      pipeline:data.pipeline||{},
+      input_health:data.input_health||{},
+      trace:data.trace||{},
       journal:data.journal?{
         latest_sequence:data.journal.latest_sequence,
         dropped:data.journal.dropped,

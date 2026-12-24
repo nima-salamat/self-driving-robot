@@ -13,6 +13,7 @@ class ExecutorRunner:
     def __init__(
         self, executor, *, idle_wait_s=0.01, max_callbacks=64,
         max_duration_ns=5_000_000, shutdown_timeout_s=1.0, clock=None,
+        wakeup_mode="polling",
     ):
         if not callable(getattr(executor, "spin_once", None)):
             raise TypeError("executor must provide spin_once()")
@@ -24,8 +25,12 @@ class ExecutorRunner:
             raise ValueError("max_duration_ns must be a non-negative integer")
         if isinstance(shutdown_timeout_s, bool) or not isinstance(shutdown_timeout_s, (int, float)) or shutdown_timeout_s <= 0:
             raise ValueError("shutdown_timeout_s must be positive")
+        if wakeup_mode not in ("polling", "event-wakeup"):
+            raise ValueError("wakeup_mode must be 'polling' or 'event-wakeup'")
         self.executor = executor
         self.idle_wait_s = float(idle_wait_s)
+        self.wakeup_mode = wakeup_mode
+        self._listener_registered = False
         self.max_callbacks = max_callbacks
         self.max_duration_ns = max_duration_ns
         self.shutdown_timeout_s = float(shutdown_timeout_s)
@@ -47,7 +52,24 @@ class ExecutorRunner:
         self._last_idle_duration_ns = 0
         self._shutdown_errors = []
 
+    def _register_ready_listener(self):
+        if self.wakeup_mode != "event-wakeup" or self._listener_registered:
+            return
+        add_listener = getattr(self.executor.bus, "add_ready_listener", None)
+        if callable(add_listener):
+            add_listener(self.wake)
+            self._listener_registered = True
+
+    def _unregister_ready_listener(self):
+        if not self._listener_registered:
+            return
+        remove_listener = getattr(self.executor.bus, "remove_ready_listener", None)
+        if callable(remove_listener):
+            remove_listener(self.wake)
+        self._listener_registered = False
+
     def start(self):
+        self._register_ready_listener()
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 if self._stop_event.is_set():
@@ -71,6 +93,7 @@ class ExecutorRunner:
             except Exception:
                 self.executor.release_dispatch_owner(self)
                 self._thread = None
+                self._unregister_ready_listener()
                 raise
         if not self._started_event.wait(1.0):
             self.stop()
@@ -141,6 +164,7 @@ class ExecutorRunner:
             with self._lock:
                 self._callback_executing = False
                 self._running = False
+            self._unregister_ready_listener()
             try:
                 self.executor.release_dispatch_owner(self)
             except Exception as exc:
@@ -167,6 +191,7 @@ class ExecutorRunner:
     def stop(self, timeout_s=None):
         thread = self._thread
         if thread is None or not thread.is_alive():
+            self._unregister_ready_listener()
             return ()
         self._stop_event.set()
         self._wake_event.set()
@@ -208,6 +233,7 @@ class ExecutorRunner:
                 "last_idle_duration_ns": self._last_idle_duration_ns,
                 "shutdown_errors": tuple(self._shutdown_errors),
                 "idle_wait_s": self.idle_wait_s,
+                "wakeup_mode": self.wakeup_mode,
                 "max_callbacks": self.max_callbacks,
                 "max_duration_ns": self.max_duration_ns,
             }

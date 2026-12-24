@@ -74,6 +74,75 @@ def parse_args(argv=None):
         help="Run mode: city/race for hardware; carla/avis/avis-race for simulators (default: city).",
     )
 
+    middleware_group = parser.add_mutually_exclusive_group()
+    middleware_group.add_argument(
+        "--middleware",
+        dest="middleware_enabled",
+        action="store_true",
+        default=None,
+        help="Enable the process-local middleware for physical City/Race modes.",
+    )
+    middleware_group.add_argument(
+        "--no-middleware",
+        dest="middleware_enabled",
+        action="store_false",
+        default=None,
+        help="Use the legacy direct perception path in physical City/Race modes.",
+    )
+    parser.add_argument(
+        "--middleware-profile",
+        choices=("balanced", "low-latency", "diagnostic"),
+        default=None,
+        help="Middleware profile: balanced (default), experimental event-wakeup, or detailed diagnostics.",
+    )
+    parser.add_argument(
+        "--middleware-executor",
+        choices=("cooperative", "event-wakeup"),
+        default=None,
+        help="Dispatch wakeup strategy; event-wakeup keeps the cooperative single-threaded executor.",
+    )
+    parser.add_argument(
+        "--middleware-trace",
+        choices=("off", "summary", "detailed"),
+        default=None,
+        help="Bounded metadata-only pipeline tracing (default depends on profile).",
+    )
+    parser.add_argument(
+        "--middleware-trace-file",
+        default=None,
+        metavar="PATH",
+        help="Write the retained trace window as JSONL on shutdown; requires tracing.",
+    )
+    parser.add_argument(
+        "--middleware-max-frame-age-ms",
+        type=_positive_finite_fps,
+        default=None,
+        metavar="MS",
+        help="Reject lane frames/results older than this age (default: 250 ms).",
+    )
+    parser.add_argument(
+        "--middleware-request-timeout-ms",
+        type=_positive_finite_fps,
+        default=None,
+        metavar="MS",
+        help="Maximum wait for a lane result (default: 2000 ms).",
+    )
+    middleware_telemetry_group = parser.add_mutually_exclusive_group()
+    middleware_telemetry_group.add_argument(
+        "--middleware-telemetry",
+        dest="middleware_telemetry_enabled",
+        action="store_true",
+        default=None,
+        help="Publish read-only buffered Arduino telemetry in the middleware graph.",
+    )
+    middleware_telemetry_group.add_argument(
+        "--no-middleware-telemetry",
+        dest="middleware_telemetry_enabled",
+        action="store_false",
+        default=None,
+        help="Disable the optional read-only Arduino telemetry node.",
+    )
+
     parser.add_argument(
         "--target-fps",
         type=_positive_finite_fps,

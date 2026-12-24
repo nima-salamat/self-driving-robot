@@ -1,6 +1,6 @@
 """Composition root for the complete process-local robot runtime."""
 from ..communication import ActionRegistry, ServiceRegistry, TopicBus
-from ..diagnostics import Metrics
+from ..diagnostics import Metrics, TraceRecorder
 from ..journal import EventJournal
 from ..messages.schemas import register_message_schemas
 from ..runtime import Executor, ExecutorRunner
@@ -17,7 +17,10 @@ from .registry import NodeRegistry
 class MiddlewareContext:
     """Owns shared middleware services and their deterministic shutdown order."""
 
-    def __init__(self, clock=None, *, max_timers=128, fault_history_limit=256):
+    def __init__(
+        self, clock=None, *, max_timers=128, fault_history_limit=256,
+        trace_mode="off", trace_capacity=2048,
+    ):
         self.clock = clock if clock is not None else SystemClock()
         if not callable(getattr(self.clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
@@ -26,6 +29,9 @@ class MiddlewareContext:
         self.schemas = SchemaRegistry()
         register_message_schemas(self.schemas)
         self.metrics = Metrics()
+        self.trace = TraceRecorder(
+            trace_mode, capacity=trace_capacity, clock=self.clock
+        )
         self.bus = TopicBus(
             clock=self.clock, schema_registry=self.schemas, metrics=self.metrics
         )
@@ -166,6 +172,7 @@ class MiddlewareContext:
                 "values": world_state_values,
             },
             "metrics": self.metrics.snapshot(),
+            "trace": self.trace.snapshot(limit=32),
             "schemas": self.schemas.describe(),
             "transforms": self.transforms.describe(),
             "transform_frames": self.transforms.frames(),

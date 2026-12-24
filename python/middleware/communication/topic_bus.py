@@ -27,6 +27,32 @@ class TopicBus:
         self._subscriptions = {}
         self._publishers = {}
         self._topic_types = {}
+        self._ready_listeners = set()
+
+    def add_ready_listener(self, callback):
+        """Register a lightweight callback invoked after samples enter queues."""
+        if not callable(callback):
+            raise TypeError("ready listener must be callable")
+        with self._lock:
+            self._ready_listeners.add(callback)
+        return callback
+
+    def remove_ready_listener(self, callback):
+        with self._lock:
+            existed = callback in self._ready_listeners
+            self._ready_listeners.discard(callback)
+            return existed
+
+    def _notify_ready(self):
+        with self._lock:
+            listeners = tuple(self._ready_listeners)
+        for callback in listeners:
+            try:
+                callback()
+            except Exception:
+                # A wake notification is advisory and must never reject a sample.
+                if self.metrics is not None:
+                    self.metrics.try_increment("topic.ready_listener_errors")
 
     def _register_type(self, topic, message_type):
         validate_endpoint_name(topic, kind="topic")
@@ -358,6 +384,8 @@ class TopicBus:
                 except Exception:
                     # Diagnostics must never alter data-plane delivery semantics.
                     pass
+        if any(accepted_counts):
+            self._notify_ready()
         return tuple(accepted_counts)
 
     def unsubscribe(self, subscription):

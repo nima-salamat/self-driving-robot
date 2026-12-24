@@ -1,5 +1,6 @@
 """Middleware lane-perception node and synchronous physical-mode bridge."""
 from collections import OrderedDict
+from dataclasses import replace
 import logging
 import math
 import threading
@@ -12,6 +13,8 @@ from ..communication import PERCEPTION_LATEST, SENSOR_LATEST
 from ..core.node import Node
 from ..messages import ArduinoTelemetry, ImageFrame, LanePerception, MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
+from ..pipeline import FrameKey, FreshnessGuard, PipelineCoordinator
+from ..runtime_options import MiddlewareRuntimeOptions
 from .camera import CameraFramePublisher
 
 logger = logging.getLogger(__name__)
@@ -51,6 +54,11 @@ class LanePerceptionNode(Node):
         frame_topic="/sensors/camera/image_resized",
         result_topic="/perception/lane",
         source_epoch=None,
+        frame_qos=None,
+        pipeline_coordinator=None,
+        trace_recorder=None,
+        run_id=None,
+        max_frame_age_ns=250_000_000,
         namespace="/",
         remappings=None,
     ):
@@ -67,6 +75,17 @@ class LanePerceptionNode(Node):
         self.config = config
         self.frame_topic = frame_topic
         self.result_topic = result_topic
+        self.frame_qos = frame_qos if frame_qos is not None else SENSOR_LATEST
+        self.pipeline_coordinator = pipeline_coordinator
+        self.trace_recorder = trace_recorder
+        self.run_id = run_id
+        if (
+            isinstance(max_frame_age_ns, bool)
+            or not isinstance(max_frame_age_ns, int)
+            or max_frame_age_ns < 1
+        ):
+            raise ValueError("max_frame_age_ns must be a positive integer")
+        self.max_frame_age_ns = max_frame_age_ns
         self.source_epoch = source_epoch or uuid.uuid4().hex
         if not isinstance(self.source_epoch, str) or not self.source_epoch:
             raise ValueError("source_epoch must be a non-empty string")
@@ -93,8 +112,18 @@ class LanePerceptionNode(Node):
             self, self.result_topic, LanePerception, qos=PERCEPTION_LATEST
         )
         self._frame_subscription = create_schema_subscription(
-            self, self.frame_topic, ImageFrame, self._on_frame, qos=SENSOR_LATEST
+            self, self.frame_topic, ImageFrame, self._on_frame, qos=self.frame_qos
         )
+
+    def _frame_key(self, header):
+        if self.pipeline_coordinator is None or not self.run_id:
+            return None
+        try:
+            return FrameKey(
+                self.run_id, header.source_epoch, header.sequence
+            )
+        except (AttributeError, TypeError, ValueError):
+            return None
 
     def set_debug_frame(self, sequence, debug_frame):
         """Attach the exact legacy debug canvas to its matching captured frame."""
@@ -309,6 +338,16 @@ class LanePerceptionNode(Node):
                     self.metrics.try_increment("perception.worker_dropped_frames")
             self._pending_frame = (image, debug_frame)
             self._worker_condition.notify()
+        frame_key = self._frame_key(image.header)
+        if frame_key is not None and self.pipeline_coordinator is not None:
+            now_ns = self.bus.clock.now_ns()
+            self.pipeline_coordinator.start_stage(
+                frame_key, "lane_queue", timestamp_ns=now_ns
+            )
+            self.pipeline_coordinator.finish_stage(
+                frame_key, "lane_queue", outcome="accepted",
+                timestamp_ns=now_ns,
+            )
 
     def _process_frame(self, image, debug_frame=None):
         sequence = image.header.sequence
@@ -317,7 +356,35 @@ class LanePerceptionNode(Node):
                 self._cancelled_sequences.pop(sequence, None)
             return
         started_ns = time.monotonic_ns()
+        frame_key = self._frame_key(image.header)
+        stage_started = False
         try:
+            now_ns = self.bus.clock.now_ns()
+            freshness = FreshnessGuard.check_header(
+                image.header,
+                now_ns=now_ns,
+                max_age_ns=self.max_frame_age_ns,
+            )
+            if not freshness.fresh:
+                if frame_key is not None and self.pipeline_coordinator is not None:
+                    self.pipeline_coordinator.finish_frame(
+                        frame_key, status="rejected", reason=freshness.reason,
+                        timestamp_ns=now_ns,
+                    )
+                if self.trace_recorder is not None:
+                    self.trace_recorder.record(
+                        "frame_rejected", frame_key=frame_key,
+                        timestamp_ns=now_ns, outcome=freshness.reason,
+                        details={"age_ns": freshness.age_ns},
+                    )
+                raise RuntimeError(
+                    f"frame {sequence} rejected by freshness guard: {freshness.reason}"
+                )
+            if frame_key is not None and self.pipeline_coordinator is not None:
+                self.pipeline_coordinator.start_stage(
+                    frame_key, "lane_inference", timestamp_ns=now_ns
+                )
+                stage_started = True
             # Give the stateful legacy processor a writable working array.
             working_frame = np.array(image.data, copy=True, order="C")
             if debug_frame is None and (
@@ -358,6 +425,12 @@ class LanePerceptionNode(Node):
             self.last_processed_sequence = sequence
             self.last_error_sequence = None
             self.last_error = None
+            if frame_key is not None and self.pipeline_coordinator is not None:
+                self.pipeline_coordinator.finish_stage(
+                    frame_key, "lane_inference", outcome="ok",
+                    timestamp_ns=self.bus.clock.now_ns(),
+                )
+                stage_started = False
             if self.metrics is not None:
                 self.metrics.try_increment("perception.frames_processed")
                 self.metrics.try_increment(
@@ -373,6 +446,16 @@ class LanePerceptionNode(Node):
                 )
             self.heartbeat()
         except Exception as exc:
+            if stage_started and frame_key is not None and self.pipeline_coordinator is not None:
+                self.pipeline_coordinator.finish_stage(
+                    frame_key, "lane_inference", outcome="failed",
+                    timestamp_ns=self.bus.clock.now_ns(),
+                    details={"error": type(exc).__name__},
+                )
+                self.pipeline_coordinator.finish_frame(
+                    frame_key, status="failed", reason=str(exc),
+                    timestamp_ns=self.bus.clock.now_ns(),
+                )
             self.last_error_sequence = sequence
             self.last_error = exc
             if self._callback_error_handler is not None:
@@ -422,7 +505,7 @@ class PhysicalPerceptionPipeline:
         self, processor, *, mode, config, sign_worker=None,
         apriltag_detector=None, traffic_light_detector=None, object_detector=None,
         arduino_connection=None, telemetry_parser=None, controller=None, odometry=None,
-        request_timeout_s=2.0, runtime_fault_handler=None,
+        request_timeout_s=None, runtime_fault_handler=None, options=None,
     ):
         if mode not in {"city", "race"}:
             raise ValueError("mode must be 'city' or 'race'")
@@ -430,12 +513,25 @@ class PhysicalPerceptionPipeline:
             raise TypeError("processor must provide detect(frame, debug_frame=None)")
         if config is None:
             raise ValueError("mode config is required")
-        if isinstance(request_timeout_s, bool) or not isinstance(request_timeout_s, (int, float)) or request_timeout_s <= 0:
-            raise ValueError("request_timeout_s must be positive")
+        if request_timeout_s is not None and (
+            isinstance(request_timeout_s, bool)
+            or not isinstance(request_timeout_s, (int, float))
+            or not math.isfinite(float(request_timeout_s))
+            or request_timeout_s <= 0
+        ):
+            raise ValueError("request_timeout_s must be finite and positive")
         if runtime_fault_handler is not None and not callable(runtime_fault_handler):
             raise TypeError("runtime_fault_handler must be callable or None")
 
         from ..core.context import MiddlewareContext
+        if options is None:
+            options = MiddlewareRuntimeOptions.from_config(config)
+        if not isinstance(options, MiddlewareRuntimeOptions):
+            raise TypeError("options must be MiddlewareRuntimeOptions")
+        if not options.enabled:
+            raise ValueError("cannot construct PhysicalPerceptionPipeline when middleware is disabled")
+        if request_timeout_s is not None:
+            options = replace(options, request_timeout_s=float(request_timeout_s))
         from .detectors import (
             AprilTagDetectionClient, AprilTagDetectionNode,
             ObjectDetectionClient, ObjectDetectionNode,
@@ -446,12 +542,25 @@ class PhysicalPerceptionPipeline:
         self.mode = mode
         self.config = config
         self.controller = controller
-        self.context = MiddlewareContext()
+        self.options = options
+        self.request_timeout_s = options.request_timeout_s
+        self.context = MiddlewareContext(
+            trace_mode=options.trace_mode,
+            trace_capacity=options.trace_capacity,
+        )
+        self.trace = self.context.trace
+        self.run_id = uuid.uuid4().hex
+        self.coordinator = PipelineCoordinator(
+            trace=self.trace, max_frames=128
+        )
+        self._frame_keys = OrderedDict()
+        self._frame_deadlines = OrderedDict()
+        self._last_frame_timestamp_ns = None
+        self._last_lane_result_at_ns = None
         self.context.parameters.set_safety_guard(
             self._safety_parameter_change_allowed
         )
         self.closed = False
-        self.request_timeout_s = float(request_timeout_s)
         self.runtime_fault_handler = runtime_fault_handler
         self._observations = OrderedDict()
         self._observation_errors = OrderedDict()
@@ -466,6 +575,11 @@ class PhysicalPerceptionPipeline:
         self.resized_topic = "/sensors/camera/image_resized"
         self.result_topic = f"/perception/{mode}/lane"
         self.detector_nodes = {}
+        self.frame_qos = replace(
+            SENSOR_LATEST,
+            max_age_ns=options.max_frame_age_ns,
+            max_queue_age_ns=options.max_queue_age_ns,
+        )
 
         try:
             self.camera_node = self.context.create_node(
@@ -475,7 +589,7 @@ class PhysicalPerceptionPipeline:
                 self.camera_node,
                 raw_topic="~/image_raw",
                 resized_topic="~/image_resized",
-                qos=SENSOR_LATEST,
+                qos=self.frame_qos,
                 copy_payload=True,
             )
             self.perception_node = self.context.create_node(
@@ -487,6 +601,11 @@ class PhysicalPerceptionPipeline:
                     "config": config,
                     "frame_topic": self.resized_topic,
                     "result_topic": self.result_topic,
+                    "frame_qos": self.frame_qos,
+                    "pipeline_coordinator": self.coordinator,
+                    "trace_recorder": self.trace,
+                    "run_id": self.run_id,
+                    "max_frame_age_ns": options.max_frame_age_ns,
                 },
                 dependencies=(self.camera_node.fully_qualified_name,),
                 heartbeat_timeout_ns=getattr(
@@ -593,7 +712,8 @@ class PhysicalPerceptionPipeline:
             )
             self.telemetry_node = None
             if (
-                arduino_connection is not None
+                self.options.telemetry_enabled
+                and arduino_connection is not None
                 and bool(getattr(arduino_connection, "enabled", False))
                 and callable(telemetry_parser)
             ):
@@ -629,7 +749,12 @@ class PhysicalPerceptionPipeline:
                 self._receive_perception_error
             )
             self.context.start()
-            self.runner = self.context.start_runner()
+            self.runner = self.context.start_runner(
+                wakeup_mode=(
+                    "event-wakeup"
+                    if self.options.executor == "event-wakeup" else "polling"
+                ),
+            )
         except Exception:
             cleanup_errors = self.context.shutdown()
             for error in cleanup_errors or ():
@@ -681,18 +806,52 @@ class PhysicalPerceptionPipeline:
             raise RuntimeError("physical perception pipeline is closed")
         with self._capture_lock:
             sequence = self.camera_frames.next_sequence
+            captured_at_ns = (
+                self.context.clock.now_ns()
+                if timestamp_ns is None else timestamp_ns
+            )
+            frame_key = FrameKey(
+                self.run_id, self.camera_frames.source_epoch, sequence
+            )
+            deadline_ns = captured_at_ns + int(
+                self.request_timeout_s * 1_000_000_000
+            )
+            self.coordinator.begin_frame(
+                frame_key, captured_at_ns=captured_at_ns,
+                deadline_ns=deadline_ns,
+            )
+            self._frame_keys[sequence] = frame_key
+            self._frame_deadlines[sequence] = deadline_ns
+            self._last_frame_timestamp_ns = captured_at_ns
+            while len(self._frame_keys) > 64:
+                old_sequence, old_key = self._frame_keys.popitem(last=False)
+                self._frame_deadlines.pop(old_sequence, None)
+                self.coordinator.finish_frame(
+                    old_key, status="superseded",
+                    reason="frame tracking window exceeded",
+                    timestamp_ns=self.context.clock.now_ns(),
+                )
             if debug_frame is not None:
                 self.perception_node.set_debug_frame(sequence, debug_frame)
             try:
                 receipt = self.camera_frames.publish_capture(
-                    raw_frame, resized_frame, timestamp_ns=timestamp_ns
+                    raw_frame, resized_frame, timestamp_ns=captured_at_ns
                 )
-            except Exception:
+            except Exception as exc:
                 self.perception_node.discard_frame(sequence)
+                self.coordinator.finish_frame(
+                    frame_key, status="failed", reason=str(exc),
+                    timestamp_ns=self.context.clock.now_ns(),
+                )
                 raise
             if receipt.sequence != sequence:
                 self.perception_node.discard_frame(sequence)
                 self.perception_node.cancel_frame(receipt.sequence)
+                self.coordinator.finish_frame(
+                    frame_key, status="failed",
+                    reason="camera sequence changed during publication",
+                    timestamp_ns=self.context.clock.now_ns(),
+                )
                 raise RuntimeError("camera sequence changed during middleware publication")
             if debug_frame is not None:
                 with self._condition:
@@ -701,6 +860,15 @@ class PhysicalPerceptionPipeline:
                 self._published_sequences[sequence] = True
                 while len(self._published_sequences) > 32:
                     self._published_sequences.popitem(last=False)
+        self.trace.record(
+            "camera_published",
+            frame_key=frame_key,
+            timestamp_ns=self.context.clock.now_ns(),
+            details={
+                "raw_subscribers": receipt.raw_subscribers,
+                "resized_subscribers": receipt.resized_subscribers,
+            },
+        )
         if self.context.runner is not None:
             self.context.runner.wake()
         return receipt
@@ -732,6 +900,13 @@ class PhysicalPerceptionPipeline:
                 self._observation_errors.pop(receipt.sequence, None)
                 self._staged_debug_sequences.discard(receipt.sequence)
                 self.perception_node.cancel_frame(receipt.sequence)
+                stale_key = self._frame_keys.get(receipt.sequence)
+                if stale_key is not None:
+                    self.coordinator.finish_frame(
+                        stale_key, status="superseded",
+                        reason=f"newer frame {latest_sequence} already published",
+                        timestamp_ns=self.context.clock.now_ns(),
+                    )
                 raise RuntimeError(
                     f"frame {receipt.sequence} was not delivered; "
                     f"newer frame {latest_sequence} superseded it"
@@ -744,8 +919,20 @@ class PhysicalPerceptionPipeline:
             # only serves direct callers whose frame has not started dispatch yet.
             self.perception_node.set_debug_frame(receipt.sequence, debug_frame)
         clock = self.context.clock
-        deadline_ns = clock.now_ns() + int(self.request_timeout_s * 1_000_000_000)
-        wall_deadline = time.monotonic() + self.request_timeout_s
+        frame_key = self._frame_keys.get(receipt.sequence)
+        deadline_ns = self._frame_deadlines.get(receipt.sequence)
+        if deadline_ns is None:
+            deadline_ns = clock.now_ns() + int(
+                self.request_timeout_s * 1_000_000_000
+            )
+        remaining_budget_s = max(
+            0.0, (deadline_ns - clock.now_ns()) / 1_000_000_000
+        )
+        wall_deadline = time.monotonic() + remaining_budget_s
+        if frame_key is not None:
+            self.coordinator.start_stage(
+                frame_key, "mode_wait", timestamp_ns=clock.now_ns()
+            )
         if self.context.runner is not None:
             self.context.runner.wake()
         with self._condition:
@@ -768,6 +955,15 @@ class PhysicalPerceptionPipeline:
                 self.perception_node.cancel_frame(receipt.sequence)
             self._staged_debug_sequences.discard(receipt.sequence)
         if error is not None:
+            if frame_key is not None:
+                self.coordinator.finish_stage(
+                    frame_key, "mode_wait", outcome="failed",
+                    timestamp_ns=clock.now_ns(),
+                )
+                self.coordinator.finish_frame(
+                    frame_key, status="failed", reason=str(error),
+                    timestamp_ns=clock.now_ns(),
+                )
             raise RuntimeError(
                 f"{self.mode} lane detector failed for frame {receipt.sequence}: "
                 f"{type(error).__name__}: {error}"
@@ -778,10 +974,76 @@ class PhysicalPerceptionPipeline:
                 else "mode perception requests are deactivated" if self._requests_cancelled
                 else "request timed out"
             )
+            if frame_key is not None:
+                self.coordinator.finish_stage(
+                    frame_key, "mode_wait", outcome=reason,
+                    timestamp_ns=clock.now_ns(),
+                )
+                self.coordinator.finish_frame(
+                    frame_key, status="timeout", reason=reason,
+                    timestamp_ns=clock.now_ns(),
+                )
+            self.trace.record(
+                "frame_timeout", frame_key=frame_key,
+                timestamp_ns=clock.now_ns(), outcome=reason,
+            )
             raise RuntimeError(
                 f"{self.mode} lane detector {reason} for frame {receipt.sequence} "
                 f"after {self.request_timeout_s:.3f}s"
             )
+
+        if observation.header.sequence != receipt.sequence:
+            reason = "lane_result_sequence_mismatch"
+            self.coordinator.finish_frame(
+                frame_key, status="rejected", reason=reason,
+                timestamp_ns=clock.now_ns(),
+            )
+            raise RuntimeError(
+                f"{self.mode} lane result sequence did not match frame {receipt.sequence}"
+            )
+        if observation.header.timestamp_ns != receipt.timestamp_ns:
+            reason = "lane_result_timestamp_mismatch"
+            self.coordinator.finish_frame(
+                frame_key, status="rejected", reason=reason,
+                timestamp_ns=clock.now_ns(),
+            )
+            raise RuntimeError(
+                f"{self.mode} lane result timestamp did not match frame {receipt.sequence}"
+            )
+        freshness = FreshnessGuard.check_header(
+            observation.header,
+            now_ns=clock.now_ns(),
+            max_age_ns=self.options.max_frame_age_ns,
+            deadline_ns=deadline_ns,
+        )
+        if not freshness.fresh:
+            if frame_key is not None:
+                self.coordinator.finish_stage(
+                    frame_key, "mode_wait", outcome=freshness.reason,
+                    timestamp_ns=clock.now_ns(),
+                    details={"age_ns": freshness.age_ns},
+                )
+                self.coordinator.finish_frame(
+                    frame_key, status="rejected", reason=freshness.reason,
+                    timestamp_ns=clock.now_ns(),
+                )
+            raise RuntimeError(
+                f"{self.mode} lane result rejected for frame {receipt.sequence}: "
+                f"{freshness.reason}"
+            )
+        if frame_key is not None:
+            self.coordinator.finish_stage(
+                frame_key, "mode_wait", outcome="accepted",
+                timestamp_ns=clock.now_ns(),
+                details={"result_age_ns": freshness.age_ns},
+            )
+            self.coordinator.finish_frame(
+                frame_key, status="completed",
+                timestamp_ns=clock.now_ns(),
+            )
+        self._last_lane_result_at_ns = clock.now_ns()
+        self._frame_keys.pop(receipt.sequence, None)
+        self._frame_deadlines.pop(receipt.sequence, None)
         result = observation.to_dict()
         # Carry the original camera-frame provenance to the final actuator
         # validator. A fresh control timestamp must not disguise stale vision.
@@ -872,8 +1134,76 @@ class PhysicalPerceptionPipeline:
             sequence = next(reversed(self._hardware_telemetry))
             return self._hardware_telemetry[sequence]
 
+    def input_health(self):
+        """Separate worker execution liveness from freshness of real input data."""
+        now_ns = self.context.clock.now_ns()
+        frame_age = (
+            None if self._last_frame_timestamp_ns is None
+            else max(0, now_ns - self._last_frame_timestamp_ns)
+        )
+        lane_age = (
+            None if self._last_lane_result_at_ns is None
+            else max(0, now_ns - self._last_lane_result_at_ns)
+        )
+        lane_thread = getattr(self.perception_node, "_worker_thread", None)
+        telemetry = self.latest_hardware_telemetry()
+        telemetry_age = (
+            None if telemetry is None
+            else max(0, now_ns - telemetry.header.timestamp_ns)
+        )
+        optional_workers = {}
+        for name, node in self.detector_nodes.items():
+            thread = getattr(node, "_worker_thread", None)
+            worker_alive = bool(thread is not None and thread.is_alive())
+            if name == "sign":
+                worker = getattr(node, "worker", None)
+                status = getattr(worker, "status", None)
+                if callable(status):
+                    try:
+                        worker_status = status()
+                    except Exception:
+                        worker_status = None
+                else:
+                    worker_status = None
+            else:
+                worker_status = None
+            optional_workers[name] = {
+                "node_state": getattr(getattr(node, "state", None), "value", None),
+                "worker_alive": worker_alive if thread is not None else None,
+                "last_error": str(getattr(node, "last_error", ""))[:160] or None,
+                "worker_status": worker_status if isinstance(worker_status, (str, int, float, bool, type(None), dict)) else None,
+            }
+        return {
+            "camera_input": {
+                "last_frame_at_ns": self._last_frame_timestamp_ns,
+                "age_ns": frame_age,
+                "fresh": frame_age is not None and frame_age <= self.options.max_frame_age_ns,
+            },
+            "lane_worker": {
+                "thread_alive": bool(lane_thread is not None and lane_thread.is_alive()),
+                "last_result_at_ns": self._last_lane_result_at_ns,
+                "result_age_ns": lane_age,
+                "result_fresh": lane_age is not None and lane_age <= self.options.max_frame_age_ns,
+                "last_processed_sequence": self.perception_node.last_processed_sequence,
+                "last_error_sequence": self.perception_node.last_error_sequence,
+            },
+            "arduino_telemetry_source": {
+                "configured": self.telemetry_node is not None,
+                "fresh": telemetry_age is not None and telemetry_age <= 1_000_000_000,
+                "age_ns": telemetry_age,
+                "sequence": telemetry.header.sequence if telemetry is not None else None,
+            },
+            "optional_detectors": optional_workers,
+        }
+
     def graph(self):
-        return self.context.graph()
+        snapshot = self.context.graph()
+        snapshot["options"] = self.options.snapshot()
+        snapshot["pipeline"] = self.coordinator.snapshot(
+            now_ns=self.context.clock.now_ns()
+        )
+        snapshot["input_health"] = self.input_health()
+        return snapshot
 
     def _cancel_pending_requests(self, reason):
         with self._condition:
@@ -886,6 +1216,12 @@ class PhysicalPerceptionPipeline:
         self.perception_node.cancel_pending()
         for sequence in sequences:
             self.perception_node.cancel_frame(sequence)
+            frame_key = self._frame_keys.get(sequence)
+            if frame_key is not None:
+                self.coordinator.finish_frame(
+                    frame_key, status="cancelled", reason=reason,
+                    timestamp_ns=self.context.clock.now_ns(),
+                )
         for client in (
             self.apriltag_client, self.traffic_light_client,
             self.object_client, self.sign_client,
@@ -916,4 +1252,13 @@ class PhysicalPerceptionPipeline:
             self._staged_debug_sequences.clear()
             self._condition.notify_all()
         self._cancel_pending_requests("middleware pipeline is shutting down")
-        return self.context.shutdown()
+        errors = list(self.context.shutdown())
+        if self.options.trace_path and self.trace.mode != "off":
+            try:
+                self.trace.export_jsonl(self.options.trace_path)
+            except Exception as exc:
+                errors.append(
+                    f"trace export: {type(exc).__name__}: {exc}"
+                )
+                logger.exception("Could not export middleware trace")
+        return tuple(errors)

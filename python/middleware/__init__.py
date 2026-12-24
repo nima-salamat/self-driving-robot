@@ -12,7 +12,7 @@ from .core import (
     NodeRegistry, ParameterDescriptor, ParameterEvent, ParameterStore,
     SystemClock,
 )
-from .diagnostics import Metrics
+from .diagnostics import Metrics, TraceRecorder
 from .journal import EventJournal, JournalEvent
 from .messages import ArduinoTelemetry, FrameLease, FrameLeaseHandle, ImageFrame, MessageHeader, MotionCommand
 from .runtime import Executor, ExecutorRunner, Timer, TimerEvent
@@ -20,6 +20,8 @@ from .schema import MessageSchema, SchemaRegistry
 from .state import StateConflict, StateStore
 from .supervisor import NodePolicy, RuntimeSupervisor
 from .tf import Transform3D, TransformBuffer, TransformStamped
+from .pipeline import FrameKey, FreshnessGuard, FreshnessResult, PipelineCoordinator
+from .runtime_options import MiddlewareRuntimeOptions
 from .safety import (
     CommandSafetyState, CommandValidationResult, MotionCommandLimits,
     MotionCommandValidator,
@@ -38,5 +40,6 @@ __all__ = [
     "SystemClock", "Timer", "TimerEvent", "TopicBus", "Transform3D",
     "TransformBuffer", "TransformStamped", "qos_compatibility",
     "CommandSafetyState", "CommandValidationResult", "MotionCommandLimits",
-    "MotionCommandValidator",
+    "MotionCommandValidator", "TraceRecorder", "FrameKey", "FreshnessGuard",
+    "FreshnessResult", "PipelineCoordinator", "MiddlewareRuntimeOptions",
 ]
