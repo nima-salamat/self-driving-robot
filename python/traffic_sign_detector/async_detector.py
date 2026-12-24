@@ -27,6 +27,7 @@ class AsyncSignDetector:
         self._closed = False
         self._paused = False  # phase-owned pause, managed by pause()/resume()
         self._requests_enabled = True  # operator-owned gate, independent of phase state
+        self._hide_rejected_debug = False
         self._active = False
         self._idle_event = threading.Event()
         self._idle_event.set()
@@ -118,6 +119,11 @@ class AsyncSignDetector:
             if not self._closed and not self._stop.is_set():
                 self._requests_enabled = True
 
+    def set_debug_overlay_options(self, *, hide_rejected=False):
+        """Update presentation-only sign diagnostics without changing inference."""
+        with self._lock:
+            self._hide_rejected_debug = bool(hide_rejected)
+
     def wait_until_idle(self, timeout=None):
         """Wait for any inference already in flight to finish."""
         return self._idle_event.wait(timeout)
@@ -158,6 +164,14 @@ class AsyncSignDetector:
 
             started = time.monotonic()
             try:
+                with self._lock:
+                    hide_rejected_debug = self._hide_rejected_debug
+                overlay_setter = getattr(
+                    self.detector, "set_debug_overlay_options", None
+                )
+                if callable(overlay_setter):
+                    overlay_setter(hide_rejected=hide_rejected_debug)
+
                 if confidence_threshold is None and target_sign_types is None:
                     result = self.detector.process_frame(frame, debug_frame=debug_frame)
                 else:
