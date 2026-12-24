@@ -398,7 +398,7 @@ class StopHoldModeTests(unittest.TestCase):
                     robot.close.assert_called_once()
                     continue
 
-                robot.sign_detector.latest.assert_called_once()
+                robot.sign_detector.latest.assert_called_once_with(max_age_s=config.SIGN_RESULT_MAX_AGE)
                 robot.sign_detector.submit.assert_not_called()
                 self.assertTrue(robot.stop_hold.active)
                 self.assertEqual(robot.control.commands, ["stop\n"])
