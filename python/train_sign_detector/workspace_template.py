@@ -271,6 +271,34 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  .frame-shell{height:clamp(220px,42vh,360px)}
  .side-title{align-items:flex-start;flex-direction:column}
 }
+/* Let the capture workspace use the remaining first-screen height.
+   The gallery intentionally stays below the fold. */
+@media(min-width:981px){
+ .workspace-grid{
+  height:calc(100vh - 98px);
+  height:calc(100svh - 98px);
+  min-height:0;
+ }
+ .camera-panel{min-height:0}
+ .camera-stage{
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+ }
+ .frame-shell{
+  flex:1 1 auto;
+  width:100%;
+  height:auto;
+  min-height:0;
+  max-height:none;
+ }
+ .side-panel{min-height:0}
+}
+@media(max-width:980px){
+ .workspace-grid{height:auto;min-height:0}
+ .camera-stage{flex:0 0 auto;display:block}
+ .frame-shell{flex:none}
+}
 </style>
 </head>
 <body>
