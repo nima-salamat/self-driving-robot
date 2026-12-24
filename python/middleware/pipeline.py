@@ -5,6 +5,22 @@ import threading
 import time
 
 
+class PerceptionRequestTimeout(RuntimeError):
+    """The lane request exceeded its pipeline deadline; a new frame may recover."""
+
+    recoverable_perception_timeout = True
+
+    def __init__(self, *, sequence=None, timeout_s=None):
+        self.sequence = sequence
+        self.timeout_s = timeout_s
+        detail = "lane perception request timed out"
+        if sequence is not None:
+            detail += f" for frame {sequence}"
+        if timeout_s is not None:
+            detail += f" after {float(timeout_s):.3f}s"
+        super().__init__(detail)
+
+
 class PerceptionFrameRejected(RuntimeError):
     """A captured frame is unusable, but the perception runtime can continue."""
 

@@ -9,7 +9,7 @@ PYTHON_ROOT = Path(__file__).resolve().parents[1]
 if str(PYTHON_ROOT) not in sys.path:
     sys.path.insert(0, str(PYTHON_ROOT))
 
-from middleware.pipeline import PerceptionFrameRejected
+from middleware.pipeline import PerceptionFrameRejected, PerceptionRequestTimeout
 from controller.physical_lane_policy import (
     PhysicalLanePolicy,
     apply_physical_lane_policy,
@@ -391,6 +391,36 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         # physical lane-policy release path; a valid detection alone is not
         # allowed to clear the actuator inhibit here.
         self.assertTrue(control.motion_inhibited)
+
+    def test_typed_request_timeout_latches_safe_stop(self):
+        runtime, control = self.make_runtime()
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(
+                PerceptionRequestTimeout(sequence=17, timeout_s=2.0)
+            )
+        )
+
+        self.assertIsNone(runtime._detect_lane_or_hold(object()))
+        self.assertTrue(control.motion_inhibited)
+        self.assertEqual(control.stop_calls, ["perception_safety_stop"])
+        self.assertIn(
+            ("perception_request_timeout", True),
+            [(name, active) for name, active, _ in runtime.runtime_faults],
+        )
+
+    def test_runtime_error_containing_timeout_words_is_not_downgraded(self):
+        runtime, control = self.make_runtime()
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(
+                RuntimeError("request timed out in an unrelated detector callback")
+            )
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "unrelated detector callback"):
+            runtime._detect_lane_or_hold(object())
+
+        self.assertEqual(control.stop_calls, [])
+        self.assertFalse(control.motion_inhibited)
 
     def test_unexpected_runtime_error_is_not_downgraded_to_frame_rejection(self):
         runtime, _control = self.make_runtime()

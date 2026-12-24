@@ -14,7 +14,8 @@ from ..core.node import Node
 from ..messages import ArduinoTelemetry, ImageFrame, LanePerception, MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from ..pipeline import (
-    FrameKey, FreshnessGuard, PerceptionFrameRejected, PipelineCoordinator,
+    FrameKey, FreshnessGuard, PerceptionFrameRejected, PerceptionRequestTimeout,
+    PipelineCoordinator,
 )
 from ..runtime import LatestFrameMailbox, WorkerManager, WorkerRegistry
 from ..runtime_options import MiddlewareRuntimeOptions
@@ -1168,6 +1169,11 @@ class PhysicalPerceptionPipeline:
                 "frame_timeout", frame_key=frame_key,
                 timestamp_ns=clock.now_ns(), outcome=reason,
             )
+            if reason == "request timed out":
+                raise PerceptionRequestTimeout(
+                    sequence=receipt.sequence,
+                    timeout_s=self.request_timeout_s,
+                )
             raise RuntimeError(
                 f"{self.mode} lane detector {reason} for frame {receipt.sequence} "
                 f"after {self.request_timeout_s:.3f}s"

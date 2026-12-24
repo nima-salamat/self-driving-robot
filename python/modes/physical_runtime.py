@@ -11,6 +11,7 @@ import logging
 import math
 import time
 
+from middleware.pipeline import PerceptionRequestTimeout
 from traffic_sign_detector.stop_hold import StopSignHold
 from utils.processing_rate import DEFAULT_TARGET_FPS, ProcessingRateController
 
@@ -554,11 +555,11 @@ class PhysicalModeRuntimeMixin:
 
 
     def _detect_lane_or_hold(self, frame, debug_frame=None):
-        """Turn a transient middleware deadline into a confirmed safe hold.
+        """Convert typed frame rejection/deadline outcomes into a confirmed safe hold.
 
-        A detector timeout invalidates this frame, not the entire physical
-        runtime. The next fresh frame may recover perception, but motion remains
-        inhibited until the existing fresh-lane release path confirms recovery.
+        Only explicit middleware outcome types are recoverable here. Unexpected
+        RuntimeErrors must remain visible as programming/runtime faults rather
+        than being classified by matching human-readable exception text.
         """
         if self._consume_middleware_runtime_fault():
             return None
@@ -600,7 +601,7 @@ class PhysicalModeRuntimeMixin:
             )
             request_timed_out = (
                 isinstance(exc, TimeoutError)
-                or "request timed out" in str(exc).lower()
+                or getattr(exc, "recoverable_perception_timeout", False) is True
             )
             if not (request_timed_out or frame_rejected):
                 raise
