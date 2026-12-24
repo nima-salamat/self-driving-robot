@@ -93,8 +93,13 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 #selection_canvas.test-mode{pointer-events:none;cursor:default}
 .dataset-home{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 9px;font-size:10px;color:#b9eefa;border-color:rgba(65,201,232,.3);background:rgba(65,201,232,.07);white-space:nowrap}
 .gallery-path-actions{display:flex;align-items:center;gap:8px}
-.banner{display:none;margin:0 0 14px;padding:10px 13px;border:1px solid var(--line);border-radius:10px;font-size:12px}
-.banner.show{display:block}.banner.error{color:#ffdce1;border-color:rgba(244,119,135,.35);background:rgba(244,119,135,.08)}.banner.success{color:#c8f7df;border-color:rgba(66,211,146,.3);background:rgba(66,211,146,.07)}.banner.info{color:#c4edfa;background:rgba(65,201,232,.07)}
+.toast-host{position:fixed;right:18px;bottom:18px;z-index:1000;width:min(360px,calc(100vw - 32px));display:grid;gap:8px;pointer-events:none}
+.toast{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:11px;font-size:12px;line-height:1.4;overflow-wrap:anywhere;box-shadow:0 12px 34px rgba(0,0,0,.38);backdrop-filter:blur(16px);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .16s ease,transform .16s ease,visibility .16s}
+.toast.show{opacity:1;visibility:visible;transform:translateY(0)}
+.toast.error{color:#ffdce1;border-color:rgba(244,119,135,.42);background:rgba(48,22,34,.94)}
+.toast.success{color:#c8f7df;border-color:rgba(66,211,146,.38);background:rgba(14,42,37,.94)}
+.toast.info{color:#c4edfa;border-color:rgba(65,201,232,.34);background:rgba(13,34,49,.94)}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
 .gallery-panel{margin-top:18px}
 .gallery-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:17px 18px;border-bottom:1px solid var(--line)}
 .gallery-heading{display:flex;align-items:center;gap:10px}
@@ -344,7 +349,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  <div class="top-meta"><span><i id="camera_dot" class="dot warn"></i><span id="camera_state">Connecting camera</span></span><span class="top-extra" id="resolution_meta">—</span><span class="pill" id="total_count">0 samples</span></div>
 </header>
 <main class="page">
- <div id="banner" class="banner"></div>
+
  <section class="workspace-grid">
   <article class="panel camera-panel">
    <div class="panel-head">
@@ -473,6 +478,10 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  <div class="footer-note">Samples are saved as colour crops under collected_dataset/&lt;class_id&gt;/ and can be passed directly to the training pipeline.</div>
 </main>
 
+<div class="toast-host" aria-live="polite" aria-atomic="true">
+ <div id="banner" class="toast" role="status"></div>
+</div>
+
 <div class="modal" id="sample_modal">
  <div class="modal-card">
   <div class="modal-head"><div class="modal-title" id="modal_title">Sample</div><button id="modal_close">Close ✕</button></div>
@@ -541,8 +550,11 @@ let selectedSamples = new Map(), selectionAnchorKey = null, bulkDeleteBusy = fal
 let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
 function banner(message, kind="info"){
- const el=$("banner");el.textContent=message||"Unknown error";el.className="banner show "+kind;
- clearTimeout(banner.timer);banner.timer=setTimeout(()=>{el.className="banner";},4200);
+ const el=$("banner");
+ el.textContent=message||"Unknown error";
+ el.className="toast show "+kind;
+ clearTimeout(banner.timer);
+ banner.timer=setTimeout(()=>{el.className="toast";},3200);
 }
 function htmlEscape(value){
  return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
