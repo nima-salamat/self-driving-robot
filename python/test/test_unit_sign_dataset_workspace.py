@@ -225,6 +225,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     'id="delete_review_modal"',
                     'id="delete_review_list"',
                     'id="confirm_bulk_delete"',
+                    'id="frame_shell"',
+                    'id="save_sample"',
                     'data-view="folders"',
                     'data-view="large"',
                     'data-view="details"',
@@ -250,6 +252,15 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('renderDeleteReview()', scripts[0])
                 self.assertIn('"/api/test/frame.jpg"', scripts[0])
                 self.assertIn('if(test.last_error)', scripts[0])
+                camera_actions = re.search(r'<div class="camera-actions">(.*?)</div>', page, re.DOTALL)
+                self.assertIsNotNone(camera_actions)
+                action_markup = camera_actions.group(1)
+                action_ids = ('train_model', 'test_mode', 'clear_selection', 'refresh_gallery')
+                action_positions = [action_markup.index(f'id="{item}"') for item in action_ids]
+                self.assertEqual(action_positions, sorted(action_positions))
+                self.assertIn('height:clamp(220px,43vh,440px)', page)
+                self.assertIn('shell.clientHeight-12', scripts[0])
+                self.assertNotIn('class="model-toolbar"', page)
                 node = shutil.which("node")
                 if node is None:
                     self.skipTest("Node.js is unavailable; browser script syntax not checked.")
