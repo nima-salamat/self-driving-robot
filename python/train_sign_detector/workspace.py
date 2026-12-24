@@ -304,7 +304,6 @@ class SignDatasetWorkspaceServer:
         with self._training_state_lock:
             state = dict(self._training_state)
         state["sample_count"] = self.store.count()
-        state["folders"] = self.store.folders()
         return state
 
     def start_training(self):
