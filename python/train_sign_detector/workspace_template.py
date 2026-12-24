@@ -552,7 +552,7 @@ function renderTestCandidateDiagnostics(test){
  const accepted=Math.max(0,total-rejected);
  const gate=test.rejection_enabled?"open-set gate active":"open-set gate unavailable · retrain required";
  $("test_diagnostics_summary").textContent=hideRejected
-  ?total+" candidates · "+accepted+" accepted · rejected items hidden · "+gate
+  ?total+" candidates · "+accepted+" accepted · hidden from debug · "+gate
   :total+" candidates · "+accepted+" accepted · "+rejected+" rejected · "+gate;
  if(!candidates.length){
   list.innerHTML='<div class="test-candidate-empty">No colour candidates in this frame. Red/blue proposal mask is empty.</div>';
@@ -561,7 +561,7 @@ function renderTestCandidateDiagnostics(test){
  if(!visibleCandidates.length){
   list.innerHTML='<div class="test-candidate-empty">'+
    (hideRejected
-    ?rejected+" rejected candidate(s) hidden. Turn off the filter to inspect or save them as ERROR."
+    ?rejected+" candidate(s) hidden. Turn off the filter to inspect or save them."
     :"No candidates to display.")+
    '</div>';
   return;
@@ -1256,7 +1256,7 @@ async function refreshTestStatus(){
   if(testMode){
    const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
    $("test_summary").innerHTML="Test <b>"+Number(test.detection_count||0)+" accepted · "+
-    (test.hide_reject_error?"rejected items hidden":Number(test.rejected_count||0)+" rejected")+"</b>";
+    (test.hide_reject_error?"candidates hidden":Number(test.rejected_count||0)+" rejected")+"</b>";
    const gateStatus=test.rejection_enabled
     ?"Open-set rejection is active. "
     :"No valid rejector calibration is loaded; retrain the SVM. ";
