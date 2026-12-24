@@ -182,3 +182,72 @@ class SignDatasetStore:
         except FileNotFoundError:
             pass
         return True
+
+    def delete_many(self, samples):
+        """Delete a validated batch of crops and their metadata sidecars."""
+        if not isinstance(samples, list) or not samples:
+            raise ValueError("Select at least one sample to delete.")
+
+        targets = []
+        seen = set()
+        for item in samples:
+            if not isinstance(item, dict):
+                raise ValueError("Every selected sample must include a class and filename.")
+            raw_class_id = item.get("class_id")
+            if isinstance(raw_class_id, bool):
+                raise ValueError("Invalid traffic-sign class.")
+            try:
+                class_id = int(raw_class_id)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("Invalid traffic-sign class.") from None
+            filename = item.get("filename")
+            if not isinstance(filename, str):
+                raise ValueError("Invalid traffic-sign image filename.")
+
+            path = self.resolve(class_id, filename)
+            key = (class_id, path.name)
+            if key in seen:
+                raise ValueError(f"Duplicate sample in deletion list: {path.name}")
+            seen.add(key)
+            if not path.exists() or not path.is_file():
+                raise FileNotFoundError(f"Sample not found: {path.name}")
+            targets.append((class_id, path))
+
+        # Move the full batch out of its class folders first. If any move fails,
+        # restore everything already moved so a failed request does not delete
+        # only part of the user's reviewed selection.
+        import shutil
+
+        staging = self.dataset_dir / f".bulk-delete-{time.time_ns()}"
+        staging.mkdir()
+        moved = []
+        try:
+            for index, (_class_id, path) in enumerate(targets):
+                staged_image = staging / f"{index:06d}.image"
+                path.replace(staged_image)
+                moved.append((staged_image, path))
+
+                metadata_path = self._metadata_path(path)
+                if metadata_path.exists():
+                    staged_metadata = staging / f"{index:06d}.metadata"
+                    metadata_path.replace(staged_metadata)
+                    moved.append((staged_metadata, metadata_path))
+        except Exception:
+            for staged_path, original_path in reversed(moved):
+                if staged_path.exists():
+                    original_path.parent.mkdir(parents=True, exist_ok=True)
+                    staged_path.replace(original_path)
+            try:
+                staging.rmdir()
+            except OSError:
+                pass
+            raise
+
+        # Hidden staging content is outside the numbered class directories and
+        # is never considered a dataset sample. Cleanup failure must not make
+        # already-completed user deletion look like a failed/partial operation.
+        shutil.rmtree(staging, ignore_errors=True)
+        return [
+            {"class_id": class_id, "filename": path.name}
+            for class_id, path in targets
+        ]
