@@ -9,7 +9,7 @@ PYTHON_ROOT = Path(__file__).resolve().parents[1]
 if str(PYTHON_ROOT) not in sys.path:
     sys.path.insert(0, str(PYTHON_ROOT))
 
-from middleware.adapters.perception import PerceptionFrameRejected
+from middleware.pipeline import PerceptionFrameRejected
 from controller.physical_lane_policy import (
     PhysicalLanePolicy,
     apply_physical_lane_policy,

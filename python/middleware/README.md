@@ -37,7 +37,9 @@ depend on the grouped package APIs, not the shims.
 - Manual-by-topic liveliness leases are checked by the executor; automatic
   liveliness is renewed while the executor is making progress.
 - Source-age and queue-residence limits, sequence ordering per producer epoch,
-  and separate freshness policies.
+  and separate freshness policies. Physical auxiliary-detector requests retain
+  the original camera-capture timestamp and are rejected if the frame is stale
+  before inference or ages out before result publication.
 - Cooperative executor with callback error isolation, round-robin queue draining,
   fairness and optional time budget. Each spin continues until all tasks are idle
   for a full pass or the callback/time budget is exhausted.

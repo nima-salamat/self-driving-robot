@@ -10,7 +10,7 @@ from middleware import ArduinoTelemetry, ImageFrame, MessageHeader
 
 from middleware import ParameterDescriptor
 from middleware.adapters import CameraPublishReceipt, PhysicalPerceptionPipeline
-from middleware.adapters.perception import PerceptionFrameRejected
+from middleware.pipeline import PerceptionFrameRejected
 
 
 class FakeLaneProcessor:

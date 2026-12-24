@@ -305,6 +305,47 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertEqual(raised.exception.reason, "source_age_exceeded")
         self.assertEqual(self.apriltag.calls, 0)
 
+    def test_auxiliary_detector_rejects_result_that_ages_during_inference(self):
+        completed = threading.Event()
+
+        class TimeAdvancingAprilTagDetector(FakeAprilTagDetector):
+            def detect(self, frame, debug_frame):
+                result = super().detect(frame, debug_frame)
+                completed.set()
+                return result
+
+        detector = TimeAdvancingAprilTagDetector()
+        pipeline = PhysicalPerceptionPipeline(
+            FakeLane(),
+            mode="city",
+            config=SimpleNamespace(
+                DEBUG=False,
+                STREAM=False,
+                MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=5_000_000_000,
+            ),
+            apriltag_detector=detector,
+        )
+        self.addCleanup(pipeline.shutdown)
+
+        real_now_ns = pipeline.context.clock.now_ns
+
+        def advanced_now_ns():
+            now = real_now_ns()
+            return now + 1_000_000_000 if completed.is_set() else now
+
+        # Advance only after inference returns. The request starts fresh, but
+        # its captured image is stale at the result-publication boundary.
+        pipeline.context.clock.now_ns = advanced_now_ns
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+
+        with self.assertRaises(PerceptionFrameRejected) as raised:
+            pipeline.detect_apriltag(
+                frame, timestamp_ns=real_now_ns()
+            )
+
+        self.assertEqual(raised.exception.reason, "source_age_exceeded")
+        self.assertEqual(detector.calls, 1)
+
     def test_slow_traffic_light_detector_does_not_block_executor_dispatch(self):
         class BlockingTrafficLightDetector(FakeTrafficLightDetector):
             def __init__(self):
@@ -322,7 +363,9 @@ class DetectorAdapterTests(unittest.TestCase):
         pipeline = PhysicalPerceptionPipeline(
             FakeLane(),
             mode="city",
-            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            config=SimpleNamespace(
+                DEBUG=False, STREAM=False, MIDDLEWARE_MAX_FRAME_AGE_MS=3000
+            ),
             traffic_light_detector=detector,
             request_timeout_s=1.5,
         )
