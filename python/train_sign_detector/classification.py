@@ -14,6 +14,11 @@ except ImportError:
     BASE_DIR = Path(__file__).resolve().parents[1]
 
 from train_sign_detector.labels import SIGN_LABELS
+from train_sign_detector.open_set import (
+    calibrate_class_envelopes,
+    classify_with_envelope,
+    save_calibration,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -177,10 +182,15 @@ def _image_digest(image):
     return digest.hexdigest()
 
 
-def load_dataset(dataset_path=DATASET_PATH, include_images=False):
+def load_dataset(dataset_path=DATASET_PATH, include_images=False, include_groups=False):
     dataset_path = DATASET_PATH if dataset_path is None else Path(dataset_path)
     if not dataset_path.exists():
-        return (None, None, None) if include_images else (None, None)
+        empty = (None, None, None, None) if include_images and include_groups else (
+            (None, None, None) if include_images else (
+                (None, None, None) if include_groups else (None, None)
+            )
+        )
+        return empty
 
     # The browser workspace writes metadata identifying genuine sign crops.
     # Older collector output contains full camera frames and must not silently
@@ -189,7 +199,7 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False):
         dataset_path.resolve() == COLLECTED_DATASET_PATH.resolve()
     )
 
-    labels, features_list, images_list = [], [], []
+    labels, features_list, images_list, groups_list = [], [], [], []
     seen_images = {}
     duplicate_count = 0
     for label_dir in sorted(dataset_path.iterdir()):
@@ -207,6 +217,7 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False):
                 continue
 
             metadata_path = _sample_metadata_path(img_path)
+            metadata = {}
             if require_crop_metadata:
                 try:
                     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -214,6 +225,12 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False):
                     continue
                 if not isinstance(metadata, dict) or metadata.get("sample_type") != "traffic_sign_crop":
                     continue
+            elif metadata_path.exists():
+                try:
+                    value = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    metadata = value if isinstance(value, dict) else {}
+                except (OSError, ValueError, TypeError):
+                    metadata = {}
 
             image = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
             if image is None or image.size == 0:
@@ -240,6 +257,14 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False):
             labels.append(label)
             if include_images:
                 images_list.append(image.copy())
+            if include_groups:
+                session_id = metadata.get("source_session_id")
+                frame_sequence = metadata.get("source_frame_sequence")
+                if session_id is not None and frame_sequence is not None:
+                    group_id = f"frame:{session_id}:{frame_sequence}"
+                else:
+                    group_id = f"sample:{img_path.relative_to(dataset_path).as_posix()}"
+                groups_list.append(group_id)
 
     if duplicate_count:
         logger.warning(
@@ -248,12 +273,26 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False):
             dataset_path,
         )
     if not features_list:
-        return (None, None, None) if include_images else (None, None)
+        if include_images and include_groups:
+            return None, None, None, None
+        if include_images or include_groups:
+            return None, None, None
+        return None, None
     base_result = (
         np.asarray(features_list, dtype=np.float32),
         np.asarray(labels, dtype=np.int32),
     )
-    return (*base_result, images_list) if include_images else base_result
+    if include_images and include_groups:
+        return (
+            *base_result,
+            images_list,
+            np.asarray(groups_list, dtype=str),
+        )
+    if include_images:
+        return (*base_result, images_list)
+    if include_groups:
+        return (*base_result, np.asarray(groups_list, dtype=str))
+    return base_result
 
 
 def load_model_metadata(model_file=MODEL_FILE):
@@ -372,37 +411,146 @@ def _augment_training_data(images, labels):
     )
 
 
-def _train_svm(features, labels):
-    svm = _new_svm()
-    # trainAuto selects C/gamma by cross-validation. A smaller fold count
-    # keeps this practical on the Raspberry Pi while retaining validation.
-    folds = min(5, max(2, len(features) // 2))
-    trained = svm.trainAuto(
-        features,
+def _select_svm_hyperparameters(features, labels):
+    """Tune on original captures only, before any augmented copies are made."""
+    class_ids, class_counts = np.unique(labels, return_counts=True)
+    if len(class_ids) < 2:
+        raise ValueError("SVM parameter selection requires at least two classes.")
+    folds = min(5, int(class_counts.min()))
+    if folds < 2:
+        raise ValueError("Each training class needs at least two samples for SVM tuning.")
+
+    selector = _new_svm()
+    trained = selector.trainAuto(
+        np.ascontiguousarray(features, dtype=np.float32),
         cv2.ml.ROW_SAMPLE,
-        labels,
+        np.asarray(labels, dtype=np.int32),
         folds,
+    )
+    if not trained:
+        raise RuntimeError("OpenCV could not tune the traffic-sign SVM.")
+    return float(selector.getC()), float(selector.getGamma())
+
+
+def _train_svm(features, labels, c_value, gamma_value):
+    """Fit the deployed SVM using parameters selected without augmented leakage."""
+    svm = _new_svm()
+    svm.setC(float(c_value))
+    svm.setGamma(float(gamma_value))
+    trained = svm.train(
+        np.ascontiguousarray(features, dtype=np.float32),
+        cv2.ml.ROW_SAMPLE,
+        np.asarray(labels, dtype=np.int32),
     )
     if not trained:
         raise RuntimeError("OpenCV could not train the traffic-sign SVM.")
     return svm
 
 
-def _stratified_split(labels, test_fraction=0.2, seed=42):
+def _stratified_split(labels, groups=None, test_fraction=0.2, seed=42):
+    labels = np.asarray(labels, dtype=np.int32).reshape(-1)
     rng = np.random.default_rng(seed)
-    train_indices, test_indices = [], []
-    for class_id in sorted(set(int(value) for value in labels.tolist())):
-        class_indices = np.flatnonzero(labels == class_id)
-        if len(class_indices) < 3:
+    class_ids, class_counts = np.unique(labels, return_counts=True)
+    for class_id, count in zip(class_ids, class_counts):
+        if int(count) < 3:
             raise ValueError(
-                f"Class {class_id} needs at least 3 unique images for a held-out evaluation."
+                f"Class {int(class_id)} needs at least 3 unique images for a held-out evaluation."
             )
-        shuffled = rng.permutation(class_indices)
-        test_count = max(1, int(round(len(shuffled) * test_fraction)))
-        test_count = min(test_count, len(shuffled) - 2)
-        test_indices.extend(shuffled[:test_count].tolist())
-        train_indices.extend(shuffled[test_count:].tolist())
-    return np.asarray(train_indices), np.asarray(test_indices)
+
+    if groups is None:
+        train_indices, test_indices = [], []
+        for class_id in sorted(int(value) for value in class_ids):
+            class_indices = np.flatnonzero(labels == class_id)
+            shuffled = rng.permutation(class_indices)
+            test_count = max(1, int(round(len(shuffled) * test_fraction)))
+            test_count = min(test_count, len(shuffled) - 2)
+            test_indices.extend(shuffled[:test_count].tolist())
+            train_indices.extend(shuffled[test_count:].tolist())
+        return np.asarray(train_indices), np.asarray(test_indices)
+
+    group_values = np.asarray(groups).reshape(-1)
+    if len(group_values) != len(labels):
+        raise ValueError("Capture group and label counts do not match.")
+
+    members = {}
+    for index, group_id in enumerate(group_values.tolist()):
+        members.setdefault(str(group_id), []).append(index)
+    group_ids = list(members)
+    rng.shuffle(group_ids)
+
+    targets = {
+        int(class_id): min(
+            int(count) - 2,
+            max(1, int(round(int(count) * test_fraction))),
+        )
+        for class_id, count in zip(class_ids, class_counts)
+    }
+    total_by_class = {
+        int(class_id): int(count)
+        for class_id, count in zip(class_ids, class_counts)
+    }
+    selected_groups = set()
+    test_by_class = {class_id: 0 for class_id in targets}
+    group_counts = {}
+    for group_id, indices in members.items():
+        values, counts = np.unique(labels[indices], return_counts=True)
+        group_counts[group_id] = {
+            int(class_id): int(count)
+            for class_id, count in zip(values, counts)
+        }
+
+    while any(test_by_class[class_id] < targets[class_id] for class_id in targets):
+        best_group = None
+        best_score = 0.0
+        for group_id in group_ids:
+            if group_id in selected_groups:
+                continue
+            counts = group_counts[group_id]
+            if any(
+                total_by_class[class_id] - test_by_class[class_id] - amount < 2
+                for class_id, amount in counts.items()
+            ):
+                continue
+            gain = sum(
+                min(
+                    max(0, targets[class_id] - test_by_class[class_id]),
+                    amount,
+                )
+                for class_id, amount in counts.items()
+            )
+            overshoot = sum(
+                max(0, amount - max(0, targets[class_id] - test_by_class[class_id]))
+                for class_id, amount in counts.items()
+            )
+            score = float(gain) - (0.25 * float(overshoot))
+            if score > best_score:
+                best_score = score
+                best_group = group_id
+        if best_group is None:
+            missing = [
+                str(class_id)
+                for class_id in targets
+                if test_by_class[class_id] < 1
+            ]
+            raise ValueError(
+                "A capture-frame-safe validation split is not possible for class(es) "
+                + ", ".join(missing)
+                + ". Capture samples from more distinct camera frames."
+            )
+        selected_groups.add(best_group)
+        for class_id, amount in group_counts[best_group].items():
+            test_by_class[class_id] += amount
+
+    test_indices = [
+        index
+        for group_id in selected_groups
+        for index in members[group_id]
+    ]
+    test_index_set = set(test_indices)
+    train_indices = [
+        index for index in range(len(labels)) if index not in test_index_set
+    ]
+    return np.asarray(train_indices, dtype=np.int64), np.asarray(test_indices, dtype=np.int64)
 
 
 def _evaluation_report(true_labels, predicted_labels, labels):
@@ -451,7 +599,11 @@ def train_and_evaluate(
         if model is not None:
             return model
 
-    features, labels, images = load_dataset(dataset_path, include_images=True)
+    features, labels, images, groups = load_dataset(
+        dataset_path,
+        include_images=True,
+        include_groups=True,
+    )
     if features is None:
         return load_model_compatible(model_file)
 
@@ -469,24 +621,95 @@ def train_and_evaluate(
             + ", ".join(missing)
         )
 
-    train_indices, test_indices = _stratified_split(labels)
+    train_indices, test_indices = _stratified_split(labels, groups=groups)
+
+    # Select hyperparameters using only original training captures. Augmented
+    # variants are generated only after selection, so one source image cannot
+    # leak into separate trainAuto folds through its brightness variants.
+    evaluation_c, evaluation_gamma = _select_svm_hyperparameters(
+        features[train_indices],
+        labels[train_indices],
+    )
     evaluation_features, evaluation_labels = _augment_training_data(
         [images[int(index)] for index in train_indices],
         labels[train_indices],
     )
-    evaluation_model = _train_svm(evaluation_features, evaluation_labels)
+    evaluation_model = _train_svm(
+        evaluation_features,
+        evaluation_labels,
+        evaluation_c,
+        evaluation_gamma,
+    )
     _, predicted = evaluation_model.predict(features[test_indices])
+    predicted_labels = predicted.reshape(-1).astype(np.int32)
     report = _evaluation_report(
         labels[test_indices],
-        predicted.reshape(-1).astype(np.int32),
+        predicted_labels,
         sorted(int(value) for value in classes),
     )
 
-    # Refit the deployed model on every eligible sample after the held-out
-    # score has been recorded. The held-out images never participate in the
-    # evaluation model's fit.
+    evaluation_rejector = calibrate_class_envelopes(
+        features[train_indices],
+        labels[train_indices],
+    )
+    evaluation_rejector.update({
+        "features": features[train_indices],
+        "labels": labels[train_indices],
+    })
+    open_predictions = []
+    rejected_count = 0
+    for sample_features, raw_label in zip(features[test_indices], predicted_labels):
+        decision = classify_with_envelope(
+            sample_features,
+            int(raw_label),
+            evaluation_rejector,
+        )
+        if decision["accepted"]:
+            open_predictions.append(int(raw_label))
+        else:
+            open_predictions.append(-1)
+            rejected_count += 1
+    open_predictions = np.asarray(open_predictions, dtype=np.int32)
+    open_true = labels[test_indices]
+    true_stop = open_true == 1
+    predicted_stop = open_predictions == 1
+    stop_true_positives = int(np.sum(true_stop & predicted_stop))
+    stop_false_positives = int(np.sum((~true_stop) & predicted_stop))
+    report["open_set"] = {
+        "algorithm": evaluation_rejector["algorithm"],
+        "accuracy": float(np.mean(open_predictions == open_true)),
+        "rejected_samples": int(rejected_count),
+        "rejection_rate": float(rejected_count / len(open_predictions)),
+        "accepted_samples": int(len(open_predictions) - rejected_count),
+        "stop_precision": (
+            stop_true_positives / (stop_true_positives + stop_false_positives)
+            if stop_true_positives + stop_false_positives else 0.0
+        ),
+        "stop_recall": (
+            stop_true_positives / int(np.sum(true_stop))
+            if int(np.sum(true_stop)) else 0.0
+        ),
+        "stop_false_positives": stop_false_positives,
+        "note": "Unknown rejections count as incorrect in this held-out known-class evaluation.",
+    }
+
+    # Refit on every eligible sample after evaluation. Parameter selection is
+    # still performed on original captures, then lighting variants are added.
+    deployed_c, deployed_gamma = _select_svm_hyperparameters(features, labels)
     deployed_features, deployed_labels = _augment_training_data(images, labels)
-    svm = _train_svm(deployed_features, deployed_labels)
+    svm = _train_svm(
+        deployed_features,
+        deployed_labels,
+        deployed_c,
+        deployed_gamma,
+    )
+    deployed_rejector = calibrate_class_envelopes(features, labels)
+    save_calibration(
+        model_file,
+        features,
+        labels,
+        deployed_rejector,
+    )
     model_file.parent.mkdir(parents=True, exist_ok=True)
     svm.save(str(model_file))
 
@@ -508,6 +731,13 @@ def train_and_evaluate(
             "saturation_scale": 0.90,
             "applied_to": "training_partition_only",
         },
+        "open_set_rejection": {
+            "algorithm": deployed_rejector["algorithm"],
+            "neighbors": deployed_rejector["neighbors"],
+            "thresholds": deployed_rejector["thresholds"],
+            "class_counts": deployed_rejector["class_counts"],
+            "artifact": model_file.name + ".rejection.npz",
+        },
     }
     model_file.with_suffix(model_file.suffix + ".metadata.json").write_text(
         json.dumps(metadata, indent=2, sort_keys=True),
@@ -521,6 +751,12 @@ def train_and_evaluate(
         "deployed_augmented_samples": int(len(deployed_labels)),
         "dataset_path": str(dataset_path),
         "split_seed": 42,
+        "validation_groups": int(len(set(groups[test_indices].tolist()))),
+        "training_groups": int(len(set(groups[train_indices].tolist()))),
+        "svm_parameters": {
+            "C": float(deployed_c),
+            "gamma": float(deployed_gamma),
+        },
     })
     model_file.with_suffix(model_file.suffix + ".report.json").write_text(
         json.dumps(report, indent=2, sort_keys=True),
