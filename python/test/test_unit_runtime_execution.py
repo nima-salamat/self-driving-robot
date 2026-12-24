@@ -9,6 +9,7 @@ from utils.runtime_execution import (
     build_execution_capabilities,
     load_runtime_execution_config,
     save_runtime_execution_config,
+    apply_runtime_execution_cli_overrides,
 )
 
 
@@ -101,6 +102,26 @@ class RuntimeExecutionConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only in physical city/race"):
             options.validate_for_mode("carla")
         self.assertIs(options.validate_for_mode("city"), options)
+
+    def test_simulator_mode_ignores_saved_physical_process_profile_but_rejects_cli_process(self):
+        config = SimpleNamespace(
+            MODE="carla",
+            RUNTIME_EXECUTION_CONFIG=RuntimeExecutionConfig(
+                camera_backend="process",
+                sign_backend="process",
+            ),
+        )
+        resolved = apply_runtime_execution_cli_overrides(
+            config, parse_args(["--mode", "carla"])
+        )
+        self.assertEqual(resolved, RuntimeExecutionConfig())
+        self.assertEqual(config.MULTIPROCESS_CAMERA, False)
+        self.assertEqual(config.MULTIPROCESS_SIGN_DETECTOR, False)
+
+        with self.assertRaisesRegex(ValueError, "only in physical city/race"):
+            apply_runtime_execution_cli_overrides(
+                config, parse_args(["--mode", "carla", "--camera-execution", "process"])
+            )
 
     def test_capability_contract_keeps_control_and_lane_ownership_fixed(self):
         options = RuntimeExecutionConfig(camera_backend="process", sign_backend="thread")

@@ -71,12 +71,18 @@ function renderRuntimeWorker(worker,prefix,backend){
   else if(value.worker.name)pieces.push(value.worker.name);
   if(value.worker.ident!=null)pieces.push('Thread '+value.worker.ident);
  }
+ if(value.frame_sequence!=null)pieces.push('Frame '+value.frame_sequence);
+ if(value.measured_fps!=null)pieces.push(Number(value.measured_fps).toFixed(1)+' FPS');
  const details=value.details||{};
  if(details.queue_depth!=null)pieces.push('Queue '+details.queue_depth);
  if(details.last_latency_ms!=null)pieces.push(Number(details.last_latency_ms).toFixed(1)+' ms last inference');
  if(details.last_error)pieces.push('Error: '+details.last_error);
  if(value.reason)pieces.push(value.reason);
  detail.textContent=pieces.join(' · ');
+}
+function updateRuntimeSignThreadControl(){
+ const backend=$('runtime_sign_backend'),threads=$('runtime_sign_threads');
+ if(threads)threads.disabled=!writable||!backend||backend.value!=='process';
 }
 function hydrateRuntimeExecution(data,preserveDrafts){
  const saved=data.saved||{},active=data.active||{},capabilities=(data.capabilities&&data.capabilities.components)||{};
@@ -92,7 +98,7 @@ function hydrateRuntimeExecution(data,preserveDrafts){
  const signProcess=$('runtime_sign_backend')&&$('runtime_sign_backend').querySelector('option[value="process"]');
  if(cameraProcess)cameraProcess.disabled=!cameraAvailable.includes('process');
  if(signProcess)signProcess.disabled=!signAvailable.includes('process');
- if($('runtime_sign_threads'))$('runtime_sign_threads').disabled=!writable||($('runtime_sign_backend')&&$('runtime_sign_backend').value!=='process');
+ updateRuntimeSignThreadControl();
  renderRuntimeWorker(data.workers&&data.workers.camera_capture,'runtime_camera_worker',saved.camera_backend);
  renderRuntimeWorker(data.workers&&data.workers.sign_inference,'runtime_sign_worker',saved.sign_backend);
  const notice=$('runtime_execution_restart_status');
@@ -266,9 +272,6 @@ async function applyAllRobotSettings(){
    const signBackend=$('runtime_sign_backend').value;
    const signThreads=numberValue('runtime_sign_threads','Sign inference ONNX intra-op threads',true);
    if(signThreads<1||signThreads>64)throw new Error('Sign inference thread budget must be between 1 and 64.');
-   if(signBackend!=='process'&&signThreads!==2){
-    // Retain a harmless default budget while the thread backend is selected.
-   }
    const result=await api('/api/runtime-execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     schema_version:1,camera_backend:cameraBackend,sign_backend:signBackend,sign_intra_op_threads:signThreads
    })});
@@ -468,6 +471,8 @@ function cursor(e){
 function bind(id,fn,target){if($(id))$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(e=>msg(target||'wb_diagnostics_status',e.message,true)));}
 document.addEventListener('DOMContentLoaded',function(){
  if($('wb_detector'))$('wb_detector').addEventListener('change',updateDetectorControls);
+ if($('runtime_sign_backend'))$('runtime_sign_backend').addEventListener('change',updateRuntimeSignThreadControl);
+ updateRuntimeSignThreadControl();
  bind('stream_settings_apply_all',applyAllRobotSettings,'wb_vision_status');bind('wb_preview_btn',preview,'wb_preview_status');
  const runtimeRefresh=$('runtime_refresh_status');if(runtimeRefresh)runtimeRefresh.addEventListener('click',function(){
   refreshRuntimeExecutionSettings({preserveDrafts:true}).then(function(){msg('runtime_execution_restart_status','Worker status refreshed. Saved changes still require a restart.',false);}).catch(function(error){msg('runtime_execution_restart_status','Refresh failed: '+error.message,true);});

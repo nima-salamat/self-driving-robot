@@ -368,11 +368,6 @@ function initialize(){
  openButton.addEventListener('click',openSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  search.addEventListener('input',renderSearchResults);
- const runtimeRefresh=$('runtime_refresh_status');if(runtimeRefresh)runtimeRefresh.addEventListener('click',function(){
-  if(typeof window.refreshRuntimeExecutionSettings==='function')window.refreshRuntimeExecutionSettings({preserveDrafts:true}).catch(function(error){
-   const status=$('runtime_execution_restart_status');if(status)status.textContent='Refresh failed: '+error.message;
-  });
- });
  search.addEventListener('keydown',function(event){
   if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
   const results=$('stream_settings_search_results'),items=results?Array.from(results.querySelectorAll('.settings-search-result')):[];

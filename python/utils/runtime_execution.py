@@ -265,12 +265,33 @@ def apply_runtime_execution_cli_overrides(config, args):
         base = RuntimeExecutionConfig()
     if not isinstance(base, RuntimeExecutionConfig):
         raise ValueError("RUNTIME_EXECUTION_CONFIG must be a RuntimeExecutionConfig")
-    resolved = base.with_cli_args(args).validate_for_mode(
-        getattr(args, "mode", getattr(config, "MODE", "city"))
-    )
+
+    mode = str(getattr(args, "mode", getattr(config, "MODE", "city")) or "").lower()
+    physical_mode = mode in {"city", "race"}
+    if physical_mode:
+        selected_base = base
+    else:
+        # A profile saved for City/Race is global to the application, but its
+        # Process backends cannot be consumed by simulator adapters. Keep the
+        # profile intact for the next physical run and use safe simulator
+        # defaults unless the user explicitly requests an unsupported Process.
+        explicit_process = (
+            bool(getattr(args, "multiprocess", False))
+            or bool(getattr(args, "multiprocess_camera", False))
+            or getattr(args, "camera_execution", None) == "process"
+            or getattr(args, "sign_execution", None) == "process"
+        )
+        if explicit_process:
+            raise ValueError(
+                "process camera/sign backends are currently supported only in "
+                "physical city/race modes; simulator adapters remain unchanged"
+            )
+        selected_base = RuntimeExecutionConfig()
+
+    resolved = selected_base.with_cli_args(args).validate_for_mode(mode)
     resolved.apply_to(config)
     config.RUNTIME_EXECUTION_CAPABILITIES = build_execution_capabilities(
-        getattr(args, "mode", getattr(config, "MODE", "city")),
+        mode,
         resolved,
         middleware_executor=getattr(config, "MIDDLEWARE_EXECUTOR", "cooperative"),
     )
