@@ -52,10 +52,13 @@ class AsyncSignDetectorShutdownTests(unittest.TestCase):
             self.assertIsNotNone(second_id)
 
             deadline = time.monotonic() + 1.0
-            while time.monotonic() < deadline and len(detector_impl.completed) < 2:
+            latest = None
+            while time.monotonic() < deadline:
+                latest = worker.latest()
+                if len(detector_impl.completed) == 2 and latest is not None and latest[0] == second_id:
+                    break
                 time.sleep(0.005)
             self.assertEqual(detector_impl.completed, [(0, True), (1, False)])
-            latest = worker.latest()
             self.assertIsNotNone(latest)
             self.assertEqual(latest[0], second_id)
         finally:
