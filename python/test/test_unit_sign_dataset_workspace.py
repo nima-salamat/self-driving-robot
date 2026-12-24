@@ -210,6 +210,49 @@ class SignDatasetStoreTests(unittest.TestCase):
             self.assertTrue(original.is_file())
             self.assertEqual(store.count(), 1)
 
+    def test_move_many_rolls_back_already_installed_files_after_mid_batch_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            first = store.save(
+                np.full((16, 16, 3), 30, dtype=np.uint8), 1, {"note": "first"}
+            )
+            second = store.save(
+                np.full((16, 16, 3), 60, dtype=np.uint8), 2, {"note": "second"}
+            )
+            original_paths = [
+                store.resolve(1, first["filename"]),
+                store.resolve(2, second["filename"]),
+            ]
+            original_bytes = [path.read_bytes() for path in original_paths]
+            path_type = type(original_paths[0])
+            original_replace = path_type.replace
+            install_attempts = {"count": 0}
+
+            def fail_second_install(source, destination):
+                destination = Path(destination)
+                if destination.parent.name == "3" and source.suffix == ".image":
+                    install_attempts["count"] += 1
+                    if install_attempts["count"] == 2:
+                        raise OSError("simulated destination install failure")
+                return original_replace(source, destination)
+
+            with mock.patch.object(path_type, "replace", new=fail_second_install):
+                with self.assertRaisesRegex(OSError, "simulated destination install failure"):
+                    store.move_many([
+                        {"class_id": 1, "filename": first["filename"]},
+                        {"class_id": 2, "filename": second["filename"]},
+                    ], 3)
+
+            self.assertEqual(install_attempts["count"], 2)
+            for original, content in zip(original_paths, original_bytes):
+                self.assertTrue(original.is_file())
+                self.assertEqual(original.read_bytes(), content)
+                self.assertTrue(original.with_suffix(".json").is_file())
+            self.assertEqual(store.count(1), 1)
+            self.assertEqual(store.count(2), 1)
+            self.assertEqual(store.count(3), 0)
+            self.assertFalse(any(Path(temporary).glob(".bulk-move-*")))
+
     def test_move_many_validates_full_selection_before_moving_any_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = SignDatasetStore(temporary)

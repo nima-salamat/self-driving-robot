@@ -946,60 +946,6 @@ class SignDatasetWorkspaceServer:
                 deleted_count=len(deleted),
             )
 
-        @app.post("/api/samples/bulk-move")
-        def api_bulk_move_samples():
-            payload = request.get_json(silent=True)
-            selected = payload.get("samples") if isinstance(payload, dict) else None
-            target_class_id = payload.get("target_class_id") if isinstance(payload, dict) else None
-            if not isinstance(selected, list) or not selected:
-                return jsonify(
-                    success=False,
-                    message="Select at least one sample to move.",
-                ), 400
-            if len(selected) > 2000:
-                return jsonify(
-                    success=False,
-                    message="A single move batch can contain at most 2,000 samples.",
-                ), 413
-            try:
-                with self._training_lock:
-                    training_thread = self._training_thread
-                    if training_thread is not None and training_thread.is_alive():
-                        return jsonify(
-                            success=False,
-                            message="Samples cannot be moved while SVM training is running.",
-                        ), 409
-                    result = self.store.move_many(selected, target_class_id)
-            except FileNotFoundError as exc:
-                return jsonify(success=False, message=str(exc)), 409
-            except ValueError as exc:
-                return jsonify(success=False, message=str(exc)), 400
-            except OSError as exc:
-                logger.exception("Could not complete bulk traffic-sign sample move")
-                return jsonify(
-                    success=False,
-                    message=f"Bulk move could not be completed: {exc}",
-                ), 500
-
-            moved = result["moved"]
-            unchanged = result["unchanged"]
-            message = (
-                f"Moved {len(moved)} samples to {label_name(int(target_class_id))}."
-                if moved else
-                f"No files moved; all {len(unchanged)} selected samples were already in that class."
-            )
-            if unchanged and moved:
-                message += f" {len(unchanged)} were already in the destination."
-            return jsonify(
-                success=True,
-                message=message,
-                moved=moved,
-                moved_count=len(moved),
-                unchanged=unchanged,
-                unchanged_count=len(unchanged),
-                target_class_id=int(target_class_id),
-            )
-
         return app
 
     def serve_forever(self):

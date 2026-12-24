@@ -355,7 +355,6 @@ class SignDatasetStore:
         staging = self.dataset_dir / f".bulk-move-{time.time_ns()}"
         staging.mkdir()
         staged = []
-        installed = []
         try:
             # First stage every original so a late missing/unreadable file
             # cannot leave only part of the selection moved.
@@ -400,23 +399,26 @@ class SignDatasetStore:
                 installed.append(item["destination"])
                 item["new_metadata"].replace(item["destination_metadata"])
                 item["metadata_installed"] = True
-                installed.append(item["destination_metadata"])
         except Exception as exc:
             rollback_errors = []
             for item in reversed(staged):
-                for key in ("destination_metadata", "destination"):
-                    destination = item.get(key)
-                    if destination is not None and destination.exists():
-                        try:
-                            destination.unlink()
-                        except OSError as rollback_error:
-                            rollback_errors.append(str(rollback_error))
+                if item["metadata_installed"] and item["destination_metadata"].exists():
+                    try:
+                        item["destination_metadata"].unlink()
+                    except OSError as rollback_error:
+                        rollback_errors.append(str(rollback_error))
                 if item["metadata_staged"] and item["staged_metadata"].exists():
                     try:
                         item["staged_metadata"].replace(item["source_metadata"])
                     except OSError as rollback_error:
                         rollback_errors.append(str(rollback_error))
-                if item["image_staged"] and item["staged_image"].exists():
+
+                if item["image_installed"] and item["destination"].exists():
+                    try:
+                        item["destination"].replace(item["source"])
+                    except OSError as rollback_error:
+                        rollback_errors.append(str(rollback_error))
+                elif item["image_staged"] and item["staged_image"].exists():
                     try:
                         item["staged_image"].replace(item["source"])
                     except OSError as rollback_error:

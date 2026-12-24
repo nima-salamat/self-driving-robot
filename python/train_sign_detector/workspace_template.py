@@ -135,11 +135,6 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .delete-review-copy small{display:block;color:var(--muted);font-size:10px;margin-top:3px}
 .queue-remove{min-height:28px;padding:4px 8px;color:#ffd9df;border-color:rgba(244,119,135,.3);font-size:10px}
 .bulk-delete-card .modal-actions{border-top:1px solid var(--line);padding-top:12px}
-.bulk-move-card{width:min(760px,100%)}
-.move-review-intro>div{color:#9eafc5;font-size:10px;line-height:1.45;margin-top:5px}
-.move-destination{display:grid;grid-template-columns:125px minmax(0,1fr);align-items:center;gap:10px;margin-top:12px;color:#dce7f5;font-size:11px;font-weight:700}
-.move-destination select{min-height:34px;padding:6px 9px;font-size:11px}
-.move-target-hint{color:#86dceb!important;font-size:10px!important;margin-top:7px!important}
 @media(max-width:520px){.file-selection-bar{align-items:flex-start}.file-selection-actions{width:100%}.file-selection-actions button{flex:1}.delete-review-row{grid-template-columns:44px minmax(0,1fr) auto}.delete-review-row img{width:44px;height:40px}}
 .folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
 .folder-card{padding:0;overflow:hidden;text-align:left;background:#0b1422;border-radius:11px}
@@ -417,7 +412,6 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
      <div class="file-selection-actions">
       <button id="select_all_filtered" type="button">Select all matching</button>
       <button id="clear_file_selection" type="button" disabled>Clear selection</button>
-      <button id="review_bulk_move" type="button" disabled>Review move list</button>
       <button id="review_bulk_delete" class="danger" type="button" disabled>Review delete list</button>
      </div>
     </div>
@@ -458,42 +452,13 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  </div>
 </div>
 
-<div class="modal" id="move_review_modal">
- <div class="bulk-delete-card bulk-move-card">
-  <div class="modal-head">
-   <div class="modal-title">Review files before moving</div>
-   <button id="move_review_close" type="button">Close ✕</button>
-  </div>
-  <div class="delete-review-intro move-review-intro">
-   <strong><span id="move_review_count">0</span> selected files will be moved and relabelled</strong>
-   <div>Image pixels stay unchanged. The destination folder, filename and label metadata are updated together.</div>
-   <label class="move-destination" for="move_target_class">Destination class
-    <select id="move_target_class">
-     <option value="0">0 · ERROR / hard negative</option>
-     <option value="1">1 · STOP</option>
-     <option value="2">2 · TURN RIGHT</option>
-     <option value="3">3 · TURN LEFT</option>
-     <option value="4">4 · STRAIGHT</option>
-     <option value="5">5 · PARK</option>
-    </select>
-   </label>
-   <div class="move-target-hint" id="move_target_hint">Choose the class that should become the new training label.</div>
-  </div>
-  <div class="delete-review-list" id="move_review_list"></div>
-  <div class="modal-actions">
-   <button id="cancel_bulk_move" type="button">Cancel</button>
-   <button id="confirm_bulk_move" class="primary" type="button" disabled>Move selected files</button>
-  </div>
- </div>
-</div>
-
 <script>
 const $ = (id) => document.getElementById(id);
 let frameSequence = null, frameWidth = 0, frameHeight = 0, frameBusy = false, frameTimer = null;
 let frameObjectUrl = null, drawing = false, dragStart = null, selection = null, selectionSequence = null;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
 let pageIndex = 0, pageSize = 48, selectedSample = null, galleryLoading = false;
-let selectedSamples = new Map(), selectionAnchorKey = null, bulkDeleteBusy = false, bulkMoveBusy = false;
+let selectedSamples = new Map(), selectionAnchorKey = null, bulkDeleteBusy = false;
 let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
 function banner(message, kind="info"){
@@ -762,7 +727,6 @@ function updateFileSelectionToolbar(){
  $("selection_status").innerHTML="<strong>"+count+"</strong> selected";
  $("clear_file_selection").disabled=count===0;
  $("review_bulk_delete").disabled=count===0||bulkDeleteBusy;
- $("review_bulk_move").disabled=count===0||bulkMoveBusy||bulkDeleteBusy;
  $("select_all_filtered").disabled=filtered.length===0||filtered.every(item=>selectedSamples.has(sampleKey(item)));
 }
 function renderCurrentGalleryView(){
@@ -924,81 +888,6 @@ async function confirmBulkDelete(){
   if($("delete_review_modal").classList.contains("show"))renderDeleteReview();
  }
 }
-function selectedMoveTargetLabel(){
- const option=$("move_target_class").selectedOptions[0];
- return option?option.textContent:"selected class";
-}
-function renderMoveReview(){
- const list=$("move_review_list");list.innerHTML="";
- const queued=Array.from(selectedSamples.values());
- const targetLabel=selectedMoveTargetLabel();
- $("move_review_count").textContent=String(queued.length);
- $("move_target_hint").textContent="Destination: "+targetLabel+". Every moved sample will receive this class ID and label in its JSON metadata.";
- $("confirm_bulk_move").disabled=queued.length===0||bulkMoveBusy||bulkDeleteBusy;
- $("move_review_close").disabled=bulkMoveBusy;
- $("cancel_bulk_move").disabled=bulkMoveBusy;
- $("move_target_class").disabled=bulkMoveBusy;
- $("confirm_bulk_move").textContent=bulkMoveBusy?"Moving…":"Move "+queued.length+" selected file"+(queued.length===1?"":"s");
- queued.forEach(item=>{
-  const row=document.createElement("div");row.className="delete-review-row";
-  const image=document.createElement("img");image.src=item.url;image.alt=item.filename;image.loading="lazy";
-  const copy=document.createElement("div");copy.className="delete-review-copy";
-  const filename=document.createElement("strong");filename.textContent=item.filename;
-  const details=document.createElement("small");details.textContent=item.class_id+" · "+item.label+" · "+(Number(item.size_bytes||0)/1024).toFixed(1)+" KB";
-  copy.append(filename,details);
-  const remove=document.createElement("button");remove.className="queue-remove";remove.type="button";remove.textContent="Remove";remove.disabled=bulkMoveBusy;
-  remove.onclick=()=>{
-   selectedSamples.delete(sampleKey(item));
-   updateFileSelectionToolbar();
-   renderMoveReview();
-   renderCurrentGalleryView();
-  };
-  row.append(image,copy,remove);list.appendChild(row);
- });
- if(!queued.length)list.appendChild(makeEmpty("Nothing in the move list","Close this window and select the files you want to move."));
-}
-function openMoveReview(){
- if(!selectedSamples.size||bulkDeleteBusy||bulkMoveBusy)return;
- const queued=Array.from(selectedSamples.values());
- const candidate=[0,1,2,3,4,5].find(id=>!queued.some(item=>Number(item.class_id)===id));
- const fallback=queued.length?(Number(queued[0].class_id)+1)%6:1;
- $("move_target_class").value=String(candidate===undefined?fallback:candidate);
- renderMoveReview();
- $("move_review_modal").classList.add("show");
-}
-function closeMoveReview(force=false){
- if(bulkMoveBusy&&!force)return;
- $("move_review_modal").classList.remove("show");
-}
-async function confirmBulkMove(){
- if(bulkMoveBusy||bulkDeleteBusy||!selectedSamples.size)return;
- const requested=Array.from(selectedSamples.values()).map(item=>({
-  class_id:item.class_id,filename:item.filename
- }));
- const targetClassId=Number($("move_target_class").value);
- if(!Number.isInteger(targetClassId)||targetClassId<0||targetClassId>5){
-  banner("Choose a valid destination class.","error");return;
- }
- bulkMoveBusy=true;updateFileSelectionToolbar();renderMoveReview();
- try{
-  const result=await post("/api/samples/bulk-move",{
-   samples:requested,target_class_id:targetClassId
-  });
-  const moved=result.moved||[];
-  selectedSamples.clear();selectionAnchorKey=null;
-  closeMoveReview(true);
-  activeFolder=targetClassId;activeView="large";pageIndex=0;
-  document.querySelectorAll(".view-btn").forEach(button=>button.classList.toggle("active",button.dataset.view===activeView));
-  banner(result.message||("Moved "+moved.length+" samples."),"success");
-  await refreshGallery();
- }catch(error){
-  banner(error.message,"error");
- }finally{
-  bulkMoveBusy=false;
-  updateFileSelectionToolbar();
-  if($("move_review_modal").classList.contains("show"))renderMoveReview();
- }
-}
 function renderPagination(total){
  const pages=Math.max(1,Math.ceil(total/pageSize));
  $("page_label").textContent=total?("Page "+(pageIndex+1)+" of "+pages+" · "+total+" items"):"0 items";
@@ -1081,12 +970,6 @@ $("delete_review_close").onclick=()=>closeDeleteReview();
 $("cancel_bulk_delete").onclick=()=>closeDeleteReview();
 $("delete_review_modal").onclick=e=>{if(e.target===$("delete_review_modal")&&!bulkDeleteBusy)closeDeleteReview();};
 $("confirm_bulk_delete").onclick=confirmBulkDelete;
-$("move_review_close").onclick=()=>closeMoveReview();
-$("cancel_bulk_move").onclick=()=>closeMoveReview();
-$("move_review_modal").onclick=e=>{if(e.target===$("move_review_modal")&&!bulkMoveBusy)closeMoveReview();};
-$("confirm_bulk_move").onclick=confirmBulkMove;
-$("move_target_class").addEventListener("change",renderMoveReview);
-$("review_bulk_move").onclick=openMoveReview;
 $("select_all_filtered").onclick=selectAllFilteredSamples;
 $("clear_file_selection").onclick=clearFileSelection;
 $("review_bulk_delete").onclick=openDeleteReview;
