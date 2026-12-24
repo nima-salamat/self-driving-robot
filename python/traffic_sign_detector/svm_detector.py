@@ -455,7 +455,7 @@ class TrafficSignDetector:
                 })
 
             if debug_frame is not None and (
-                accepted or not self.hide_rejected_debug
+                accepted or not bool(getattr(self, "hide_rejected_debug", False))
             ):
                 first, second = candidate["coordinate"]
                 color = (0, 210, 0) if accepted else (0, 165, 255)
