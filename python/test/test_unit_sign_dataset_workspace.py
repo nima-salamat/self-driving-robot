@@ -22,6 +22,7 @@ from train_sign_detector.classification import (
     _stratified_split,
     extract_features,
     load_dataset,
+    train_and_evaluate,
 )
 from train_sign_detector.open_set import (
     calibrate_class_envelopes,
@@ -940,6 +941,65 @@ class SignCandidateNmsTests(unittest.TestCase):
 
 
 class SignDatasetTrainingInputTests(unittest.TestCase):
+    def test_end_to_end_training_persists_loadable_open_set_rejector(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "dataset"
+            store = SignDatasetStore(root)
+            rng = np.random.default_rng(2026)
+
+            for class_id in (0, 1):
+                for frame_sequence in range(5):
+                    image = np.zeros((40, 40, 3), dtype=np.uint8)
+                    if class_id == 1:
+                        points = np.asarray(
+                            [[10, 0], [30, 0], [39, 10], [39, 30],
+                             [30, 39], [10, 39], [0, 30], [0, 10]],
+                            dtype=np.int32,
+                        )
+                        cv2.fillPoly(image, [points], (0, 0, 225))
+                        cv2.rectangle(image, (8, 17), (32, 23), (245, 245, 245), -1)
+                    else:
+                        image[:] = (35, 75, 120)
+                        cv2.rectangle(image, (3, 5), (18, 30), (15, 25, 235), -1)
+                        cv2.circle(image, (29, 12), 7, (235, 40, 20), -1)
+                    noise = rng.integers(-12, 13, size=image.shape, dtype=np.int16)
+                    image = np.clip(image.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+                    store.save(
+                        image,
+                        class_id,
+                        {
+                            "source_session_id": "end-to-end-test",
+                            "source_frame_sequence": frame_sequence,
+                        },
+                    )
+
+            model_file = Path(temporary) / "assets" / "svm_model.xml"
+            trained = train_and_evaluate(
+                retrain=True,
+                dataset_path=root,
+                model_file=model_file,
+            )
+            self.assertIsNotNone(trained)
+            self.assertTrue(model_file.is_file())
+            self.assertTrue(Path(str(model_file) + ".rejection.npz").is_file())
+            metadata = json.loads(
+                Path(str(model_file) + ".metadata.json").read_text(encoding="utf-8")
+            )
+            report = json.loads(
+                Path(str(model_file) + ".report.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(metadata["open_set_rejection"]["algorithm"], "class-knn-envelope-v1")
+            self.assertTrue(metadata["open_set_rejection"]["fingerprint"])
+            self.assertEqual(report["validation_groups"], 2)
+            self.assertEqual(report["training_groups"], 8)
+            self.assertIn("open_set", report)
+
+            detector = TrafficSignDetector(model_path=model_file)
+            self.assertIsNotNone(detector.model)
+            self.assertTrue(detector.rejection_enabled, detector.rejection_status)
+            self.assertEqual(detector.rejection_status, "open-set rejection enabled")
+
+
     def test_grouped_stratified_split_keeps_same_source_frame_together(self):
         labels = np.asarray([1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0], dtype=np.int32)
         groups = np.asarray([
