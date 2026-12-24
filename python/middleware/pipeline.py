@@ -242,7 +242,7 @@ class PipelineCoordinator:
             raise ValueError("unsupported frame terminal status")
         with self._lock:
             record = self._frames.get(key)
-            if record is None:
+            if record is None or record.status != "pending":
                 return False
             record.status = status
             record.reason = str(reason)[:160] if reason is not None else None

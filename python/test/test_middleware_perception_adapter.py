@@ -10,7 +10,7 @@ from middleware import ArduinoTelemetry, ImageFrame, MessageHeader
 
 from middleware import ParameterDescriptor
 from middleware.adapters import CameraPublishReceipt, PhysicalPerceptionPipeline
-from middleware.pipeline import PerceptionFrameRejected
+from middleware.pipeline import PerceptionFrameRejected, PerceptionRequestTimeout
 
 
 class FakeLaneProcessor:
@@ -132,6 +132,69 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         resumed = node.worker_diagnostics()
         self.assertEqual(resumed["state"], "running")
         self.assertTrue(resumed["available"])
+
+    def test_detect_cleans_frame_tracking_after_lane_worker_failure(self):
+        pipeline, _ = self.make_pipeline(
+            FakeLaneProcessor(fail=True), debug=False
+        )
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+
+        with self.assertRaisesRegex(RuntimeError, "lane detector failed"):
+            pipeline.detect(receipt)
+
+        self.assertNotIn(receipt.sequence, pipeline._frame_keys)
+        self.assertNotIn(receipt.sequence, pipeline._frame_deadlines)
+        self.assertNotIn(receipt.sequence, pipeline._published_sequences)
+        record = pipeline.coordinator.snapshot(
+            now_ns=pipeline.context.clock.now_ns()
+        )["frames"][-1]
+        self.assertEqual(record["key"]["sequence"], receipt.sequence)
+        self.assertEqual(record["status"], "failed")
+
+    def test_detect_cleans_frame_tracking_after_request_timeout(self):
+        class BlockingProcessor(FakeLaneProcessor):
+            def __init__(self):
+                super().__init__()
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def detect(self, frame, debug_frame=None):
+                self.started.set()
+                if not self.release.wait(1.0):
+                    raise RuntimeError("test timed out waiting to release processor")
+                return super().detect(frame, debug_frame)
+
+        processor = BlockingProcessor()
+        pipeline = PhysicalPerceptionPipeline(
+            processor,
+            mode="city",
+            config=SimpleNamespace(
+                DEBUG=False, STREAM=False,
+                MIDDLEWARE_MAX_FRAME_AGE_MS=5000,
+                MIDDLEWARE_WORKER_SHUTDOWN_TIMEOUT_S=0.5,
+            ),
+            request_timeout_s=0.05,
+        )
+        self.addCleanup(pipeline.shutdown)
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        self.assertTrue(processor.started.wait(0.5))
+
+        with self.assertRaises(PerceptionRequestTimeout):
+            pipeline.detect(receipt)
+
+        processor.release.set()
+        deadline = time.monotonic() + 0.5
+        while pipeline.perception_node.worker_diagnostics()["in_flight"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+
+        self.assertNotIn(receipt.sequence, pipeline._frame_keys)
+        self.assertNotIn(receipt.sequence, pipeline._frame_deadlines)
+        record = pipeline.coordinator.snapshot(
+            now_ns=pipeline.context.clock.now_ns()
+        )["frames"][-1]
+        self.assertEqual(record["status"], "timeout")
 
     def test_detect_cleans_frame_tracking_when_no_lane_subscriber_accepts(self):
         pipeline, _ = self.make_pipeline(debug=False)

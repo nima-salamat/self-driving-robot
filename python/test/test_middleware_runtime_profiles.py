@@ -188,6 +188,29 @@ class FreshnessGuardTests(unittest.TestCase):
         self.assertTrue(fresh.fresh)
         self.assertEqual(fresh.age_ns, 5)
 
+    def test_frame_terminal_status_is_immutable(self):
+        trace = TraceRecorder("detailed", capacity=8)
+        coordinator = PipelineCoordinator(trace=trace, max_frames=4)
+        key = FrameKey("run", "camera", 9)
+        coordinator.begin_frame(key, captured_at_ns=100, deadline_ns=200)
+
+        self.assertTrue(coordinator.finish_frame(
+            key, status="failed", reason="detector exception", timestamp_ns=120
+        ))
+        self.assertFalse(coordinator.finish_frame(
+            key, status="superseded", reason="tracking window exceeded", timestamp_ns=130
+        ))
+
+        frame = coordinator.snapshot(now_ns=140)["frames"][0]
+        self.assertEqual(frame["status"], "failed")
+        self.assertEqual(frame["reason"], "detector exception")
+        events = trace.snapshot(limit=8)["events"]
+        terminal_events = [
+            event["event"] for event in events
+            if event["event"].startswith("frame_") and event["event"] != "frame_started"
+        ]
+        self.assertEqual(terminal_events, ["frame_failed"])
+
     def test_frame_coordinator_tracks_stages_and_bounds_history(self):
         trace = TraceRecorder("detailed", capacity=32)
         coordinator = PipelineCoordinator(trace=trace, max_frames=1)

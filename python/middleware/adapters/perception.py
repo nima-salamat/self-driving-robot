@@ -621,6 +621,7 @@ class PhysicalPerceptionPipeline:
         self._observation_errors = OrderedDict()
         self._staged_debug_sequences = set()
         self._published_sequences = OrderedDict()
+        self._latest_published_sequence = 0
         self._requests_cancelled = False
         self._hardware_telemetry = OrderedDict()
         self._lock = threading.RLock()
@@ -938,12 +939,29 @@ class PhysicalPerceptionPipeline:
             raise RuntimeError("physical perception pipeline is closed")
         self.sign_client.set_worker(worker)
 
+    def _release_frame_tracking(self, sequence):
+        """Remove terminal frame metadata without changing publication ordering."""
+        with self._capture_lock:
+            frame_key = self._frame_keys.pop(sequence, None)
+            deadline_ns = self._frame_deadlines.pop(sequence, None)
+        with self._condition:
+            self._published_sequences.pop(sequence, None)
+            self._observations.pop(sequence, None)
+            self._observation_errors.pop(sequence, None)
+            self._staged_debug_sequences.discard(sequence)
+        return frame_key, deadline_ns
+
     def publish_capture(
         self, raw_frame, resized_frame=None, *, timestamp_ns=None, debug_frame=None,
     ):
         if self.closed:
             raise RuntimeError("physical perception pipeline is closed")
         with self._capture_lock:
+            if self.closed:
+                raise RuntimeError("physical perception pipeline is closed")
+            with self._condition:
+                if self._requests_cancelled:
+                    raise RuntimeError("mode perception requests are deactivated")
             sequence = self.camera_frames.next_sequence
             captured_at_ns = (
                 self.context.clock.now_ns()
@@ -996,6 +1014,9 @@ class PhysicalPerceptionPipeline:
                 )
                 raise RuntimeError("camera sequence changed during middleware publication")
             self._last_frame_timestamp_ns = captured_at_ns
+            self._latest_published_sequence = max(
+                self._latest_published_sequence, receipt.sequence
+            )
             if debug_frame is not None:
                 with self._condition:
                     self._staged_debug_sequences.add(sequence)
@@ -1021,73 +1042,85 @@ class PhysicalPerceptionPipeline:
             raise RuntimeError("physical perception pipeline is closed")
         if receipt is None or isinstance(getattr(receipt, "sequence", None), bool):
             raise TypeError("a camera publish receipt is required")
+
+        sequence = receipt.sequence
         if receipt.resized_subscribers < 1:
             reason = "no perception subscriber accepted the resized frame"
-            with self._condition:
-                frame_key = self._frame_keys.pop(receipt.sequence, None)
-                self._frame_deadlines.pop(receipt.sequence, None)
-                self._published_sequences.pop(receipt.sequence, None)
-                self._observations.pop(receipt.sequence, None)
-                self._observation_errors.pop(receipt.sequence, None)
-                self._staged_debug_sequences.discard(receipt.sequence)
-                self.perception_node.discard_frame(receipt.sequence)
-                if frame_key is not None:
-                    self.coordinator.finish_frame(
-                        frame_key,
-                        status="failed",
-                        reason=reason,
-                        timestamp_ns=self.context.clock.now_ns(),
-                    )
-            raise RuntimeError(reason)
-        with self._condition:
-            if self._requests_cancelled:
-                self.perception_node.cancel_frame(receipt.sequence)
-                self._staged_debug_sequences.discard(receipt.sequence)
-                raise RuntimeError("mode perception requests are deactivated")
-
-            # SENSOR_LATEST intentionally replaces queued old images. If a
-            # newer capture has already been published, the older receipt is
-            # no longer eligible to drive the physical controller. Reject it
-            # immediately instead of waiting for a result that cannot arrive
-            # and turning a dropped frame into a two-second control stall.
-            latest_sequence = (
-                next(reversed(self._published_sequences))
-                if self._published_sequences else receipt.sequence
-            )
-            if receipt.sequence < latest_sequence:
-                self._observations.pop(receipt.sequence, None)
-                self._observation_errors.pop(receipt.sequence, None)
-                self._staged_debug_sequences.discard(receipt.sequence)
-                self.perception_node.cancel_frame(receipt.sequence)
-                stale_key = self._frame_keys.get(receipt.sequence)
-                if stale_key is not None:
-                    self.coordinator.finish_frame(
-                        stale_key, status="superseded",
-                        reason=f"newer frame {latest_sequence} already published",
-                        timestamp_ns=self.context.clock.now_ns(),
-                    )
-                self._frame_keys.pop(receipt.sequence, None)
-                self._frame_deadlines.pop(receipt.sequence, None)
-                self._published_sequences.pop(receipt.sequence, None)
-                raise PerceptionFrameRejected(
-                    f"superseded by newer frame {latest_sequence}",
-                    sequence=receipt.sequence,
-                    terminal_status="superseded",
-                    message=(
-                        f"frame {receipt.sequence} was not delivered; "
-                        f"newer frame {latest_sequence} superseded it"
-                    ),
+            self.perception_node.discard_frame(sequence)
+            frame_key, _deadline_ns = self._release_frame_tracking(sequence)
+            if frame_key is not None:
+                self.coordinator.finish_frame(
+                    frame_key,
+                    status="failed",
+                    reason=reason,
+                    timestamp_ns=self.context.clock.now_ns(),
                 )
+            raise RuntimeError(reason)
 
-            debug_was_staged = receipt.sequence in self._staged_debug_sequences
-            self._staged_debug_sequences.discard(receipt.sequence)
+        cancelled = False
+        superseded = False
+        latest_sequence = self._latest_published_sequence
+        with self._condition:
+            cancelled = self._requests_cancelled
+            if cancelled:
+                self._observations.pop(sequence, None)
+                self._observation_errors.pop(sequence, None)
+                self._staged_debug_sequences.discard(sequence)
+                self._published_sequences.pop(sequence, None)
+            else:
+                # The high-water mark is deliberately independent of the bounded
+                # publication ring, so clearing an old terminal entry cannot make
+                # an older receipt look current again.
+                superseded = sequence < latest_sequence
+                if superseded:
+                    self._observations.pop(sequence, None)
+                    self._observation_errors.pop(sequence, None)
+                    self._staged_debug_sequences.discard(sequence)
+                    self._published_sequences.pop(sequence, None)
+                else:
+                    debug_was_staged = sequence in self._staged_debug_sequences
+                    self._staged_debug_sequences.discard(sequence)
+
+        if cancelled:
+            self.perception_node.cancel_frame(sequence)
+            frame_key, _deadline_ns = self._release_frame_tracking(sequence)
+            if frame_key is not None:
+                self.coordinator.finish_frame(
+                    frame_key,
+                    status="cancelled",
+                    reason="mode perception requests are deactivated",
+                    timestamp_ns=self.context.clock.now_ns(),
+                )
+            raise RuntimeError("mode perception requests are deactivated")
+
+        if superseded:
+            self.perception_node.cancel_frame(sequence)
+            stale_key, _deadline_ns = self._release_frame_tracking(sequence)
+            if stale_key is not None:
+                self.coordinator.finish_frame(
+                    stale_key, status="superseded",
+                    reason=f"newer frame {latest_sequence} already published",
+                    timestamp_ns=self.context.clock.now_ns(),
+                )
+            raise PerceptionFrameRejected(
+                f"superseded by newer frame {latest_sequence}",
+                sequence=sequence,
+                terminal_status="superseded",
+                message=(
+                    f"frame {sequence} was not delivered; "
+                    f"newer frame {latest_sequence} superseded it"
+                ),
+            )
+
         if debug_frame is not None and not debug_was_staged:
             # Runtime callers stage debug output before publication; this fallback
             # only serves direct callers whose frame has not started dispatch yet.
-            self.perception_node.set_debug_frame(receipt.sequence, debug_frame)
+            self.perception_node.set_debug_frame(sequence, debug_frame)
+
+        with self._capture_lock:
+            frame_key = self._frame_keys.get(sequence)
+            deadline_ns = self._frame_deadlines.get(sequence)
         clock = self.context.clock
-        frame_key = self._frame_keys.get(receipt.sequence)
-        deadline_ns = self._frame_deadlines.get(receipt.sequence)
         if deadline_ns is None:
             deadline_ns = clock.now_ns() + int(
                 self.request_timeout_s * 1_000_000_000
@@ -1102,10 +1135,11 @@ class PhysicalPerceptionPipeline:
             )
         if self.context.runner is not None:
             self.context.runner.wake()
+
         with self._condition:
             while (
-                receipt.sequence not in self._observations
-                and receipt.sequence not in self._observation_errors
+                sequence not in self._observations
+                and sequence not in self._observation_errors
                 and not self.closed
                 and not self._requests_cancelled
             ):
@@ -1116,16 +1150,16 @@ class PhysicalPerceptionPipeline:
                 if remaining <= 0:
                     break
                 self._condition.wait(remaining)
-            observation = self._observations.pop(receipt.sequence, None)
-            error = self._observation_errors.pop(receipt.sequence, None)
+            observation = self._observations.pop(sequence, None)
+            error = self._observation_errors.pop(sequence, None)
+            was_cancelled = self.closed or self._requests_cancelled
             if observation is None and error is None:
-                self.perception_node.cancel_frame(receipt.sequence)
-            self._staged_debug_sequences.discard(receipt.sequence)
+                self.perception_node.cancel_frame(sequence)
+            self._staged_debug_sequences.discard(sequence)
+
         if error is not None:
             rejected = isinstance(error, PerceptionFrameRejected)
-            terminal_status = (
-                error.terminal_status if rejected else "failed"
-            )
+            terminal_status = error.terminal_status if rejected else "failed"
             reason = error.reason if rejected else str(error)
             if frame_key is not None:
                 self.coordinator.finish_stage(
@@ -1139,64 +1173,78 @@ class PhysicalPerceptionPipeline:
                     reason=reason,
                     timestamp_ns=clock.now_ns(),
                 )
+            self.perception_node.discard_frame(sequence)
+            self._release_frame_tracking(sequence)
             if rejected:
                 raise PerceptionFrameRejected(
                     reason,
-                    sequence=receipt.sequence,
+                    sequence=sequence,
                     terminal_status=terminal_status,
                     message=f"{self.mode} lane frame rejected: {reason}",
                 ) from error
             raise RuntimeError(
-                f"{self.mode} lane detector failed for frame {receipt.sequence}: "
+                f"{self.mode} lane detector failed for frame {sequence}: "
                 f"{type(error).__name__}: {error}"
             ) from error
+
         if observation is None:
             reason = (
                 "pipeline is shutting down" if self.closed
                 else "mode perception requests are deactivated" if self._requests_cancelled
                 else "request timed out"
             )
+            terminal_status = "cancelled" if was_cancelled else "timeout"
             if frame_key is not None:
                 self.coordinator.finish_stage(
                     frame_key, "mode_wait", outcome=reason,
                     timestamp_ns=clock.now_ns(),
                 )
                 self.coordinator.finish_frame(
-                    frame_key, status="timeout", reason=reason,
+                    frame_key, status=terminal_status, reason=reason,
                     timestamp_ns=clock.now_ns(),
                 )
-            self.trace.record(
-                "frame_timeout", frame_key=frame_key,
-                timestamp_ns=clock.now_ns(), outcome=reason,
-            )
+            if not was_cancelled:
+                self.trace.record(
+                    "frame_timeout", frame_key=frame_key,
+                    timestamp_ns=clock.now_ns(), outcome=reason,
+                )
+            self._release_frame_tracking(sequence)
             if reason == "request timed out":
                 raise PerceptionRequestTimeout(
-                    sequence=receipt.sequence,
+                    sequence=sequence,
                     timeout_s=self.request_timeout_s,
                 )
             raise RuntimeError(
-                f"{self.mode} lane detector {reason} for frame {receipt.sequence} "
+                f"{self.mode} lane detector {reason} for frame {sequence} "
                 f"after {self.request_timeout_s:.3f}s"
             )
 
-        if observation.header.sequence != receipt.sequence:
+        if observation.header.sequence != sequence:
             reason = "lane_result_sequence_mismatch"
-            self.coordinator.finish_frame(
-                frame_key, status="rejected", reason=reason,
-                timestamp_ns=clock.now_ns(),
-            )
+            if frame_key is not None:
+                self.coordinator.finish_frame(
+                    frame_key, status="rejected", reason=reason,
+                    timestamp_ns=clock.now_ns(),
+                )
+            self.perception_node.discard_frame(sequence)
+            self._release_frame_tracking(sequence)
             raise RuntimeError(
-                f"{self.mode} lane result sequence did not match frame {receipt.sequence}"
+                f"{self.mode} lane result sequence did not match frame {sequence}"
             )
+
         if observation.header.timestamp_ns != receipt.timestamp_ns:
             reason = "lane_result_timestamp_mismatch"
-            self.coordinator.finish_frame(
-                frame_key, status="rejected", reason=reason,
-                timestamp_ns=clock.now_ns(),
-            )
+            if frame_key is not None:
+                self.coordinator.finish_frame(
+                    frame_key, status="rejected", reason=reason,
+                    timestamp_ns=clock.now_ns(),
+                )
+            self.perception_node.discard_frame(sequence)
+            self._release_frame_tracking(sequence)
             raise RuntimeError(
-                f"{self.mode} lane result timestamp did not match frame {receipt.sequence}"
+                f"{self.mode} lane result timestamp did not match frame {sequence}"
             )
+
         freshness = FreshnessGuard.check_header(
             observation.header,
             now_ns=clock.now_ns(),
@@ -1214,9 +1262,12 @@ class PhysicalPerceptionPipeline:
                     frame_key, status="rejected", reason=freshness.reason,
                     timestamp_ns=clock.now_ns(),
                 )
+            self.perception_node.discard_frame(sequence)
+            self._release_frame_tracking(sequence)
             raise PerceptionFrameRejected(
-                freshness.reason, sequence=receipt.sequence
+                freshness.reason, sequence=sequence
             )
+
         if frame_key is not None:
             self.coordinator.finish_stage(
                 frame_key, "mode_wait", outcome="accepted",
@@ -1228,8 +1279,6 @@ class PhysicalPerceptionPipeline:
                 timestamp_ns=clock.now_ns(),
             )
         self._last_lane_result_at_ns = clock.now_ns()
-        self._frame_keys.pop(receipt.sequence, None)
-        self._frame_deadlines.pop(receipt.sequence, None)
         result = observation.to_dict()
         # Carry the original camera-frame provenance to the final actuator
         # validator. A fresh control timestamp must not disguise stale vision.
@@ -1239,7 +1288,8 @@ class PhysicalPerceptionPipeline:
             "source_node": observation.header.source_node,
             "source_epoch": observation.header.source_epoch,
         }
-        result["debug"] = self.perception_node.take_debug_result(receipt.sequence)
+        result["debug"] = self.perception_node.take_debug_result(sequence)
+        self._release_frame_tracking(sequence)
         return result
 
     def detect_apriltag(self, frame, debug_frame=None, *, timestamp_ns=None):
@@ -1386,17 +1436,25 @@ class PhysicalPerceptionPipeline:
         return snapshot
 
     def _cancel_pending_requests(self, reason):
-        with self._condition:
-            self._requests_cancelled = True
-            sequences = tuple(self._published_sequences)
-            self._observations.clear()
-            self._observation_errors.clear()
-            self._staged_debug_sequences.clear()
-            self._condition.notify_all()
+        with self._capture_lock:
+            with self._condition:
+                self._requests_cancelled = True
+                sequences = tuple(dict.fromkeys((
+                    *self._published_sequences.keys(),
+                    *self._frame_keys.keys(),
+                )))
+                frame_keys = dict(self._frame_keys)
+                self._frame_keys.clear()
+                self._frame_deadlines.clear()
+                self._published_sequences.clear()
+                self._observations.clear()
+                self._observation_errors.clear()
+                self._staged_debug_sequences.clear()
+                self._condition.notify_all()
         self.perception_node.cancel_pending()
         for sequence in sequences:
             self.perception_node.cancel_frame(sequence)
-            frame_key = self._frame_keys.get(sequence)
+            frame_key = frame_keys.get(sequence)
             if frame_key is not None:
                 self.coordinator.finish_frame(
                     frame_key, status="cancelled", reason=reason,
@@ -1417,9 +1475,10 @@ class PhysicalPerceptionPipeline:
             if client is not None:
                 client.reopen()
         self.perception_node.reopen()
-        with self._condition:
-            self._requests_cancelled = False
-            self._published_sequences.clear()
+        with self._capture_lock:
+            with self._condition:
+                self._requests_cancelled = False
+                self._published_sequences.clear()
 
     def shutdown(self):
         if self.closed and self.context.closed:
