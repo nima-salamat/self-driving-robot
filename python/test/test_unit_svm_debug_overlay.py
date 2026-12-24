@@ -17,6 +17,7 @@ class SvmDebugOverlayTests(unittest.TestCase):
         detector.rejection_enabled = False
         detector.rejection_calibration = None
         detector.feature_version = "hs-hist-hog-clahe-v2"
+        detector.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         detector.hide_rejected_debug = False
         detector.count = 0
 
@@ -52,8 +53,11 @@ class SvmDebugOverlayTests(unittest.TestCase):
             patch.object(detector, "get_roi", return_value=(0, 80)),
             patch.object(
                 detector,
-                "extract_color_and_edge_mask",
-                return_value=np.zeros((80, 80), dtype=np.uint8),
+                "extract_color_proposal_masks",
+                return_value={
+                    "red": np.zeros((80, 80), dtype=np.uint8),
+                    "blue": np.zeros((80, 80), dtype=np.uint8),
+                },
             ),
             patch.object(
                 detector,

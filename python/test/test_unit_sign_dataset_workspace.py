@@ -1258,7 +1258,7 @@ class SignCandidateNmsTests(unittest.TestCase):
             {candidate["area"] for candidate in candidates},
             {250.0, 400.0},
         )
-        self.assertTrue(all(candidate["proposal_source"] == "color" for candidate in candidates))
+        self.assertTrue(all(candidate["proposal_source"].startswith("color:") for candidate in candidates))
 
     def test_edge_proposals_recover_a_nested_boundary_inside_one_colour_blob(self):
         detector = TrafficSignDetector.__new__(TrafficSignDetector)
