@@ -107,32 +107,45 @@ else:  # pragma: no cover - OpenCV builds normally expose HOGDescriptor.
         return _numpy_hog(gray)
 
 
-def _prepare_image(image):
+def _prepare_image(image, interpolation=cv2.INTER_LINEAR):
     if image is None or getattr(image, "size", 0) == 0:
         raise ValueError("Cannot extract traffic-sign features from an empty image.")
     if getattr(image, "ndim", 0) != 3 or image.shape[2] != 3:
         raise ValueError("Traffic-sign feature extraction expects a BGR color image.")
-    interpolation = cv2.INTER_AREA if image.shape[0] > 32 or image.shape[1] > 32 else cv2.INTER_LINEAR
     return cv2.resize(image, IMAGE_SIZE, interpolation=interpolation)
 
 
 def extract_features(image, feature_version=FEATURE_VERSION):
     """Return one fixed-length feature vector for both training and inference.
 
-    v1 is retained only for already-trained legacy Random Trees/SVM artifacts.
-    v2 applies CLAHE to the luminance channel before HOG extraction while
-    retaining the normalized H-S colour histogram.
+    v1 preserves the original 580-value Random Trees/SVM feature pipeline
+    exactly (including OpenCV's default linear resize and L2 colour histogram).
+    v2 applies CLAHE to luminance and uses an L1-normalized H-S histogram.
     """
-    resized = _prepare_image(image)
     if feature_version not in {FEATURE_VERSION, LEGACY_FEATURE_VERSION}:
         raise ValueError(f"Unsupported traffic-sign feature version: {feature_version}")
+    interpolation = (
+        cv2.INTER_LINEAR
+        if feature_version == LEGACY_FEATURE_VERSION
+        else (
+            cv2.INTER_AREA
+            if image is not None and (image.shape[0] > 32 or image.shape[1] > 32)
+            else cv2.INTER_LINEAR
+        )
+    )
+    resized = _prepare_image(image, interpolation)
 
     hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
     color_hist = cv2.calcHist(
         [hsv], [0, 1], None, list(COLOR_BINS), [0, 180, 0, 256]
     )
+    histogram_norm = (
+        cv2.NORM_L2
+        if feature_version == LEGACY_FEATURE_VERSION
+        else cv2.NORM_L1
+    )
     color_hist = cv2.normalize(
-        color_hist, None, alpha=1.0, norm_type=cv2.NORM_L1
+        color_hist, None, alpha=1.0, norm_type=histogram_norm
     )
     color_features = color_hist.reshape(-1).astype(np.float32)
 

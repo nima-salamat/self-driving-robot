@@ -12,6 +12,8 @@ import numpy as np
 
 from train_sign_detector.classification import (
     FEATURE_COUNT,
+    LEGACY_FEATURE_VERSION,
+    _compute_hog,
     _lighting_variants,
     extract_features,
     load_dataset,
@@ -135,6 +137,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 cv2.IMREAD_COLOR,
             )
             self.assertEqual(saved.shape[:2], (22, 22))
+            image_response.close()
             self.assertEqual(workspace.store.count(1), 1)
             workspace.stop()
             self.assertTrue(workspace.camera.released)
@@ -201,6 +204,22 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
     def test_shared_feature_extractor_returns_fixed_vector(self):
         image = np.zeros((37, 30, 3), dtype=np.uint8)
         self.assertEqual(extract_features(image).shape, (FEATURE_COUNT,))
+
+    def test_legacy_feature_contract_keeps_l2_hsv_histogram(self):
+        image = np.full((29, 34, 3), (30, 120, 210), dtype=np.uint8)
+        resized = cv2.resize(image, (32, 32), interpolation=cv2.INTER_LINEAR)
+        hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
+        histogram = cv2.calcHist(
+            [hsv], [0, 1], None, [16, 16], [0, 180, 0, 256]
+        )
+        cv2.normalize(histogram, histogram)
+        gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+        expected = np.concatenate((
+            histogram.reshape(-1),
+            _compute_hog(gray),
+        )).astype(np.float32)
+        actual = extract_features(image, LEGACY_FEATURE_VERSION)
+        np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
 
     def test_collected_dataset_requires_crop_metadata_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as temporary:

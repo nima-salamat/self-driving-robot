@@ -8,7 +8,7 @@ The project separates the canonical sign training dataset, browser-labelled sign
 |---|---|
 | Canonical sign training dataset | \`python/train_sign_detector/dataset/\` |
 | Browser-labelled sign crops | \`python/train_sign_detector/collected_dataset/\` |
-| Legacy full-frame diagnostic captures | \`python/train_sign_detector/collected_frames/\` |
+| Legacy full-frame collector output | \`python/train_sign_detector/collected_dataset/\` (unmarked PNGs, excluded from classifier training) |
 | Dataset Connector capture storage | \`python/assets/dataset_connector/\` |
 | Exported Connector archive | \`dataset.zip\` downloaded through the Connector UI |
 | Camera calibration artifact | Configured by the active profile's \`CAMERA_CALIBRATION_FILE\` |
@@ -57,7 +57,7 @@ The older OpenCV-window collector remains available for diagnostic full-frame ca
 python python/train_sign_detector/dataset_collector.py --mode race
 \`\`\`
 
-It now writes to \`python/train_sign_detector/collected_frames/\` by default. These images are complete camera frames, not labelled crops, and are deliberately not the browser workspace's training dataset. Use the browser workspace for classifier samples.
+It continues to write to \`python/train_sign_detector/collected_dataset/\` for backward compatibility. These images are complete camera frames, not labelled crops, and have no \`sample_type=traffic_sign_crop\` sidecar, so the browser-crop training loader deliberately skips them. Use the browser workspace for classifier samples.
 
 ## Train or evaluate from collected sign crops
 

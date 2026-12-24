@@ -19,7 +19,7 @@ from utils.config_mode import set_city_mode, set_race_mode
 from vision.camera import Camera
 
 PACKAGE_DIR = Path(__file__).resolve().parent
-COLLECTED_DATASET = PACKAGE_DIR / "collected_frames"
+COLLECTED_DATASET = PACKAGE_DIR / "collected_dataset"
 WINDOW_NAME = "Traffic Sign Dataset Collector"
 
 
