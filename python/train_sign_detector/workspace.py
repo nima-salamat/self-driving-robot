@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import collections
 import ipaddress
+import json
 import logging
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -141,6 +143,31 @@ class SignDatasetWorkspaceServer:
         self._last_camera_error = None
         self._camera_released = False
 
+        self._training_lock = threading.Lock()
+        self._training_state_lock = threading.Lock()
+        self._training_thread = None
+        self._training_state = {
+            "status": "idle",
+            "phase": "Not trained in this session",
+            "message": "Collect labelled samples, then train the model.",
+            "accuracy": None,
+            "report": None,
+            "error": None,
+        }
+
+        self._test_lock = threading.Lock()
+        self._test_stop_event = threading.Event()
+        self._test_thread = None
+        self._test_detector = None
+        self._test_detector_checked = False
+        self._test_enabled = False
+        self._test_jpeg = None
+        self._test_sequence = None
+        self._test_result = None
+        self._test_error = None
+        self._test_fps = 0.0
+        self._test_times = deque(maxlen=20)
+
         self.camera = camera_factory(config=self.config)
         self.camera.set_frame_rate(self.requested_fps)
         applied_fps = getattr(self.camera, "requested_frame_rate", None)
@@ -268,6 +295,289 @@ class SignDatasetWorkspaceServer:
                 return seq, frame.copy()
             return None, None
 
+    def _set_training_state(self, **updates):
+        with self._training_state_lock:
+            self._training_state.update(updates)
+            return dict(self._training_state)
+
+    def training_status(self):
+        with self._training_state_lock:
+            state = dict(self._training_state)
+        state["sample_count"] = self.store.count()
+        state["folders"] = self.store.folders()
+        return state
+
+    def start_training(self):
+        """Start training without blocking the browser request thread."""
+        self.stop_test()
+        with self._training_lock:
+            if self._training_thread is not None and self._training_thread.is_alive():
+                return False, "Training is already running."
+            with self._test_lock:
+                if self._test_thread is not None and self._test_thread.is_alive():
+                    return False, "The last Test Mode frame is still finishing. Stop Test Mode and retry."
+            if self.store.count() < 6:
+                return False, "Collect at least 6 labelled crops before training."
+            self._set_training_state(
+                status="running",
+                phase="Preparing dataset",
+                message="Reading labelled crops and checking class balance…",
+                accuracy=None,
+                report=None,
+                error=None,
+            )
+            self._training_thread = threading.Thread(
+                target=self._training_worker,
+                name="sign-dataset-training",
+                daemon=True,
+            )
+            self._training_thread.start()
+        return True, "Training started."
+
+    def _training_worker(self):
+        try:
+            self._set_training_state(
+                phase="Training SVM",
+                message="Extracting HOG/HSV features, augmenting lighting and evaluating a held-out split…",
+            )
+            from .classification import MODEL_REPORT_FILE, train_and_evaluate
+
+            model = train_and_evaluate(
+                retrain=True,
+                dataset_path=self.dataset_dir,
+            )
+            if model is None:
+                raise RuntimeError(
+                    "Training did not produce a model. Check that at least two classes have enough samples."
+                )
+
+            self._set_training_state(
+                phase="Loading runtime detector",
+                message="Training finished. Loading the same model used by City/Race runtime…",
+            )
+            from traffic_sign_detector.svm_detector import TrafficSignDetector
+
+            detector = TrafficSignDetector()
+            if detector.model is None or detector.model_type != "svm":
+                raise RuntimeError(
+                    "The trained SVM was saved, but the runtime detector could not load it."
+                )
+
+            try:
+                report = json.loads(
+                    Path(MODEL_REPORT_FILE).read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError, TypeError):
+                report = None
+
+            with self._test_lock:
+                self._test_detector = detector
+                self._test_detector_checked = True
+                self._test_jpeg = None
+                self._test_sequence = None
+                self._test_result = None
+                self._test_error = None
+
+            accuracy = report.get("accuracy") if isinstance(report, dict) else None
+            self._set_training_state(
+                status="completed",
+                phase="Training complete",
+                message="SVM trained and runtime detector loaded successfully.",
+                accuracy=accuracy,
+                report=report,
+                error=None,
+            )
+        except Exception as exc:
+            logger.exception("Traffic-sign model training failed")
+            self._set_training_state(
+                status="failed",
+                phase="Training failed",
+                message=str(exc),
+                error=str(exc),
+            )
+
+    def _get_test_detector(self):
+        with self._test_lock:
+            if self._test_detector_checked:
+                return (
+                    self._test_detector
+                    if self._test_detector is not None
+                    and self._test_detector.model is not None
+                    else None
+                )
+            try:
+                from traffic_sign_detector.svm_detector import TrafficSignDetector
+
+                detector = TrafficSignDetector()
+            except Exception:
+                logger.exception("Could not initialize traffic-sign test detector")
+                self._test_detector_checked = True
+                return None
+            self._test_detector_checked = True
+            if detector.model is None:
+                self._test_detector = None
+                return None
+            self._test_detector = detector
+            return detector
+
+    def test_status(self):
+        detector = self._get_test_detector()
+        with self._test_lock:
+            result = dict(self._test_result or {})
+            return {
+                "available": detector is not None,
+                "enabled": self._test_enabled,
+                "model_type": detector.model_type if detector is not None else None,
+                "feature_version": detector.feature_version if detector is not None else None,
+                "frame_sequence": self._test_sequence,
+                "fps": self._test_fps,
+                "processed_frames": result.get("processed_frames", 0),
+                "detections": result.get("detections", []),
+                "detection_count": result.get("detection_count", 0),
+                "last_error": self._test_error,
+            }
+
+    def start_test(self):
+        if self._training_thread is not None and self._training_thread.is_alive():
+            return False, "Wait for training to finish before starting Test Mode."
+        detector = self._get_test_detector()
+        if detector is None:
+            return False, "No compatible traffic-sign model is available. Train a model first."
+        with self._test_lock:
+            if self._test_thread is not None and self._test_thread.is_alive():
+                if self._test_enabled:
+                    return True, "Test Mode is already running."
+                return False, "The previous test frame is still finishing. Retry in a moment."
+            self._test_stop_event.clear()
+            self._test_enabled = True
+            self._test_jpeg = None
+            self._test_sequence = None
+            self._test_result = {
+                "processed_frames": 0,
+                "detection_count": 0,
+                "detections": [],
+                "width": 0,
+                "height": 0,
+            }
+            self._test_error = None
+            self._test_times.clear()
+            self._test_thread = threading.Thread(
+                target=self._test_loop,
+                name="sign-dataset-live-test",
+                daemon=True,
+            )
+            self._test_thread.start()
+        return True, "Live Test Mode started."
+
+    def stop_test(self):
+        self._test_stop_event.set()
+        with self._test_lock:
+            self._test_enabled = False
+            thread = self._test_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+        with self._test_lock:
+            if thread is not None and not thread.is_alive():
+                self._test_thread = None
+            self._test_jpeg = None
+            self._test_sequence = None
+        return True
+
+    def _test_loop(self):
+        from collections import deque as _deque
+
+        last_sequence = None
+        next_tick = time.monotonic()
+        local_times = _deque(maxlen=20)
+
+        while not self._test_stop_event.is_set():
+            sequence, frame = self._frame_by_sequence()
+            if frame is None or sequence == last_sequence:
+                self._test_stop_event.wait(0.04)
+                continue
+
+            started = time.monotonic()
+            try:
+                with self._test_lock:
+                    detector = self._test_detector
+                if detector is None or detector.model is None:
+                    raise RuntimeError("The runtime traffic-sign model is unavailable.")
+
+                annotated = frame.copy()
+                result = detector.process_frame(frame, debug_frame=annotated)
+                detections = result.get("detections") or []
+                if not detections:
+                    cv2.putText(
+                        annotated,
+                        "NO SIGNS DETECTED",
+                        (12, 28),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65,
+                        (180, 190, 205),
+                        2,
+                        cv2.LINE_AA,
+                    )
+                model_text = str(detector.model_type or "MODEL").upper()
+                cv2.putText(
+                    annotated,
+                    f"TEST MODE | {model_text} | {len(detections)} DETECTION(S)",
+                    (12, annotated.shape[0] - 14),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.52,
+                    (65, 220, 245),
+                    2,
+                    cv2.LINE_AA,
+                )
+                ok, encoded = cv2.imencode(
+                    ".jpg", annotated,
+                    [cv2.IMWRITE_JPEG_QUALITY, 86],
+                )
+                if not ok:
+                    raise RuntimeError("Could not encode the live test frame.")
+
+                local_times.append(started)
+                measured_fps = (
+                    (len(local_times) - 1) / (local_times[-1] - local_times[0])
+                    if len(local_times) > 1 and local_times[-1] > local_times[0]
+                    else 0.0
+                )
+                normalized_detections = [
+                    {
+                        "label": str(item.get("text", "")),
+                        "class_id": int(item.get("sign_type", -1)),
+                        "coordinate": item.get("coordinate"),
+                    }
+                    for item in detections
+                ]
+                with self._test_lock:
+                    self._test_jpeg = encoded.tobytes()
+                    self._test_sequence = sequence
+                    self._test_fps = measured_fps
+                    self._test_result = {
+                        "processed_frames": int(
+                            (self._test_result or {}).get("processed_frames", 0)
+                        ) + 1,
+                        "detection_count": len(normalized_detections),
+                        "detections": normalized_detections,
+                        "width": int(annotated.shape[1]),
+                        "height": int(annotated.shape[0]),
+                    }
+                    self._test_error = None
+                last_sequence = sequence
+            except Exception as exc:
+                logger.exception("Live traffic-sign test failed")
+                with self._test_lock:
+                    self._test_error = str(exc)
+                self._test_stop_event.wait(0.15)
+
+            # Bound CPU use on the Pi: test at up to ~8 FPS, independently of
+            # the camera's capture cadence.
+            next_tick = max(next_tick + 0.125, time.monotonic())
+            self._test_stop_event.wait(max(0.0, next_tick - time.monotonic()))
+
+        with self._test_lock:
+            self._test_enabled = False
+
     def _camera_loop(self):
         next_tick = time.monotonic()
         while not self._stop_event.is_set():
@@ -312,6 +622,7 @@ class SignDatasetWorkspaceServer:
         self._camera_thread.start()
 
     def stop(self):
+        self.stop_test()
         self._stop_event.set()
         with self._condition:
             self._condition.notify_all()
@@ -419,6 +730,60 @@ class SignDatasetWorkspaceServer:
         def api_release_frame(sequence):
             self.release_pinned_frame(sequence)
             return jsonify(success=True)
+
+        @app.post("/api/train")
+        def api_start_training():
+            started, message = self.start_training()
+            status_code = 202 if started else 409
+            return jsonify(success=started, message=message, training=self.training_status()), status_code
+
+        @app.get("/api/train/status")
+        def api_training_status():
+            return jsonify(training=self.training_status())
+
+        @app.get("/api/test/status")
+        def api_test_status():
+            return jsonify(test=self.test_status())
+
+        @app.post("/api/test/start")
+        def api_start_test():
+            started, message = self.start_test()
+            return jsonify(success=started, message=message, test=self.test_status()), (
+                200 if started else 409
+            )
+
+        @app.post("/api/test/stop")
+        def api_stop_test():
+            self.stop_test()
+            return jsonify(success=True, message="Test Mode stopped.", test=self.test_status())
+
+        @app.get("/api/test/frame.jpg")
+        def api_test_frame():
+            with self._test_lock:
+                jpeg = self._test_jpeg
+                sequence = self._test_sequence
+                result = dict(self._test_result or {})
+                count = int(result.get("detection_count", 0))
+                width = int(result.get("width", 0))
+                height = int(result.get("height", 0))
+                fps = self._test_fps
+                error = self._test_error
+                enabled = self._test_enabled
+            if not enabled:
+                return jsonify(success=False, message="Test Mode is not running."), 409
+            if jpeg is None:
+                return jsonify(
+                    success=False,
+                    message=error or "Waiting for the first analysed frame.",
+                ), 503
+            response = Response(jpeg, mimetype="image/jpeg")
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["X-Frame-Sequence"] = str(sequence)
+            response.headers["X-Detection-Count"] = str(count)
+            response.headers["X-Test-FPS"] = f"{fps:.2f}"
+            response.headers["X-Frame-Width"] = str(width)
+            response.headers["X-Frame-Height"] = str(height)
+            return response
 
         @app.get("/api/folders")
         def api_folders():

@@ -28,8 +28,14 @@ python -m train_sign_detector.workspace --host 127.0.0.1 --port 5052 --camera-mo
 
 Open [http://127.0.0.1:5052](http://127.0.0.1:5052). For a USB camera, use \`--camera-mode webcam --camera-index 0\`; \`--width\`, \`--height\` and \`--fps\` can be used to tune capture. \`--dataset\` changes the output directory.
 
-The capture form stores the class ID, optional crop padding, technique tag (natural, hard negative, far range, motion blur, partial occlusion or oblique view), lighting, view angle and note in a JSON sidecar. The gallery can browse all samples or individual class folders in Folders, Large, Details and List views, with search, pagination, preview and delete.
-
+The capture form stores the class ID, optional crop padding, technique tag (natural, hard negative, far range, motion blur, partial occlusion or oblique view), lighting, view angle and note in a JSON sidecar. The gallery can browse all samples or individual class folders in Folders, Large, Details and List views, with search, pagination, preview and delete. Use **Dataset Home** to return from a class folder to the dataset root.
+ 
+The same page also includes:
+ 
+- **Train SVM**: starts training in a background worker, so the camera page remains responsive. The status panel reports the training result and held-out accuracy. The trainer requires at least two classes and at least three unique images per class for its stratified evaluation.
+- **Test Mode**: runs the loaded production traffic-sign detector against the same camera stream and displays the annotated live frame, including detected class boxes, the detection count and processing FPS. Stop Test Mode to return to the raw camera image and resume crop selection.
+ 
+The test preview reuses the already-open camera producer; it does not open a second camera device. It uses the detector's colour-proposal and HOG/HSV classification pipeline, so it tests the same detection path used by the runtime.
 Images are written as colour PNG crops into numeric class folders, compatible with the trainer's directory-label contract:
 
 | ID | Class |

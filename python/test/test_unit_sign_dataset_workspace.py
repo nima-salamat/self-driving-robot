@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,24 @@ from train_sign_detector.workspace import (
     SignDatasetWorkspaceServer,
     normalize_bbox,
 )
+
+
+class FakeDetector:
+    def __init__(self):
+        self.model = object()
+        self.model_type = "svm"
+        self.feature_version = "hs-hist-hog-clahe-v2"
+
+    def process_frame(self, frame, debug_frame=None):
+        target = debug_frame if debug_frame is not None else frame.copy()
+        cv2.rectangle(target, (8, 8), (28, 28), (0, 255, 0), 2)
+        return {
+            "detections": [{
+                "text": "STOP",
+                "sign_type": 1,
+                "coordinate": [(8, 8), (28, 28)],
+            }]
+        }
 
 
 class FakeCamera:
@@ -158,6 +177,9 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     'id="selection_canvas"',
                     'id="label_grid"',
                     'id="cancel_crop"',
+                    'id="train_model"',
+                    'id="test_mode"',
+                    'id="gallery_home"',
                     'id="gallery_content"',
                     'data-view="folders"',
                     'data-view="large"',
@@ -173,6 +195,11 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('$("cancel_crop").onclick=', scripts[0])
                 self.assertIn("resumeLiveStream();", scripts[0])
                 self.assertIn('const valid=w>=8&&h>=8&&Number.isInteger(selectionSequence)', scripts[0])
+                self.assertIn('post("/api/train",{})', scripts[0])
+                self.assertIn('post("/api/test/start",{})', scripts[0])
+                self.assertIn('post("/api/test/stop",{})', scripts[0])
+                self.assertIn('$("gallery_home").onclick=goDatasetHome;', scripts[0])
+                self.assertIn('"/api/test/frame.jpg"', scripts[0])
                 node = shutil.which("node")
                 if node is None:
                     self.skipTest("Node.js is unavailable; browser script syntax not checked.")
@@ -192,6 +219,126 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 )
             finally:
                 workspace.stop()
+
+    def test_training_api_runs_in_background_and_publishes_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(Path(temporary) / "collected_dataset")
+            for class_id in (1, 2):
+                for index in range(3):
+                    image = np.full(
+                        (24, 24, 3),
+                        (30 + index * 30, 70 + class_id * 20, 120 + index * 15),
+                        dtype=np.uint8,
+                    )
+                    workspace.store.save(image, class_id, {})
+
+            report_path = Path(temporary) / "svm_model.xml.report.json"
+            report_path.write_text(
+                json.dumps({"accuracy": 0.875, "samples": 2}),
+                encoding="utf-8",
+            )
+            client = workspace.create_app().test_client()
+            with mock.patch(
+                "train_sign_detector.classification.train_and_evaluate",
+                return_value=object(),
+            ), mock.patch(
+                "train_sign_detector.classification.MODEL_REPORT_FILE",
+                report_path,
+            ), mock.patch(
+                "traffic_sign_detector.svm_detector.TrafficSignDetector",
+                return_value=FakeDetector(),
+            ):
+                response = client.post("/api/train", json={}, base_url="http://localhost")
+                self.assertEqual(response.status_code, 202, response.get_json())
+                workspace._training_thread.join(timeout=3.0)
+                self.assertFalse(workspace._training_thread.is_alive())
+
+            training = client.get(
+                "/api/train/status", base_url="http://localhost"
+            ).get_json()["training"]
+            self.assertEqual(training["status"], "completed")
+            self.assertAlmostEqual(training["accuracy"], 0.875)
+            self.assertEqual(training["report"]["samples"], 2)
+            workspace.stop()
+
+    def test_live_test_mode_returns_annotated_frames_and_detection_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            workspace._test_detector = FakeDetector()
+            workspace._test_detector_checked = True
+            workspace._publish(np.zeros((60, 80, 3), dtype=np.uint8))
+            client = workspace.create_app().test_client()
+
+            started = client.post(
+                "/api/test/start", json={}, base_url="http://localhost"
+            )
+            self.assertEqual(started.status_code, 200, started.get_json())
+
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                with workspace._test_lock:
+                    ready = workspace._test_jpeg is not None
+                if ready:
+                    break
+                time.sleep(0.02)
+
+            response = client.get(
+                "/api/test/frame.jpg", base_url="http://localhost"
+            )
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            self.assertEqual(response.mimetype, "image/jpeg")
+            self.assertEqual(response.headers["X-Detection-Count"], "1")
+            self.assertEqual(response.headers["X-Frame-Sequence"], "1")
+            self.assertEqual(response.headers["X-Frame-Width"], "80")
+            self.assertEqual(response.headers["X-Frame-Height"], "60")
+            annotated = cv2.imdecode(
+                np.frombuffer(response.data, dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            self.assertEqual(annotated.shape, (60, 80, 3))
+            response.close()
+
+            status = client.get(
+                "/api/test/status", base_url="http://localhost"
+            ).get_json()["test"]
+            self.assertTrue(status["enabled"])
+            self.assertEqual(status["model_type"], "svm")
+            self.assertEqual(status["detections"][0]["label"], "STOP")
+
+            stopped = client.post(
+                "/api/test/stop", json={}, base_url="http://localhost"
+            )
+            self.assertEqual(stopped.status_code, 200)
+            self.assertFalse(stopped.get_json()["test"]["enabled"])
+            workspace.stop()
+
+    def test_training_refuses_to_overlap_a_still_finishing_test_thread(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            workspace._test_thread = mock.Mock()
+            workspace._test_thread.is_alive.return_value = True
+            workspace._test_enabled = False
+            with mock.patch.object(workspace, "stop_test"):
+                started, message = workspace.start_training()
+            self.assertFalse(started)
+            self.assertIn("still finishing", message)
+            workspace._test_thread = None
+            workspace.stop()
+
+    def test_test_mode_does_not_start_a_second_worker_while_stopping(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            workspace._test_detector = FakeDetector()
+            workspace._test_detector_checked = True
+            workspace._test_thread = mock.Mock()
+            workspace._test_thread.is_alive.return_value = True
+            workspace._test_enabled = False
+
+            started, message = workspace.start_test()
+            self.assertFalse(started)
+            self.assertIn("previous test frame", message)
+            workspace._test_thread = None
+            workspace.stop()
 
     def test_pinned_frame_survives_camera_ring_buffer_rotation(self):
         with tempfile.TemporaryDirectory() as temporary:

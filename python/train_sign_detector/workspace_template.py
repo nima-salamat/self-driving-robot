@@ -78,6 +78,21 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .cancel-crop-button{display:none;align-items:center;justify-content:center;min-height:45px;padding:0;font-size:25px;line-height:1;color:#ffd9df;border-color:rgba(244,119,135,.4);background:rgba(244,119,135,.1)}
 .cancel-crop-button.visible{display:flex}
 .cancel-crop-button:hover:not(:disabled){background:rgba(244,119,135,.2);border-color:rgba(244,119,135,.7)}
+.model-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.model-toolbar button{min-height:34px;padding:7px 11px;font-size:11px;font-weight:750}
+.model-toolbar #train_model{min-width:112px}
+.model-toolbar #test_mode{min-width:124px}
+.model-status{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:rgba(7,13,23,.35)}
+.model-status-main{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.model-status-copy{min-width:0}
+.model-status-copy strong{display:block;color:#dce7f5;font-size:11px}
+.model-status-copy small{display:block;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.model-metrics{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:10px}
+.model-metrics b{color:#d8e6f4;font-variant-numeric:tabular-nums}
+.model-status.testing{border-bottom-color:rgba(65,201,232,.28);background:rgba(65,201,232,.06)}
+#selection_canvas.test-mode{pointer-events:none;cursor:default}
+.dataset-home{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 9px;font-size:10px;color:#b9eefa;border-color:rgba(65,201,232,.3);background:rgba(65,201,232,.07);white-space:nowrap}
+.gallery-path-actions{display:flex;align-items:center;gap:8px}
 .banner{display:none;margin:0 0 14px;padding:10px 13px;border:1px solid var(--line);border-radius:10px;font-size:12px}
 .banner.show{display:block}.banner.error{color:#ffdce1;border-color:rgba(244,119,135,.35);background:rgba(244,119,135,.08)}.banner.success{color:#c8f7df;border-color:rgba(66,211,146,.3);background:rgba(66,211,146,.07)}.banner.info{color:#c4edfa;background:rgba(65,201,232,.07)}
 .gallery-panel{margin-top:18px}
@@ -149,7 +164,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:0 15px 15px}
 .footer-note{color:#697c95;font-size:10px;text-align:center;margin:14px 0}
 @media(max-width:980px){.workspace-grid{grid-template-columns:1fr}.side-panel{display:grid;grid-template-columns:1fr 1fr;align-items:start}.side-panel .side-title,.side-panel .step-line,.side-panel .save-button,.side-panel .selection-info{grid-column:1/-1}}
-@media(max-width:700px){.topbar{padding:0 12px}.top-meta .top-extra{display:none}.page{width:calc(100% - 20px);margin-top:12px}.side-panel{display:flex}.gallery-head{align-items:flex-start;flex-direction:column}.gallery-layout{grid-template-columns:1fr}.folder-rail{border-right:0;border-bottom:1px solid var(--line);display:flex;overflow:auto;gap:5px;padding:8px}.rail-caption{display:none}.folder-row{width:auto;flex:0 0 auto}.folder-row .folder-count{display:none}.gallery-main{padding:12px}.gallery-toolbar{width:100%}.gallery-toolbar input{flex:1;width:auto}.modal-body{grid-template-columns:1fr}.modal-meta{grid-template-columns:1fr 1fr}.sample-list-row{grid-template-columns:minmax(130px,1fr) 90px}.sample-list-row .wide-col{display:none}}
+@media(max-width:700px){.model-status{align-items:flex-start}.model-toolbar{width:100%}.model-toolbar button{flex:1}.gallery-path{align-items:flex-start}.topbar{padding:0 12px}.top-meta .top-extra{display:none}.page{width:calc(100% - 20px);margin-top:12px}.side-panel{display:flex}.gallery-head{align-items:flex-start;flex-direction:column}.gallery-layout{grid-template-columns:1fr}.folder-rail{border-right:0;border-bottom:1px solid var(--line);display:flex;overflow:auto;gap:5px;padding:8px}.rail-caption{display:none}.folder-row{width:auto;flex:0 0 auto}.folder-row .folder-count{display:none}.gallery-main{padding:12px}.gallery-toolbar{width:100%}.gallery-toolbar input{flex:1;width:auto}.modal-body{grid-template-columns:1fr}.modal-meta{grid-template-columns:1fr 1fr}.sample-list-row{grid-template-columns:minmax(130px,1fr) 90px}.sample-list-row .wide-col{display:none}}
 </style>
 </head>
 <body>
@@ -165,7 +180,25 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  <section class="workspace-grid">
   <article class="panel camera-panel">
    <div class="panel-head">
-    <div><div class="panel-title">Live camera selection</div><div class="panel-sub">Drag a rectangle around exactly one traffic sign</div></div>
+    <div><div class="panel-title">Live camera & sign recognition</div><div class="panel-sub">Select a sign crop, train the classifier, then inspect live detections</div></div>
+    <div class="model-toolbar">
+     <button id="train_model" class="primary" type="button">Train SVM</button>
+     <button id="test_mode" type="button" disabled>Start Test Mode</button>
+    </div>
+   </div>
+   <div class="model-status">
+    <div class="model-status-main">
+     <i id="model_dot" class="dot warn"></i>
+     <div class="model-status-copy"><strong id="model_state">Model not trained in this session</strong><small id="model_message">Collect samples from at least two classes, then train.</small></div>
+    </div>
+    <div class="model-metrics">
+     <span id="model_accuracy">Accuracy <b>—</b></span>
+     <span id="model_sample_count">Samples <b>0</b></span>
+     <span id="test_summary">Test <b>off</b></span>
+    </div>
+   </div>
+   <div class="panel-head" style="padding-top:10px;padding-bottom:10px">
+    <div><div class="panel-title">Frame workspace</div><div class="panel-sub">Drag a rectangle around exactly one traffic sign · Test Mode overlays detections</div></div>
     <span class="pill" id="frame_meta">Waiting for frame</span>
    </div>
    <div class="camera-stage">
@@ -233,7 +266,13 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
     <div id="folder_rows"></div>
    </aside>
    <div class="gallery-main">
-    <div class="gallery-path"><span id="gallery_path"><b>Dataset</b> / Folders</span><span id="gallery_summary">0 items</span></div>
+    <div class="gallery-path">
+     <span id="gallery_path"><b>Dataset</b> / Folders</span>
+     <div class="gallery-path-actions">
+      <span id="gallery_summary">0 items</span>
+      <button id="gallery_home" class="dataset-home" type="button" title="Return to dataset root">⌂ Dataset Home</button>
+     </div>
+    </div>
     <div id="gallery_content" class="gallery-content"><div class="empty-state"><strong>Loading dataset…</strong>Reading sample folders.</div></div>
     <div class="pagination"><span id="page_label">—</span><span class="pagination-controls"><button id="page_prev" disabled>Previous</button><button id="page_next" disabled>Next</button></span></div>
    </div>
@@ -259,6 +298,7 @@ let frameSequence = null, frameWidth = 0, frameHeight = 0, frameBusy = false, fr
 let frameObjectUrl = null, drawing = false, dragStart = null, selection = null, selectionSequence = null;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
 let pageIndex = 0, pageSize = 48, selectedSample = null, galleryLoading = false;
+let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
 function banner(message, kind="info"){
  const el=$("banner");el.textContent=message||"Unknown error";el.className="banner show "+kind;
@@ -288,33 +328,59 @@ function updateCameraState(status){
 async function pollFrame(){
  if(frameBusy||document.hidden||drawing||selection){frameTimer=setTimeout(pollFrame,110);return;}
  frameBusy=true;
+ const requestingTestFrame=testMode;
  try{
-  const response=await fetch("/api/frame.jpg?t="+Date.now(),{cache:"no-store"});
-  if(!response.ok)throw new Error("Camera frame is not ready.");
+  const endpoint=requestingTestFrame?"/api/test/frame.jpg":"/api/frame.jpg";
+  const response=await fetch(endpoint+"?t="+Date.now(),{cache:"no-store"});
+  if(!response.ok){
+   if(requestingTestFrame&&response.status===503){
+    $("frame_meta").textContent="Test Mode · analysing…";
+    throw new Error("Waiting for the first analysed frame.");
+   }
+   throw new Error(requestingTestFrame?"Test Mode frame is unavailable.":"Camera frame is not ready.");
+  }
   const blob=await response.blob();
   const sequence=Number(response.headers.get("X-Frame-Sequence"));
-  const width=Number(response.headers.get("X-Frame-Width"));
-  const height=Number(response.headers.get("X-Frame-Height"));
-  if(!Number.isFinite(sequence)||!width||!height)throw new Error("Camera returned invalid frame metadata.");
+  if(!Number.isFinite(sequence)||sequence<=0)throw new Error("Camera returned an invalid frame sequence.");
+  const width=Number(response.headers.get("X-Frame-Width"))||frameWidth;
+  const height=Number(response.headers.get("X-Frame-Height"))||frameHeight;
+  const detectionCount=Number(response.headers.get("X-Detection-Count")||0);
+  const testFps=Number(response.headers.get("X-Test-FPS")||0);
   const nextUrl=URL.createObjectURL(blob);
-  const oldUrl=frameObjectUrl;frameObjectUrl=nextUrl;
-  $("camera_frame").onload=()=>{
+  const image=$("camera_frame");
+  image.onload=()=>{
+   // A JPEG request may finish after the user starts drawing. Never replace
+   // the visible source frame while a crop is being made.
+   if(requestingTestFrame!==testMode||drawing||selection&&!requestingTestFrame){
+    URL.revokeObjectURL(nextUrl);return;
+   }
+   const oldUrl=frameObjectUrl;frameObjectUrl=nextUrl;
    $("frame_placeholder").style.display="none";
-   frameWidth=width;frameHeight=height;frameSequence=sequence;
+   frameSequence=sequence;
+   if(width&&height){frameWidth=width;frameHeight=height;}
    const canvas=$("selection_canvas");
-   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+   if(canvas.width!==frameWidth||canvas.height!==frameHeight){canvas.width=frameWidth;canvas.height=frameHeight;}
    syncCanvasRect();
-   $("frame_dimensions").textContent=width+" × "+height;
+   $("frame_dimensions").textContent=frameWidth+" × "+frameHeight;
    $("frame_sequence").textContent=String(sequence);
-   $("frame_meta").textContent="Frame #"+sequence;
+   $("frame_meta").textContent=requestingTestFrame
+    ?"TEST · "+detectionCount+" detection"+(detectionCount===1?"":"s")
+    :"Frame #"+sequence;
+   if(requestingTestFrame){
+    $("test_summary").innerHTML="Test <b>live · "+detectionCount+"</b>";
+    if(testFps>0)$("camera_fps").textContent=testFps.toFixed(1);
+   }else{
+    $("test_summary").innerHTML="Test <b>off</b>";
+   }
    drawSelection();
    if(oldUrl)URL.revokeObjectURL(oldUrl);
   };
-  $("camera_frame").src=nextUrl;
+  image.onerror=()=>URL.revokeObjectURL(nextUrl);
+  image.src=nextUrl;
  }catch(error){
-  if(!$("camera_frame").naturalWidth)$("frame_placeholder").style.display="grid";
+  if(!requestingTestFrame&&!$("camera_frame").naturalWidth)$("frame_placeholder").style.display="grid";
  }finally{
-  frameBusy=false;frameTimer=setTimeout(pollFrame,110);
+  frameBusy=false;frameTimer=setTimeout(pollFrame,requestingTestFrame?130:110);
  }
 }
 function syncCanvasRect(){
@@ -561,6 +627,13 @@ async function refreshGallery(){
  finally{galleryLoading=false;}
 }
 $("refresh_gallery").onclick=refreshGallery;
+function goDatasetHome(){
+ activeFolder=null;activeView="folders";pageIndex=0;
+ $("gallery_search").value="";
+ document.querySelectorAll(".view-btn").forEach(button=>button.classList.toggle("active",button.dataset.view==="folders"));
+ refreshGallery();
+}
+$("gallery_home").onclick=goDatasetHome;
 document.querySelectorAll(".view-btn").forEach(button=>button.addEventListener("click",()=>{
  activeView=button.dataset.view;
  if(activeView==="folders")activeFolder=null;
@@ -601,9 +674,120 @@ $("modal_delete").onclick=async()=>{
  try{await api(selectedSample.url,{method:"DELETE"});banner("Sample deleted.","success");closeModal();await refreshGallery();}
  catch(error){banner(error.message,"error");}
 };
+function setTrainingButtonState(running){
+ const button=$("train_model");
+ button.disabled=running;
+ button.textContent=running?"Training…":"Train SVM";
+}
+function updateTrainingPanel(training){
+ const status=training.status||"idle";
+ const running=status==="running";
+ const completed=status==="completed";
+ const failed=status==="failed";
+ $("model_dot").className="dot "+(completed?"ok":(failed?"err":(running?"warn":"")));
+ $("model_state").textContent=running
+  ?"Training · "+(training.phase||"Working")
+  :(completed?"SVM model ready":(failed?"Training failed":"Model not trained in this session"));
+ $("model_message").textContent=training.message||"Collect labelled crops, then train the model.";
+ $("model_sample_count").innerHTML="Samples <b>"+Number(training.sample_count||0)+"</b>";
+ const accuracy=training.accuracy;
+ const hasAccuracy=accuracy!==null&&accuracy!==undefined&&Number.isFinite(Number(accuracy));
+ $("model_accuracy").innerHTML="Accuracy <b>"+(hasAccuracy?((Number(accuracy)*100).toFixed(1)+"%"):"—")+"</b>";
+ setTrainingButtonState(running);
+ if(running){
+  clearTimeout(trainingPollTimer);
+  trainingPollTimer=setTimeout(refreshTrainingStatus,900);
+ }
+}
+async function refreshTrainingStatus(){
+ if(modelStatusBusy)return;
+ modelStatusBusy=true;
+ try{
+  const result=await api("/api/train/status");
+  updateTrainingPanel(result.training||{});
+ }catch(error){
+  $("model_message").textContent=error.message;
+ }finally{modelStatusBusy=false;}
+}
+async function refreshTestStatus(){
+ try{
+  const result=await api("/api/test/status");
+  const test=result.test||{};
+  const button=$("test_mode");
+  const trainingRunning=$("train_model").disabled;
+  if(test.enabled!==testMode){
+   testMode=!!test.enabled;
+   $("selection_canvas").classList.toggle("test-mode",testMode);
+   if(testMode){
+    clearSelection();
+    $("selection_canvas").classList.add("test-mode");
+    clearTimeout(frameTimer);pollFrame();
+   }else{
+    $("selection_canvas").classList.remove("test-mode");
+   }
+  }
+  button.disabled=(!test.available&&!testMode)||(trainingRunning&&!testMode);
+  button.setAttribute("aria-pressed",testMode?"true":"false");
+  button.textContent=testMode?"Stop Test Mode":(test.available?"Start Test Mode":"Train first");
+  if(testMode){
+   const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
+   $("test_summary").innerHTML="Test <b>live · "+Number(test.detection_count||0)+"</b>";
+   if(labels.length)$("model_message").textContent="Live detections: "+labels.join(", ");
+  }else{
+   $("test_summary").innerHTML="Test <b>off</b>";
+  }
+ }catch(error){
+  $("test_mode").disabled=true;
+ }
+}
+async function startTraining(){
+ if(testMode)await stopTestMode();
+ const button=$("train_model");button.disabled=true;button.textContent="Starting…";
+ try{
+  const result=await post("/api/train",{});
+  banner(result.message||"Training started.","info");
+  updateTrainingPanel(result.training||{status:"running",message:result.message});
+  await refreshTrainingStatus();
+ }catch(error){
+  banner(error.message,"error");
+  await refreshTrainingStatus();
+ }
+}
+async function startTestMode(){
+ try{
+  clearSelection();
+  const result=await post("/api/test/start",{});
+  testMode=true;
+  $("selection_canvas").classList.add("test-mode");
+  $("test_mode").textContent="Stop Test Mode";
+  $("test_mode").setAttribute("aria-pressed","true");
+  $("test_mode").disabled=false;
+  $("test_summary").innerHTML="Test <b>starting…</b>";
+  banner(result.message||"Live Test Mode started.","success");
+  clearTimeout(frameTimer);pollFrame();
+  await refreshTestStatus();
+ }catch(error){banner(error.message,"error");await refreshTestStatus();}
+}
+async function stopTestMode(){
+ try{
+  await post("/api/test/stop",{});
+ }catch(error){banner(error.message,"error");}
+ testMode=false;
+ $("test_mode").setAttribute("aria-pressed","false");
+ $("selection_canvas").classList.remove("test-mode");
+ $("test_summary").innerHTML="Test <b>off</b>";
+ clearSelection();
+ clearTimeout(frameTimer);pollFrame();
+ await refreshTestStatus();
+}
+$("train_model").onclick=startTraining;
+$("test_mode").onclick=()=>testMode?stopTestMode():startTestMode();
+
 async function refreshStatus(){
- try{const status=await api("/api/status");updateCameraState(status);}
- catch(error){$("camera_state").textContent="Workspace unavailable";}
+ try{
+  const status=await api("/api/status");updateCameraState(status);
+ }catch(error){$("camera_state").textContent="Workspace unavailable";}
+ await Promise.all([refreshTrainingStatus(),refreshTestStatus()]);
 }
 document.addEventListener("keydown",event=>{
  if(event.key==="Escape"){closeModal();clearSelection();resumeLiveStream();return;}
