@@ -170,8 +170,11 @@ class TrafficSignDetector:
         return label
 
     def get_roi(self, frame):
+        """Keep almost the full vertical field so near signs are not clipped."""
         height, _width = frame.shape[:2]
-        return int(height * 0.10), max(int(height * 0.10) + 1, int(height * 0.80))
+        top = int(height * 0.02)
+        bottom = max(top + 1, int(height * 0.98))
+        return top, bottom
 
     def apply_clahe(self, image):
         lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)

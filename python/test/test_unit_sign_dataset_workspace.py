@@ -1180,6 +1180,19 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
 
 
 class SignCandidateNmsTests(unittest.TestCase):
+    def test_sign_roi_keeps_large_near_camera_objects_inside_frame(self):
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+
+        top, bottom = detector.get_roi(frame)
+
+        self.assertEqual(top, 4)
+        self.assertEqual(bottom, 235)
+        # A close sign spanning almost the complete frame height remains
+        # inside the ROI instead of being clipped to the old 10%-80% window.
+        self.assertLessEqual(top, 5)
+        self.assertGreaterEqual(bottom, 234)
+
     def test_detector_exposes_crop_colour_and_shape_diagnostics(self):
         class LabelOneModel:
             def predict(self, _features):
