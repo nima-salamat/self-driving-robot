@@ -19,6 +19,7 @@ from train_sign_detector.classification import (
     model_feature_version,
 )
 from train_sign_detector.labels import SIGN_LABELS, SIGN_NAMES
+from train_sign_detector.open_set import classify_with_envelope, load_calibration
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,9 @@ class TrafficSignDetector:
         self.model = None
         self.model_type = None
         self.feature_version = LEGACY_FEATURE_VERSION
+        self.rejection_calibration = None
+        self.rejection_enabled = False
+        self.rejection_status = "legacy model: open-set rejection unavailable"
 
         if self.model_file.exists():
             try:
@@ -64,6 +68,7 @@ class TrafficSignDetector:
                 except Exception as exc:
                     logger.warning("Could not load legacy traffic-sign model: %s", exc)
 
+        metadata = None
         if self.model is not None:
             metadata = load_model_metadata(self.model_file)
             metadata_path = self.model_file.with_suffix(
@@ -112,28 +117,50 @@ class TrafficSignDetector:
                 self.model_file,
             )
         else:
+            if self.model_type == "svm" and metadata is not None:
+                self.rejection_calibration = load_calibration(
+                    self.model_file,
+                    metadata,
+                )
+                if self.rejection_calibration is not None:
+                    self.rejection_enabled = True
+                    self.rejection_status = "open-set rejection enabled"
+                else:
+                    self.rejection_status = (
+                        "model has no valid open-set artifact; retrain to enable rejection"
+                    )
+                    logger.warning(
+                        "Traffic-sign SVM has no valid open-set calibration: %s",
+                        self.model_file,
+                    )
             logger.info(
-                "Loaded traffic-sign %s model using feature contract %s",
+                "Loaded traffic-sign %s model using feature contract %s (%s)",
                 self.model_type,
                 self.feature_version,
+                self.rejection_status,
             )
 
     def extract_features(self, image):
         return extract_features(image, self.feature_version)
 
-    def get_label(self, image):
+    def _predict_features(self, image):
         if self.model is None or image is None or getattr(image, "size", 0) == 0:
-            return 0
+            return 0, None
         try:
             features = self.extract_features(image)
             _, result = self.model.predict(
                 np.asarray([features], dtype=np.float32)
             )
             label = int(result[0][0])
-            return label if label in SIGN_LABELS else 0
+            return (label if label in SIGN_LABELS else 0), features
         except Exception:
             logger.exception("Traffic-sign prediction failed")
-            return 0
+            return 0, None
+
+    def get_label(self, image):
+        """Return the raw closed-set prediction for backwards compatibility."""
+        label, _features = self._predict_features(image)
+        return label
 
     def get_roi(self, frame):
         height, _width = frame.shape[:2]
@@ -252,10 +279,27 @@ class TrafficSignDetector:
                 "coordinate": [(real_left, real_top), (real_right, real_bottom)],
                 "crop": crop.copy(),
                 "area": area,
+                "aspect_ratio": float(aspect_ratio),
+                "solidity": float(solidity),
+                "fill_ratio": float(fill_ratio),
             })
 
+        # Apply NMS after sorting by area. Contour enumeration order is not a
+        # reliable priority and must not let a small fragment suppress a sign.
         candidates.sort(key=lambda item: item["area"], reverse=True)
-        return candidates[:30]
+        selected = []
+        for candidate in candidates:
+            if any(
+                self._intersection_over_union(
+                    candidate["bounds"], previous["bounds"]
+                ) > 0.68
+                for previous in selected
+            ):
+                continue
+            selected.append(candidate)
+            if len(selected) >= 30:
+                break
+        return selected
 
     def find_robust_signs(self, image, original_image, mask, offset_y):
         """Compatibility helper returning the largest proposal, if any."""
@@ -288,6 +332,9 @@ class TrafficSignDetector:
             "text": "",
             "detections": [],
             "candidate_count": 0,
+            "rejected_count": 0,
+            "candidate_diagnostics": [],
+            "rejection_enabled": self.rejection_enabled,
             "model_type": self.model_type,
             "debug_frame": debug_frame,
         }
@@ -314,38 +361,90 @@ class TrafficSignDetector:
         )
 
         detections = []
-        for candidate in candidates:
-            sign_type = self.get_label(candidate["crop"])
-            if sign_type <= 0 or sign_type not in SIGN_LABELS:
-                continue
-            if allowed is not None and sign_type not in allowed:
-                continue
-            detections.append({
+        candidate_diagnostics = []
+        for index, candidate in enumerate(candidates):
+            raw_label, features = self._predict_features(candidate["crop"])
+            predicted_text = SIGN_LABELS.get(raw_label, "UNKNOWN")
+
+            if self.rejection_enabled and features is not None:
+                decision = classify_with_envelope(
+                    features,
+                    raw_label,
+                    self.rejection_calibration,
+                )
+            else:
+                decision = {
+                    "accepted": raw_label > 0,
+                    "reason": "calibration_unavailable",
+                    "nearest_label": None,
+                    "distance": None,
+                    "threshold": None,
+                    "distance_ratio": None,
+                }
+
+            accepted = bool(decision["accepted"] and raw_label > 0)
+            reason = decision["reason"]
+            if raw_label == 0:
+                accepted = False
+                reason = "background_class"
+            elif allowed is not None and raw_label not in allowed:
+                accepted = False
+                reason = "filtered_by_target_sign_types"
+
+            diagnostic = {
+                "index": int(index),
                 "coordinate": candidate["coordinate"],
-                "sign_type": sign_type,
-                "text": SIGN_LABELS[sign_type],
-                "area": candidate["area"],
-            })
+                "predicted_label": int(raw_label),
+                "predicted_text": predicted_text,
+                "accepted": accepted,
+                "rejection_reason": reason,
+                "nearest_label": decision["nearest_label"],
+                "nearest_text": (
+                    SIGN_LABELS.get(int(decision["nearest_label"]), "UNKNOWN")
+                    if decision["nearest_label"] is not None else None
+                ),
+                "distance": decision["distance"],
+                "threshold": decision["threshold"],
+                "distance_ratio": decision["distance_ratio"],
+                "area": float(candidate["area"]),
+                "aspect_ratio": candidate["aspect_ratio"],
+                "solidity": candidate["solidity"],
+                "fill_ratio": candidate["fill_ratio"],
+            }
+            candidate_diagnostics.append(diagnostic)
+
+            if accepted:
+                detections.append({
+                    "coordinate": candidate["coordinate"],
+                    "sign_type": raw_label,
+                    "text": predicted_text,
+                    "area": candidate["area"],
+                    "novelty_ratio": decision["distance_ratio"],
+                })
+
+            if debug_frame is not None:
+                first, second = candidate["coordinate"]
+                color = (0, 210, 0) if accepted else (0, 165, 255)
+                detail = f"{'ACCEPT' if accepted else 'REJECT'} {predicted_text}"
+                ratio = decision["distance_ratio"]
+                if ratio is not None:
+                    detail += f" {float(ratio):.2f}x"
+                cv2.rectangle(debug_frame, first, second, color, 2)
+                cv2.putText(
+                    debug_frame,
+                    detail,
+                    (first[0], max(15, first[1] - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.48,
+                    color,
+                    2,
+                    cv2.LINE_AA,
+                )
 
         full_mask = np.zeros(original_image.shape[:2], dtype=np.uint8)
         full_mask[top_y:bottom_y, :] = binary_mask
 
         primary = max(detections, key=lambda item: item["area"]) if detections else None
-        if debug_frame is not None:
-            for detection in detections:
-                first, second = detection["coordinate"]
-                cv2.rectangle(debug_frame, first, second, (0, 255, 0), 2)
-                cv2.putText(
-                    debug_frame,
-                    detection["text"],
-                    (first[0], max(15, first[1] - 8)),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.65,
-                    (0, 255, 0),
-                    2,
-                    cv2.LINE_AA,
-                )
-
         return {
             "coordinate": primary["coordinate"] if primary else None,
             "binary_mask": full_mask,
@@ -354,6 +453,11 @@ class TrafficSignDetector:
             "text": primary["text"] if primary else "",
             "detections": detections,
             "candidate_count": len(candidates),
+            "rejected_count": sum(
+                1 for item in candidate_diagnostics if not item["accepted"]
+            ),
+            "candidate_diagnostics": candidate_diagnostics,
+            "rejection_enabled": self.rejection_enabled,
             "model_type": self.model_type,
             "debug_frame": debug_frame,
         }
