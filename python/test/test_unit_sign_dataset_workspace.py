@@ -841,6 +841,62 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             workspace.stop()
 
 
+    def test_live_test_candidate_can_be_saved_once_as_a_hard_negative(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            image = np.full((18, 22, 3), (15, 25, 235), dtype=np.uint8)
+            ok, encoded = cv2.imencode(".jpg", image)
+            self.assertTrue(ok)
+            diagnostic = {
+                "index": 3,
+                "coordinate": [(4, 5), (26, 23)],
+                "predicted_label": 1,
+                "predicted_text": "STOP",
+                "accepted": True,
+                "rejection_reason": "within_class_envelope",
+                "nearest_label": 1,
+                "distance": 0.2,
+                "threshold": 0.5,
+                "distance_ratio": 0.4,
+                "area": 150.0,
+                "aspect_ratio": 1.0,
+                "solidity": 0.9,
+                "fill_ratio": 0.8,
+            }
+            workspace._test_enabled = True
+            workspace._test_sequence = 44
+            workspace._test_candidate_frames[44] = [{
+                "diagnostic": diagnostic,
+                "jpeg": encoded.tobytes(),
+                "saved": False,
+            }]
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/test/save-negative",
+                json={"frame_sequence": 44, "candidate_index": 3},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            saved = response.get_json()["sample"]
+            self.assertEqual(saved["class_id"], 0)
+            self.assertEqual(workspace.store.count(0), 1)
+            metadata = workspace.store.load_metadata(
+                workspace.store.resolve(0, saved["filename"])
+            )
+            self.assertEqual(metadata["technique"], "hard_negative")
+            self.assertEqual(metadata["source"], "live_test_candidate")
+            self.assertEqual(metadata["predicted_label_id"], 1)
+
+            duplicate = client.post(
+                "/api/test/save-negative",
+                json={"frame_sequence": 44, "candidate_index": 3},
+                base_url="http://localhost",
+            )
+            self.assertEqual(duplicate.status_code, 409)
+            workspace.stop()
+
+
 class SignDatasetTrainingInputTests(unittest.TestCase):
     def test_grouped_stratified_split_keeps_same_source_frame_together(self):
         labels = np.asarray([1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0], dtype=np.int32)
@@ -905,61 +961,6 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             np.testing.assert_array_equal(loaded["features"], features)
             np.testing.assert_array_equal(loaded["labels"], labels)
             self.assertEqual(loaded["algorithm"], calibration["algorithm"])
-
-    def test_live_test_candidate_can_be_saved_once_as_a_hard_negative(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            workspace = self.create_workspace(temporary)
-            image = np.full((18, 22, 3), (15, 25, 235), dtype=np.uint8)
-            ok, encoded = cv2.imencode(".jpg", image)
-            self.assertTrue(ok)
-            diagnostic = {
-                "index": 3,
-                "coordinate": [(4, 5), (26, 23)],
-                "predicted_label": 1,
-                "predicted_text": "STOP",
-                "accepted": True,
-                "rejection_reason": "within_class_envelope",
-                "nearest_label": 1,
-                "distance": 0.2,
-                "threshold": 0.5,
-                "distance_ratio": 0.4,
-                "area": 150.0,
-                "aspect_ratio": 1.0,
-                "solidity": 0.9,
-                "fill_ratio": 0.8,
-            }
-            workspace._test_enabled = True
-            workspace._test_sequence = 44
-            workspace._test_candidate_frames[44] = [{
-                "diagnostic": diagnostic,
-                "jpeg": encoded.tobytes(),
-                "saved": False,
-            }]
-            client = workspace.create_app().test_client()
-
-            response = client.post(
-                "/api/test/save-negative",
-                json={"frame_sequence": 44, "candidate_index": 3},
-                base_url="http://localhost",
-            )
-            self.assertEqual(response.status_code, 200, response.get_json())
-            saved = response.get_json()["sample"]
-            self.assertEqual(saved["class_id"], 0)
-            self.assertEqual(workspace.store.count(0), 1)
-            metadata = workspace.store.load_metadata(
-                workspace.store.resolve(0, saved["filename"])
-            )
-            self.assertEqual(metadata["technique"], "hard_negative")
-            self.assertEqual(metadata["source"], "live_test_candidate")
-            self.assertEqual(metadata["predicted_label_id"], 1)
-
-            duplicate = client.post(
-                "/api/test/save-negative",
-                json={"frame_sequence": 44, "candidate_index": 3},
-                base_url="http://localhost",
-            )
-            self.assertEqual(duplicate.status_code, 409)
-            workspace.stop()
 
     def test_lighting_augmentation_is_deterministic_and_keeps_shape(self):
         image = np.full((24, 28, 3), 127, dtype=np.uint8)
