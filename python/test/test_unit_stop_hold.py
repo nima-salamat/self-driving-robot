@@ -366,6 +366,11 @@ class StopHoldModeTests(unittest.TestCase):
                 robot.close = Mock()
 
                 if name == "city":
+                    # This test exercises the sign/STOP policy without an MCU.
+                    # Mark the fake controller as serial-free so the physical
+                    # runtime does not correctly gate the cycle on absent
+                    # encoder/motion-ownership telemetry.
+                    robot.control.without_arduino = True
                     robot.crosswalk_time_start = 0
                     robot.crosswalk_last_seen = 0
                 else:
