@@ -293,6 +293,40 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             camera_factory=FakeCamera,
         )
 
+    def test_remote_bind_is_allowed_and_browser_mutations_remain_same_origin(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = SignDatasetWorkspaceServer(
+                SimpleNamespace(),
+                dataset_dir=temporary,
+                host="0.0.0.0",
+                port=5052,
+                target_fps=20,
+                camera_factory=FakeCamera,
+            )
+            client = workspace.create_app().test_client()
+            remote_base = "http://192.168.1.25"
+
+            page = client.get("/", base_url=remote_base)
+            self.assertEqual(page.status_code, 200)
+
+            allowed = client.post(
+                "/api/test/debug-options",
+                json={"hide_reject_error": True},
+                base_url=remote_base,
+                headers={"Origin": remote_base},
+            )
+            self.assertEqual(allowed.status_code, 200, allowed.get_json())
+            self.assertTrue(allowed.get_json()["hide_reject_error"])
+
+            blocked = client.post(
+                "/api/test/debug-options",
+                json={"hide_reject_error": False},
+                base_url=remote_base,
+                headers={"Origin": "http://untrusted.example"},
+            )
+            self.assertEqual(blocked.status_code, 403, blocked.get_json())
+            workspace.stop()
+
     def test_rectangle_is_checked_in_source_frame_coordinates(self):
         shape = (60, 80, 3)
         self.assertEqual(
