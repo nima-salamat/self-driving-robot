@@ -2,7 +2,7 @@
 
 > Audit snapshot: 2026-12-24  
 > Reviewed branch: `feat/robot-middleware-foundation`  
-> Reviewed HEAD: `ab35c081be6a2dec71a12c05af07bac043afa4bf`
+> Reviewed HEAD: `91978b4ca87acdaf456a8b85c8a83be287750885`
 
 This is a source-based engineering review of the current implementation, not a
 claim that the Raspberry Pi runtime or physical robot has been validated.
@@ -153,12 +153,14 @@ Run paired, repeated trials on the target device and retain the JSON reports.
 
 ### 5. The full hardware-free test suite is not green
 
-The CI run for audited HEAD `ab35c08` (run 51651959886) completed
+The CI run for audited HEAD `be84134` (run 51652215174) completed
 compile, JavaScript syntax, browser-state helper, Arduino reconnect,
 middleware regression, physical lane safety, and middleware component groups
-successfully. Its broad unit group ran 951 tests and ended with 29 failures
-and 14 errors. Nearby completed runs show the same failure/error totals, but
-that does not prove that every individual failure is unchanged.
+successfully. All 11 benchmark parser/validation tests passed, including
+central-log parsing and camera/sign backend liveness checks. The broad unit
+group ran 953 tests and ended with 29 failures and 14 errors. Nearby completed
+runs show the same failure/error totals, but that does not prove that every
+individual failure is unchanged. The compact crop-workspace commits after this benchmark fix have a newer CI run in progress at the time of this audit; do not treat that run as passed yet.
 Examples from the latest log include:
 - A test-side `UnboundLocalError` in
   `test_stream_settings_search_indexes_and_opens_modal_controls`.
@@ -187,6 +189,11 @@ training cannot read while a reviewed deletion is in progress. The File
 Explorer also disables the deletion controls while a reviewed batch is being
 removed. This is a useful improvement, but it is not yet a shared store
 transaction.
+
+Recent UI commits also compacted the first-screen crop workflow,
+moved training/test actions into the camera footer, and adjusted tablet/mobile
+layout behavior. These changes improve workspace density, but do not alter
+the runtime worker or motion-control ownership boundaries.
 
 The current `SignDatasetStore.next_path()` scans for the next numeric filename
 and `save()` writes the image and sidecar, but there is no store-level lock
