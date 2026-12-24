@@ -27,6 +27,8 @@ from train_sign_detector.classification import (
     load_dataset,
     train_and_evaluate,
 )
+from calibration.asset_store import DEFAULT_CALIBRATION_REFERENCE
+
 from train_sign_detector.open_set import (
     calibrate_class_envelopes,
     classify_with_envelope,
@@ -296,6 +298,69 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             target_fps=20,
             camera_factory=FakeCamera,
         )
+
+    def test_picamera_mode_enables_and_validates_npz_undistortion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = SignDatasetWorkspaceServer.from_options(
+                camera_mode="picam",
+                dataset_dir=temporary,
+                host="127.0.0.1",
+                port=5052,
+                fps=20,
+                camera_factory=FakeCamera,
+            )
+            try:
+                self.assertTrue(workspace.config.APPLY_CAMERA_CALIBRATION)
+                self.assertEqual(
+                    workspace.config.CAMERA_CALIBRATION_FILE,
+                    DEFAULT_CALIBRATION_REFERENCE,
+                )
+                self.assertTrue(workspace.camera_calibration_info["valid"])
+                self.assertEqual(
+                    workspace.camera_calibration_info["image_size"],
+                    [640, 480],
+                )
+            finally:
+                workspace.stop()
+
+    def test_webcam_mode_keeps_camera_calibration_disabled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = SignDatasetWorkspaceServer.from_options(
+                camera_mode="webcam",
+                dataset_dir=temporary,
+                host="127.0.0.1",
+                port=5052,
+                fps=20,
+                camera_factory=FakeCamera,
+            )
+            try:
+                self.assertFalse(workspace.config.APPLY_CAMERA_CALIBRATION)
+                self.assertIsNone(workspace.camera_calibration_info)
+            finally:
+                workspace.stop()
+
+    def test_picamera_mode_fails_closed_when_npz_profile_is_missing(self):
+        camera_factory = mock.Mock()
+        config = SimpleNamespace(
+            CAMERA_MODE="picam",
+            CAMERA_CALIBRATION_FILE=(
+                "assets/camera_calibrations/missing-profile.npz"
+            ),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "requires a valid .npz camera calibration profile",
+            ):
+                SignDatasetWorkspaceServer(
+                    config,
+                    dataset_dir=temporary,
+                    host="127.0.0.1",
+                    port=5052,
+                    target_fps=20,
+                    camera_factory=camera_factory,
+                )
+        camera_factory.assert_not_called()
 
     def test_remote_bind_is_allowed_and_browser_mutations_remain_same_origin(self):
         with tempfile.TemporaryDirectory() as temporary:
