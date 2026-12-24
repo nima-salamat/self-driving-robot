@@ -1373,14 +1373,26 @@ class StreamApiTests(unittest.TestCase):
         client = WebStreamer(config).app.test_client()
         response = client.post(
             "/set_ui",
-            json={"frame_overlay": {"fps": False, "status": True, "servo_center": True}},
+            json={"frame_overlay": {
+                "fps": False,
+                "status": True,
+                "servo_center": True,
+                "hide_reject_error": True,
+            }},
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertFalse(config.stream_ui_settings["frame_overlay"]["fps"])
         self.assertTrue(config.stream_ui_settings["frame_overlay"]["servo_center"])
+        self.assertTrue(config.stream_ui_settings["frame_overlay"]["hide_reject_error"])
         saved = json.loads((Path(self._stream_test_directory.name) / "city_ui.json").read_text(encoding="utf-8"))
         self.assertFalse(saved["frame_overlay"]["fps"])
         self.assertTrue(saved["frame_overlay"]["servo_center"])
+        self.assertTrue(saved["frame_overlay"]["hide_reject_error"])
+
+        template = self.read_stream_template_source()
+        extensions = self.read_stream_extension_modules()
+        self.assertIn('id="ext_overlay_hide_reject_error"', template)
+        self.assertIn("'hide_reject_error'", extensions)
 
     def test_settings_panel_has_visible_bounded_keyboard_resizer(self):
         stream_dir = PYTHON_ROOT / "stream"
