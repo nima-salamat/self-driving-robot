@@ -7,7 +7,6 @@ import collections
 import ipaddress
 import json
 import logging
-import os
 import threading
 import time
 import uuid
@@ -21,7 +20,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.serving import make_server
 
 from calibration.config import create_camera_config
-from utils.web_security import is_loopback_host, is_same_origin_request
+from utils.web_security import is_same_origin_request
 from vision.camera import Camera
 
 from .dataset_store import SignDatasetStore
@@ -32,7 +31,6 @@ from .workspace_template import SIGN_DATASET_WORKSPACE_HTML
 logger = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATASET_DIR = PACKAGE_DIR / "collected_dataset"
-REMOTE_BIND_OPT_IN = "SIGN_DATASET_ALLOW_UNAUTHENTICATED_REMOTE"
 
 TECHNIQUES = {
     "natural": "Natural capture",
@@ -106,22 +104,13 @@ class SignDatasetWorkspaceServer:
         camera_factory=Camera,
     ):
         self.host = str(host).strip()
-        loopback_bind = _is_loopback_bind_host(self.host)
-        remote_opt_in = os.environ.get(REMOTE_BIND_OPT_IN, "").strip().lower() in {
-            "1", "true", "yes", "on"
-        }
-        if not loopback_bind and not remote_opt_in:
-            raise ValueError(
-                "Sign Dataset Workspace has no authentication or TLS. Remote binding "
-                f"requires explicit opt-in via {REMOTE_BIND_OPT_IN}=1 on a trusted "
-                "isolated network; prefer an authenticated HTTPS reverse proxy."
-            )
-        if not loopback_bind:
+        if not _is_loopback_bind_host(self.host):
             logger.warning(
-                "Sign Dataset Workspace is exposed on %s without built-in authentication/TLS",
+                "Sign Dataset Workspace is listening on %s without built-in authentication/TLS; "
+                "any client that can reach this port may access and modify the dataset. "
+                "Restrict access with a trusted-network firewall.",
                 self.host,
             )
-        self.remote_access_enabled = not loopback_bind
 
         self.config = camera_config
         setattr(self.config, "APPLY_CAMERA_CALIBRATION", False)
@@ -766,9 +755,9 @@ class SignDatasetWorkspaceServer:
         app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 
         @app.before_request
-        def protect_local_workspace():
-            if not self.remote_access_enabled and not is_loopback_host(request.host):
-                return jsonify(success=False, message="Local workspace access requires a loopback Host."), 403
+        def protect_browser_requests():
+            # Remote clients are allowed when the server is intentionally bound
+            # beyond loopback. Keep the same-origin guard for browser mutations.
             if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
                 if not is_same_origin_request(request):
                     return jsonify(
@@ -1265,7 +1254,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Collect and label traffic-sign crops in a browser workspace."
     )
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind address; use 0.0.0.0 to listen on all interfaces (no built-in authentication/TLS).",
+    )
     parser.add_argument("--port", type=int, default=5052)
     parser.add_argument("--camera-mode", choices=("picam", "webcam", "opencv"))
     parser.add_argument("--camera-index", type=int)
