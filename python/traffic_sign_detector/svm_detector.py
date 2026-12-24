@@ -182,11 +182,13 @@ class TrafficSignDetector:
             cv2.COLOR_LAB2BGR,
         )
 
-    def extract_color_and_edge_mask(self, image):
-        """Create filled colour regions for candidate extraction.
+    def extract_color_proposal_masks(self, image):
+        """Return independent red/blue masks for high-recall proposal generation.
 
-        The previous edge-intersection mask retained only thin Canny contours.
-        Its contour area was therefore not a stable estimate of sign size.
+        Keep colour channels separate: a red and a blue object that touch in the
+        image must not become one connected component before classification.
+        Small morphology kernels avoid bridging nearby objects as aggressively
+        as the previous 7x7 close operation.
         """
         enhanced = self.apply_clahe(image)
         hsv = cv2.cvtColor(enhanced, cv2.COLOR_BGR2HSV)
@@ -197,111 +199,299 @@ class TrafficSignDetector:
         red_high = cv2.inRange(
             hsv, np.array([168, 45, 28]), np.array([180, 255, 255])
         )
+        red = cv2.bitwise_or(red_low, red_high)
         blue = cv2.inRange(
             hsv, np.array([92, 45, 28]), np.array([145, 255, 255])
         )
-        colour_mask = cv2.bitwise_or(cv2.bitwise_or(red_low, red_high), blue)
 
-        close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
         open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-        colour_mask = cv2.morphologyEx(
-            colour_mask, cv2.MORPH_CLOSE, close_kernel, iterations=1
-        )
-        colour_mask = cv2.morphologyEx(
-            colour_mask, cv2.MORPH_OPEN, open_kernel, iterations=1
-        )
-        return colour_mask
+        close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        masks = {}
+        for name, colour_mask in (("red", red), ("blue", blue)):
+            cleaned = cv2.morphologyEx(
+                colour_mask, cv2.MORPH_OPEN, open_kernel, iterations=1
+            )
+            cleaned = cv2.morphologyEx(
+                cleaned, cv2.MORPH_CLOSE, close_kernel, iterations=1
+            )
+            masks[name] = cleaned
+        return masks
 
-    @staticmethod
-    def _intersection_over_union(first, second):
-        ax1, ay1, ax2, ay2 = first
-        bx1, by1, bx2, by2 = second
-        ix1, iy1 = max(ax1, bx1), max(ay1, by1)
-        ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-        intersection = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-        if not intersection:
-            return 0.0
-        first_area = max(0, ax2 - ax1) * max(0, ay2 - ay1)
-        second_area = max(0, bx2 - bx1) * max(0, by2 - by1)
-        union = first_area + second_area - intersection
-        return intersection / union if union else 0.0
+    def extract_color_and_edge_mask(self, image):
+        """Return the union mask for legacy callers and the debug view."""
+        masks = self.extract_color_proposal_masks(image)
+        combined = np.zeros(image.shape[:2], dtype=np.uint8)
+        for colour_mask in masks.values():
+            combined = cv2.bitwise_or(combined, colour_mask)
+        return combined
 
     def find_sign_candidates(self, image, original_image, mask, offset_y=0):
-        """Return multiple plausible crops instead of only the largest contour."""
-        contours, _ = cv2.findContours(
-            mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
+        """Generate bounded multi-source ROIs without pre-classification NMS.
+
+        Colour connected components provide inexpensive proposals. A Canny
+        contour pass supplies an independent edge-based fallback when a large
+        coloured component contains more than one visible object or a sign
+        boundary is enclosed by another region. Overlapping proposals are kept
+        for classification; only nearly identical windows are deduplicated.
+        """
+        if isinstance(mask, dict):
+            colour_masks = [
+                (str(name), value)
+                for name, value in mask.items()
+                if value is not None
+            ]
+        elif isinstance(mask, (tuple, list)):
+            colour_masks = [
+                (f"mask-{index}", value)
+                for index, value in enumerate(mask)
+                if value is not None
+            ]
+        elif mask is not None:
+            colour_masks = [("colour", mask)]
+        else:
+            return []
+
         image_height, image_width = image.shape[:2]
-        minimum_area = max(70, int(image_height * image_width * 0.00006))
-        minimum_dimension = max(10, int(min(image_height, image_width) * 0.012))
+        image_area = max(1, image_height * image_width)
+        minimum_area = max(55, int(image_area * 0.00005))
+        minimum_dimension = max(
+            9, int(min(image_height, image_width) * 0.012)
+        )
+        maximum_box_area = int(image_area * 0.80)
+
+        union_mask = np.zeros((image_height, image_width), dtype=np.uint8)
+        valid_masks = []
+        for name, colour_mask in colour_masks:
+            array = np.asarray(colour_mask, dtype=np.uint8)
+            if array.shape[:2] != (image_height, image_width):
+                continue
+            valid_masks.append((name, array))
+            union_mask = cv2.bitwise_or(union_mask, array)
+        if not valid_masks:
+            return []
+
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+        edge_mask = cv2.Canny(blurred, 45, 130)
+        edge_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        edge_mask = cv2.morphologyEx(
+            edge_mask, cv2.MORPH_CLOSE, edge_kernel, iterations=1
+        )
+
         candidates = []
 
-        for contour in contours:
-            area = float(cv2.contourArea(contour))
-            if area < minimum_area:
-                continue
+        def add_contours(contours, source):
+            for contour in contours:
+                x, y, width, height = cv2.boundingRect(contour)
+                if (
+                    width < minimum_dimension
+                    or height < minimum_dimension
+                ):
+                    continue
+                box_area = int(width * height)
+                if box_area < minimum_area or box_area > maximum_box_area:
+                    continue
 
-            x, y, width, height = cv2.boundingRect(contour)
-            if width < minimum_dimension or height < minimum_dimension:
-                continue
+                aspect_ratio = width / float(height)
+                # A permissive geometry gate preserves rotated and partially
+                # occluded signs; the classifier performs semantic rejection.
+                if aspect_ratio < 0.38 or aspect_ratio > 2.50:
+                    continue
 
-            aspect_ratio = width / float(height)
-            if aspect_ratio < 0.50 or aspect_ratio > 1.70:
-                continue
+                contour_area = max(0.0, float(cv2.contourArea(contour)))
+                if source != "edge" and contour_area < minimum_area:
+                    continue
 
-            hull_area = float(cv2.contourArea(cv2.convexHull(contour)))
-            if hull_area <= 0:
-                continue
-            solidity = area / hull_area
-            fill_ratio = area / float(width * height)
-            if solidity < 0.52 or fill_ratio < 0.18:
-                continue
+                colour_roi = union_mask[y:y + height, x:x + width]
+                edge_roi = edge_mask[y:y + height, x:x + width]
+                colour_fraction = float(
+                    cv2.countNonZero(colour_roi) / float(box_area)
+                )
+                edge_density = float(
+                    cv2.countNonZero(edge_roi) / float(box_area)
+                )
+                if colour_fraction < 0.035:
+                    continue
+                if source == "edge" and edge_density < 0.015:
+                    continue
 
-            pad_x = max(3, int(round(width * 0.10)))
-            pad_y = max(3, int(round(height * 0.10)))
-            left = max(0, x - pad_x)
-            top = max(0, y - pad_y)
-            right = min(image_width, x + width + pad_x)
-            bottom = min(image_height, y + height + pad_y)
+                hull_area = float(cv2.contourArea(cv2.convexHull(contour)))
+                solidity = (
+                    min(1.0, contour_area / hull_area)
+                    if hull_area > 0.0 else 0.0
+                )
+                fill_ratio = min(1.0, contour_area / float(box_area))
 
-            real_top = max(0, top + int(offset_y))
-            real_bottom = min(original_image.shape[0], bottom + int(offset_y))
-            real_left = max(0, left)
-            real_right = min(original_image.shape[1], right)
-            if real_right <= real_left or real_bottom <= real_top:
-                continue
+                # Rank by object-like geometry and local colour/edge evidence,
+                # not by raw area. A large background blob must not consume the
+                # proposal budget before a smaller STOP sign is considered.
+                shape_score = float(
+                    np.exp(-abs(np.log(max(aspect_ratio, 1e-6))))
+                )
+                colour_score = min(1.0, colour_fraction / 0.20)
+                edge_score = min(1.0, edge_density / 0.12)
+                compactness_score = (
+                    solidity if source != "edge" else 0.65
+                )
+                proposal_score = (
+                    0.28 * shape_score
+                    + 0.38 * colour_score
+                    + 0.22 * edge_score
+                    + 0.12 * compactness_score
+                )
 
-            coordinate = (real_left, real_top, real_right, real_bottom)
-            crop = original_image[real_top:real_bottom, real_left:real_right]
-            if crop.size == 0:
-                continue
+                pad_x = max(2, int(round(width * 0.08)))
+                pad_y = max(2, int(round(height * 0.08)))
+                left = max(0, x - pad_x)
+                top = max(0, y - pad_y)
+                right = min(image_width, x + width + pad_x)
+                bottom = min(image_height, y + height + pad_y)
 
-            candidates.append({
-                "bounds": coordinate,
-                "coordinate": [(real_left, real_top), (real_right, real_bottom)],
-                "crop": crop.copy(),
-                "area": area,
-                "aspect_ratio": float(aspect_ratio),
-                "solidity": float(solidity),
-                "fill_ratio": float(fill_ratio),
-            })
+                real_top = max(0, top + int(offset_y))
+                real_bottom = min(
+                    original_image.shape[0], bottom + int(offset_y)
+                )
+                real_left = max(0, left)
+                real_right = min(original_image.shape[1], right)
+                if real_right <= real_left or real_bottom <= real_top:
+                    continue
 
-        # Apply NMS after sorting by area. Contour enumeration order is not a
-        # reliable priority and must not let a small fragment suppress a sign.
-        candidates.sort(key=lambda item: item["area"], reverse=True)
+                coordinate = (
+                    (real_left, real_top),
+                    (real_right, real_bottom),
+                )
+                crop = original_image[
+                    real_top:real_bottom, real_left:real_right
+                ]
+                if crop.size == 0:
+                    continue
+
+                candidates.append({
+                    "bounds": (
+                        real_left, real_top, real_right, real_bottom
+                    ),
+                    "coordinate": coordinate,
+                    "crop": crop.copy(),
+                    "area": (
+                        float(box_area)
+                        if source == "edge" else float(contour_area)
+                    ),
+                    "aspect_ratio": float(aspect_ratio),
+                    "solidity": float(solidity),
+                    "fill_ratio": float(fill_ratio),
+                    "proposal_source": source,
+                    "proposal_score": float(proposal_score),
+                    "color_fraction": colour_fraction,
+                    "edge_density": edge_density,
+                })
+
+        # Independent colour proposals; RETR_LIST retains nested contours.
+        for name, colour_mask in valid_masks:
+            contours, _ = cv2.findContours(
+                colour_mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
+            )
+            add_contours(contours, f"color:{name}")
+
+        # Edge-derived proposals can expose a sign boundary inside a merged
+        # colour component. They are capped below to keep Pi inference bounded.
+        edge_contours, _ = cv2.findContours(
+            edge_mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
+        )
+        add_contours(edge_contours, "edge")
+
+        candidates.sort(
+            key=lambda item: (
+                item["proposal_score"],
+                item["color_fraction"],
+                item["edge_density"],
+                item["area"],
+            ),
+            reverse=True,
+        )
+
         selected = []
-        for candidate in candidates:
-            if any(
+        selected_ids = set()
+        source_counts = {"color": 0, "edge": 0}
+
+        def near_exact_duplicate(candidate):
+            return any(
                 self._intersection_over_union(
                     candidate["bounds"], previous["bounds"]
-                ) > 0.68
+                ) >= 0.97
                 for previous in selected
-            ):
+            )
+
+        # Reserve part of the bounded budget for the independent edge path.
+        for candidate in candidates:
+            family = (
+                "edge"
+                if candidate["proposal_source"] == "edge"
+                else "color"
+            )
+            limit = 20 if family == "edge" else 36
+            if source_counts[family] >= limit:
+                continue
+            if near_exact_duplicate(candidate):
                 continue
             selected.append(candidate)
-            if len(selected) >= 30:
+            selected_ids.add(id(candidate))
+            source_counts[family] += 1
+            if len(selected) >= 48:
+                return selected
+
+        # Use spare capacity when one proposal family has too few candidates.
+        for candidate in candidates:
+            if len(selected) >= 48:
                 break
+            if id(candidate) in selected_ids or near_exact_duplicate(candidate):
+                continue
+            selected.append(candidate)
+            selected_ids.add(id(candidate))
         return selected
+
+    def _deduplicate_accepted_candidates(
+        self, proposals, candidate_diagnostics
+    ):
+        """Suppress only near-identical, same-class accepted proposals.
+
+        Rejected/background candidates never participate in this step and
+        therefore cannot suppress a STOP box. Different accepted classes are
+        also preserved even when their boxes overlap.
+        """
+        def rank(item):
+            ratio = item.get("distance_ratio")
+            score = float(item.get("proposal_score", 0.0) or 0.0)
+            if ratio is not None and np.isfinite(ratio):
+                return (0, float(ratio), -score, item["diagnostic_index"])
+            return (1, -score, 0.0, item["diagnostic_index"])
+
+        selected = []
+        for proposal in sorted(proposals, key=rank):
+            duplicate = next(
+                (
+                    previous
+                    for previous in selected
+                    if previous["sign_type"] == proposal["sign_type"]
+                    and self._intersection_over_union(
+                        previous["bounds"], proposal["bounds"]
+                    ) >= 0.88
+                ),
+                None,
+            )
+            if duplicate is None:
+                selected.append(proposal)
+                continue
+
+            diagnostic = candidate_diagnostics[
+                proposal["diagnostic_index"]
+            ]
+            diagnostic["duplicate_suppressed"] = True
+            diagnostic["duplicate_of_index"] = duplicate["diagnostic_index"]
+            diagnostic["temporal_status"] = "duplicate"
+
+        return sorted(
+            selected, key=lambda item: item["diagnostic_index"]
+        )
 
     def find_robust_signs(self, image, original_image, mask, offset_y):
         """Compatibility helper returning the largest proposal, if any."""
@@ -360,11 +550,16 @@ class TrafficSignDetector:
             tracker.update([])
             return empty_result
 
-        binary_mask = self.extract_color_and_edge_mask(roi_frame)
-        candidates = self.find_sign_candidates(roi_frame, original_image, binary_mask, top_y)
+        proposal_masks = self.extract_color_proposal_masks(roi_frame)
+        binary_mask = np.zeros(roi_frame.shape[:2], dtype=np.uint8)
+        for colour_mask in proposal_masks.values():
+            binary_mask = cv2.bitwise_or(binary_mask, colour_mask)
+        candidates = self.find_sign_candidates(
+            roi_frame, original_image, proposal_masks, top_y
+        )
         allowed = None if target_sign_types is None else {int(value) for value in target_sign_types}
 
-        candidate_diagnostics, tracking_inputs = [], []
+        candidate_diagnostics, accepted_proposals = [], []
         unconfirmed_stop_candidate = False
         for index, candidate in enumerate(candidates):
             raw_label, features = self._predict_features(candidate["crop"])
@@ -412,6 +607,11 @@ class TrafficSignDetector:
                 "accepted": accepted, "open_set_accepted": accepted,
                 "temporal_confirmed": False, "temporal_status": "not_tracked",
                 "temporal_hits": 0, "track_id": None, "rejection_reason": reason,
+                "duplicate_suppressed": False, "duplicate_of_index": None,
+                "proposal_source": candidate.get("proposal_source", "legacy"),
+                "proposal_score": float(candidate.get("proposal_score", 0.0)),
+                "color_fraction": float(candidate.get("color_fraction", 0.0)),
+                "edge_density": float(candidate.get("edge_density", 0.0)),
                 "nearest_label": decision["nearest_label"],
                 "nearest_text": (
                     SIGN_LABELS.get(int(decision["nearest_label"]), "UNKNOWN")
@@ -428,14 +628,20 @@ class TrafficSignDetector:
             }
             candidate_diagnostics.append(diagnostic)
             if accepted:
-                tracking_inputs.append({
+                accepted_proposals.append({
                     "coordinate": candidate["coordinate"],
+                    "bounds": candidate["bounds"],
                     "sign_type": raw_label,
                     "diagnostic_index": index,
+                    "distance_ratio": decision["distance_ratio"],
+                    "proposal_score": candidate.get("proposal_score", 0.0),
                 })
             elif raw_label == 1:
                 unconfirmed_stop_candidate = True
 
+        tracking_inputs = self._deduplicate_accepted_candidates(
+            accepted_proposals, candidate_diagnostics
+        )
         track_results = tracker.update(tracking_inputs)
         detections, pending_count = [], 0
         confirmed_stop = False
@@ -469,7 +675,9 @@ class TrafficSignDetector:
                 if not open_set_accepted and bool(getattr(self, "hide_rejected_debug", False)):
                     continue
                 first, second = candidate["coordinate"]
-                if temporal_confirmed:
+                if diagnostic.get("duplicate_suppressed"):
+                    color, detail = (180, 180, 180), "DUPLICATE"
+                elif temporal_confirmed:
                     color, detail = (0, 210, 0), f"ACCEPT {diagnostic['predicted_text']}"
                 elif open_set_accepted:
                     color, detail = (0, 200, 255), f"PENDING {diagnostic['predicted_text']}"
@@ -496,6 +704,10 @@ class TrafficSignDetector:
             "detections": detections,
             "candidate_count": len(candidates),
             "rejected_count": sum(1 for item in candidate_diagnostics if not item["open_set_accepted"]),
+            "duplicate_count": sum(
+                1 for item in candidate_diagnostics
+                if item.get("duplicate_suppressed")
+            ),
             "pending_count": pending_count,
             "candidate_diagnostics": candidate_diagnostics,
             "rejection_enabled": bool(getattr(self, "rejection_enabled", False)),

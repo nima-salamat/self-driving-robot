@@ -1201,10 +1201,13 @@ class SignCandidateNmsTests(unittest.TestCase):
         self.assertEqual(pending["detections"], [])
         result = detector.process_frame(frame, debug_frame=frame.copy())
 
-        self.assertEqual(result["candidate_count"], 1)
+        self.assertGreaterEqual(result["candidate_count"], 1)
+        self.assertEqual(len(result["detections"]), 1)
         self.assertEqual(result["detections"][0]["sign_type"], 1)
-        self.assertTrue(result["candidate_diagnostics"][0]["temporal_confirmed"])
-        diagnostic = result["candidate_diagnostics"][0]
+        diagnostic = next(
+            item for item in result["candidate_diagnostics"]
+            if item["temporal_confirmed"]
+        )
         self.assertEqual(diagnostic["dominant_color"], "red")
         self.assertGreater(diagnostic["red_fraction"], diagnostic["blue_fraction"])
         self.assertGreater(diagnostic["aspect_ratio"], 0.8)
@@ -1215,7 +1218,7 @@ class SignCandidateNmsTests(unittest.TestCase):
         })
 
 
-    def test_area_ranked_nms_keeps_larger_contour_when_it_is_enumerated_later(self):
+    def test_overlapping_contours_are_preserved_for_classification(self):
         detector = TrafficSignDetector.__new__(TrafficSignDetector)
         small = np.asarray([[1]], dtype=np.int32)
         large = np.asarray([[2]], dtype=np.int32)
@@ -1231,7 +1234,7 @@ class SignCandidateNmsTests(unittest.TestCase):
 
         with mock.patch(
             "traffic_sign_detector.svm_detector.cv2.findContours",
-            return_value=(contours, None),
+            side_effect=[(contours, None), ([], None)],
         ), mock.patch(
             "traffic_sign_detector.svm_detector.cv2.contourArea",
             side_effect=lambda contour: areas[marker(contour)],
@@ -1243,16 +1246,113 @@ class SignCandidateNmsTests(unittest.TestCase):
             side_effect=lambda contour: bounds[marker(contour)],
         ):
             image = np.zeros((80, 80, 3), dtype=np.uint8)
-            mask = np.zeros((80, 80), dtype=np.uint8)
+            mask = np.full((80, 80), 255, dtype=np.uint8)
             candidates = detector.find_sign_candidates(
                 image,
                 image,
                 mask,
             )
 
-        self.assertEqual(len(candidates), 1)
-        self.assertEqual(candidates[0]["area"], 400.0)
-        self.assertEqual(candidates[0]["bounds"], (15, 15, 45, 45))
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(
+            {candidate["area"] for candidate in candidates},
+            {250.0, 400.0},
+        )
+        self.assertTrue(all(candidate["proposal_source"] == "color" for candidate in candidates))
+
+    def test_edge_proposals_recover_a_nested_boundary_inside_one_colour_blob(self):
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        frame = np.zeros((100, 100, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (10, 10), (90, 90), (0, 0, 220), -1)
+        cv2.rectangle(frame, (32, 32), (68, 68), (0, 0, 0), 3)
+        merged_colour_mask = np.zeros((100, 100), dtype=np.uint8)
+        cv2.rectangle(
+            merged_colour_mask, (10, 10), (90, 90), 255, -1
+        )
+
+        candidates = detector.find_sign_candidates(
+            frame, frame, merged_colour_mask
+        )
+        edge_candidates = [
+            item for item in candidates
+            if item["proposal_source"] == "edge"
+        ]
+
+        self.assertTrue(edge_candidates)
+        self.assertTrue(any(
+            abs(
+                ((item["bounds"][0] + item["bounds"][2]) / 2.0) - 50
+            ) <= 3
+            and abs(
+                ((item["bounds"][1] + item["bounds"][3]) / 2.0) - 50
+            ) <= 3
+            for item in edge_candidates
+        ))
+
+    def test_rejected_overlapping_background_candidate_cannot_suppress_stop(self):
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        detector.model = object()
+        detector.model_type = "svm"
+        detector.feature_version = "hs-hist-hog-clahe-v2"
+        detector.rejection_enabled = False
+        detector.rejection_calibration = None
+        detector.clahe = cv2.createCLAHE(
+            clipLimit=2.0, tileGridSize=(8, 8)
+        )
+        detector.count = 0
+
+        def candidate(bounds, label_colour, area):
+            x1, y1, x2, y2 = bounds
+            return {
+                "bounds": bounds,
+                "coordinate": [(x1, y1), (x2, y2)],
+                "crop": np.full(
+                    (max(1, y2-y1), max(1, x2-x1), 3),
+                    label_colour,
+                    dtype=np.uint8,
+                ),
+                "area": float(area),
+                "aspect_ratio": 1.0,
+                "solidity": 0.9,
+                "fill_ratio": 0.8,
+                "proposal_source": "color:test",
+                "proposal_score": 0.8,
+                "color_fraction": 0.5,
+                "edge_density": 0.1,
+            }
+
+        # The larger box models a background object. Its closed-set prediction
+        # is background (class 0); the smaller, nested box is a real STOP sign.
+        proposals = [
+            candidate((15, 10, 75, 70), (40, 40, 40), 3600),
+            candidate((30, 25, 60, 55), (0, 0, 220), 900),
+        ]
+        frame = np.zeros((100, 100, 3), dtype=np.uint8)
+
+        with mock.patch.object(
+            detector, "find_sign_candidates", return_value=proposals
+        ), mock.patch.object(
+            detector,
+            "_predict_features",
+            side_effect=[
+                (0, None), (1, None),
+                (0, None), (1, None),
+            ],
+        ):
+            detector.process_frame(frame)
+            result = detector.process_frame(frame)
+
+        self.assertEqual(result["candidate_count"], 2)
+        self.assertEqual(result["rejected_count"], 1)
+        self.assertEqual(len(result["detections"]), 1)
+        self.assertEqual(result["detections"][0]["sign_type"], 1)
+        self.assertEqual(result["detections"][0]["text"], "STOP")
+        self.assertTrue(
+            result["candidate_diagnostics"][1]["temporal_confirmed"]
+        )
+        self.assertFalse(
+            result["candidate_diagnostics"][0]["duplicate_suppressed"]
+        )
 
 
 class SignDatasetTrainingInputTests(unittest.TestCase):
