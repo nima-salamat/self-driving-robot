@@ -15,6 +15,7 @@ from ..communication import PERCEPTION_LATEST, SENSOR_LATEST, STATE_BOUNDED
 from ..core.node import Node
 from ..messages import MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
+from ..pipeline import FreshnessGuard, PerceptionFrameRejected
 from ..messages.detectors import (
     AprilTagObservation,
     ImageDetectionRequest,
@@ -28,9 +29,11 @@ from ..messages.detectors import (
 logger = logging.getLogger(__name__)
 
 
-def _header(node, sequence, epoch):
+def _header(node, sequence, epoch, *, timestamp_ns=None):
+    if timestamp_ns is None:
+        timestamp_ns = node.bus.clock.now_ns()
     return MessageHeader(
-        timestamp_ns=node.bus.clock.now_ns(),
+        timestamp_ns=timestamp_ns,
         sequence=sequence,
         frame_id="camera_optical_frame",
         source_node=node.fully_qualified_name,
@@ -50,12 +53,19 @@ class _SynchronousDetectorNode(Node):
 
     def __init__(
         self, name, bus, *, detector, request_topic, result_topic=None,
-        namespace="/", remappings=None,
+        max_frame_age_ns=250_000_000, namespace="/", remappings=None,
     ):
         super().__init__(name, bus, namespace=namespace, remappings=remappings)
         if detector is None or not callable(getattr(detector, "detect", None)):
             raise TypeError("detector must provide detect()")
+        if (
+            isinstance(max_frame_age_ns, bool)
+            or not isinstance(max_frame_age_ns, int)
+            or max_frame_age_ns < 1
+        ):
+            raise ValueError("max_frame_age_ns must be a positive integer")
         self.detector = detector
+        self.max_frame_age_ns = max_frame_age_ns
         self.request_topic = request_topic
         self.result_topic = result_topic or self.result_topic_default
         if not self.request_topic or not self.result_topic:
@@ -226,7 +236,27 @@ class _SynchronousDetectorNode(Node):
             return
         started_ns = time.monotonic_ns()
         try:
+            freshness = FreshnessGuard.check_header(
+                request.header,
+                now_ns=self.bus.clock.now_ns(),
+                max_age_ns=self.max_frame_age_ns,
+            )
+            if not freshness.fresh:
+                raise PerceptionFrameRejected(
+                    freshness.reason, sequence=sequence
+                )
+
             observation, debug_frame = self.process(request)
+            freshness = FreshnessGuard.check_header(
+                observation.header,
+                now_ns=self.bus.clock.now_ns(),
+                max_age_ns=self.max_frame_age_ns,
+            )
+            if not freshness.fresh:
+                raise PerceptionFrameRejected(
+                    freshness.reason, sequence=sequence
+                )
+
             with self._request_condition:
                 if (
                     not self._worker_active
@@ -442,15 +472,30 @@ class _SynchronousDetectorClient:
     result_message_type = object
     result_topic = ""
 
-    def __init__(self, mode_node, detector_node, *, request_topic, timeout_s=2.0):
-        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
-            raise ValueError("timeout_s must be positive")
+    def __init__(
+        self, mode_node, detector_node, *, request_topic, timeout_s=2.0,
+        max_frame_age_ns=250_000_000,
+    ):
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or not math.isfinite(float(timeout_s))
+            or timeout_s <= 0
+        ):
+            raise ValueError("timeout_s must be finite and positive")
+        if (
+            isinstance(max_frame_age_ns, bool)
+            or not isinstance(max_frame_age_ns, int)
+            or max_frame_age_ns < 1
+        ):
+            raise ValueError("max_frame_age_ns must be a positive integer")
         self.mode_node = mode_node
         self.detector_node = detector_node
         self._sequence = 0
         self._epoch = uuid.uuid4().hex
         self._condition = threading.Condition(threading.RLock())
         self._timeout_s = float(timeout_s)
+        self._max_frame_age_ns = max_frame_age_ns
         self._pending = OrderedDict()
         self._results = OrderedDict()
         self._errors = OrderedDict()
@@ -482,9 +527,20 @@ class _SynchronousDetectorClient:
                 self._errors[sequence] = error
                 self._condition.notify_all()
 
-    def _request(self, frame, debug_frame=None):
+    def _request(self, frame, debug_frame=None, *, timestamp_ns=None):
         if frame is None:
             raise ValueError(f"{self.detector_kind} frame cannot be None")
+        clock = self.mode_node.bus.clock
+        if timestamp_ns is None:
+            timestamp_ns = clock.now_ns()
+        freshness = FreshnessGuard.check(
+            timestamp_ns,
+            now_ns=clock.now_ns(),
+            max_age_ns=self._max_frame_age_ns,
+        )
+        if not freshness.fresh:
+            raise PerceptionFrameRejected(freshness.reason)
+
         with self._condition:
             if self._closed:
                 raise RuntimeError(f"{self.detector_kind} detector client is closed")
@@ -495,7 +551,10 @@ class _SynchronousDetectorClient:
             self._pending[sequence] = True
         try:
             request = ImageDetectionRequest(
-                header=_header(self.mode_node, sequence, self._epoch),
+                header=_header(
+                    self.mode_node, sequence, self._epoch,
+                    timestamp_ns=timestamp_ns,
+                ),
                 detector=self.detector_kind,
                 frame=frame,
                 debug_frame=debug_frame,
@@ -536,6 +595,8 @@ class _SynchronousDetectorClient:
             closed = self._closed
         if result is None:
             self.detector_node.cancel_request(sequence)
+            if isinstance(error, PerceptionFrameRejected):
+                raise error
             if error is not None:
                 raise RuntimeError(
                     f"{self.detector_kind} detector request {sequence} failed: "
@@ -548,6 +609,16 @@ class _SynchronousDetectorClient:
             raise RuntimeError(
                 f"{self.detector_kind} detector request {sequence} timed out after "
                 f"{self._timeout_s:.3f}s; result topic {self.result_topic}"
+            )
+        result_freshness = FreshnessGuard.check_header(
+            result.header,
+            now_ns=clock.now_ns(),
+            max_age_ns=self._max_frame_age_ns,
+        )
+        if not result_freshness.fresh:
+            self.detector_node.cancel_request(sequence)
+            raise PerceptionFrameRejected(
+                result_freshness.reason, sequence=sequence
             )
         return sequence, result
 
@@ -583,8 +654,10 @@ class AprilTagDetectionClient(_SynchronousDetectorClient):
     result_message_type = AprilTagObservation
     result_topic = "/perception/apriltag/observations"
 
-    def detect(self, frame, debug_frame=None):
-        sequence, observation = self._request(frame, debug_frame)
+    def detect(self, frame, debug_frame=None, *, timestamp_ns=None):
+        sequence, observation = self._request(
+            frame, debug_frame, timestamp_ns=timestamp_ns
+        )
         tags, largest, coordinate = observation.to_legacy()
         return (
             tags,
@@ -599,15 +672,20 @@ class TrafficLightDetectionClient(_SynchronousDetectorClient):
     result_message_type = TrafficLightObservation
     result_topic = "/perception/traffic_light/observations"
 
-    def __init__(self, mode_node, detector_node, *, request_topic, timeout_s=2.0):
+    def __init__(
+        self, mode_node, detector_node, *, request_topic, timeout_s=2.0,
+        max_frame_age_ns=250_000_000,
+    ):
         super().__init__(
             mode_node, detector_node, request_topic=request_topic,
-            timeout_s=timeout_s,
+            timeout_s=timeout_s, max_frame_age_ns=max_frame_age_ns,
         )
         self.last_observation = None
 
-    def detect(self, frame):
-        sequence, observation = self._request(frame)
+    def detect(self, frame, *, timestamp_ns=None):
+        sequence, observation = self._request(
+            frame, timestamp_ns=timestamp_ns
+        )
         self.last_observation = observation
         return observation.color, self._debug(self.detector_node, sequence)
 
@@ -617,8 +695,10 @@ class ObjectDetectionClient(_SynchronousDetectorClient):
     result_message_type = ObjectDetectionObservation
     result_topic = "/perception/object/observations"
 
-    def detect(self, frame):
-        _sequence, observation = self._request(frame)
+    def detect(self, frame, *, timestamp_ns=None):
+        _sequence, observation = self._request(
+            frame, timestamp_ns=timestamp_ns
+        )
         return (
             observation.detected,
             observation.orange_percent,

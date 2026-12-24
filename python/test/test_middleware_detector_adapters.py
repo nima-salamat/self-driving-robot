@@ -8,6 +8,7 @@ import numpy as np
 
 from middleware.adapters import PhysicalPerceptionPipeline
 from middleware.messages.detectors import _UNSUPPORTED, freeze_metadata
+from middleware.pipeline import PerceptionFrameRejected
 
 
 class FakeLane:
@@ -275,6 +276,34 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertEqual(component["bbox_px"][0], 12)
         self.assertEqual(component["centroid_px"][1], 25)
         self.assertEqual(self.objects.calls, 1)
+
+    def test_auxiliary_detector_preserves_original_camera_capture_timestamp(self):
+        pipeline = self.make_pipeline(traffic=False, objects=False)
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+        timestamp_ns = pipeline.context.clock.now_ns() - 10_000_000
+        observed_timestamps = []
+        node = pipeline.apriltag_node
+        original_process = node.process
+
+        def observe_request_timestamp(request):
+            observed_timestamps.append(request.header.timestamp_ns)
+            return original_process(request)
+
+        node.process = observe_request_timestamp
+        pipeline.detect_apriltag(frame, timestamp_ns=timestamp_ns)
+
+        self.assertEqual(observed_timestamps, [timestamp_ns])
+
+    def test_auxiliary_detector_rejects_stale_capture_before_inference(self):
+        pipeline = self.make_pipeline(traffic=False, objects=False)
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+        timestamp_ns = pipeline.context.clock.now_ns() - 1_000_000_000
+
+        with self.assertRaises(PerceptionFrameRejected) as raised:
+            pipeline.detect_apriltag(frame, timestamp_ns=timestamp_ns)
+
+        self.assertEqual(raised.exception.reason, "source_age_exceeded")
+        self.assertEqual(self.apriltag.calls, 0)
 
     def test_slow_traffic_light_detector_does_not_block_executor_dispatch(self):
         class BlockingTrafficLightDetector(FakeTrafficLightDetector):

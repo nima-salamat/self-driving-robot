@@ -5,6 +5,25 @@ import threading
 import time
 
 
+class PerceptionFrameRejected(RuntimeError):
+    """A captured frame is unusable, but the perception runtime can continue."""
+
+    recoverable_perception_frame = True
+
+    def __init__(
+        self, reason, *, sequence=None, terminal_status="rejected", message=None
+    ):
+        if terminal_status not in {"rejected", "superseded"}:
+            raise ValueError("terminal_status must be rejected or superseded")
+        self.reason = str(reason)[:256]
+        self.sequence = sequence
+        self.terminal_status = terminal_status
+        detail = message if message is not None else self.reason
+        if message is None and sequence is not None:
+            detail = f"frame {sequence}: {detail}"
+        super().__init__(detail)
+
+
 @dataclass(frozen=True)
 class FrameKey:
     run_id: str

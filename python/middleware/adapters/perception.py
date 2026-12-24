@@ -13,31 +13,14 @@ from ..communication import PERCEPTION_LATEST, SENSOR_LATEST
 from ..core.node import Node
 from ..messages import ArduinoTelemetry, ImageFrame, LanePerception, MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
-from ..pipeline import FrameKey, FreshnessGuard, PipelineCoordinator
+from ..pipeline import (
+    FrameKey, FreshnessGuard, PerceptionFrameRejected, PipelineCoordinator,
+)
 from ..runtime import LatestFrameMailbox, WorkerManager, WorkerRegistry
 from ..runtime_options import MiddlewareRuntimeOptions
 from .camera import CameraFramePublisher
 
 logger = logging.getLogger(__name__)
-
-
-class PerceptionFrameRejected(RuntimeError):
-    """A particular frame is unusable, but the perception runtime can continue."""
-
-    recoverable_perception_frame = True
-
-    def __init__(
-        self, reason, *, sequence=None, terminal_status="rejected", message=None
-    ):
-        if terminal_status not in {"rejected", "superseded"}:
-            raise ValueError("terminal_status must be rejected or superseded")
-        self.reason = str(reason)[:256]
-        self.sequence = sequence
-        self.terminal_status = terminal_status
-        detail = message if message is not None else self.reason
-        if message is None and sequence is not None:
-            detail = f"frame {sequence}: {detail}"
-        super().__init__(detail)
 
 
 class _PhysicalModeBridgeNode(Node):
@@ -704,6 +687,7 @@ class PhysicalPerceptionPipeline:
                     node_options={
                         "detector": apriltag_detector,
                         "request_topic": "/perception/apriltag/requests",
+                        "max_frame_age_ns": options.max_frame_age_ns,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -718,6 +702,7 @@ class PhysicalPerceptionPipeline:
                     node_options={
                         "detector": traffic_light_detector,
                         "request_topic": "/perception/traffic_light/requests",
+                        "max_frame_age_ns": options.max_frame_age_ns,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -732,6 +717,7 @@ class PhysicalPerceptionPipeline:
                     node_options={
                         "detector": object_detector,
                         "request_topic": "/perception/object/requests",
+                        "max_frame_age_ns": options.max_frame_age_ns,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -763,6 +749,7 @@ class PhysicalPerceptionPipeline:
                     self.mode_node, self.apriltag_node,
                     request_topic="/perception/apriltag/requests",
                     timeout_s=self.request_timeout_s,
+                    max_frame_age_ns=self.options.max_frame_age_ns,
                 )
                 if self.apriltag_node is not None else None
             )
@@ -771,6 +758,7 @@ class PhysicalPerceptionPipeline:
                     self.mode_node, self.traffic_light_node,
                     request_topic="/perception/traffic_light/requests",
                     timeout_s=self.request_timeout_s,
+                    max_frame_age_ns=self.options.max_frame_age_ns,
                 )
                 if self.traffic_light_node is not None else None
             )
@@ -779,6 +767,7 @@ class PhysicalPerceptionPipeline:
                     self.mode_node, self.object_node,
                     request_topic="/perception/object/requests",
                     timeout_s=self.request_timeout_s,
+                    max_frame_age_ns=self.options.max_frame_age_ns,
                 )
                 if self.object_node is not None else None
             )
@@ -1247,20 +1236,22 @@ class PhysicalPerceptionPipeline:
         result["debug"] = self.perception_node.take_debug_result(receipt.sequence)
         return result
 
-    def detect_apriltag(self, frame, debug_frame=None):
+    def detect_apriltag(self, frame, debug_frame=None, *, timestamp_ns=None):
         if self.apriltag_client is None:
             raise RuntimeError("AprilTag detector is not configured in this pipeline")
-        return self.apriltag_client.detect(frame, debug_frame)
+        return self.apriltag_client.detect(
+            frame, debug_frame, timestamp_ns=timestamp_ns
+        )
 
-    def detect_traffic_light(self, frame):
+    def detect_traffic_light(self, frame, *, timestamp_ns=None):
         if self.traffic_light_client is None:
             raise RuntimeError("traffic-light detector is not configured in this pipeline")
-        return self.traffic_light_client.detect(frame)
+        return self.traffic_light_client.detect(frame, timestamp_ns=timestamp_ns)
 
-    def detect_object(self, frame):
+    def detect_object(self, frame, *, timestamp_ns=None):
         if self.object_client is None:
             raise RuntimeError("object detector is not configured in this pipeline")
-        return self.object_client.detect(frame)
+        return self.object_client.detect(frame, timestamp_ns=timestamp_ns)
 
     def _receive_observation(self, observation):
         with self._condition:

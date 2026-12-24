@@ -398,6 +398,17 @@ class PhysicalModeRuntimeMixin:
         self._last_captured_frame = frame
         return frame, resized
 
+    def _camera_capture_timestamp_ns(self):
+        capture_at = getattr(getattr(self, "camera", None), "last_capture_at", None)
+        if (
+            isinstance(capture_at, (int, float))
+            and not isinstance(capture_at, bool)
+            and math.isfinite(float(capture_at))
+            and capture_at > 0
+        ):
+            return int(float(capture_at) * 1_000_000_000)
+        return None
+
     def _detect_lane(self, frame, debug_frame=None):
         """Consume the result published for the latest camera capture."""
         pipeline = getattr(self, "_perception_middleware", None)
@@ -411,15 +422,7 @@ class PhysicalModeRuntimeMixin:
             raise RuntimeError(
                 "lane detection requested without a valid captured camera frame"
             )
-        capture_at = getattr(self.camera, "last_capture_at", None)
-        timestamp_ns = None
-        if (
-            isinstance(capture_at, (int, float))
-            and not isinstance(capture_at, bool)
-            and math.isfinite(float(capture_at))
-            and capture_at > 0
-        ):
-            timestamp_ns = int(float(capture_at) * 1_000_000_000)
+        timestamp_ns = self._camera_capture_timestamp_ns()
         receipt = pipeline.publish_capture(
             raw_frame, frame, timestamp_ns=timestamp_ns, debug_frame=debug_frame
         )
@@ -431,20 +434,27 @@ class PhysicalModeRuntimeMixin:
     def _detect_apriltag(self, frame, debug_frame=None):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
-            return pipeline.detect_apriltag(frame, debug_frame)
+            return pipeline.detect_apriltag(
+                frame, debug_frame,
+                timestamp_ns=self._camera_capture_timestamp_ns(),
+            )
         return self.apriltag_detector.detect(frame, debug_frame)
 
     def _detect_traffic_light(self, frame):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.traffic_light_client is not None:
-            return pipeline.detect_traffic_light(frame)
+            return pipeline.detect_traffic_light(
+                frame, timestamp_ns=self._camera_capture_timestamp_ns()
+            )
         detector = getattr(self, "traffic_light_detector", None)
         return detector.detect(frame) if detector is not None else (None, None)
 
     def _detect_object(self, frame):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.object_client is not None:
-            return pipeline.detect_object(frame)
+            return pipeline.detect_object(
+                frame, timestamp_ns=self._camera_capture_timestamp_ns()
+            )
         detector = self.object_detector
         detected, percent, mask = detector.detect(frame)
         component = detector.localize(frame, mask)
