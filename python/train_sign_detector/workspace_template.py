@@ -310,9 +310,10 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .test-diagnostics-head strong{font-size:10px;color:var(--text)}
 .test-diagnostics-head small{font-size:9px;color:var(--muted);text-align:right}
 .test-candidate-list{display:flex;flex-direction:column;gap:4px;max-height:112px;overflow:auto;overscroll-behavior:contain}
-.test-candidate-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:rgba(148,163,184,.045);font-size:9px}
+.test-candidate-row{display:grid;grid-template-columns:46px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:rgba(148,163,184,.045);font-size:9px}
 .test-candidate-row.accepted{border-left:2px solid var(--green)}
 .test-candidate-row.rejected{border-left:2px solid var(--amber)}
+.test-candidate-thumb{width:44px;height:40px;object-fit:contain;background:rgba(0,0,0,.24);border-radius:5px;border:1px solid var(--line)}
 .test-candidate-main{min-width:0;display:grid;gap:2px}
 .test-candidate-main strong{font-size:9px;color:var(--text);overflow-wrap:anywhere}
 .test-candidate-main small{font-size:8px;color:var(--muted);overflow-wrap:anywhere}
@@ -322,7 +323,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 @media(max-width:700px){
  .test-diagnostics-head{align-items:flex-start;flex-direction:column;gap:2px}
  .test-diagnostics-head small{text-align:left}
- .test-candidate-row{grid-template-columns:minmax(0,1fr) auto}
+ .test-candidate-row{grid-template-columns:42px minmax(0,1fr) auto}
 }
 </style>
 </head>
@@ -557,12 +558,22 @@ function renderTestCandidateDiagnostics(test){
    ?(" · novelty "+Number(candidate.distance_ratio).toFixed(2)+"× limit"):"";
   const reason=htmlEscape(candidate.rejection_reason||"no detail");
   const area=Number(candidate.area||0);
+  const aspect=Number(candidate.aspect_ratio||0).toFixed(2);
+  const solidity=Number(candidate.solidity||0).toFixed(2);
+  const fill=Number(candidate.fill_ratio||0).toFixed(2);
+  const color=htmlEscape(candidate.dominant_color||"unknown");
+  const red=(Number(candidate.red_fraction||0)*100).toFixed(0);
+  const blue=(Number(candidate.blue_fraction||0)*100).toFixed(0);
+  const saturation=Number(candidate.mean_saturation||0).toFixed(0);
+  const value=Number(candidate.mean_value||0).toFixed(0);
   const acceptedFlag=!!candidate.accepted;
   const canSave=Number(candidate.predicted_label||0)>0;
   const saved=!!candidate.saved_as_error;
   return '<div class="test-candidate-row '+(acceptedFlag?"accepted":"rejected")+'">'+
+   '<img class="test-candidate-thumb" loading="lazy" src="/api/test/candidate/'+sequence+'/'+index+'.jpg" alt="Candidate crop '+index+'">'+
    '<div class="test-candidate-main"><strong>#'+index+' · '+(acceptedFlag?"ACCEPT ":"REJECT ")+label+
-   ' · area '+Math.round(area)+'</strong><small>'+reason+nearest+ratio+'</small></div>'+
+   ' · '+color+' · area '+Math.round(area)+'</strong><small>'+reason+nearest+ratio+
+   ' · H/S/V '+aspect+'/'+solidity+'/'+fill+' · red '+red+'% / blue '+blue+'% · S '+saturation+' V '+value+'</small></div>'+
    (canSave?'<button type="button" class="test-candidate-action" data-save-negative="'+index+
     '" data-frame-sequence="'+sequence+'" '+(saved?'disabled':'')+'>'+
     (saved?"Saved as ERROR":"Save as ERROR")+'</button>':'<span class="test-candidate-empty">Background</span>')+
