@@ -174,10 +174,12 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             _validate_opt_in_features(config, args)
 
+        bad_args = parse_args(["--multiprocess", "--sign-intra-op-threads", "0"])
         with self.assertRaises(SystemExit):
-            _validate_opt_in_features(
-                config, parse_args(["--multiprocess", "--sign-intra-op-threads", "0"])
-            )
+            _apply_cli_overrides(types.SimpleNamespace(), bad_args)
+
+        with self.assertRaises(SystemExit):
+            parse_args(["--multiprocess", "--sign-execution", "thread"])
 
     def test_multiprocess_is_strictly_opt_in_even_if_config_is_true(self):
         with patch.object(sys, "argv", ["main.py"]):

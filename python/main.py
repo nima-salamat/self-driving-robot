@@ -13,7 +13,6 @@ from utils.preflight import run_preflight
 from utils.runtime_metrics import RuntimeMetrics
 from utils.processing_rate import DEFAULT_TARGET_FPS
 from utils.runtime_execution import (
-    RuntimeExecutionConfig,
     apply_runtime_execution_cli_overrides,
     load_runtime_execution_config,
 )
@@ -174,7 +173,6 @@ def _apply_cli_overrides(config, args):
 
 def _validate_opt_in_features(config, args):
     sign_threads = getattr(args, "sign_intra_op_threads", None)
-    multiprocess_enabled = bool(getattr(args, "multiprocess_camera", False))
     if sign_threads is not None:
         if not bool(getattr(config, "MULTIPROCESS_SIGN_DETECTOR", False)):
             raise SystemExit(

@@ -334,7 +334,7 @@ def parse_args(argv=None):
         metavar="N",
         help=(
             "CPU thread budget for ONNX traffic-sign inference in multiprocessing "
-            "mode (default: 2); requires --multiprocess."
+            "mode (default: 2); requires --sign-execution process or --multiprocess."
         ),
     )
 
