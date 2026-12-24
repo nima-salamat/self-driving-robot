@@ -396,7 +396,6 @@ class SignDatasetStore:
             for item in staged:
                 item["staged_image"].replace(item["destination"])
                 item["image_installed"] = True
-                installed.append(item["destination"])
                 item["new_metadata"].replace(item["destination_metadata"])
                 item["metadata_installed"] = True
         except Exception as exc:
