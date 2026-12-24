@@ -320,6 +320,10 @@ class _SynchronousDetectorNode(Node):
                     "name": thread.name,
                     "ident": thread.ident,
                 }
+            last_error = (
+                str(self.last_error)[:300]
+                if self.last_error is not None else None
+            )
             return {
                 "state": state,
                 "available": alive and self._worker_active and not self._worker_stop,
@@ -329,7 +333,7 @@ class _SynchronousDetectorNode(Node):
                 "queue_depth": len(self._pending_requests),
                 "queue_capacity": self.REQUEST_QUEUE_DEPTH,
                 "in_flight": self._processing_sequence is not None,
-                "last_error": str(self.last_error)[:300] or None,
+                "last_error": last_error,
             }
 
     def take_debug_result(self, sequence):
@@ -854,7 +858,9 @@ class SignDetectionNode(Node):
             "worker_alive": alive,
             "worker": worker_info,
             "last_error": (
-                str(status.get("last_error") or self.last_error)[:300] or None
+                str(status.get("last_error") or self.last_error)[:300]
+                if (status.get("last_error") or self.last_error) is not None
+                else None
             ),
         })
         return status
