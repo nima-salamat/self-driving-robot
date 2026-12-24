@@ -269,11 +269,6 @@ class TrafficSignDetector:
             if crop.size == 0:
                 continue
 
-            if any(
-                self._intersection_over_union(coordinate, previous["bounds"]) > 0.68
-                for previous in candidates
-            ):
-                continue
             candidates.append({
                 "bounds": coordinate,
                 "coordinate": [(real_left, real_top), (real_right, real_bottom)],
