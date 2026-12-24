@@ -440,11 +440,23 @@ class SignDatasetWorkspaceServer:
                 "detection_count": result.get("detection_count", 0),
                 "candidate_count": result.get("candidate_count", 0),
                 "rejected_count": result.get("rejected_count", 0),
-                "candidate_diagnostics": result.get("candidate_diagnostics", []),
+                "candidate_diagnostics": [
+                    {
+                        **item,
+                        "saved_as_error": any(
+                            int(cached["diagnostic"].get("index", -1)) == int(item.get("index", -2))
+                            and cached["saved"]
+                            for cached in self._test_candidate_frames.get(
+                                self._test_sequence, []
+                            )
+                        ),
+                    }
+                    for item in result.get("candidate_diagnostics", [])
+                ],
                 "rejection_enabled": result.get("rejection_enabled", False),
                 "rejection_status": (
-                    detector.rejection_status if detector is not None
-                    else "detector unavailable"
+                    getattr(detector, "rejection_status", "open-set status unavailable")
+                    if detector is not None else "detector unavailable"
                 ),
                 "last_error": self._test_error,
             }
@@ -856,14 +868,28 @@ class SignDatasetWorkspaceServer:
             except (TypeError, ValueError, OverflowError) as exc:
                 return jsonify(success=False, message=str(exc)), 400
 
+            with self._training_lock:
+                training_thread = self._training_thread
+                if training_thread is not None and training_thread.is_alive():
+                    return jsonify(
+                        success=False,
+                        message="Hard negatives cannot be added while SVM training is running.",
+                    ), 409
+
             with self._test_lock:
                 frame_candidates = self._test_candidate_frames.get(sequence)
-                if frame_candidates is None or candidate_index >= len(frame_candidates):
+                candidate = next(
+                    (
+                        item for item in (frame_candidates or [])
+                        if int(item["diagnostic"].get("index", -1)) == candidate_index
+                    ),
+                    None,
+                )
+                if candidate is None:
                     return jsonify(
                         success=False,
                         message="That test candidate has expired. Use a candidate from the latest diagnostics.",
                     ), 409
-                candidate = frame_candidates[candidate_index]
                 if candidate["saved"]:
                     return jsonify(success=False, message="This candidate was already saved."), 409
                 candidate["saved"] = True
