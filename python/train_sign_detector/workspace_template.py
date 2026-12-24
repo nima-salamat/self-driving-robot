@@ -304,6 +304,26 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  .camera-stage{flex:0 0 auto;display:block}
  .frame-shell{flex:none}
 }
+.test-diagnostics{flex:0 0 auto;padding:7px 12px;background:rgba(7,15,28,.76);border-bottom:1px solid var(--line);min-width:0}
+.test-diagnostics[hidden]{display:none!important}
+.test-diagnostics-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px;font-size:10px}
+.test-diagnostics-head strong{font-size:10px;color:var(--text)}
+.test-diagnostics-head small{font-size:9px;color:var(--muted);text-align:right}
+.test-candidate-list{display:flex;flex-direction:column;gap:4px;max-height:112px;overflow:auto;overscroll-behavior:contain}
+.test-candidate-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:rgba(148,163,184,.045);font-size:9px}
+.test-candidate-row.accepted{border-left:2px solid var(--green)}
+.test-candidate-row.rejected{border-left:2px solid var(--amber)}
+.test-candidate-main{min-width:0;display:grid;gap:2px}
+.test-candidate-main strong{font-size:9px;color:var(--text);overflow-wrap:anywhere}
+.test-candidate-main small{font-size:8px;color:var(--muted);overflow-wrap:anywhere}
+.test-candidate-action{padding:4px 7px;min-height:25px;font-size:8px;white-space:nowrap}
+.test-candidate-action:disabled{opacity:.55;cursor:default}
+.test-candidate-empty{padding:7px;color:var(--muted);font-size:9px}
+@media(max-width:700px){
+ .test-diagnostics-head{align-items:flex-start;flex-direction:column;gap:2px}
+ .test-diagnostics-head small{text-align:left}
+ .test-candidate-row{grid-template-columns:minmax(0,1fr) auto}
+}
 </style>
 </head>
 <body>
@@ -330,6 +350,15 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
      <span id="model_accuracy">Accuracy <b>—</b></span>
      <span id="model_sample_count">Samples <b>0</b></span>
      <span id="test_summary">Test <b>off</b></span>
+    </div>
+   </div>
+   <div id="test_diagnostics" class="test-diagnostics" hidden>
+    <div class="test-diagnostics-head">
+     <strong>Candidate diagnostics</strong>
+     <small id="test_diagnostics_summary">Waiting for analysed candidates</small>
+    </div>
+    <div id="test_candidate_list" class="test-candidate-list">
+     <div class="test-candidate-empty">Start Test Mode to inspect colour proposals, predictions and rejected crops.</div>
     </div>
    </div>
    <div class="panel-head" style="padding-top:10px;padding-bottom:10px">
@@ -500,6 +529,46 @@ function banner(message, kind="info"){
  const el=$("banner");el.textContent=message||"Unknown error";el.className="banner show "+kind;
  clearTimeout(banner.timer);banner.timer=setTimeout(()=>{el.className="banner";},4200);
 }
+function htmlEscape(value){
+ return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
+}
+function renderTestCandidateDiagnostics(test){
+ const panel=$("test_diagnostics");
+ const list=$("test_candidate_list");
+ panel.hidden=!testMode;
+ if(!testMode){list.replaceChildren();return;}
+ const candidates=Array.isArray(test.candidate_diagnostics)?test.candidate_diagnostics:[];
+ const total=Number(test.candidate_count||candidates.length);
+ const rejected=Number(test.rejected_count||0);
+ const accepted=Math.max(0,total-rejected);
+ const gate=test.rejection_enabled?"open-set gate active":"open-set gate unavailable · retrain required";
+ $("test_diagnostics_summary").textContent=
+  total+" candidates · "+accepted+" accepted · "+rejected+" rejected · "+gate;
+ if(!candidates.length){
+  list.innerHTML='<div class="test-candidate-empty">No colour candidates in this frame. Red/blue proposal mask is empty.</div>';
+  return;
+ }
+ const sequence=Number(test.frame_sequence||0);
+ list.innerHTML=candidates.map(candidate=>{
+  const index=Number(candidate.index);
+  const label=htmlEscape(candidate.predicted_text||"UNKNOWN");
+  const nearest=candidate.nearest_text?(" · nearest "+htmlEscape(candidate.nearest_text)):"";
+  const ratio=candidate.distance_ratio!==null&&candidate.distance_ratio!==undefined
+   ?(" · novelty "+Number(candidate.distance_ratio).toFixed(2)+"× limit"):"";
+  const reason=htmlEscape(candidate.rejection_reason||"no detail");
+  const area=Number(candidate.area||0);
+  const acceptedFlag=!!candidate.accepted;
+  const canSave=Number(candidate.predicted_label||0)>0;
+  const saved=!!candidate.saved_as_error;
+  return '<div class="test-candidate-row '+(acceptedFlag?"accepted":"rejected")+'">'+
+   '<div class="test-candidate-main"><strong>#'+index+' · '+(acceptedFlag?"ACCEPT ":"REJECT ")+label+
+   ' · area '+Math.round(area)+'</strong><small>'+reason+nearest+ratio+'</small></div>'+
+   (canSave?'<button type="button" class="test-candidate-action" data-save-negative="'+index+
+    '" data-frame-sequence="'+sequence+'" '+(saved?'disabled':'')+'>'+
+    (saved?"Saved as ERROR":"Save as ERROR")+'</button>':'<span class="test-candidate-empty">Background</span>')+
+   '</div>';
+ }).join("");
+}
 async function api(url, options={}){
  const response=await fetch(url,{cache:"no-store",...options});
  const type=response.headers.get("content-type")||"";
@@ -541,6 +610,9 @@ async function pollFrame(){
   const width=Number(response.headers.get("X-Frame-Width"))||frameWidth;
   const height=Number(response.headers.get("X-Frame-Height"))||frameHeight;
   const detectionCount=Number(response.headers.get("X-Detection-Count")||0);
+  const candidateCount=Number(response.headers.get("X-Candidate-Count")||0);
+  const rejectedCount=Number(response.headers.get("X-Rejected-Count")||0);
+  const rejectionEnabled=response.headers.get("X-Rejection-Enabled")==="1";
   const testFps=Number(response.headers.get("X-Test-FPS")||0);
   const nextUrl=URL.createObjectURL(blob);
   const image=$("camera_frame");
@@ -563,7 +635,8 @@ async function pollFrame(){
     ?"TEST · "+detectionCount+" detection"+(detectionCount===1?"":"s")
     :"Frame #"+sequence;
    if(requestingTestFrame){
-    $("test_summary").innerHTML="Test <b>live · "+detectionCount+"</b>";
+    $("test_summary").innerHTML="Test <b>"+detectionCount+" accepted · "+rejectedCount+
+     " rejected / "+candidateCount+" candidates"+(rejectionEnabled?"":" · no rejector")+"</b>";
     if(testFps>0)$("camera_fps").textContent=testFps.toFixed(1);
    }else{
     $("test_summary").innerHTML="Test <b>off</b>";
@@ -1151,13 +1224,18 @@ async function refreshTestStatus(){
   button.disabled=(!test.available&&!testMode)||(trainingRunning&&!testMode);
   button.setAttribute("aria-pressed",testMode?"true":"false");
   button.textContent=testMode?"Stop Test Mode":(test.available?"Start Test Mode":"Train first");
+  renderTestCandidateDiagnostics(test);
   if(testMode){
    const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
-   $("test_summary").innerHTML="Test <b>live · "+Number(test.detection_count||0)+"</b>";
+   $("test_summary").innerHTML="Test <b>"+Number(test.detection_count||0)+" accepted · "+
+    Number(test.rejected_count||0)+" rejected</b>";
+   const gateStatus=test.rejection_enabled
+    ?"Open-set rejection is active. "
+    :"No valid rejector calibration is loaded; retrain the SVM. ";
    if(test.last_error)$("model_message").textContent="Test error: "+test.last_error;
-   else $("model_message").textContent=labels.length
+   else $("model_message").textContent=gateStatus+(labels.length
     ?"Live detections: "+labels.join(", ")
-    :"No signs detected in the latest processed frame.";
+    :"No accepted signs in the latest processed frame.");
   }else{
    $("test_summary").innerHTML="Test <b>off</b>";
   }
@@ -1207,6 +1285,26 @@ async function stopTestMode(){
 }
 $("train_model").onclick=startTraining;
 $("test_mode").onclick=()=>testMode?stopTestMode():startTestMode();
+$("test_candidate_list").addEventListener("click",async event=>{
+ const button=event.target.closest("[data-save-negative]");
+ if(!button||button.disabled)return;
+ const sequence=Number(button.dataset.frameSequence);
+ const candidateIndex=Number(button.dataset.saveNegative);
+ button.disabled=true;button.textContent="Saving…";
+ try{
+  const result=await post("/api/test/save-negative",{
+   frame_sequence:sequence,candidate_index:candidateIndex
+  });
+  button.textContent="Saved as ERROR";
+  banner(result.message||"Hard negative saved.","success");
+  await refreshGallery();
+  await refreshTestStatus();
+ }catch(error){
+  button.disabled=false;button.textContent="Save as ERROR";
+  banner(error.message,"error");
+  await refreshTestStatus();
+ }
+});
 
 async function refreshStatus(){
  try{
