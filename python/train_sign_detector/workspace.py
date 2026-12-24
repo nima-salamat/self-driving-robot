@@ -663,7 +663,7 @@ class SignDatasetWorkspaceServer:
 
     def create_app(self):
         app = Flask(__name__)
-        app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
+        app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 
         @app.before_request
         def protect_local_workspace():
@@ -898,6 +898,45 @@ class SignDatasetWorkspaceServer:
             if not deleted:
                 return jsonify(success=False, message="Sample not found."), 404
             return jsonify(success=True, message=f"Deleted {filename}.")
+
+        @app.post("/api/samples/bulk-delete")
+        def api_bulk_delete_samples():
+            payload = request.get_json(silent=True)
+            selected = payload.get("samples") if isinstance(payload, dict) else None
+            if not isinstance(selected, list) or not selected:
+                return jsonify(
+                    success=False,
+                    message="Select at least one sample to delete.",
+                ), 400
+            if len(selected) > 2000:
+                return jsonify(
+                    success=False,
+                    message="A single deletion batch can contain at most 2,000 samples.",
+                ), 413
+            training_thread = self._training_thread
+            if training_thread is not None and training_thread.is_alive():
+                return jsonify(
+                    success=False,
+                    message="Samples cannot be deleted while SVM training is running.",
+                ), 409
+            try:
+                deleted = self.store.delete_many(selected)
+            except FileNotFoundError as exc:
+                return jsonify(success=False, message=str(exc)), 409
+            except ValueError as exc:
+                return jsonify(success=False, message=str(exc)), 400
+            except OSError as exc:
+                logger.exception("Could not complete bulk traffic-sign sample deletion")
+                return jsonify(
+                    success=False,
+                    message=f"Bulk deletion could not be completed: {exc}",
+                ), 500
+            return jsonify(
+                success=True,
+                message=f"Deleted {len(deleted)} samples.",
+                deleted=deleted,
+                deleted_count=len(deleted),
+            )
 
         return app
 
