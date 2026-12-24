@@ -19,8 +19,15 @@ from train_sign_detector.classification import (
     LEGACY_FEATURE_VERSION,
     _compute_hog,
     _lighting_variants,
+    _stratified_split,
     extract_features,
     load_dataset,
+)
+from train_sign_detector.open_set import (
+    calibrate_class_envelopes,
+    classify_with_envelope,
+    load_calibration,
+    save_calibration,
 )
 from train_sign_detector.dataset_store import SignDatasetStore
 from train_sign_detector.workspace import (
@@ -349,6 +356,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     'id="cancel_crop"',
                     'id="train_model"',
                     'id="test_mode"',
+                    'id="test_diagnostics"',
+                    'id="test_candidate_list"',
                     'id="gallery_home"',
                     'id="gallery_content"',
                     'id="select_all_filtered"',
@@ -383,6 +392,9 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('selectAllFilteredSamples()', scripts[0])
                 self.assertIn('renderDeleteReview()', scripts[0])
                 self.assertIn('"/api/test/frame.jpg"', scripts[0])
+                self.assertIn('"/api/test/save-negative"', scripts[0])
+                self.assertIn("renderTestCandidateDiagnostics(test)", scripts[0])
+                self.assertIn("data-save-negative", scripts[0])
                 self.assertIn('if(test.last_error)', scripts[0])
                 camera_actions = re.search(r'<div class="camera-actions">(.*?)</div>', page, re.DOTALL)
                 self.assertIsNotNone(camera_actions)
@@ -688,6 +700,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             self.assertTrue(status["enabled"])
             self.assertEqual(status["model_type"], "svm")
             self.assertEqual(status["detections"][0]["label"], "STOP")
+            self.assertEqual(status["candidate_count"], 0)
+            self.assertEqual(status["candidate_diagnostics"], [])
 
             stopped = client.post(
                 "/api/test/stop", json={}, base_url="http://localhost"
@@ -828,6 +842,125 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
 
 
 class SignDatasetTrainingInputTests(unittest.TestCase):
+    def test_grouped_stratified_split_keeps_same_source_frame_together(self):
+        labels = np.asarray([1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0], dtype=np.int32)
+        groups = np.asarray([
+            "session-a:1", "session-a:1", "session-a:2",
+            "session-a:3", "session-a:4", "session-a:5",
+            "session-a:6", "session-a:6", "session-a:7",
+            "session-a:8", "session-a:9", "session-a:10",
+        ])
+        train, holdout = _stratified_split(labels, groups=groups, seed=7)
+        self.assertTrue(set(groups[train]).isdisjoint(set(groups[holdout])))
+        for class_id in (0, 1):
+            self.assertGreaterEqual(int(np.sum(labels[train] == class_id)), 2)
+            self.assertGreaterEqual(int(np.sum(labels[holdout] == class_id)), 1)
+
+    def test_open_set_envelope_accepts_known_samples_and_rejects_far_candidates(self):
+        rng = np.random.default_rng(42)
+        class_zero = rng.normal(0.0, 0.035, size=(12, 24)).astype(np.float32)
+        class_one = rng.normal(1.0, 0.035, size=(24, 24)).astype(np.float32)
+        features = np.vstack((class_zero, class_one))
+        labels = np.asarray([0] * len(class_zero) + [1] * len(class_one), dtype=np.int32)
+        calibration = calibrate_class_envelopes(features, labels)
+        calibration.update({"features": features, "labels": labels})
+
+        known = classify_with_envelope(features[15] + 0.002, 1, calibration)
+        self.assertTrue(known["accepted"], known)
+        self.assertEqual(known["nearest_label"], 1)
+        self.assertGreater(known["threshold"], 0.0)
+
+        unknown = classify_with_envelope(np.full((24,), 8.0, dtype=np.float32), 1, calibration)
+        self.assertFalse(unknown["accepted"], unknown)
+        self.assertEqual(unknown["reason"], "outside_class_envelope")
+        self.assertGreater(unknown["distance_ratio"], 1.0)
+
+    def test_open_set_envelope_rejects_svm_knn_class_disagreement(self):
+        rng = np.random.default_rng(9)
+        class_zero = rng.normal(0.0, 0.02, size=(8, 12)).astype(np.float32)
+        class_one = rng.normal(2.0, 0.02, size=(8, 12)).astype(np.float32)
+        features = np.vstack((class_zero, class_one))
+        labels = np.asarray([0] * 8 + [1] * 8, dtype=np.int32)
+        calibration = calibrate_class_envelopes(features, labels)
+        calibration.update({"features": features, "labels": labels})
+
+        decision = classify_with_envelope(features[0], 1, calibration)
+        self.assertFalse(decision["accepted"])
+        self.assertEqual(decision["reason"], "neighbour_class_disagrees")
+        self.assertEqual(decision["nearest_label"], 0)
+
+    def test_open_set_calibration_round_trips_without_pickle(self):
+        rng = np.random.default_rng(21)
+        features = rng.normal(size=(8, 16)).astype(np.float32)
+        labels = np.asarray([0] * 4 + [1] * 4, dtype=np.int32)
+        calibration = calibrate_class_envelopes(features, labels)
+        with tempfile.TemporaryDirectory() as temporary:
+            model_file = Path(temporary) / "svm_model.xml"
+            save_calibration(model_file, features, labels, calibration)
+            loaded = load_calibration(
+                model_file,
+                {"open_set_rejection": calibration},
+            )
+            self.assertIsNotNone(loaded)
+            np.testing.assert_array_equal(loaded["features"], features)
+            np.testing.assert_array_equal(loaded["labels"], labels)
+            self.assertEqual(loaded["algorithm"], calibration["algorithm"])
+
+    def test_live_test_candidate_can_be_saved_once_as_a_hard_negative(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            image = np.full((18, 22, 3), (15, 25, 235), dtype=np.uint8)
+            ok, encoded = cv2.imencode(".jpg", image)
+            self.assertTrue(ok)
+            diagnostic = {
+                "index": 3,
+                "coordinate": [(4, 5), (26, 23)],
+                "predicted_label": 1,
+                "predicted_text": "STOP",
+                "accepted": True,
+                "rejection_reason": "within_class_envelope",
+                "nearest_label": 1,
+                "distance": 0.2,
+                "threshold": 0.5,
+                "distance_ratio": 0.4,
+                "area": 150.0,
+                "aspect_ratio": 1.0,
+                "solidity": 0.9,
+                "fill_ratio": 0.8,
+            }
+            workspace._test_enabled = True
+            workspace._test_sequence = 44
+            workspace._test_candidate_frames[44] = [{
+                "diagnostic": diagnostic,
+                "jpeg": encoded.tobytes(),
+                "saved": False,
+            }]
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/test/save-negative",
+                json={"frame_sequence": 44, "candidate_index": 3},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            saved = response.get_json()["sample"]
+            self.assertEqual(saved["class_id"], 0)
+            self.assertEqual(workspace.store.count(0), 1)
+            metadata = workspace.store.load_metadata(
+                workspace.store.resolve(0, saved["filename"])
+            )
+            self.assertEqual(metadata["technique"], "hard_negative")
+            self.assertEqual(metadata["source"], "live_test_candidate")
+            self.assertEqual(metadata["predicted_label_id"], 1)
+
+            duplicate = client.post(
+                "/api/test/save-negative",
+                json={"frame_sequence": 44, "candidate_index": 3},
+                base_url="http://localhost",
+            )
+            self.assertEqual(duplicate.status_code, 409)
+            workspace.stop()
+
     def test_lighting_augmentation_is_deterministic_and_keeps_shape(self):
         image = np.full((24, 28, 3), 127, dtype=np.uint8)
         first = _lighting_variants(image)
