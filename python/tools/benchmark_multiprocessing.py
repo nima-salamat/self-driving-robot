@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 
 _PAIR_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)")
+_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _PERFORMANCE_PREFIXES = (
     "performance:",
     "performance sources:",
@@ -46,12 +47,33 @@ def variant_name(camera_backend: str, sign_backend: str) -> str:
     return f"camera-{camera_backend}__sign-{sign_backend}"
 
 
+def _performance_message(line: str) -> str | None:
+    """Extract a performance message from raw output or the project's log format.
+
+    Central logging emits:
+    timestamp | LEVEL | ProcessName[pid] | logger | message
+    while unit fixtures and third-party wrappers may supply the message alone.
+    """
+    candidate = str(line).strip()
+    if candidate.startswith(_PERFORMANCE_PREFIXES):
+        return candidate
+    fields = candidate.split(" | ", 4)
+    if (
+        len(fields) == 5
+        and fields[1] in _LOG_LEVELS
+        and fields[4].startswith(_PERFORMANCE_PREFIXES)
+    ):
+        return fields[4].strip()
+    return None
+
+
 def parse_performance_line(line: str) -> dict[str, float | str]:
-    """Parse key=value fields from a performance logger line."""
-    if not line.startswith(_PERFORMANCE_PREFIXES):
+    """Parse key=value fields from raw or centrally formatted performance logs."""
+    message = _performance_message(line)
+    if message is None:
         return {}
     parsed: dict[str, float | str] = {}
-    for key, raw in _PAIR_RE.findall(line):
+    for key, raw in _PAIR_RE.findall(message):
         numeric = (
             raw[:-2] if raw.endswith("ms")
             else raw[:-1] if raw.endswith("%")
@@ -99,12 +121,32 @@ def summarize_values(values: list[float]) -> dict[str, float | int] | None:
     }
 
 
-def _trial_status(exit_code: int | None, performance_samples: int) -> str:
-    """Only call a zero-exit trial complete when it produced runtime samples."""
+def _trial_status(
+    exit_code: int | None,
+    performance_samples: int,
+    camera_backend: str,
+    sign_backend: str,
+    latest_worker_status: str | None,
+) -> str:
+    """Require measurements and both requested execution backends to be live."""
     if exit_code != 0:
         return "exited"
     if performance_samples < 1:
         return "no_performance_samples"
+    if not latest_worker_status:
+        return "worker_status_missing"
+
+    source = parse_performance_line(
+        "performance sources: " + latest_worker_status
+    )
+    if source.get("camera_backend") != camera_backend:
+        return "camera_backend_mismatch"
+    if str(source.get("camera_alive", "")).strip().lower() not in {"true", "1"}:
+        return "camera_worker_unavailable"
+    if source.get("sign_worker") != sign_backend:
+        return "sign_backend_mismatch"
+    if str(source.get("sign_alive", "")).strip().lower() not in {"true", "1"}:
+        return "sign_worker_unavailable"
     return "completed"
 
 
@@ -328,11 +370,12 @@ def run_trial(
         lines.append(line)
         if len(lines) > 500:
             del lines[: len(lines) - 500]
-        if line.startswith(_PERFORMANCE_PREFIXES):
+        message = _performance_message(line)
+        if message is not None:
             if first_performance_at is None:
                 first_performance_at = line_at
             if line_at >= measured_from:
-                parsed = parse_performance_line(line)
+                parsed = parse_performance_line(message)
                 if parsed:
                     perf_samples.append(parsed)
 
@@ -449,11 +492,11 @@ def run_trial(
         if process.stdout:
             process.stdout.close()
 
-    statuses = [
-        line.split("performance sources:", 1)[1].strip()
-        for line in lines
-        if "performance sources:" in line
-    ]
+    statuses = []
+    for line in lines:
+        message = _performance_message(line)
+        if message is not None and message.startswith("performance sources:"):
+            statuses.append(message.split("performance sources:", 1)[1].strip())
     measured_end = time.monotonic()
     return {
         "variant": key,
@@ -463,7 +506,13 @@ def run_trial(
         "sign_intra_op_threads": sign_threads if sign_backend == "process" else None,
         "warmup_seconds": warmup_seconds,
         "duration_seconds": duration_seconds,
-        "status": _trial_status(return_code, len(perf_samples)),
+        "status": _trial_status(
+            return_code,
+            len(perf_samples),
+            camera_backend,
+            sign_backend,
+            statuses[-1] if statuses else None,
+        ),
         "exit_code": return_code,
         "elapsed_seconds": measured_end - started,
         "startup_to_first_performance_seconds": (
@@ -483,7 +532,7 @@ def run_trial(
         "throttle_status_after": _read_throttle_status(),
         "latest_worker_status": statuses[-1] if statuses else None,
         "performance_lines": [
-            line for line in lines if line.startswith(_PERFORMANCE_PREFIXES)
+            line for line in lines if _performance_message(line) is not None
         ],
         "last_log_lines": lines[-60:],
         "command": command,

@@ -87,11 +87,13 @@ Every trial explicitly passes `--without-arduino`; the runner never opens the
 Arduino serial connection or issues motor/steering commands. It still opens
 the selected camera and runs the perception pipeline, so do not run it while
 another application is using that camera. Select a mode configuration with
-the traffic-sign detector enabled and a valid model if the sign-process
-comparison is part of the experiment. Check the per-trial
-`latest_worker_status` and performance source lines to confirm that the sign
-worker is actually active; a disabled detector is not a valid sign-backend
-measurement.
+the traffic-sign detector enabled and a valid model. The runner parses the
+central log format used by `utils.logging_setup`, and only marks a trial
+complete when it has performance samples and both reported workers match the
+requested backends: `camera_backend` with `camera_alive=True`, and
+`sign_worker` with `sign_alive=True`. A missing status line, backend
+mismatch or dead worker is reported as an unsuccessful trial rather than
+silently counted as a valid comparison.
 
 The default four variants are:
 

@@ -9,6 +9,7 @@ from tools.benchmark_multiprocessing import (
     _make_command,
     _process_tree_totals,
     _trial_status,
+    _performance_message,
     parse_performance_line,
     summarize_values,
     variant_name,
@@ -36,6 +37,33 @@ class MultiprocessingBenchmarkParsingTests(unittest.TestCase):
         )
         self.assertEqual(stages["lane_p95_ms"], 12.5)
 
+    def test_parses_project_central_logging_format(self):
+        raw = (
+            "2026-12-24 19:06:05 | INFO | MainProcess[2048] | utils.fps | "
+            "performance: fps=29.5 loop_p95=35.2ms"
+        )
+        parsed = parse_performance_line(raw)
+
+        self.assertEqual(parsed["fps"], 29.5)
+        self.assertEqual(parsed["loop_p95"], 35.2)
+        self.assertEqual(
+            _performance_message(raw),
+            "performance: fps=29.5 loop_p95=35.2ms",
+        )
+
+    def test_extracts_centrally_logged_worker_status(self):
+        raw = (
+            "2026-12-24 19:06:06 | INFO | MainProcess[2048] | utils.fps | "
+            "performance sources: camera_fps=29.5 sign_worker=process sign_alive=True sign_queue=0"
+        )
+        message = _performance_message(raw)
+
+        self.assertIsNotNone(message)
+        self.assertTrue(message.startswith("performance sources:"))
+        parsed = parse_performance_line(message)
+        self.assertEqual(parsed["sign_worker"], "process")
+        self.assertEqual(parsed["sign_alive"], "True")
+
     def test_ignores_non_performance_lines(self):
         self.assertEqual(parse_performance_line("INFO camera initialized"), {})
 
@@ -49,11 +77,47 @@ class MultiprocessingBenchmarkParsingTests(unittest.TestCase):
         self.assertEqual(result["p99"], 99)
         self.assertEqual(result["max"], 100)
 
-    def test_trial_requires_performance_samples_to_count_as_complete(self):
-        self.assertEqual(_trial_status(0, 1), "completed")
-        self.assertEqual(_trial_status(0, 0), "no_performance_samples")
-        self.assertEqual(_trial_status(1, 10), "exited")
-        self.assertEqual(_trial_status(-2, 0), "exited")
+    def test_trial_requires_samples_and_both_selected_workers_to_be_live(self):
+        healthy = (
+            "camera_backend=in-process camera_alive=True camera_fps=30.0 "
+            "sign_worker=process sign_alive=True sign_queue=0"
+        )
+        self.assertEqual(
+            _trial_status(0, 1, "in-process", "process", healthy), "completed"
+        )
+        self.assertEqual(
+            _trial_status(0, 0, "in-process", "process", healthy),
+            "no_performance_samples",
+        )
+        self.assertEqual(
+            _trial_status(0, 1, "process", "process", healthy),
+            "camera_backend_mismatch",
+        )
+        camera_dead = healthy.replace("camera_alive=True", "camera_alive=False")
+        self.assertEqual(
+            _trial_status(0, 1, "in-process", "process", camera_dead),
+            "camera_worker_unavailable",
+        )
+        sign_mismatch = healthy.replace("sign_worker=process", "sign_worker=thread")
+        self.assertEqual(
+            _trial_status(0, 1, "in-process", "process", sign_mismatch),
+            "sign_backend_mismatch",
+        )
+        sign_dead = healthy.replace("sign_alive=True", "sign_alive=False")
+        self.assertEqual(
+            _trial_status(0, 1, "in-process", "process", sign_dead),
+            "sign_worker_unavailable",
+        )
+        self.assertEqual(
+            _trial_status(0, 1, "in-process", "process", None),
+            "worker_status_missing",
+        )
+        self.assertEqual(
+            _trial_status(1, 10, "in-process", "process", healthy), "exited"
+        )
+        self.assertEqual(
+            _trial_status(-2, 0, "in-process", "process", None), "exited"
+        )
 
     def test_execution_matrix_covers_all_independent_backend_pairs(self):
         self.assertEqual(

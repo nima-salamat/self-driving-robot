@@ -141,6 +141,31 @@ class FPS:
         robot = getattr(self.config, "runtime_robot", None)
         camera = getattr(robot, "camera", None)
         camera_fps = getattr(camera, "measured_frame_rate", None)
+        runtime_execution = getattr(
+            self.config, "RUNTIME_EXECUTION_CONFIG", None
+        )
+        camera_backend = getattr(runtime_execution, "camera_backend", None)
+        if camera_backend not in {"in-process", "process"}:
+            camera_backend = (
+                "process"
+                if getattr(camera, "_shared_capture", None) is not None
+                else "in-process"
+            )
+        camera_alive = False
+        if camera is not None and camera_backend == "process":
+            shared_capture = getattr(camera, "_shared_capture", None)
+            camera_process = (
+                getattr(shared_capture, "_process", None)
+                if shared_capture is not None else None
+            )
+            try:
+                camera_alive = bool(
+                    camera_process is not None and camera_process.is_alive()
+                )
+            except Exception:
+                camera_alive = False
+        elif camera is not None:
+            camera_alive = bool(getattr(camera, "camera_initialized", False))
         capture_at = getattr(camera, "last_capture_at", None)
         frame_age_ms = (
             max(0.0, (time.monotonic() - capture_at) * 1000.0)
@@ -154,7 +179,11 @@ class FPS:
         if frame_age_ms is not None:
             source_items.append(f"camera_frame_age_ms={frame_age_ms:.1f}")
         if camera is not None:
-            source_items.append(f"camera_skipped_frames={int(camera_skipped or 0)}")
+            source_items.extend((
+                f"camera_backend={camera_backend}",
+                f"camera_alive={camera_alive}",
+                f"camera_skipped_frames={int(camera_skipped or 0)}",
+            ))
 
         sign_worker = getattr(self.config, "sign_detector", None)
         if sign_worker is not None and callable(getattr(sign_worker, "status", None)):
