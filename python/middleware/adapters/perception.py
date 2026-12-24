@@ -929,7 +929,6 @@ class PhysicalPerceptionPipeline:
             )
             self._frame_keys[sequence] = frame_key
             self._frame_deadlines[sequence] = deadline_ns
-            self._last_frame_timestamp_ns = captured_at_ns
             while len(self._frame_keys) > 64:
                 old_sequence, old_key = self._frame_keys.popitem(last=False)
                 self._frame_deadlines.pop(old_sequence, None)
@@ -946,6 +945,8 @@ class PhysicalPerceptionPipeline:
                 )
             except Exception as exc:
                 self.perception_node.discard_frame(sequence)
+                self._frame_keys.pop(sequence, None)
+                self._frame_deadlines.pop(sequence, None)
                 self.coordinator.finish_frame(
                     frame_key, status="failed", reason=str(exc),
                     timestamp_ns=self.context.clock.now_ns(),
@@ -954,12 +955,15 @@ class PhysicalPerceptionPipeline:
             if receipt.sequence != sequence:
                 self.perception_node.discard_frame(sequence)
                 self.perception_node.cancel_frame(receipt.sequence)
+                self._frame_keys.pop(sequence, None)
+                self._frame_deadlines.pop(sequence, None)
                 self.coordinator.finish_frame(
                     frame_key, status="failed",
                     reason="camera sequence changed during publication",
                     timestamp_ns=self.context.clock.now_ns(),
                 )
                 raise RuntimeError("camera sequence changed during middleware publication")
+            self._last_frame_timestamp_ns = captured_at_ns
             if debug_frame is not None:
                 with self._condition:
                     self._staged_debug_sequences.add(sequence)

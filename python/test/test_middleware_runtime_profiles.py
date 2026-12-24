@@ -125,6 +125,22 @@ class TraceRecorderTests(unittest.TestCase):
         self.assertIsNone(frame["sequence"])
         self.assertEqual(rows[0]["details"], {"safe": 7})
 
+    def test_snapshot_nested_mutation_does_not_change_retained_trace(self):
+        trace = TraceRecorder("detailed", capacity=4)
+        trace.record(
+            "frame_completed",
+            frame_key=FrameKey("original-run", "camera-epoch", 4),
+            details={"stage": "lane"},
+        )
+
+        snapshot = trace.snapshot()
+        snapshot["events"][0]["frame"]["run_id"] = "mutated-run"
+        snapshot["events"][0]["details"]["stage"] = "mutated"
+
+        retained = trace.snapshot()["events"][0]
+        self.assertEqual(retained["frame"]["run_id"], "original-run")
+        self.assertEqual(retained["details"]["stage"], "lane")
+
     def test_jsonl_export_contains_only_retained_metadata(self):
         trace = TraceRecorder("summary", capacity=4)
         trace.record("frame_started", frame_key=FrameKey("run", "epoch", 1))

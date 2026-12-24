@@ -140,13 +140,21 @@ class TraceRecorder:
                 events = events[-limit:]
             else:
                 events = []
+            copied_events = []
+            for item in events:
+                copied = dict(item)
+                if isinstance(item.get("frame"), dict):
+                    copied["frame"] = dict(item["frame"])
+                if isinstance(item.get("details"), dict):
+                    copied["details"] = dict(item["details"])
+                copied_events.append(copied)
             return {
                 "mode": self.mode,
                 "capacity": self.capacity,
                 "count": len(self._events),
                 "dropped": self._dropped,
                 "latest_sequence": self._sequence,
-                "events": tuple(dict(item) for item in events),
+                "events": tuple(copied_events),
             }
 
     def export_jsonl(self, path):

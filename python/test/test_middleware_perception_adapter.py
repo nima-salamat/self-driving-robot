@@ -110,6 +110,29 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertIn(pipeline.result_topic, graph["topics"])
         self.assertEqual(pipeline.perception_node.last_processed_sequence, receipt.sequence)
 
+    def test_failed_capture_does_not_refresh_camera_input_health(self):
+        pipeline, _ = self.make_pipeline(debug=False)
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        future_timestamp = pipeline.context.clock.now_ns() + 1
+
+        with self.assertRaisesRegex(ValueError, "future of the middleware clock"):
+            pipeline.publish_capture(
+                frame, frame.copy(), timestamp_ns=future_timestamp
+            )
+
+        camera_health = pipeline.input_health()["camera_input"]
+        self.assertIsNone(camera_health["last_frame_at_ns"])
+        self.assertIsNone(camera_health["age_ns"])
+        self.assertFalse(camera_health["fresh"])
+        self.assertFalse(pipeline._frame_keys)
+        self.assertFalse(pipeline._frame_deadlines)
+
+        tracked = pipeline.coordinator.snapshot(
+            now_ns=pipeline.context.clock.now_ns()
+        )["frames"]
+        self.assertEqual(len(tracked), 1)
+        self.assertEqual(tracked[0]["status"], "failed")
+
     def test_invalid_lane_observation_is_still_delivered_as_a_valid_message(self):
         pipeline, processor = self.make_pipeline(
             FakeLaneProcessor(valid=False), mode="race", debug=False
