@@ -888,6 +888,8 @@ class SignDatasetWorkspaceServer:
             except (TypeError, ValueError, OverflowError) as exc:
                 return jsonify(success=False, message=str(exc)), 400
 
+            # Keep the training lock until the write completes. Otherwise a
+            # training worker could start after the check but before save().
             with self._training_lock:
                 training_thread = self._training_thread
                 if training_thread is not None and training_thread.is_alive():
@@ -896,69 +898,65 @@ class SignDatasetWorkspaceServer:
                         message="Hard negatives cannot be added while SVM training is running.",
                     ), 409
 
-            with self._test_lock:
-                frame_candidates = self._test_candidate_frames.get(sequence)
-                candidate = next(
-                    (
-                        item for item in (frame_candidates or [])
-                        if int(item["diagnostic"].get("index", -1)) == candidate_index
-                    ),
-                    None,
-                )
-                if candidate is None:
-                    return jsonify(
-                        success=False,
-                        message="That test candidate has expired. Use a candidate from the latest diagnostics.",
-                    ), 409
-                if candidate["saved"]:
-                    return jsonify(success=False, message="This candidate was already saved."), 409
-                candidate["saved"] = True
-                crop_jpeg = bytes(candidate["jpeg"])
-                diagnostic = dict(candidate["diagnostic"])
-
-            crop = cv2.imdecode(
-                np.frombuffer(crop_jpeg, dtype=np.uint8),
-                cv2.IMREAD_COLOR,
-            )
-            if crop is None or crop.size == 0:
                 with self._test_lock:
-                    candidate["saved"] = False
-                return jsonify(success=False, message="Could not decode the candidate crop."), 500
+                    frame_candidates = self._test_candidate_frames.get(sequence)
+                    candidate = next(
+                        (
+                            item for item in (frame_candidates or [])
+                            if int(item["diagnostic"].get("index", -1)) == candidate_index
+                        ),
+                        None,
+                    )
+                    if candidate is None:
+                        return jsonify(
+                            success=False,
+                            message="That test candidate has expired. Use a candidate from the latest diagnostics.",
+                        ), 409
+                    if candidate["saved"]:
+                        return jsonify(success=False, message="This candidate was already saved."), 409
+                    candidate["saved"] = True
+                    crop_jpeg = bytes(candidate["jpeg"])
+                    diagnostic = dict(candidate["diagnostic"])
 
-            predicted_label = int(diagnostic.get("predicted_label", 0))
-            metadata = {
-                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "technique": "hard_negative",
-                "technique_label": TECHNIQUES["hard_negative"],
-                "lighting": "unknown",
-                "lighting_label": LIGHTING_CONDITIONS["unknown"],
-                "view_angle": "unknown",
-                "view_angle_label": VIEW_ANGLES["unknown"],
-                "note": "Reviewed from Live Test Mode and saved as ERROR / hard negative.",
-                "source": "live_test_candidate",
-                "source_frame_sequence": sequence,
-                "source_session_id": self._capture_session_id,
-                "selection_bbox": [
-                    int(diagnostic["coordinate"][0][0]),
-                    int(diagnostic["coordinate"][0][1]),
-                    int(diagnostic["coordinate"][1][0]),
-                    int(diagnostic["coordinate"][1][1]),
-                ],
-                "predicted_label_id": predicted_label,
-                "predicted_label": label_name(predicted_label),
-                "rejection_reason": str(diagnostic.get("rejection_reason", "")),
-                "nearest_label_id": diagnostic.get("nearest_label"),
-                "novelty_distance": diagnostic.get("distance"),
-                "novelty_threshold": diagnostic.get("threshold"),
-                "novelty_ratio": diagnostic.get("distance_ratio"),
-            }
-            try:
-                sample = self.store.save(crop, 0, metadata)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                with self._test_lock:
-                    candidate["saved"] = False
-                logger.exception("Could not save reviewed hard-negative candidate")
-                return jsonify(success=False, message=f"Could not save hard negative: {exc}"), 500
+                try:
+                    crop = cv2.imdecode(
+                        np.frombuffer(crop_jpeg, dtype=np.uint8),
+                        cv2.IMREAD_COLOR,
+                    )
+                    if crop is None or crop.size == 0:
+                        raise ValueError("Could not decode the candidate crop.")
+
+                    predicted_label = int(diagnostic.get("predicted_label", 0))
+                    first, second = diagnostic["coordinate"]
+                    metadata = {
+                        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "technique": "hard_negative",
+                        "technique_label": TECHNIQUES["hard_negative"],
+                        "lighting": "unknown",
+                        "lighting_label": LIGHTING_CONDITIONS["unknown"],
+                        "view_angle": "unknown",
+                        "view_angle_label": VIEW_ANGLES["unknown"],
+                        "note": "Reviewed from Live Test Mode and saved as ERROR / hard negative.",
+                        "source": "live_test_candidate",
+                        "source_frame_sequence": sequence,
+                        "source_session_id": self._capture_session_id,
+                        "selection_bbox": [
+                            int(first[0]), int(first[1]), int(second[0]), int(second[1])
+                        ],
+                        "predicted_label_id": predicted_label,
+                        "predicted_label": label_name(predicted_label),
+                        "rejection_reason": str(diagnostic.get("rejection_reason", "")),
+                        "nearest_label_id": diagnostic.get("nearest_label"),
+                        "novelty_distance": diagnostic.get("distance"),
+                        "novelty_threshold": diagnostic.get("threshold"),
+                        "novelty_ratio": diagnostic.get("distance_ratio"),
+                    }
+                    sample = self.store.save(crop, 0, metadata)
+                except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError) as exc:
+                    with self._test_lock:
+                        candidate["saved"] = False
+                    logger.exception("Could not save reviewed hard-negative candidate")
+                    return jsonify(success=False, message=f"Could not save hard negative: {exc}"), 500
 
             return jsonify(
                 success=True,
@@ -1055,7 +1053,14 @@ class SignDatasetWorkspaceServer:
                 "padding_percent": float(padding),
             }
             try:
-                sample = self.store.save(crop, class_id, metadata)
+                with self._training_lock:
+                    training_thread = self._training_thread
+                    if training_thread is not None and training_thread.is_alive():
+                        return jsonify(
+                            success=False,
+                            message="Samples cannot be added while SVM training is running.",
+                        ), 409
+                    sample = self.store.save(crop, class_id, metadata)
             except (OSError, ValueError) as exc:
                 logger.exception("Could not store labelled traffic-sign crop")
                 return jsonify(success=False, message=f"Could not save sample: {exc}"), 500
