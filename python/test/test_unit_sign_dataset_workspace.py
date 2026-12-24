@@ -1,6 +1,9 @@
 """Hardware-free tests for the traffic-sign dataset workspace and trainer."""
 
 import json
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -141,6 +144,48 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             self.assertEqual(workspace.store.count(1), 1)
             workspace.stop()
             self.assertTrue(workspace.camera.released)
+
+    def test_workspace_page_renders_and_inline_javascript_parses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            try:
+                response = workspace.create_app().test_client().get(
+                    "/", base_url="http://localhost"
+                )
+                self.assertEqual(response.status_code, 200)
+                page = response.get_data(as_text=True)
+                for marker in (
+                    'id="selection_canvas"',
+                    'id="label_grid"',
+                    'id="gallery_content"',
+                    'data-view="folders"',
+                    'data-view="large"',
+                    'data-view="details"',
+                    'data-view="list"',
+                ):
+                    self.assertIn(marker, page)
+
+                scripts = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
+                self.assertEqual(len(scripts), 1)
+                node = shutil.which("node")
+                if node is None:
+                    self.skipTest("Node.js is unavailable; browser script syntax not checked.")
+                script_path = Path(temporary) / "workspace.js"
+                script_path.write_text(scripts[0], encoding="utf-8")
+                checked = subprocess.run(
+                    [node, "--check", str(script_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(
+                    checked.returncode,
+                    0,
+                    checked.stderr or checked.stdout,
+                )
+            finally:
+                workspace.stop()
 
     def test_pinned_frame_survives_camera_ring_buffer_rotation(self):
         with tempfile.TemporaryDirectory() as temporary:
