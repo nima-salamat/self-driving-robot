@@ -712,7 +712,6 @@ def train_and_evaluate(
         model_file,
         features,
         labels,
-        deployed_rejector,
     )
     model_file.parent.mkdir(parents=True, exist_ok=True)
     svm.save(str(model_file))
