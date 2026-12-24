@@ -127,34 +127,53 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertEqual(args.camera_mode, "webcam")
         self.assertEqual(args.camera_index, 2)
 
-    def test_multiprocess_alias_enables_camera_and_sign_worker(self):
-        for flag in ("--multiprocess-camera", "--multiprocess"):
+    def test_camera_and_sign_execution_backends_are_independent(self):
+        for flag, expected_camera, expected_sign in (
+            ("--multiprocess-camera", True, False),
+            ("--multiprocess", True, True),
+        ):
             with self.subTest(flag=flag):
                 with patch.object(sys, "argv", ["main.py", flag]):
                     args = parse_args()
-                config = types.SimpleNamespace(
-                    MULTIPROCESS_CAMERA=False,
-                    MULTIPROCESS_SIGN_DETECTOR=False,
-                )
+                config = types.SimpleNamespace()
                 _apply_cli_overrides(config, args)
                 self.assertTrue(args.multiprocess_camera)
-                self.assertTrue(config.MULTIPROCESS_CAMERA)
-                self.assertTrue(config.MULTIPROCESS_SIGN_DETECTOR)
-                self.assertEqual(config.MULTIPROCESS_SIGN_INTRA_OP_THREADS, 2)
+                self.assertEqual(config.MULTIPROCESS_CAMERA, expected_camera)
+                self.assertEqual(config.MULTIPROCESS_SIGN_DETECTOR, expected_sign)
+                self.assertEqual(
+                    config.MULTIPROCESS_SIGN_INTRA_OP_THREADS,
+                    2 if expected_sign else None,
+                )
 
-    def test_sign_threads_are_opt_in_and_require_multiprocessing(self):
+        config = types.SimpleNamespace()
+        _apply_cli_overrides(config, parse_args([
+            "--camera-execution", "process", "--sign-execution", "thread"
+        ]))
+        self.assertTrue(config.MULTIPROCESS_CAMERA)
+        self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
+
+        config = types.SimpleNamespace()
+        _apply_cli_overrides(config, parse_args([
+            "--camera-execution", "in-process", "--sign-execution", "process"
+        ]))
+        self.assertFalse(config.MULTIPROCESS_CAMERA)
+        self.assertTrue(config.MULTIPROCESS_SIGN_DETECTOR)
+
+    def test_sign_threads_require_selected_sign_process_backend(self):
         from main import _validate_opt_in_features
 
-        args = parse_args(["--multiprocess", "--sign-intra-op-threads", "1"])
         config = types.SimpleNamespace()
+        args = parse_args(["--sign-execution", "process", "--sign-intra-op-threads", "1"])
         _apply_cli_overrides(config, args)
         self.assertEqual(config.MULTIPROCESS_SIGN_INTRA_OP_THREADS, 1)
         _validate_opt_in_features(config, args)
 
+        config = types.SimpleNamespace()
+        args = parse_args(["--sign-intra-op-threads", "1"])
+        _apply_cli_overrides(config, args)
         with self.assertRaises(SystemExit):
-            _validate_opt_in_features(
-                config, parse_args(["--sign-intra-op-threads", "1"])
-            )
+            _validate_opt_in_features(config, args)
+
         with self.assertRaises(SystemExit):
             _validate_opt_in_features(
                 config, parse_args(["--multiprocess", "--sign-intra-op-threads", "0"])

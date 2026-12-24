@@ -299,17 +299,32 @@ def parse_args(argv=None):
     )
 
     parser.add_argument(
+        "--camera-execution",
+        choices=("in-process", "process"),
+        default=None,
+        metavar="BACKEND",
+        help="Camera capture backend: in-process (default) or experimental process isolation.",
+    )
+    parser.add_argument(
+        "--sign-execution",
+        choices=("thread", "process"),
+        default=None,
+        metavar="BACKEND",
+        help="Traffic-sign inference backend: thread (default) or experimental process isolation.",
+    )
+    parser.add_argument(
         "--multiprocess-camera",
-        "--multiprocess",
         dest="multiprocess_camera",
         action="store_true",
         default=False,
-        help=(
-            "Experimental: isolate camera capture and traffic-sign inference in "
-            "separate processes. Camera frames use a shared-memory latest-frame "
-            "slot; sign inference replaces queued frames instead of building a "
-            "backlog. Disabled by default."
-        ),
+        help="Compatibility shortcut for --camera-execution process (camera only).",
+    )
+    parser.add_argument(
+        "--multiprocess",
+        dest="multiprocess",
+        action="store_true",
+        default=False,
+        help="Deprecated compatibility alias: enable both camera and sign process backends.",
     )
 
     parser.add_argument(
@@ -386,6 +401,20 @@ def parse_args(argv=None):
                         metavar="CM", help="Brake when the nearest forward range is at or below this distance; 0 disables the range stop.")
 
     args = parser.parse_args(argv)
+
+    if args.multiprocess and (
+        args.camera_execution is not None
+        or args.sign_execution is not None
+        or args.multiprocess_camera
+    ):
+        parser.error("--multiprocess cannot be combined with individual execution-backend selectors")
+    if args.multiprocess_camera and args.camera_execution is not None:
+        parser.error("--multiprocess-camera cannot be combined with --camera-execution")
+
+    # Preserve the old attribute for callers that used it as an umbrella flag.
+    if args.multiprocess:
+        args.multiprocess_camera = True
+
     # A dashboard access-mode flag is an explicit request to run the dashboard.
     # Without this implication, --stream-read-only alone silently disables the
     # server because --stream defaults to False.

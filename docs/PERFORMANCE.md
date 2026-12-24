@@ -44,23 +44,26 @@ Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtim
 
 ## Optional multiprocessing pipeline
 
-The feature is off by default. Enable camera and sign-worker process isolation with either CLI spelling:
+Camera capture and sign inference use independent opt-in backends. Both Process implementations are experimental; the defaults remain camera `in-process` and sign `thread`.
 
 ```bash
-python python/main.py --mode race --without-arduino --performance --target-fps 40 --multiprocess
-# Alias retained for compatibility:
-python python/main.py --mode race --without-arduino --performance --target-fps 40 --multiprocess-camera
+# Camera process only:
+python python/main.py --mode race --without-arduino --performance --camera-execution process
+
+# Sign process only:
+python python/main.py --mode race --without-arduino --performance --sign-execution process
+
+# Both, using the historical compatibility alias:
+python python/main.py --mode race --without-arduino --performance --multiprocess
 ```
 
-The current process layout is:
+`--multiprocess-camera` now selects camera isolation only. `--multiprocess` preserves the old combined behavior. The optional `python/runtime-execution.json` file is versioned independently from mode JSON; CLI selections override its values for the current run. See `python/runtime-execution.example.json` for the default v1 schema.
 
-- A camera child process owns camera capture, the configured calibration/resize path and publication.
-- Raw/resized frame bytes are published in a fixed shared-memory latest-frame slot, protected by a short lock. Frame bytes do not travel through a normal multiprocessing queue.
-- The parent runtime skips obsolete camera sequence numbers rather than creating an unbounded frame backlog.
-- A separate sign-inference worker accepts ROI requests, runs inference and publishes results. There is at most one inference in flight and at most one waiting request; stale waiting work is replaced or skipped.
-- The parent remains responsible for lane perception, mode decisions, STOP/phase handling, steering, speed decisions and Arduino I/O.
+When selected, the camera child owns capture/calibration/resize and publishes raw/resized frames through a fixed shared-memory latest-frame slot. Bytes do not travel through a normal multiprocessing queue, and the parent skips obsolete sequence numbers rather than creating an unbounded backlog.
 
-In multiprocessing mode, the sign-submission cadence gate may be bypassed to keep inference input fresh. Detector confidence thresholds, area filters and mode safety checks are separate and remain in force. The default ONNX intra-op thread budget for the process-isolated sign worker is two; tune with `--sign-intra-op-threads N` while monitoring CPU contention.
+The sign process accepts ROI requests, performs inference and publishes results. There is at most one inference in flight and at most one waiting request; stale waiting work is replaced or skipped. The sign-submission cadence gate may be bypassed to keep inference input fresh. Detector confidence thresholds, area filters and mode safety checks remain separate and in force.
+
+Lane perception stays a serial worker; the middleware executor stays a single-dispatch-owner. The main mode thread retains mode decisions, STOP/phase handling, steering, speed decisions and Arduino I/O. These boundaries are deliberately not exposed as execution-backend settings.
 
 ## Profiling workflow
 

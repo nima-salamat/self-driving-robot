@@ -12,6 +12,11 @@ from utils.parser import parse_args
 from utils.preflight import run_preflight
 from utils.runtime_metrics import RuntimeMetrics
 from utils.processing_rate import DEFAULT_TARGET_FPS
+from utils.runtime_execution import (
+    RuntimeExecutionConfig,
+    apply_runtime_execution_cli_overrides,
+    load_runtime_execution_config,
+)
 from modes.registry import get_mode_spec, is_simulation_mode
 import base_config
 
@@ -68,16 +73,6 @@ def _apply_cli_overrides(config, args):
         "STREAM_ALLOW_CONTROL": args.stream_control,
         "CAMERA_MODE": args.camera_mode,
         "USBCAM_ADDR": args.camera_index,
-        # Multiprocessing is a strict CLI opt-in, not a JSON default.
-        # It isolates both camera capture and sign inference while keeping all
-        # steering/control decisions in the owning mode process.
-        "MULTIPROCESS_CAMERA": getattr(args, "multiprocess_camera", False),
-        "MULTIPROCESS_SIGN_DETECTOR": getattr(args, "multiprocess_camera", False),
-        "MULTIPROCESS_SIGN_INTRA_OP_THREADS": (
-            getattr(args, "sign_intra_op_threads", None)
-            if getattr(args, "sign_intra_op_threads", None) is not None
-            else 2
-        ) if getattr(args, "multiprocess_camera", False) else None,
         "CITY_LANE_DETECTOR": getattr(args, "city_lane_detector", None),
         "MIDDLEWARE_ENABLED": getattr(args, "middleware_enabled", None),
         "MIDDLEWARE_PROFILE": getattr(args, "middleware_profile", None),
@@ -114,6 +109,11 @@ def _apply_cli_overrides(config, args):
     for name, value in overrides.items():
         if value is not None:
             setattr(config, name, value)
+
+    try:
+        apply_runtime_execution_cli_overrides(config, args)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(f"Invalid runtime execution configuration: {exc}") from None
 
     if getattr(args, "mode", None) == "race":
         config.RACE_START_ON_STOP_SIGN = bool(
@@ -176,8 +176,11 @@ def _validate_opt_in_features(config, args):
     sign_threads = getattr(args, "sign_intra_op_threads", None)
     multiprocess_enabled = bool(getattr(args, "multiprocess_camera", False))
     if sign_threads is not None:
-        if not multiprocess_enabled:
-            raise SystemExit("--sign-intra-op-threads requires --multiprocess")
+        if not bool(getattr(config, "MULTIPROCESS_SIGN_DETECTOR", False)):
+            raise SystemExit(
+                "--sign-intra-op-threads requires the sign process backend "
+                "(--sign-execution process or --multiprocess)"
+            )
         if sign_threads < 1:
             raise SystemExit("--sign-intra-op-threads must be a positive integer")
 
@@ -324,6 +327,13 @@ if __name__ == "__main__":
     base_config.CONFIG_MODULE = config
     json_config.load()
     config.MODE = args.mode
+    try:
+        # Worker topology is intentionally stored outside city.json/race.json.
+        # These profiles describe experimental execution backends, not vision
+        # tuning, and are versioned independently from mode configuration.
+        config.RUNTIME_EXECUTION_CONFIG = load_runtime_execution_config()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Invalid runtime execution profile: {exc}") from None
     if spec.runtime_kind == "simulation":
         from modes.simulation.settings import load_simulator_settings
         load_simulator_settings(config, args.mode, spec.simulator_backend)
@@ -396,8 +406,13 @@ if __name__ == "__main__":
     if spec.runtime_kind == "simulation":
         if args.camera_mode is not None or args.camera_index is not None:
             raise SystemExit("Physical camera options are unavailable in simulator modes; configure the simulator camera instead")
-        if getattr(args, "multiprocess_camera", False):
-            raise SystemExit("--multiprocess is not available for simulator adapters yet")
+        if (
+            bool(getattr(config, "MULTIPROCESS_CAMERA", False))
+            or bool(getattr(config, "MULTIPROCESS_SIGN_DETECTOR", False))
+        ):
+            raise SystemExit(
+                "process camera/sign backends are not available for simulator adapters yet"
+            )
         carla_only_options = (
             "simulator_vehicle_filter", "simulator_lidar", "simulator_lidar_range_m",
             "simulator_lidar_channels", "simulator_lidar_points_per_second",

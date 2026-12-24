@@ -57,19 +57,28 @@ CLI options are grouped around:
 
 Do not copy an old help transcript as the authoritative interface: flags and accepted values evolve with the mode registry. The [Configuration guide](../docs/CONFIGURATION.md) explains configuration precedence and opt-in behavior, while [Simulator Modes](../docs/SIMULATORS.md) describes the simulator-specific switches.
 
-## Multiprocess camera and traffic-sign inference
+## Runtime execution topology
 
-The experimental process-isolated path remains off unless explicitly requested. `--multiprocess` and `--multiprocess-camera` are aliases. They run camera capture in a shared-memory latest-frame producer and sign inference in a separate process, while the main process still owns lane perception, STOP/phase handling, steering, speed decisions and Arduino I/O.
-
-The sign worker keeps one inference in flight and at most one waiting ROI descriptor. ROI pixels are handed off through a shared-memory latest-frame slot; only sequence/shape metadata and inference options cross the process queue. The worker snapshots the shared slot under a short lock and performs inference after releasing it. In this mode every active main-loop frame may be submitted; `READ_SIGN_THRESHOLD` is bypassed only as a frame-submission cadence limit. Detector confidence thresholds, Race STOP confidence checks, area filters and control safety rules are unchanged. Stale waiting descriptors are replaced or skipped rather than forming a backlog.
-
-Example (do not actuate Arduino during an initial performance comparison):
+Camera capture and traffic-sign inference have independent execution backends. Both process backends are experimental and remain disabled by default:
 
 ```bash
-python main.py --mode race --without-arduino --performance --target-fps 40 --multiprocess
+# Camera only:
+python main.py --mode race --without-arduino --camera-execution process
+
+# Sign inference only:
+python main.py --mode race --without-arduino --sign-execution process --sign-intra-op-threads 2
+
+# Both (legacy compatibility alias):
+python main.py --mode race --without-arduino --multiprocess
 ```
 
-Compare against the same command without `--multiprocess`. The multiprocessing YOLO worker defaults to two ONNX intra-op CPU threads to limit contention with capture and lane processing; test `--sign-intra-op-threads 1`, `2` and `3` on the Pi to find the best trade-off. This setting does not affect the legacy threaded detector. Performance output includes the loop/camera/perception/control/serial timings, lane and confidence time, sign submission/inference/input age, camera handoff and frame age, skipped camera frames, rate wait, synchronous AprilTag detection, and applicable stream/object/traffic-light stages. FPS is not guaranteed to reach `--target-fps`; use measured stage p95 and input-frame age to determine the current bottleneck.
+`--multiprocess-camera` is now a camera-only shortcut. The deprecated `--multiprocess` flag preserves its historical behavior and enables both process backends. Individual selections can also be made with `--camera-execution in-process|process` and `--sign-execution thread|process`.
+
+An optional, versioned `runtime-execution.json` in the `python/` directory stores these worker selections separately from `city.json` and `race.json`. Start from `runtime-execution.example.json` if you want a persistent profile. CLI selections override the file for that run. Old mode JSON cannot silently turn on experimental process workers.
+
+The process camera uses a shared-memory latest-frame slot; the sign process replaces stale waiting requests rather than accumulating a backlog. Lane perception remains a serial worker, the middleware executor remains a single-dispatch-owner, and the mode's main thread retains PID/steering/STOP decisions and Arduino serial ownership. These controls are not configurable through the runtime profile.
+
+The sign process defaults to two ONNX intra-op threads. Tune `--sign-intra-op-threads` on the target Raspberry Pi while measuring complete-loop FPS, stage p95, frame age, CPU use and temperature. Do not actuate the robot during initial performance comparisons; use `--without-arduino`.
 
 See [Performance and frame freshness](../docs/PERFORMANCE.md) for the process layout, measurement workflow and current limitations.
 
