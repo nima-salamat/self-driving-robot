@@ -732,7 +732,10 @@ async function refreshTestStatus(){
   if(testMode){
    const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
    $("test_summary").innerHTML="Test <b>live · "+Number(test.detection_count||0)+"</b>";
-   if(labels.length)$("model_message").textContent="Live detections: "+labels.join(", ");
+   if(test.last_error)$("model_message").textContent="Test error: "+test.last_error;
+   else $("model_message").textContent=labels.length
+    ?"Live detections: "+labels.join(", ")
+    :"No signs detected in the latest processed frame.";
   }else{
    $("test_summary").innerHTML="Test <b>off</b>";
   }

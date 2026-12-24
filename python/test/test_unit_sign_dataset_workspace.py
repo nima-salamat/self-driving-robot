@@ -200,6 +200,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('post("/api/test/stop",{})', scripts[0])
                 self.assertIn('$("gallery_home").onclick=goDatasetHome;', scripts[0])
                 self.assertIn('"/api/test/frame.jpg"', scripts[0])
+                self.assertIn('if(test.last_error)', scripts[0])
                 node = shutil.which("node")
                 if node is None:
                     self.skipTest("Node.js is unavailable; browser script syntax not checked.")
