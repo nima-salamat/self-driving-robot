@@ -30,6 +30,7 @@ from train_sign_detector.open_set import (
     save_calibration,
 )
 from train_sign_detector.dataset_store import SignDatasetStore
+from traffic_sign_detector.svm_detector import TrafficSignDetector
 from train_sign_detector.workspace import (
     SignDatasetWorkspaceServer,
     normalize_bbox,
@@ -895,6 +896,47 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             )
             self.assertEqual(duplicate.status_code, 409)
             workspace.stop()
+
+
+class SignCandidateNmsTests(unittest.TestCase):
+    def test_area_ranked_nms_keeps_larger_contour_when_it_is_enumerated_later(self):
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        small = np.asarray([[1]], dtype=np.int32)
+        large = np.asarray([[2]], dtype=np.int32)
+        contours = [small, large]
+        areas = {1: 250.0, 2: 400.0}
+        bounds = {
+            1: (20, 20, 20, 20),
+            2: (18, 18, 24, 24),
+        }
+
+        def marker(contour):
+            return int(contour.reshape(-1)[0])
+
+        with mock.patch(
+            "traffic_sign_detector.svm_detector.cv2.findContours",
+            return_value=(contours, None),
+        ), mock.patch(
+            "traffic_sign_detector.svm_detector.cv2.contourArea",
+            side_effect=lambda contour: areas[marker(contour)],
+        ), mock.patch(
+            "traffic_sign_detector.svm_detector.cv2.convexHull",
+            side_effect=lambda contour: contour,
+        ), mock.patch(
+            "traffic_sign_detector.svm_detector.cv2.boundingRect",
+            side_effect=lambda contour: bounds[marker(contour)],
+        ):
+            image = np.zeros((80, 80, 3), dtype=np.uint8)
+            mask = np.zeros((80, 80), dtype=np.uint8)
+            candidates = detector.find_sign_candidates(
+                image,
+                image,
+                mask,
+            )
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["area"], 400.0)
+        self.assertEqual(candidates[0]["bounds"], (15, 15, 45, 45))
 
 
 class SignDatasetTrainingInputTests(unittest.TestCase):
