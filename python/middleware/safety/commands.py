@@ -13,11 +13,15 @@ from ..messages import MotionCommand
 
 
 def _finite_number(name, value):
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-    ):
+    try:
+        finite = (
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and math.isfinite(value)
+        )
+    except (OverflowError, TypeError, ValueError):
+        finite = False
+    if not finite:
         raise ValueError(f"{name} must be a finite number")
 
 

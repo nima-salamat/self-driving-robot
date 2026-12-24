@@ -61,6 +61,26 @@ class RuntimeSupervisionTests(unittest.TestCase):
         self.assertTrue(any(event.event_type == "supervisor_fault" for event in context.journal.snapshot()))
         context.shutdown()
 
+    def test_non_critical_fault_marks_partial_graph_not_started(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor")
+        planner = context.create_node("planner", dependencies=("sensor",))
+        context.start()
+        self.assertTrue(context.supervisor.snapshot()["started"])
+
+        context.supervisor.report_fault("planner", "planner worker failed")
+
+        snapshot = context.supervisor.snapshot()
+        self.assertFalse(snapshot["started"])
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+        with self.assertRaisesRegex(RuntimeError, "Start the middleware context"):
+            context.start_runner()
+
+        context.supervisor.recover("planner")
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
     def test_supervisor_does_not_hold_registry_lock_during_lifecycle_hooks(self):
         context = MiddlewareContext(clock=ManualClock(0))
         node = context.create_node("lock_probe", node_class=SnapshotProbeNode)

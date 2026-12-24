@@ -137,6 +137,34 @@ class RuntimeWorldStateTests(unittest.TestCase):
             1,
         )
 
+    def test_deactivation_invalidates_retained_state_and_dynamic_transform(self):
+        context, node, _ = self.make_runtime()
+        node._publish_snapshots()
+        context.transforms.lookup("odom", "base_link")
+
+        node.deactivate()
+
+        with self.assertRaises(LookupError):
+            context.transforms.lookup("odom", "base_link")
+        _version, state = context.state.snapshot()
+        self.assertFalse(state["safety/status"]["valid"])
+        self.assertTrue(state["safety/status"]["motion_inhibited"])
+        self.assertFalse(state["safety/status"]["actuator_ready"])
+        self.assertFalse(state["safety/status"]["stop_acknowledged"])
+        self.assertEqual(
+            state["safety/status"]["inhibit_reason"],
+            "runtime_state_node_inactive",
+        )
+        self.assertFalse(state["state/odometry"]["valid"])
+        self.assertIsNone(state["state/odometry"]["sample_timestamp_ns"])
+        self.assertIsNone(state["state/odometry"]["x_cm"])
+
+        # Reactivation must restore fresh values and rebuild dynamic TF.
+        node.activate()
+        node._publish_snapshots()
+        self.assertTrue(context.state.get("state/odometry")["valid"])
+        context.transforms.lookup("odom", "base_link")
+
     def test_unavailable_uncalibrated_pose_never_creates_tf(self):
         context, node, odometry = self.make_runtime()
         odometry.value["trajectory_available"] = False

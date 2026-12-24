@@ -110,6 +110,47 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertIn(pipeline.result_topic, graph["topics"])
         self.assertEqual(pipeline.perception_node.last_processed_sequence, receipt.sequence)
 
+    def test_lane_worker_diagnostics_report_paused_when_node_is_inactive(self):
+        pipeline, _ = self.make_pipeline(debug=False)
+        node = pipeline.perception_node
+
+        before = node.worker_diagnostics()
+        self.assertEqual(before["state"], "running")
+        self.assertTrue(before["available"])
+        self.assertTrue(before["accepting"])
+
+        node.deactivate()
+        paused = node.worker_diagnostics()
+        self.assertTrue(paused["thread_alive"])
+        self.assertEqual(paused["state"], "paused")
+        self.assertFalse(paused["available"])
+        self.assertFalse(paused["accepting"])
+        self.assertEqual(paused["node_state"], "inactive")
+
+        node.activate()
+        resumed = node.worker_diagnostics()
+        self.assertEqual(resumed["state"], "running")
+        self.assertTrue(resumed["available"])
+
+    def test_detect_cleans_frame_tracking_when_no_lane_subscriber_accepts(self):
+        pipeline, _ = self.make_pipeline(debug=False)
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        pipeline.perception_node._frame_subscription._set_enabled(False)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+
+        self.assertEqual(receipt.resized_subscribers, 0)
+        with self.assertRaisesRegex(RuntimeError, "no perception subscriber"):
+            pipeline.detect(receipt)
+
+        self.assertNotIn(receipt.sequence, pipeline._frame_keys)
+        self.assertNotIn(receipt.sequence, pipeline._frame_deadlines)
+        self.assertNotIn(receipt.sequence, pipeline._published_sequences)
+        record = pipeline.coordinator.snapshot(
+            now_ns=pipeline.context.clock.now_ns()
+        )["frames"][-1]
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("no perception subscriber", record["reason"])
+
     def test_failed_capture_does_not_refresh_camera_input_health(self):
         pipeline, _ = self.make_pipeline(debug=False)
         frame = np.zeros((6, 8, 3), dtype=np.uint8)

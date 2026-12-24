@@ -277,6 +277,22 @@ class MotionCommandSafetyTests(unittest.TestCase):
                 max_safety_state_age_ns=10,
             )
 
+    def test_unrepresentably_large_integer_limit_is_rejected_as_value_error(self):
+        with self.assertRaisesRegex(ValueError, "steering_min must be a finite number"):
+            MotionCommandLimits(
+                steering_min=10 ** 1000,
+                steering_max=30.0,
+                target_speed_min=0.0,
+                target_speed_max=120.0,
+                brake_min=0.0,
+                brake_max=1.0,
+                stop_target_speed=0.0,
+                minimum_stop_brake=0.8,
+                max_validity_ns=100,
+                max_source_age_ns=50,
+                max_safety_state_age_ns=50,
+            )
+
     def test_message_stop_marker_must_be_boolean(self):
         header = MessageHeader(100, 1, source_node="city_controller", source_epoch="boot-1")
         with self.assertRaises(TypeError):

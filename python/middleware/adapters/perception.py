@@ -125,9 +125,28 @@ class LanePerceptionNode(Node):
         alive = bool(lifecycle.get("thread_alive"))
         with self._worker_condition:
             in_flight = self._processing_sequence is not None
+            active = self._worker_active
+            node_state = getattr(self.state, "value", str(self.state))
+
+        if lifecycle.get("state") == "stopping":
+            state = "stopping"
+        elif alive and active and node_state == "active":
+            state = "running"
+        elif alive:
+            state = "paused"
+        elif node_state in {"unconfigured", "inactive"}:
+            state = "not_started"
+        elif node_state in {"error", "finalized"}:
+            state = "error" if node_state == "error" else "stopped"
+        else:
+            state = "stopped"
+        accepting = alive and active and node_state == "active"
+        last_error = self.last_error or lifecycle.get("last_error")
         return {
-            "state": lifecycle.get("state", "unknown"),
-            "available": alive,
+            "state": state,
+            "available": accepting,
+            "accepting": accepting,
+            "node_state": node_state,
             "thread_alive": alive,
             "worker": {
                 "kind": "thread",
@@ -137,7 +156,11 @@ class LanePerceptionNode(Node):
             "queue_depth": mailbox.get("pending", 0),
             "queue_capacity": mailbox.get("capacity", 1),
             "in_flight": in_flight,
-            "last_error": lifecycle.get("last_error"),
+            "last_error": (
+                f"{type(last_error).__name__}: {last_error}"[:512]
+                if isinstance(last_error, BaseException)
+                else str(last_error)[:512] if last_error is not None else None
+            ),
             "last_shutdown_error": lifecycle.get("last_shutdown_error"),
             "lifecycle": lifecycle,
             "mailbox": mailbox,
@@ -990,7 +1013,23 @@ class PhysicalPerceptionPipeline:
         if receipt is None or isinstance(getattr(receipt, "sequence", None), bool):
             raise TypeError("a camera publish receipt is required")
         if receipt.resized_subscribers < 1:
-            raise RuntimeError("no perception subscriber accepted the resized frame")
+            reason = "no perception subscriber accepted the resized frame"
+            with self._condition:
+                frame_key = self._frame_keys.pop(receipt.sequence, None)
+                self._frame_deadlines.pop(receipt.sequence, None)
+                self._published_sequences.pop(receipt.sequence, None)
+                self._observations.pop(receipt.sequence, None)
+                self._observation_errors.pop(receipt.sequence, None)
+                self._staged_debug_sequences.discard(receipt.sequence)
+                self.perception_node.discard_frame(receipt.sequence)
+                if frame_key is not None:
+                    self.coordinator.finish_frame(
+                        frame_key,
+                        status="failed",
+                        reason=reason,
+                        timestamp_ns=self.context.clock.now_ns(),
+                    )
+            raise RuntimeError(reason)
         with self._condition:
             if self._requests_cancelled:
                 self.perception_node.cancel_frame(receipt.sequence)

@@ -29,6 +29,9 @@ class RuntimeStateSnapshotNode(Node):
         self._sequence = 0
         self._epoch = f"{self.fully_qualified_name}:{time.monotonic_ns()}"
         self._last_transform_timestamp_ns = None
+        self._snapshot_lock = threading.RLock()
+        self._snapshot_active = False
+        self._inactive_state_reason = None
 
     def on_configure(self):
         self.safety_publisher = create_schema_publisher(
@@ -181,7 +184,92 @@ class RuntimeStateSnapshotNode(Node):
             self.metrics.try_set_gauge("world_model.state_version", version)
         return version
 
+    def on_activate(self):
+        with self._snapshot_lock:
+            self._snapshot_active = True
+            self._inactive_state_reason = None
+
+    def _invalidate_retained_state(self, reason):
+        """Mark retained snapshots unusable and remove the last dynamic pose."""
+        now_ns = self.bus.clock.now_ns()
+        transforms = getattr(self.context, "transforms", None)
+        if transforms is not None:
+            removed = transforms.remove_dynamic_transform("odom", "base_link")
+            if removed and self.metrics is not None:
+                self.metrics.try_increment("world_model.tf_invalidated")
+        self._last_transform_timestamp_ns = None
+
+        state_store = getattr(self, "state_store", None)
+        changes = {}
+        if state_store is not None:
+            previous_safety = state_store.get("safety/status")
+            if isinstance(previous_safety, dict):
+                safety_state = dict(previous_safety)
+                safety_state.update({
+                    "valid": False,
+                    "timestamp_ns": now_ns,
+                    "actuator_ready": False,
+                    "motion_inhibited": True,
+                    "inhibit_reason": reason,
+                    "stop_acknowledged": False,
+                })
+                changes["safety/status"] = safety_state
+
+            previous_odometry = state_store.get("state/odometry")
+            if isinstance(previous_odometry, dict):
+                odometry_state = dict(previous_odometry)
+                odometry_state.update({
+                    "available": self.odometry is not None,
+                    "valid": False,
+                    "reason": reason,
+                    "timestamp_ns": now_ns,
+                    "sample_timestamp_ns": None,
+                    "trajectory_available": False,
+                    "sample_age_s": None,
+                    "x_cm": None,
+                    "y_cm": None,
+                    "heading_rad": None,
+                })
+                changes["state/odometry"] = odometry_state
+
+            if changes:
+                try:
+                    state_store.update(changes)
+                except Exception:
+                    logger.exception("Could not invalidate retained middleware world state")
+                    if self.metrics is not None:
+                        self.metrics.try_increment("world_model.state_invalidation_errors")
+
+        self._inactive_state_reason = reason
+
+    def _stop_snapshots(self, reason):
+        # The same lock covers the full periodic read/publish/update operation.
+        # Deactivation waits for an in-flight snapshot, then invalidates it;
+        # callbacks arriving after that point are rejected.
+        with self._snapshot_lock:
+            was_active = self._snapshot_active
+            self._snapshot_active = False
+            if was_active:
+                self._invalidate_retained_state(reason)
+
+    def on_deactivate(self):
+        self._stop_snapshots("runtime_state_node_inactive")
+
+    def on_cleanup(self):
+        self._stop_snapshots("runtime_state_node_cleaned")
+        self.safety_publisher = None
+        self.odometry_publisher = None
+
+    def on_shutdown(self):
+        self._stop_snapshots("runtime_state_node_shutdown")
+
     def _publish_snapshots(self, _event=None):
+        with self._snapshot_lock:
+            if not self._snapshot_active:
+                return
+            self._publish_snapshots_locked()
+
+    def _publish_snapshots_locked(self):
         controller = self.controller
         connection = getattr(controller, "connection", None)
         try:
@@ -247,6 +335,3 @@ class RuntimeStateSnapshotNode(Node):
         self._update_world_state(status, odometry_message)
         self.heartbeat()
 
-    def on_cleanup(self):
-        self.safety_publisher = None
-        self.odometry_publisher = None

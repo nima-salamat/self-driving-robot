@@ -264,8 +264,14 @@ class RuntimeSupervisor:
         finally:
             with self._lock:
                 self._append_fault_locked((self.clock.now_ns(), node_name, reason))
-                if critical:
-                    self._started = False
+                # "started" means the complete registered graph is active, not
+                # merely that a critical node has avoided failing. A non-critical
+                # node can still deactivate a dependent subtree (including the
+                # mode bridge), so recompute from lifecycle truth after every fault.
+                self._started = all(
+                    candidate.state == LifecycleState.ACTIVE
+                    for candidate, _ in self._policies.values()
+                )
                 self._faulting.difference_update(affected)
             self._record(
                 "supervisor_fault",
