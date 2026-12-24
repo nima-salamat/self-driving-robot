@@ -53,9 +53,9 @@ def calibrate_class_envelopes(features, labels, neighbors=DEFAULT_NEIGHBORS):
     counts = {}
     for class_id in sorted(int(value) for value in np.unique(class_labels)):
         class_features = feature_matrix[class_labels == class_id]
-        if len(class_features) < 3:
+        if len(class_features) < 2:
             raise ValueError(
-                f"Class {class_id} needs at least 3 samples for open-set calibration."
+                f"Class {class_id} needs at least 2 samples for open-set calibration."
             )
 
         distances = _distance_matrix(class_features, class_features)
