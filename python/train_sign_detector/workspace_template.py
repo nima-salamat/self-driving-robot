@@ -797,6 +797,7 @@ async function refreshGallery(){
   renderFolders();
   if(activeView==="folders"&&activeFolder===null){$("gallery_path").innerHTML="<b>Dataset</b> / Folders";$("gallery_summary").textContent=folders.length+" folders";renderFolderCards();renderPagination(folders.length);}
   else renderSamples();
+  updateFileSelectionToolbar();
   $("total_count").textContent=folders.reduce((sum,item)=>sum+item.count,0)+" samples";
  }catch(error){banner(error.message,"error");}
  finally{galleryLoading=false;}
