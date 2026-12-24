@@ -995,7 +995,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             model_file = Path(temporary) / "svm_model.xml"
             _artifact_path, fingerprint = save_calibration(
-                model_file, features, labels, calibration
+                model_file, features, labels
             )
             settings = {**calibration, "fingerprint": fingerprint}
             loaded = load_calibration(
