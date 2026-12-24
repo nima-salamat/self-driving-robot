@@ -120,9 +120,13 @@ def classify_with_envelope(
     classes = sorted(int(value) for value in np.unique(reference_labels))
     class_scores = {}
     neighbor_count = max(1, int(calibration.get("neighbors", DEFAULT_NEIGHBORS)))
+    # Calculate each query-to-reference distance once, then partition by class.
+    # This avoids repeating the same dot products for every class on the Pi.
+    all_distances = _distance_matrix(query, references)[0]
     for class_id in classes:
-        class_references = references[reference_labels == class_id]
-        distances = _distance_matrix(query, class_references)[0]
+        distances = all_distances[reference_labels == class_id]
+        if len(distances) == 0:
+            continue
         count = min(neighbor_count, len(distances))
         nearest = np.partition(distances, count - 1)[:count]
         class_scores[class_id] = float(np.mean(nearest))
