@@ -1,0 +1,47 @@
+<section class="robot-settings-card">
+<header class="robot-settings-card-header">
+<span class="robot-settings-kicker">05 · EXECUTION TOPOLOGY</span>
+<h3>Worker execution backends</h3>
+<p>Choose how camera capture and traffic-sign inference will run after the next application start. These are experimental options; saving them never moves active workers or changes motion/control ownership.</p>
+</header>
+<div class="settings-runtime-grid">
+<label class="robot-settings-field">Camera capture backend
+<select id="runtime_camera_backend" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="camera capture process isolation shared memory in process single process">
+<option value="in-process">In-process · default</option>
+<option value="process">Process · experimental</option>
+</select>
+<small>Process mode creates a camera-owning child and transfers the latest frame through shared memory.</small>
+</label>
+<label class="robot-settings-field">Traffic-sign inference backend
+<select id="runtime_sign_backend" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="traffic sign detector yolo svm thread process onnx inference">
+<option value="thread">Thread · default</option>
+<option value="process">Process · experimental</option>
+</select>
+<small>The process worker uses a bounded latest-frame handoff. It does not alter detector thresholds or STOP policy.</small>
+</label>
+<label class="robot-settings-field">Sign inference ONNX intra-op threads
+<input id="runtime_sign_threads" type="number" min="1" max="64" step="1" value="2" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="onnx runtime thread budget cpu cores inference intra op">
+<small>Used only when traffic-sign inference uses the Process backend. Default: 2.</small>
+</label>
+</div>
+<div class="robot-settings-action-line">
+<div><strong>Current runtime</strong><p id="runtime_execution_restart_status" class="robot-settings-status" role="status" aria-live="polite">Loading saved and active execution topology…</p></div>
+<button type="button" class="ghost" id="runtime_refresh_status" data-settings-searchable data-settings-search-action="activate" data-settings-search-terms="refresh runtime worker health camera process sign thread status" {% if not stream_control %}disabled{% endif %}>Refresh status</button>
+</div>
+</section>
+<section class="robot-settings-card">
+<header class="robot-settings-card-header">
+<span class="robot-settings-kicker">LIVE · WORKER HEALTH</span>
+<h3>Active workers</h3>
+<p>This is a read-only snapshot of the workers created by the current run. “Not started” or “disabled” is not treated as a worker failure.</p>
+</header>
+<div class="settings-runtime-status-grid">
+<div class="settings-runtime-status-card"><span>Camera capture</span><strong id="runtime_camera_worker_state">Loading…</strong><small id="runtime_camera_worker_detail">—</small></div>
+<div class="settings-runtime-status-card"><span>Traffic-sign inference</span><strong id="runtime_sign_worker_state">Loading…</strong><small id="runtime_sign_worker_detail">—</small></div>
+<div class="settings-runtime-status-card"><span>Lane perception</span><strong>Serial worker</strong><small>Single ordered latest-frame worker; no process backend exposed.</small></div>
+<div class="settings-runtime-status-card"><span>Middleware executor</span><strong>Single dispatcher</strong><small>Cooperative/event wake-up changes scheduling wake-up, not callback concurrency.</small></div>
+<div class="settings-runtime-status-card"><span>Motion control</span><strong>Main process</strong><small>PID, decisions, STOP and steering remain single-owner.</small></div>
+<div class="settings-runtime-status-card"><span>Arduino serial</span><strong>Main process</strong><small>Serial writes and STOP sequencing are never delegated to worker pools.</small></div>
+</div>
+<p class="robot-settings-info">Process backends are available only in physical City/Race modes. Lane perception, middleware dispatch, PID/control and Arduino serial ownership are intentionally fixed. Changes require a restart and are not hot-swapped.</p>
+</section>

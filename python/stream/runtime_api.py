@@ -1356,6 +1356,200 @@ class StreamRuntimeMixin:
             ),
         )
 
+    @staticmethod
+    def _execution_child_snapshot(worker):
+        if worker is None:
+            return None
+        alive = None
+        try:
+            checker = getattr(worker, "is_alive", None)
+            if callable(checker):
+                alive = bool(checker())
+        except Exception:
+            alive = None
+        is_process = hasattr(worker, "pid")
+        return {
+            "kind": "process" if is_process else "thread",
+            "alive": alive,
+            "pid": getattr(worker, "pid", None) if is_process else None,
+            "name": str(getattr(worker, "name", "") or "")[:100] or None,
+            "ident": getattr(worker, "ident", None) if not is_process else None,
+        }
+
+    def _execution_worker_snapshot(self, component, backend):
+        robot = getattr(self.config, "runtime_robot", None)
+        if robot is None:
+            return {"backend": backend, "state": "unavailable", "available": False}
+
+        if component == "camera_capture":
+            camera = getattr(robot, "camera", None)
+            if camera is None:
+                camera = getattr(self.config, "camera", None)
+            if camera is None:
+                return {
+                    "backend": backend,
+                    "state": "not_started",
+                    "available": False,
+                    "owner": "mode-main" if backend == "in-process" else "camera-child",
+                }
+
+            if backend == "process":
+                shared = getattr(camera, "_shared_capture", None)
+                process = getattr(shared, "_process", None) if shared is not None else None
+                child = self._execution_child_snapshot(process)
+                if child is None:
+                    return {
+                        "backend": backend,
+                        "state": "not_attached",
+                        "available": False,
+                        "owner": "camera-child",
+                    }
+                state = "running" if child["alive"] is True else (
+                    "stopped" if child["alive"] is False else "unknown"
+                )
+                return {
+                    "backend": backend,
+                    "state": state,
+                    "available": child["alive"] is not False,
+                    "owner": "camera-child",
+                    "worker": child,
+                }
+
+            initialized = bool(getattr(camera, "camera_initialized", False))
+            return {
+                "backend": backend,
+                "state": "running" if initialized else "not_initialized",
+                "available": initialized,
+                "owner": "mode-main",
+                "frame_sequence": getattr(camera, "frame_sequence", None),
+                "measured_fps": getattr(camera, "measured_frame_rate", None),
+            }
+
+        enabled = bool(getattr(self.config, "WITH_SIGN", False))
+        if not enabled:
+            return {
+                "backend": backend,
+                "state": "disabled",
+                "available": False,
+                "reason": "traffic-sign detection is disabled in the active mode configuration",
+            }
+        worker = getattr(robot, "_sign_worker", None)
+        if worker is None:
+            worker = getattr(self.config, "sign_detector", None)
+        if worker is None:
+            return {
+                "backend": backend,
+                "state": "not_started",
+                "available": False,
+            }
+
+        details = {}
+        status_reader = getattr(worker, "status", None)
+        if callable(status_reader):
+            try:
+                raw_status = status_reader()
+                if isinstance(raw_status, dict):
+                    for key in (
+                        "worker_alive", "queue_depth", "submitted", "completed",
+                        "failures", "replaced", "dropped", "last_latency_ms",
+                        "last_result_age_s", "last_result_input_age_s",
+                        "inference_in_flight", "paused", "requests_enabled",
+                    ):
+                        value = raw_status.get(key)
+                        if isinstance(value, (str, bool, int, float)) or value is None:
+                            details[key] = value
+                    if raw_status.get("last_error"):
+                        details["last_error"] = str(raw_status["last_error"])[:300]
+            except Exception:
+                details["status_error"] = "worker status could not be read"
+
+        child_worker = getattr(worker, "_worker", None)
+        if child_worker is None:
+            child_worker = getattr(worker, "_process", None)
+        child = self._execution_child_snapshot(child_worker)
+        alive = details.get("worker_alive")
+        if alive is None and child is not None:
+            alive = child.get("alive")
+        state = "running" if alive is True else (
+            "stopped" if alive is False else "unknown"
+        )
+        return {
+            "backend": backend,
+            "state": state,
+            "available": alive is not False,
+            "owner": "sign-worker",
+            "worker": child,
+            "details": details,
+        }
+
+    def runtime_execution_api(self):
+        """Read or save the next-launch worker topology and report active health."""
+        from utils import runtime_execution as execution
+
+        if request.method == "POST":
+            if not self._control_allowed():
+                return self._control_denied()
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return jsonify(success=False, message="Request body must be a JSON object."), 400
+            try:
+                requested = execution.RuntimeExecutionConfig.from_mapping(payload)
+                requested.validate_for_mode(self._mode_slug())
+            except (TypeError, ValueError) as exc:
+                return jsonify(success=False, message=str(exc)), 400
+            try:
+                execution.save_runtime_execution_config(requested)
+            except (OSError, ValueError, TypeError):
+                logger.exception("Could not save runtime execution profile")
+                return jsonify(
+                    success=False,
+                    message="Runtime execution profile could not be saved.",
+                ), 500
+
+        try:
+            saved = execution.load_runtime_execution_config()
+            active = getattr(
+                self.config,
+                "RUNTIME_EXECUTION_CONFIG",
+                execution.RuntimeExecutionConfig(),
+            )
+            if not isinstance(active, execution.RuntimeExecutionConfig):
+                active = execution.RuntimeExecutionConfig()
+            mode = self._mode_slug()
+            capabilities = execution.build_execution_capabilities(
+                mode,
+                active,
+                middleware_executor=getattr(
+                    self.config, "MIDDLEWARE_EXECUTOR", "cooperative"
+                ),
+            )
+            workers = {
+                "camera_capture": self._execution_worker_snapshot(
+                    "camera_capture", active.camera_backend
+                ),
+                "sign_inference": self._execution_worker_snapshot(
+                    "sign_inference", active.sign_backend
+                ),
+            }
+            return jsonify(
+                success=True,
+                schema_version=execution.RUNTIME_EXECUTION_SCHEMA_VERSION,
+                mode=mode,
+                saved=saved.to_mapping(),
+                active=active.to_mapping(),
+                restart_required=saved != active,
+                capabilities=capabilities,
+                workers=workers,
+                controls_enabled=self._control_allowed(),
+                apply_policy="next_start_only",
+            )
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not read runtime execution profile")
+            return jsonify(
+                success=False,
+                message="Runtime execution profile could not be read.",
+            ), 500
+
     def mode(self):
         mode = getattr(self.config, "MODE", "mode")
         capabilities = mode_capabilities(self.config)
@@ -1402,6 +1596,7 @@ def register_runtime_routes(app, streamer):
     app.add_url_rule("/api/arduino-command", "arduino_command_api", streamer.arduino_command_api, methods=["POST"])
     app.add_url_rule("/api/health", "health", streamer.health)
     app.add_url_rule("/api/middleware/graph", "middleware_graph", streamer.middleware_graph)
+    app.add_url_rule("/api/runtime-execution", "runtime_execution_api", streamer.runtime_execution_api, methods=["GET", "POST"])
     app.add_url_rule("/api/logs", "server_logs", streamer.server_logs)
     app.add_url_rule("/api/traffic-lights", "traffic_lights_api", streamer.traffic_lights_api)
     app.add_url_rule("/api/race", "race_status_api", streamer.race_status_api)

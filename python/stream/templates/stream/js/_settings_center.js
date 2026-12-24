@@ -4,7 +4,8 @@ const CATEGORIES=[
  {id:'lane',label:'Lane & Crosswalk Detection',description:'Choose and tune the lane and crosswalk detection systems.'},
  {id:'tracking',label:'Line Tracking',description:'Configure temporal line identity and reacquisition between processed frames.'},
  {id:'signs',label:'Signs & Tags',description:'Configure traffic-sign and AprilTag filtering and recognition thresholds.'},
- {id:'motion',label:'Motion & Steering',description:'Configure motor speed and steering calibration. Use the header shortcuts for PID tuning and maneuver routes.'}
+ {id:'motion',label:'Motion & Steering',description:'Configure motor speed and steering calibration. Use the header shortcuts for PID tuning and maneuver routes.'},
+ {id:'runtime',label:'Runtime & Execution',description:'Select worker execution backends and inspect active runtime health. Saved backend changes require a restart.'}
 ];
 const TERMS={
  wb_detector:'algorithm model pipeline classical hough blsf beta machine learning ml lane detection type',
@@ -48,7 +49,11 @@ const TERMS={
  ext_motion_hardcode_speed:'hardcode speed maneuver sequence default pwm step vehicle',
  ext_servo_center:'servo center steering calibration straight',
  ext_pid_settings_open:'pid controller proportional integral derivative kp ki kd output limits',
- ext_crosswalk_hardcode_open:'maneuver crosswalk obstacle route sequence arduino'
+ ext_crosswalk_hardcode_open:'maneuver crosswalk obstacle route sequence arduino',
+ runtime_camera_backend:'camera capture backend in process process isolation shared memory',
+ runtime_sign_backend:'traffic sign detector thread process inference backend',
+ runtime_sign_threads:'onnx intra op cpu thread budget',
+ runtime_refresh_status:'refresh active worker health process thread status'
 };
 const $=function(id){return document.getElementById(id);};
 let isOpen=false,opener=null,searchIndex=[];
@@ -75,6 +80,7 @@ const SETTINGS_GROUP_BY_ID={
  crosswalk_old_method:'crosswalk',
  read_sign_threshold:'signs',turn_right:'signs',turn_left:'signs',straight:'signs',stop_lvl:'signs',
  with_sign:'signs',with_apriltag:'signs',
+ runtime_camera_backend:'runtime',runtime_sign_backend:'runtime',runtime_sign_threads:'runtime',
 };
 function trackedSettingsControls(){
  const root=$('stream_settings_center');
@@ -88,6 +94,7 @@ function settingsDirtyGroup(control){
  if(page.dataset.settingsPage==='lane')return 'perception';
  if(page.dataset.settingsPage==='tracking')return 'tracking';
  if(page.dataset.settingsPage==='signs')return 'signs';
+ if(page.dataset.settingsPage==='runtime')return 'runtime';
  return null;
 }
 function controlSnapshot(control){
@@ -232,7 +239,7 @@ function buildSearchIndex(){
 }
 function updateCategoryCounts(){
  const root=$('stream_settings_center');if(!root)return;
- const counts={lane:0,tracking:0,signs:0,motion:0};
+ const counts={lane:0,tracking:0,signs:0,motion:0,runtime:0};
  root.querySelectorAll('input:not([type="hidden"]),select,textarea,button[data-settings-searchable]').forEach(function(control){
   if(controlIsHidden(control)||control.disabled)return;
   const id=categoryFor(control);if(Object.prototype.hasOwnProperty.call(counts,id))counts[id]+=1;
@@ -257,7 +264,7 @@ function renderSearchResults(){
  if(!matches.length){const empty=document.createElement('div');empty.className='settings-search-empty';empty.textContent='No robot settings match “'+input.value.trim()+'”.';host.appendChild(empty);}
  else matches.forEach(function(entry){
   const button=document.createElement('button');button.type='button';button.className='settings-search-result';button.setAttribute('role','option');
-  const glyph=document.createElement('span');glyph.className='settings-search-result-glyph';glyph.textContent=entry.category==='lane'?'LN':entry.category==='tracking'?'TR':entry.category==='signs'?'SG':'MT';
+  const glyph=document.createElement('span');glyph.className='settings-search-result-glyph';glyph.textContent=entry.category==='lane'?'LN':entry.category==='tracking'?'TR':entry.category==='signs'?'SG':entry.category==='runtime'?'RT':'MT';
   const copy=document.createElement('span');copy.className='settings-search-result-copy';const title=document.createElement('strong');title.textContent=entry.label;const crumb=document.createElement('small');crumb.textContent=entry.categoryLabel+(entry.cardTitle?' · '+entry.cardTitle:'');copy.append(title,crumb);
   const value=document.createElement('span');value.className='settings-search-result-value';value.textContent=entry.value||(entry.optionValue!==null?'Select':'Open');button.append(glyph,copy,value);
   button.addEventListener('click',function(){
@@ -361,6 +368,11 @@ function initialize(){
  openButton.addEventListener('click',openSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  search.addEventListener('input',renderSearchResults);
+ const runtimeRefresh=$('runtime_refresh_status');if(runtimeRefresh)runtimeRefresh.addEventListener('click',function(){
+  if(typeof window.refreshRuntimeExecutionSettings==='function')window.refreshRuntimeExecutionSettings({preserveDrafts:true}).catch(function(error){
+   const status=$('runtime_execution_restart_status');if(status)status.textContent='Refresh failed: '+error.message;
+  });
+ });
  search.addEventListener('keydown',function(event){
   if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
   const results=$('stream_settings_search_results'),items=results?Array.from(results.querySelectorAll('.settings-search-result')):[];

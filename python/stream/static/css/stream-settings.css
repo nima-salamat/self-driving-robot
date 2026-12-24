@@ -221,3 +221,51 @@ label.settings-field-trackable.settings-field-modified{color:#e5c28a}
   .settings-center-header-actions .settings-center-header-action--primary{margin-left:auto}
   .settings-center-save-state{min-height:23px;font-size:8px}
 }
+
+
+/* Runtime & Execution topology cards. */
+.settings-runtime-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px 14px;
+}
+.settings-runtime-status-grid{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+}
+.settings-runtime-status-card{
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+  min-width:0;
+  padding:12px;
+  border:1px solid #2e465c;
+  border-radius:8px;
+  background:rgba(7,17,27,.56);
+}
+.settings-runtime-status-card>span{
+  color:#819bb0;
+  font-size:9px;
+  font-weight:700;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+}
+.settings-runtime-status-card>strong{
+  color:#dcebf5;
+  font-size:11px;
+  font-weight:720;
+  overflow-wrap:anywhere;
+}
+.settings-runtime-status-card>small{
+  color:#7f96aa;
+  font-size:9px;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+@media(max-width:900px){
+  .settings-runtime-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+  .settings-runtime-grid,.settings-runtime-status-grid{grid-template-columns:minmax(0,1fr)}
+}

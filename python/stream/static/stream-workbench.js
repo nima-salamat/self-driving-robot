@@ -59,13 +59,69 @@ function hydrateAdvancedSettings(response){
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
 }
+function renderRuntimeWorker(worker,prefix,backend){
+ const state=$(prefix+'_state'),detail=$(prefix+'_detail');if(!state||!detail)return;
+ const value=worker||{};
+ const labels={running:'Running',stopped:'Stopped',not_started:'Not started',not_attached:'Not attached',not_initialized:'Not initialized',disabled:'Disabled',unavailable:'Unavailable',unknown:'Unknown'};
+ state.textContent=labels[value.state]||String(value.state||'Unknown');
+ const pieces=['Backend: '+(value.backend||backend||'unknown')];
+ if(value.owner)pieces.push('Owner: '+value.owner);
+ if(value.worker){
+  if(value.worker.pid!=null)pieces.push('PID '+value.worker.pid);
+  else if(value.worker.name)pieces.push(value.worker.name);
+  if(value.worker.ident!=null)pieces.push('Thread '+value.worker.ident);
+ }
+ const details=value.details||{};
+ if(details.queue_depth!=null)pieces.push('Queue '+details.queue_depth);
+ if(details.last_latency_ms!=null)pieces.push(Number(details.last_latency_ms).toFixed(1)+' ms last inference');
+ if(details.last_error)pieces.push('Error: '+details.last_error);
+ if(value.reason)pieces.push(value.reason);
+ detail.textContent=pieces.join(' · ');
+}
+function hydrateRuntimeExecution(data,preserveDrafts){
+ const saved=data.saved||{},active=data.active||{},capabilities=(data.capabilities&&data.capabilities.components)||{};
+ const currentDrafts=preserveDrafts&&typeof window.getRobotSettingsDirtyGroups==='function'&&window.getRobotSettingsDirtyGroups().includes('runtime');
+ if(!currentDrafts){
+  if($('runtime_camera_backend'))$('runtime_camera_backend').value=saved.camera_backend||'in-process';
+  if($('runtime_sign_backend'))$('runtime_sign_backend').value=saved.sign_backend||'thread';
+  if($('runtime_sign_threads'))$('runtime_sign_threads').value=String(saved.sign_intra_op_threads==null?2:saved.sign_intra_op_threads);
+ }
+ const cameraAvailable=(capabilities.camera_capture&&capabilities.camera_capture.available_backends)||['in-process'];
+ const signAvailable=(capabilities.sign_inference&&capabilities.sign_inference.available_backends)||['thread'];
+ const cameraProcess=$('runtime_camera_backend')&&$('runtime_camera_backend').querySelector('option[value="process"]');
+ const signProcess=$('runtime_sign_backend')&&$('runtime_sign_backend').querySelector('option[value="process"]');
+ if(cameraProcess)cameraProcess.disabled=!cameraAvailable.includes('process');
+ if(signProcess)signProcess.disabled=!signAvailable.includes('process');
+ if($('runtime_sign_threads'))$('runtime_sign_threads').disabled=!writable||($('runtime_sign_backend')&&$('runtime_sign_backend').value!=='process');
+ renderRuntimeWorker(data.workers&&data.workers.camera_capture,'runtime_camera_worker',saved.camera_backend);
+ renderRuntimeWorker(data.workers&&data.workers.sign_inference,'runtime_sign_worker',saved.sign_backend);
+ const notice=$('runtime_execution_restart_status');
+ if(notice){
+  notice.textContent=data.restart_required
+   ?'Restart required. Saved topology differs from the workers selected for this run; active processes have not changed.'
+   :'Saved topology matches the active run. Backend selections take effect at application startup.';
+  notice.dataset.tone=data.restart_required?'warning':'normal';
+ }
+ const page=$('stream_settings_center');
+ if(page)page.dataset.runtimeExecutionRestartRequired=data.restart_required?'true':'false';
+}
+async function refreshRuntimeExecutionSettings(options){
+ const opts=options||{};
+ const data=await api('/api/runtime-execution');
+ hydrateRuntimeExecution(data,!!opts.preserveDrafts);
+ return data;
+}
+window.refreshRuntimeExecutionSettings=refreshRuntimeExecutionSettings;
 async function loadSettingsCenterValues(){
- const responses=await Promise.all([api('/api/vision/tuning'),api('/get_advanced')]);
+ const responses=await Promise.all([
+  api('/api/vision/tuning'),api('/get_advanced'),api('/api/runtime-execution')
+ ]);
  hydrateVisionSettings(responses[0],false);
  hydrateAdvancedSettings(responses[1]);
+ hydrateRuntimeExecution(responses[2],false);
  if(typeof window.captureRobotSettingsSavedValues==='function')window.captureRobotSettingsSavedValues(null,true);
  if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
- msg('wb_vision_status','Loaded current City/Race settings. Change any field, then use Apply & Save.');
+ msg('wb_vision_status','Loaded current vision, motion and execution settings. Backend changes require a restart.');
  return true;
 }
 window.loadSettingsCenterValues=loadSettingsCenterValues;
@@ -202,6 +258,27 @@ async function applyAllRobotSettings(){
    }
    markSaved(safeGroups);
   }catch(error){failed.push('Crosswalk / signs / hardcode default: '+error.message);}
+ }
+ const runtimeGroups=initialGroups.filter(function(group){return group==='runtime';});
+ if(runtimeGroups.length){
+  try{
+   const cameraBackend=$('runtime_camera_backend').value;
+   const signBackend=$('runtime_sign_backend').value;
+   const signThreads=numberValue('runtime_sign_threads','Sign inference ONNX intra-op threads',true);
+   if(signThreads<1||signThreads>64)throw new Error('Sign inference thread budget must be between 1 and 64.');
+   if(signBackend!=='process'&&signThreads!==2){
+    // Retain a harmless default budget while the thread backend is selected.
+   }
+   const result=await api('/api/runtime-execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    schema_version:1,camera_backend:cameraBackend,sign_backend:signBackend,sign_intra_op_threads:signThreads
+   })});
+   if(result.success!==true)throw new Error(result.message||'Runtime execution settings were not accepted.');
+   hydrateRuntimeExecution(result,false);
+   markSaved(runtimeGroups);
+   msg(statusId,result.restart_required
+    ?'Runtime execution profile saved. Restart the application to use the selected backends; active workers were not changed.'
+    :'Runtime execution profile saved. The selection matches the active run.');
+  }catch(error){failed.push('Runtime execution: '+error.message);}
  }
  const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-front-sensor','motion-reverse-braking','motion-servo','motion-lane-loss'].indexOf(group)>=0;});
  if(motionGroups.length){
@@ -392,6 +469,9 @@ function bind(id,fn,target){if($(id))$(id).addEventListener('click',()=>Promise.
 document.addEventListener('DOMContentLoaded',function(){
  if($('wb_detector'))$('wb_detector').addEventListener('change',updateDetectorControls);
  bind('stream_settings_apply_all',applyAllRobotSettings,'wb_vision_status');bind('wb_preview_btn',preview,'wb_preview_status');
+ const runtimeRefresh=$('runtime_refresh_status');if(runtimeRefresh)runtimeRefresh.addEventListener('click',function(){
+  refreshRuntimeExecutionSettings({preserveDrafts:true}).then(function(){msg('runtime_execution_restart_status','Worker status refreshed. Saved changes still require a restart.',false);}).catch(function(error){msg('runtime_execution_restart_status','Refresh failed: '+error.message,true);});
+ });
  bind('wb_live_refresh',refreshLiveDebug,'wb_live_status');
  if($('wb_live_stage'))$('wb_live_stage').addEventListener('change',refreshLiveDebug);
  if($('wb_live_auto'))$('wb_live_auto').addEventListener('change',function(){updateLiveTimer();if(this.checked)refreshLiveDebug();});
