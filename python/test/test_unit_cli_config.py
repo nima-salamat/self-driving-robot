@@ -170,9 +170,8 @@ class CliConfigPrecedenceTests(unittest.TestCase):
 
         config = types.SimpleNamespace()
         args = parse_args(["--sign-intra-op-threads", "1"])
-        _apply_cli_overrides(config, args)
         with self.assertRaises(SystemExit):
-            _validate_opt_in_features(config, args)
+            _apply_cli_overrides(config, args)
 
         bad_args = parse_args(["--multiprocess", "--sign-intra-op-threads", "0"])
         with self.assertRaises(SystemExit):
