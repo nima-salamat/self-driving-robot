@@ -271,7 +271,7 @@ class TrafficSignDetector:
         minimum_dimension = max(
             9, int(min(image_height, image_width) * 0.012)
         )
-        maximum_box_area = int(image_area * 0.80)
+        maximum_box_area = int(image_area * 0.98)
 
         union_mask = np.zeros((image_height, image_width), dtype=np.uint8)
         valid_masks = []
@@ -425,15 +425,17 @@ class TrafficSignDetector:
 
         selected = []
         selected_ids = set()
+        selected_keys = set()
         source_counts = {"color": 0, "edge": 0}
 
-        def near_exact_duplicate(candidate):
-            return any(
-                self._intersection_over_union(
-                    candidate["bounds"], previous["bounds"]
-                ) >= 0.97
-                for previous in selected
-            )
+        def exact_duplicate(candidate):
+            # Only discard a repeated window produced twice by the same
+            # proposal family. Any geometrically overlapping distinct window
+            # must reach the classifier before suppression is considered.
+            return (
+                candidate["proposal_source"],
+                candidate["bounds"],
+            ) in selected_keys
 
         # Reserve part of the bounded budget for the independent edge path.
         for candidate in candidates:
@@ -445,10 +447,13 @@ class TrafficSignDetector:
             limit = 20 if family == "edge" else 36
             if source_counts[family] >= limit:
                 continue
-            if near_exact_duplicate(candidate):
+            if exact_duplicate(candidate):
                 continue
             selected.append(candidate)
             selected_ids.add(id(candidate))
+            selected_keys.add((
+                candidate["proposal_source"], candidate["bounds"]
+            ))
             source_counts[family] += 1
             if len(selected) >= 48:
                 return selected
@@ -457,10 +462,13 @@ class TrafficSignDetector:
         for candidate in candidates:
             if len(selected) >= 48:
                 break
-            if id(candidate) in selected_ids or near_exact_duplicate(candidate):
+            if id(candidate) in selected_ids or exact_duplicate(candidate):
                 continue
             selected.append(candidate)
             selected_ids.add(id(candidate))
+            selected_keys.add((
+                candidate["proposal_source"], candidate["bounds"]
+            ))
         return selected
 
     def _deduplicate_accepted_candidates(
@@ -508,7 +516,7 @@ class TrafficSignDetector:
         )
 
     def find_robust_signs(self, image, original_image, mask, offset_y):
-        """Compatibility helper returning the largest proposal, if any."""
+        """Compatibility helper returning the highest-ranked proposal, if any."""
         candidates = self.find_sign_candidates(
             image, original_image, mask, offset_y
         )
@@ -543,7 +551,8 @@ class TrafficSignDetector:
         empty_result = {
             "coordinate": None, "binary_mask": None, "sign_type": -1,
             "confidence": None, "text": "", "detections": [],
-            "candidate_count": 0, "rejected_count": 0, "pending_count": 0,
+            "candidate_count": 0, "rejected_count": 0, "duplicate_count": 0,
+            "pending_count": 0,
             "candidate_diagnostics": [],
             "rejection_enabled": bool(getattr(self, "rejection_enabled", False)),
             "temporal_tracking_enabled": True, "temporal_pending_stop": False,
