@@ -309,6 +309,9 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .test-diagnostics-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px;font-size:10px}
 .test-diagnostics-head strong{font-size:10px;color:var(--text)}
 .test-diagnostics-head small{font-size:9px;color:var(--muted);text-align:right}
+.test-debug-toggle{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:9px;white-space:nowrap;cursor:pointer}
+.test-debug-toggle input{width:12px;height:12px;margin:0;accent-color:var(--accent)}
+.test-debug-toggle input:disabled{opacity:.55}
 .test-candidate-list{display:flex;flex-direction:column;gap:4px;max-height:112px;overflow:auto;overscroll-behavior:contain}
 .test-candidate-row{display:grid;grid-template-columns:46px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:rgba(148,163,184,.045);font-size:9px}
 .test-candidate-row.accepted{border-left:2px solid var(--green)}
@@ -356,6 +359,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
    <div id="test_diagnostics" class="test-diagnostics" hidden>
     <div class="test-diagnostics-head">
      <strong>Candidate diagnostics</strong>
+     <label class="test-debug-toggle"><input id="test_hide_reject_error" type="checkbox"> Hide REJECT / ERROR in Test Debug</label>
      <small id="test_diagnostics_summary">Waiting for analysed candidates</small>
     </div>
     <div id="test_candidate_list" class="test-candidate-list">
@@ -536,21 +540,34 @@ function htmlEscape(value){
 function renderTestCandidateDiagnostics(test){
  const panel=$("test_diagnostics");
  const list=$("test_candidate_list");
+ const hideRejected=!!test.hide_reject_error;
+ const toggle=$("test_hide_reject_error");
+ if(toggle)toggle.checked=hideRejected;
  panel.hidden=!testMode;
  if(!testMode){list.replaceChildren();return;}
  const candidates=Array.isArray(test.candidate_diagnostics)?test.candidate_diagnostics:[];
+ const visibleCandidates=hideRejected?candidates.filter(candidate=>!!candidate.accepted):candidates;
  const total=Number(test.candidate_count||candidates.length);
  const rejected=Number(test.rejected_count||0);
  const accepted=Math.max(0,total-rejected);
  const gate=test.rejection_enabled?"open-set gate active":"open-set gate unavailable · retrain required";
- $("test_diagnostics_summary").textContent=
-  total+" candidates · "+accepted+" accepted · "+rejected+" rejected · "+gate;
+ $("test_diagnostics_summary").textContent=hideRejected
+  ?total+" candidates · "+accepted+" accepted · rejected items hidden · "+gate
+  :total+" candidates · "+accepted+" accepted · "+rejected+" rejected · "+gate;
  if(!candidates.length){
   list.innerHTML='<div class="test-candidate-empty">No colour candidates in this frame. Red/blue proposal mask is empty.</div>';
   return;
  }
+ if(!visibleCandidates.length){
+  list.innerHTML='<div class="test-candidate-empty">'+
+   (hideRejected
+    ?rejected+" rejected candidate(s) hidden. Turn off the filter to inspect or save them as ERROR."
+    :"No candidates to display.")+
+   '</div>';
+  return;
+ }
  const sequence=Number(test.frame_sequence||0);
- list.innerHTML=candidates.map(candidate=>{
+ list.innerHTML=visibleCandidates.map(candidate=>{
   const index=Number(candidate.index);
   const label=htmlEscape(candidate.predicted_text||"UNKNOWN");
   const nearest=candidate.nearest_text?(" · nearest "+htmlEscape(candidate.nearest_text)):"";
@@ -1239,7 +1256,7 @@ async function refreshTestStatus(){
   if(testMode){
    const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
    $("test_summary").innerHTML="Test <b>"+Number(test.detection_count||0)+" accepted · "+
-    Number(test.rejected_count||0)+" rejected</b>";
+    (test.hide_reject_error?"rejected items hidden":Number(test.rejected_count||0)+" rejected")+"</b>";
    const gateStatus=test.rejection_enabled
     ?"Open-set rejection is active. "
     :"No valid rejector calibration is loaded; retrain the SVM. ";
@@ -1296,6 +1313,23 @@ async function stopTestMode(){
 }
 $("train_model").onclick=startTraining;
 $("test_mode").onclick=()=>testMode?stopTestMode():startTestMode();
+$("test_hide_reject_error").addEventListener("change",async event=>{
+ const input=event.currentTarget;
+ const desired=!!input.checked;
+ input.disabled=true;
+ try{
+  const result=await post("/api/test/debug-options",{hide_reject_error:desired});
+  input.checked=!!result.hide_reject_error;
+  banner(input.checked
+   ?"Rejected candidate overlays and rows are hidden; counts remain available."
+   :"Rejected candidate overlays and rows are visible again.","success");
+  await refreshTestStatus();
+ }catch(error){
+  input.checked=!desired;
+  banner("Could not update Test Debug visibility: "+error.message,"error");
+ }
+ finally{input.disabled=false;}
+});
 $("test_candidate_list").addEventListener("click",async event=>{
  const button=event.target.closest("[data-save-negative]");
  if(!button||button.disabled)return;
