@@ -397,6 +397,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('"/api/test/save-negative"', scripts[0])
                 self.assertIn("renderTestCandidateDiagnostics(test)", scripts[0])
                 self.assertIn("data-save-negative", scripts[0])
+                self.assertIn("test-candidate-thumb", scripts[0])
+                self.assertIn("/api/test/candidate/", scripts[0])
                 self.assertIn('if(test.last_error)', scripts[0])
                 camera_actions = re.search(r'<div class="camera-actions">(.*?)</div>', page, re.DOTALL)
                 self.assertIsNotNone(camera_actions)
@@ -874,6 +876,19 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             }]
             client = workspace.create_app().test_client()
 
+            preview = client.get(
+                "/api/test/candidate/44/3.jpg",
+                base_url="http://localhost",
+            )
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.mimetype, "image/jpeg")
+            preview_image = cv2.imdecode(
+                np.frombuffer(preview.data, dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            self.assertIsNotNone(preview_image)
+            self.assertEqual(preview_image.shape[:2], (18, 22))
+
             response = client.post(
                 "/api/test/save-negative",
                 json={"frame_sequence": 44, "candidate_index": 3},
@@ -940,6 +955,37 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
 
 
 class SignCandidateNmsTests(unittest.TestCase):
+    def test_detector_exposes_crop_colour_and_shape_diagnostics(self):
+        class LabelOneModel:
+            def predict(self, _features):
+                return None, np.asarray([[1.0]], dtype=np.float32)
+
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        detector.model = LabelOneModel()
+        detector.model_type = "svm"
+        detector.feature_version = "hs-hist-hog-clahe-v2"
+        detector.rejection_enabled = False
+        detector.rejection_calibration = None
+        detector.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        detector.count = 0
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (30, 30), (65, 65), (0, 0, 230), -1)
+        result = detector.process_frame(frame, debug_frame=frame.copy())
+
+        self.assertEqual(result["candidate_count"], 1)
+        self.assertEqual(result["detections"][0]["sign_type"], 1)
+        diagnostic = result["candidate_diagnostics"][0]
+        self.assertEqual(diagnostic["dominant_color"], "red")
+        self.assertGreater(diagnostic["red_fraction"], diagnostic["blue_fraction"])
+        self.assertGreater(diagnostic["aspect_ratio"], 0.8)
+        self.assertGreater(diagnostic["solidity"], 0.8)
+        self.assertIn(diagnostic["rejection_reason"], {
+            "calibration_unavailable",
+            "within_class_envelope",
+        })
+
+
     def test_area_ranked_nms_keeps_larger_contour_when_it_is_enumerated_later(self):
         detector = TrafficSignDetector.__new__(TrafficSignDetector)
         small = np.asarray([[1]], dtype=np.int32)
