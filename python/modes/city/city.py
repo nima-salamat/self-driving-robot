@@ -1146,6 +1146,22 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             if self.sign_detector is None:
                 self._ensure_sign_detector()
 
+            # This preference changes only SVM debug drawing. It never removes
+            # rejected candidates from observations or changes STOP acceptance.
+            sign_worker = getattr(self, "_sign_worker", None)
+            debug_overlay_setter = getattr(
+                sign_worker, "set_debug_overlay_options", None
+            )
+            if callable(debug_overlay_setter):
+                ui_settings = getattr(config_city, "stream_ui_settings", {})
+                frame_overlay = (
+                    ui_settings.get("frame_overlay", {})
+                    if isinstance(ui_settings, dict) else {}
+                )
+                debug_overlay_setter(
+                    hide_rejected=frame_overlay.get("hide_reject_error", False) is True
+                )
+
             multiprocess_signs = bool(
                 getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)
             )
