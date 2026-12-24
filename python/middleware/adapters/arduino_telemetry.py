@@ -1,5 +1,6 @@
 """Read-only bridge from the sole serial owner's bounded telemetry buffer."""
 import math
+import threading
 import time
 import uuid
 
@@ -32,6 +33,8 @@ class ArduinoTelemetryNode(Node):
         self._epoch = uuid.uuid4().hex
         self._sequence = 0
         self._last_record_key = None
+        self._publish_lock = threading.RLock()
+        self._active = False
 
     def on_configure(self):
         latest = self.connection.telemetry_records(limit=1)
@@ -47,7 +50,32 @@ class ArduinoTelemetryNode(Node):
         )
         self.create_timer(100_000_000, self._publish_new_records)
 
+    def on_activate(self):
+        with self._publish_lock:
+            self._active = True
+
+    def on_deactivate(self):
+        # A timer callback can already be in progress on the Executor thread.
+        # Wait for it to leave the serial-buffer/parser/publication section before
+        # deactivation completes, then reject any late timer dispatch.
+        with self._publish_lock:
+            self._active = False
+
+    def on_cleanup(self):
+        self.on_deactivate()
+        with self._publish_lock:
+            self.publisher = None
+
+    def on_shutdown(self):
+        self.on_deactivate()
+
     def _publish_new_records(self, _event=None):
+        with self._publish_lock:
+            if not self._active or self.publisher is None:
+                return
+            self._publish_new_records_locked()
+
+    def _publish_new_records_locked(self):
         records = self.connection.telemetry_records(limit=1)
         for record in records:
             if not isinstance(record, dict):
@@ -103,5 +131,3 @@ class ArduinoTelemetryNode(Node):
             self._last_record_key = key
         self.heartbeat()
 
-    def on_cleanup(self):
-        self.publisher = None
