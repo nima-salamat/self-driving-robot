@@ -540,6 +540,17 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 page = response.get_data(as_text=True)
+                # Notifications are fixed overlays and must not affect layout,
+                # crop-selection dimensions, or pointer interaction.
+                banner_index = page.index('id="banner"')
+                self.assertGreater(banner_index, page.index("</main>"))
+                self.assertIn('class="toast-host"', page)
+                self.assertRegex(
+                    page,
+                    r"\.toast-host\\{[^}]*position:fixed[^}]*pointer-events:none",
+                )
+                self.assertIn(".toast.show{", page)
+                self.assertIn('role="status"', page)
                 # The visibility control must stay outside the Test Mode-only
                 # diagnostics container so it can be enabled before Test Mode.
                 self.assertLess(
