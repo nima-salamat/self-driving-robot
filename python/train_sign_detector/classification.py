@@ -708,7 +708,7 @@ def train_and_evaluate(
         deployed_gamma,
     )
     deployed_rejector = calibrate_class_envelopes(features, labels)
-    save_calibration(
+    _calibration_path, calibration_fingerprint = save_calibration(
         model_file,
         features,
         labels,
@@ -741,6 +741,7 @@ def train_and_evaluate(
             "thresholds": deployed_rejector["thresholds"],
             "class_counts": deployed_rejector["class_counts"],
             "artifact": model_file.name + ".rejection.npz",
+            "fingerprint": calibration_fingerprint,
         },
     }
     model_file.with_suffix(model_file.suffix + ".metadata.json").write_text(
