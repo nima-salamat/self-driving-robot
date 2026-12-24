@@ -994,15 +994,24 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
         calibration = calibrate_class_envelopes(features, labels)
         with tempfile.TemporaryDirectory() as temporary:
             model_file = Path(temporary) / "svm_model.xml"
-            save_calibration(model_file, features, labels, calibration)
+            _artifact_path, fingerprint = save_calibration(
+                model_file, features, labels, calibration
+            )
+            settings = {**calibration, "fingerprint": fingerprint}
             loaded = load_calibration(
                 model_file,
-                {"open_set_rejection": calibration},
+                {"open_set_rejection": settings},
             )
             self.assertIsNotNone(loaded)
             np.testing.assert_array_equal(loaded["features"], features)
             np.testing.assert_array_equal(loaded["labels"], labels)
             self.assertEqual(loaded["algorithm"], calibration["algorithm"])
+
+            mismatched = load_calibration(
+                model_file,
+                {"open_set_rejection": {**settings, "fingerprint": "stale-artifact"}},
+            )
+            self.assertIsNone(mismatched)
 
     def test_lighting_augmentation_is_deterministic_and_keeps_shape(self):
         image = np.full((24, 28, 3), 127, dtype=np.uint8)
