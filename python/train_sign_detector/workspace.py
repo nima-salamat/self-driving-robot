@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 
@@ -126,6 +127,7 @@ class SignDatasetWorkspaceServer:
         setattr(self.config, "APPLY_CAMERA_CALIBRATION", False)
         self.dataset_dir = Path(dataset_dir)
         self.store = SignDatasetStore(self.dataset_dir)
+        self._capture_session_id = uuid.uuid4().hex
         self.port = int(port)
         self.requested_fps = max(1.0, float(target_fps))
 
@@ -164,6 +166,9 @@ class SignDatasetWorkspaceServer:
         self._test_jpeg = None
         self._test_sequence = None
         self._test_result = None
+        # A small bounded history lets the UI save a reviewed hard-negative
+        # crop even if a newer test frame has already been processed.
+        self._test_candidate_frames = collections.OrderedDict()
         self._test_error = None
         self._test_fps = 0.0
         self._test_times = deque(maxlen=20)
@@ -433,6 +438,14 @@ class SignDatasetWorkspaceServer:
                 "processed_frames": result.get("processed_frames", 0),
                 "detections": result.get("detections", []),
                 "detection_count": result.get("detection_count", 0),
+                "candidate_count": result.get("candidate_count", 0),
+                "rejected_count": result.get("rejected_count", 0),
+                "candidate_diagnostics": result.get("candidate_diagnostics", []),
+                "rejection_enabled": result.get("rejection_enabled", False),
+                "rejection_status": (
+                    detector.rejection_status if detector is not None
+                    else "detector unavailable"
+                ),
                 "last_error": self._test_error,
             }
 
@@ -455,9 +468,14 @@ class SignDatasetWorkspaceServer:
                 "processed_frames": 0,
                 "detection_count": 0,
                 "detections": [],
+                "candidate_count": 0,
+                "rejected_count": 0,
+                "candidate_diagnostics": [],
+                "rejection_enabled": False,
                 "width": 0,
                 "height": 0,
             }
+            self._test_candidate_frames.clear()
             self._test_error = None
             self._test_times.clear()
             self._test_thread = threading.Thread(
@@ -545,10 +563,43 @@ class SignDatasetWorkspaceServer:
                         "label": str(item.get("text", "")),
                         "class_id": int(item.get("sign_type", -1)),
                         "coordinate": item.get("coordinate"),
+                        "novelty_ratio": item.get("novelty_ratio"),
                     }
                     for item in detections
                 ]
+                candidate_diagnostics = result.get("candidate_diagnostics") or []
+                cached_candidates = []
+                for item in candidate_diagnostics[:12]:
+                    try:
+                        first, second = item["coordinate"]
+                        x1, y1 = int(first[0]), int(first[1])
+                        x2, y2 = int(second[0]), int(second[1])
+                        crop = frame[max(0, y1):min(frame.shape[0], y2),
+                                     max(0, x1):min(frame.shape[1], x2)]
+                        if crop.size == 0:
+                            continue
+                        crop_ok, crop_encoded = cv2.imencode(
+                            ".jpg",
+                            crop,
+                            [cv2.IMWRITE_JPEG_QUALITY, 82],
+                        )
+                        if crop_ok:
+                            cached_candidates.append({
+                                "diagnostic": dict(item),
+                                "jpeg": crop_encoded.tobytes(),
+                                "saved": False,
+                            })
+                    except (KeyError, TypeError, ValueError, IndexError):
+                        logger.debug("Skipping malformed test candidate diagnostic")
+                public_diagnostics = [
+                    {key: value for key, value in item.items() if key != "crop"}
+                    for item in candidate_diagnostics[:12]
+                ]
                 with self._test_lock:
+                    self._test_candidate_frames[sequence] = cached_candidates
+                    self._test_candidate_frames.move_to_end(sequence)
+                    while len(self._test_candidate_frames) > 8:
+                        self._test_candidate_frames.popitem(last=False)
                     self._test_jpeg = encoded.tobytes()
                     self._test_sequence = sequence
                     self._test_fps = measured_fps
@@ -558,6 +609,10 @@ class SignDatasetWorkspaceServer:
                         ) + 1,
                         "detection_count": len(normalized_detections),
                         "detections": normalized_detections,
+                        "candidate_count": int(result.get("candidate_count", len(candidate_diagnostics))),
+                        "rejected_count": int(result.get("rejected_count", 0)),
+                        "candidate_diagnostics": public_diagnostics,
+                        "rejection_enabled": bool(result.get("rejection_enabled", False)),
                         "width": int(annotated.shape[1]),
                         "height": int(annotated.shape[0]),
                     }
@@ -784,6 +839,87 @@ class SignDatasetWorkspaceServer:
             response.headers["X-Frame-Height"] = str(height)
             return response
 
+        @app.post("/api/test/save-negative")
+        def api_save_test_negative():
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return jsonify(success=False, message="Expected a JSON request body."), 400
+            try:
+                sequence = payload.get("frame_sequence")
+                candidate_index = payload.get("candidate_index")
+                if isinstance(sequence, bool) or isinstance(candidate_index, bool):
+                    raise ValueError("Invalid candidate reference.")
+                sequence = int(sequence)
+                candidate_index = int(candidate_index)
+                if sequence <= 0 or candidate_index < 0:
+                    raise ValueError("Invalid candidate reference.")
+            except (TypeError, ValueError, OverflowError) as exc:
+                return jsonify(success=False, message=str(exc)), 400
+
+            with self._test_lock:
+                frame_candidates = self._test_candidate_frames.get(sequence)
+                if frame_candidates is None or candidate_index >= len(frame_candidates):
+                    return jsonify(
+                        success=False,
+                        message="That test candidate has expired. Use a candidate from the latest diagnostics.",
+                    ), 409
+                candidate = frame_candidates[candidate_index]
+                if candidate["saved"]:
+                    return jsonify(success=False, message="This candidate was already saved."), 409
+                candidate["saved"] = True
+                crop_jpeg = bytes(candidate["jpeg"])
+                diagnostic = dict(candidate["diagnostic"])
+
+            crop = cv2.imdecode(
+                np.frombuffer(crop_jpeg, dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            if crop is None or crop.size == 0:
+                with self._test_lock:
+                    candidate["saved"] = False
+                return jsonify(success=False, message="Could not decode the candidate crop."), 500
+
+            predicted_label = int(diagnostic.get("predicted_label", 0))
+            metadata = {
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "technique": "hard_negative",
+                "technique_label": TECHNIQUES["hard_negative"],
+                "lighting": "unknown",
+                "lighting_label": LIGHTING_CONDITIONS["unknown"],
+                "view_angle": "unknown",
+                "view_angle_label": VIEW_ANGLES["unknown"],
+                "note": "Reviewed from Live Test Mode and saved as ERROR / hard negative.",
+                "source": "live_test_candidate",
+                "source_frame_sequence": sequence,
+                "source_session_id": self._capture_session_id,
+                "selection_bbox": [
+                    int(diagnostic["coordinate"][0][0]),
+                    int(diagnostic["coordinate"][0][1]),
+                    int(diagnostic["coordinate"][1][0]),
+                    int(diagnostic["coordinate"][1][1]),
+                ],
+                "predicted_label_id": predicted_label,
+                "predicted_label": label_name(predicted_label),
+                "rejection_reason": str(diagnostic.get("rejection_reason", "")),
+                "nearest_label_id": diagnostic.get("nearest_label"),
+                "novelty_distance": diagnostic.get("distance"),
+                "novelty_threshold": diagnostic.get("threshold"),
+                "novelty_ratio": diagnostic.get("distance_ratio"),
+            }
+            try:
+                sample = self.store.save(crop, 0, metadata)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                with self._test_lock:
+                    candidate["saved"] = False
+                logger.exception("Could not save reviewed hard-negative candidate")
+                return jsonify(success=False, message=f"Could not save hard negative: {exc}"), 500
+
+            return jsonify(
+                success=True,
+                message=f"Saved {sample['filename']} as ERROR / hard negative.",
+                sample=sample,
+            )
+
         @app.get("/api/folders")
         def api_folders():
             return jsonify(folders=self.store.folders())
@@ -863,6 +999,7 @@ class SignDatasetWorkspaceServer:
                 "view_angle_label": VIEW_ANGLES[angle],
                 "note": note,
                 "source_frame_sequence": sequence,
+                "source_session_id": self._capture_session_id,
                 "source_width": int(frame.shape[1]),
                 "source_height": int(frame.shape[0]),
                 "selection_bbox": [x1, y1, x2, y2],
