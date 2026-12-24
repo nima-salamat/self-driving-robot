@@ -356,6 +356,13 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 page = response.get_data(as_text=True)
+                # The visibility control must stay outside the Test Mode-only
+                # diagnostics container so it can be enabled before Test Mode.
+                self.assertLess(
+                    page.index('id="test_hide_reject_error"'),
+                    page.index('id="test_diagnostics"'),
+                    "Rejected-candidate filter must be visible outside hidden diagnostics.",
+                )
                 for marker in (
                     'id="selection_canvas"',
                     'id="label_grid"',
