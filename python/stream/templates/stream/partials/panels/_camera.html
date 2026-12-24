@@ -25,7 +25,7 @@
       <p class="small-muted">Selecting or enabling/disabling calibration updates the active mode JSON and switches the profile on the live capture worker when available. If the camera is not exposed to Stream, restart the mode to apply it.</p>
 
       <div class="section-title" style="margin-top:14px">Frame Text Overlay</div>
-      <p class="small-muted">Choose which diagnostics are written over the camera frame. These choices are saved per mode in the Stream UI settings; they do not affect robot control or the lane detector's geometry overlays.</p>
+      <p class="small-muted">Choose which text and traffic-sign candidate annotations appear in Stream Debug. These choices are saved per mode; hiding a label never changes inference, sign acceptance or robot control. Lane geometry overlays keep their separate controls.</p>
       <div class="frame-overlay-field-grid">
         <label><input type="checkbox" id="ext_overlay_fps" {% if ui.get('frame_overlay', {}).get('fps', true) %}checked{% endif %}> Processing FPS</label>
         <label><input type="checkbox" id="ext_overlay_realfps" {% if ui.get('frame_overlay', {}).get('realfps', false) %}checked{% endif %}> Camera / Real FPS</label>
