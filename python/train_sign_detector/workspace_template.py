@@ -573,7 +573,7 @@ function renderTestCandidateDiagnostics(test){
    '<img class="test-candidate-thumb" loading="lazy" src="/api/test/candidate/'+sequence+'/'+index+'.jpg" alt="Candidate crop '+index+'">'+
    '<div class="test-candidate-main"><strong>#'+index+' · '+(acceptedFlag?"ACCEPT ":"REJECT ")+label+
    ' · '+color+' · area '+Math.round(area)+'</strong><small>'+reason+nearest+ratio+
-   ' · H/S/V '+aspect+'/'+solidity+'/'+fill+' · red '+red+'% / blue '+blue+'% · S '+saturation+' V '+value+'</small></div>'+
+   ' · shape AR/solidity/fill '+aspect+'/'+solidity+'/'+fill+' · red '+red+'% / blue '+blue+'% · S '+saturation+' V '+value+'</small></div>'+
    (canSave?'<button type="button" class="test-candidate-action" data-save-negative="'+index+
     '" data-frame-sequence="'+sequence+'" '+(saved?'disabled':'')+'>'+
     (saved?"Saved as ERROR":"Save as ERROR")+'</button>':'<span class="test-candidate-empty">Background</span>')+
