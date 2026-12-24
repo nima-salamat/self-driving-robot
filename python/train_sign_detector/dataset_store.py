@@ -251,3 +251,192 @@ class SignDatasetStore:
             {"class_id": class_id, "filename": path.name}
             for class_id, path in targets
         ]
+
+    def move_many(self, samples, target_class_id):
+        """Move a validated batch into one class and update its label metadata.
+
+        Image bytes are moved unchanged. Original sidecars are staged with the
+        images, then rewritten with the destination label and filename. A
+        failed batch restores every source file instead of leaving a partial
+        relabel operation.
+        """
+        if not isinstance(samples, list) or not samples:
+            raise ValueError("Select at least one sample to move.")
+
+        target_class_id, target_dir = self._class_dir(target_class_id)
+        targets = []
+        seen = set()
+        for item in samples:
+            if not isinstance(item, dict):
+                raise ValueError("Every selected sample must include a class and filename.")
+            raw_class_id = item.get("class_id")
+            if isinstance(raw_class_id, bool):
+                raise ValueError("Invalid traffic-sign class.")
+            try:
+                class_id = int(raw_class_id)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("Invalid traffic-sign class.") from None
+            filename = item.get("filename")
+            if not isinstance(filename, str):
+                raise ValueError("Invalid traffic-sign image filename.")
+
+            source = self.resolve(class_id, filename)
+            key = (class_id, source.name)
+            if key in seen:
+                raise ValueError(f"Duplicate sample in move list: {source.name}")
+            seen.add(key)
+            if not source.exists() or not source.is_file():
+                raise FileNotFoundError(f"Sample not found: {source.name}")
+
+            source_metadata = self._metadata_path(source)
+            metadata_exists = source_metadata.exists()
+            metadata = {}
+            if metadata_exists:
+                try:
+                    metadata = json.loads(source_metadata.read_text(encoding="utf-8"))
+                except (OSError, ValueError, TypeError) as exc:
+                    raise ValueError(
+                        f"Cannot move {source.name}: its metadata sidecar is unreadable."
+                    ) from exc
+                if not isinstance(metadata, dict):
+                    raise ValueError(
+                        f"Cannot move {source.name}: its metadata sidecar must contain an object."
+                    )
+
+            targets.append({
+                "source_class_id": class_id,
+                "source": source,
+                "source_metadata": source_metadata,
+                "metadata_exists": metadata_exists,
+                "metadata": metadata,
+            })
+
+        unchanged = [
+            self.describe(item["source"], target_class_id)
+            for item in targets
+            if item["source_class_id"] == target_class_id
+        ]
+        changed = [
+            item for item in targets
+            if item["source_class_id"] != target_class_id
+        ]
+        if not changed:
+            return {"moved": [], "unchanged": unchanged}
+
+        # Allocate unique target names before moving anything. Keep each
+        # source extension and avoid overwriting either an image or sidecar.
+        indices = [
+            int(match.group(1))
+            for path in self._image_paths(target_class_id)
+            if (match := _SAMPLE_PREFIX.match(path.stem))
+        ]
+        next_index = max(indices, default=0) + 1
+        reserved = set()
+        label_suffix = label_name(target_class_id).replace(" ", "_")
+        for item in changed:
+            extension = item["source"].suffix.lower()
+            while True:
+                filename = f"{next_index:06d}_{label_suffix}{extension}"
+                next_index += 1
+                destination = target_dir / filename
+                destination_metadata = self._metadata_path(destination)
+                if (
+                    filename not in reserved
+                    and not destination.exists()
+                    and not destination_metadata.exists()
+                ):
+                    reserved.add(filename)
+                    item["destination"] = destination
+                    item["destination_metadata"] = destination_metadata
+                    break
+
+        import shutil
+
+        staging = self.dataset_dir / f".bulk-move-{time.time_ns()}"
+        staging.mkdir()
+        staged = []
+        installed = []
+        try:
+            # First stage every original so a late missing/unreadable file
+            # cannot leave only part of the selection moved.
+            for index, item in enumerate(changed):
+                record = {
+                    **item,
+                    "staged_image": staging / f"{index:06d}.image",
+                    "staged_metadata": staging / f"{index:06d}.metadata",
+                    "new_metadata": staging / f"{index:06d}.metadata.new",
+                    "image_staged": False,
+                    "metadata_staged": False,
+                    "image_installed": False,
+                    "metadata_installed": False,
+                }
+                staged.append(record)
+                item["source"].replace(record["staged_image"])
+                record["image_staged"] = True
+                if item["metadata_exists"]:
+                    item["source_metadata"].replace(record["staged_metadata"])
+                    record["metadata_staged"] = True
+
+            for item in staged:
+                payload = dict(item["metadata"])
+                payload.update({
+                    "label_id": target_class_id,
+                    "label": label_name(target_class_id),
+                    "filename": item["destination"].name,
+                })
+                serialized = json.dumps(
+                    payload,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+                item["new_metadata"].write_text(serialized, encoding="utf-8")
+
+            # Install every destination only after all source files and new
+            # metadata have been prepared successfully.
+            for item in staged:
+                item["staged_image"].replace(item["destination"])
+                item["image_installed"] = True
+                installed.append(item["destination"])
+                item["new_metadata"].replace(item["destination_metadata"])
+                item["metadata_installed"] = True
+                installed.append(item["destination_metadata"])
+        except Exception as exc:
+            rollback_errors = []
+            for item in reversed(staged):
+                for key in ("destination_metadata", "destination"):
+                    destination = item.get(key)
+                    if destination is not None and destination.exists():
+                        try:
+                            destination.unlink()
+                        except OSError as rollback_error:
+                            rollback_errors.append(str(rollback_error))
+                if item["metadata_staged"] and item["staged_metadata"].exists():
+                    try:
+                        item["staged_metadata"].replace(item["source_metadata"])
+                    except OSError as rollback_error:
+                        rollback_errors.append(str(rollback_error))
+                if item["image_staged"] and item["staged_image"].exists():
+                    try:
+                        item["staged_image"].replace(item["source"])
+                    except OSError as rollback_error:
+                        rollback_errors.append(str(rollback_error))
+            shutil.rmtree(staging, ignore_errors=True)
+            if rollback_errors:
+                raise OSError(
+                    "Bulk move failed and rollback was incomplete: "
+                    + "; ".join(rollback_errors)
+                ) from exc
+            raise
+
+        shutil.rmtree(staging, ignore_errors=True)
+        moved = []
+        for item in staged:
+            sample = self.describe(item["destination"], target_class_id)
+            moved.append({
+                "source_class_id": item["source_class_id"],
+                "source_label": label_name(item["source_class_id"]),
+                "source_filename": item["source"].name,
+                **sample,
+            })
+        return {"moved": moved, "unchanged": unchanged}

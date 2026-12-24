@@ -137,6 +137,95 @@ class SignDatasetStoreTests(unittest.TestCase):
             self.assertEqual(store.count(), 1)
 
 
+    def test_move_many_preserves_image_bytes_and_updates_destination_label_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            image = np.zeros((24, 28, 3), dtype=np.uint8)
+            image[3:20, 6:23] = (15, 110, 230)
+            first = store.save(image, 1, {"note": "move me", "technique": "far_range"})
+            second = store.save(np.full((20, 22, 3), 77, dtype=np.uint8), 2, {"note": "also move"})
+            original_first = store.resolve(1, first["filename"])
+            original_second = store.resolve(2, second["filename"])
+            first_bytes = original_first.read_bytes()
+
+            result = store.move_many([
+                {"class_id": 1, "filename": first["filename"]},
+                {"class_id": 2, "filename": second["filename"]},
+            ], 3)
+
+            self.assertEqual(len(result["moved"]), 2)
+            self.assertEqual(result["unchanged"], [])
+            moved_first = next(item for item in result["moved"] if item["source_filename"] == first["filename"])
+            self.assertEqual(moved_first["source_class_id"], 1)
+            self.assertEqual(moved_first["class_id"], 3)
+            self.assertEqual(moved_first["label"], "TURN LEFT")
+            self.assertTrue(moved_first["filename"].endswith("_TURN_LEFT.png"))
+            destination = store.resolve(3, moved_first["filename"])
+            self.assertEqual(destination.read_bytes(), first_bytes)
+            metadata = store.load_metadata(destination)
+            self.assertEqual(metadata["label_id"], 3)
+            self.assertEqual(metadata["label"], "TURN LEFT")
+            self.assertEqual(metadata["filename"], destination.name)
+            self.assertEqual(metadata["note"], "move me")
+            self.assertEqual(metadata["technique"], "far_range")
+            self.assertFalse(original_first.exists())
+            self.assertFalse(original_first.with_suffix(".json").exists())
+            self.assertFalse(original_second.exists())
+            self.assertEqual(store.count(1), 0)
+            self.assertEqual(store.count(2), 0)
+            self.assertEqual(store.count(3), 2)
+
+    def test_move_many_keeps_legacy_full_frame_excluded_from_training(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            source_dir = Path(temporary) / "1"
+            source_dir.mkdir(exist_ok=True)
+            source = source_dir / "legacy.png"
+            self.assertTrue(cv2.imwrite(str(source), np.full((16, 16, 3), 90, dtype=np.uint8)))
+
+            result = store.move_many([
+                {"class_id": 1, "filename": "legacy.png"}
+            ], 2)
+
+            self.assertEqual(len(result["moved"]), 1)
+            destination = store.resolve(2, result["moved"][0]["filename"])
+            metadata = store.load_metadata(destination)
+            self.assertNotIn("sample_type", metadata)
+            self.assertEqual(metadata["label_id"], 2)
+            self.assertEqual(metadata["label"], "TURN RIGHT")
+
+    def test_move_many_same_destination_is_a_no_op(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            sample = store.save(np.full((16, 16, 3), 30, dtype=np.uint8), 2, {})
+            original = store.resolve(2, sample["filename"])
+
+            result = store.move_many([
+                {"class_id": 2, "filename": sample["filename"]}
+            ], 2)
+
+            self.assertEqual(result["moved"], [])
+            self.assertEqual(len(result["unchanged"]), 1)
+            self.assertEqual(result["unchanged"][0]["filename"], sample["filename"])
+            self.assertTrue(original.is_file())
+            self.assertEqual(store.count(), 1)
+
+    def test_move_many_validates_full_selection_before_moving_any_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            sample = store.save(np.full((16, 16, 3), 30, dtype=np.uint8), 1, {})
+            original = store.resolve(1, sample["filename"])
+
+            with self.assertRaises(FileNotFoundError):
+                store.move_many([
+                    {"class_id": 1, "filename": sample["filename"]},
+                    {"class_id": 1, "filename": "999999_STOP.png"},
+                ], 4)
+
+            self.assertTrue(original.is_file())
+            self.assertEqual(store.count(), 1)
+
+
 class SignDatasetWorkspaceTests(unittest.TestCase):
     def create_workspace(self, dataset_dir):
         return SignDatasetWorkspaceServer(
@@ -364,6 +453,112 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 workspace.store.resolve(sample["class_id"], sample["filename"]).is_file()
             )
             workspace._training_thread = None
+            workspace.stop()
+
+    def test_bulk_move_api_relabels_selected_samples_and_keeps_unselected_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            first = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 1, {"note": "move first"}
+            )
+            second = workspace.store.save(
+                np.full((24, 28, 3), 150, dtype=np.uint8), 2, {"note": "move second"}
+            )
+            keep = workspace.store.save(
+                np.full((24, 28, 3), 210, dtype=np.uint8), 4, {"note": "keep"}
+            )
+            original_bytes = workspace.store.resolve(1, first["filename"]).read_bytes()
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/bulk-move",
+                json={"samples": [
+                    {"class_id": first["class_id"], "filename": first["filename"]},
+                    {"class_id": second["class_id"], "filename": second["filename"]},
+                ], "target_class_id": 3},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            payload = response.get_json()
+            self.assertEqual(payload["moved_count"], 2)
+            self.assertEqual(payload["unchanged_count"], 0)
+            self.assertEqual(payload["target_class_id"], 3)
+            self.assertTrue(
+                any(item["filename"].endswith("_TURN_LEFT.png") for item in payload["moved"])
+            )
+            moved = next(item for item in payload["moved"] if item["source_filename"] == first["filename"])
+            destination = workspace.store.resolve(3, moved["filename"])
+            self.assertEqual(destination.read_bytes(), original_bytes)
+            metadata = workspace.store.load_metadata(destination)
+            self.assertEqual(metadata["label_id"], 3)
+            self.assertEqual(metadata["label"], "TURN LEFT")
+            self.assertEqual(metadata["note"], "move first")
+            self.assertTrue(
+                workspace.store.resolve(4, keep["filename"]).is_file()
+            )
+            self.assertEqual(workspace.store.count(), 3)
+            workspace.stop()
+
+    def test_bulk_move_api_does_not_move_anything_when_a_file_is_missing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 1, {}
+            )
+            original = workspace.store.resolve(1, sample["filename"])
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/bulk-move",
+                json={"samples": [
+                    {"class_id": 1, "filename": sample["filename"]},
+                    {"class_id": 1, "filename": "999999_STOP.png"},
+                ], "target_class_id": 2},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertTrue(original.is_file())
+            self.assertEqual(workspace.store.count(), 1)
+            workspace.stop()
+
+    def test_bulk_move_api_refuses_to_mutate_samples_during_training(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 1, {}
+            )
+            original = workspace.store.resolve(1, sample["filename"])
+            workspace._training_thread = mock.Mock()
+            workspace._training_thread.is_alive.return_value = True
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/bulk-move",
+                json={"samples": [
+                    {"class_id": 1, "filename": sample["filename"]}
+                ], "target_class_id": 5},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertTrue(original.is_file())
+            workspace._training_thread = None
+            workspace.stop()
+
+    def test_workspace_page_exposes_reviewed_bulk_move_controls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            page = workspace.create_app().test_client().get(
+                "/", base_url="http://localhost"
+            ).get_data(as_text=True)
+            self.assertIn('id="review_bulk_move"', page)
+            self.assertIn('id="move_review_modal"', page)
+            self.assertIn('id="move_target_class"', page)
+            self.assertIn('id="confirm_bulk_move"', page)
+            scripts = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
+            self.assertEqual(len(scripts), 1)
+            self.assertIn('post("/api/samples/bulk-move"', scripts[0])
+            self.assertIn("renderMoveReview()", scripts[0])
+            self.assertIn("confirmBulkMove()", scripts[0])
             workspace.stop()
 
     def test_training_api_runs_in_background_and_publishes_report(self):
