@@ -21,6 +21,23 @@ from .camera import CameraFramePublisher
 logger = logging.getLogger(__name__)
 
 
+class PerceptionFrameRejected(RuntimeError):
+    """A particular frame is unusable, but the perception runtime can continue."""
+
+    recoverable_perception_frame = True
+
+    def __init__(self, reason, *, sequence=None, terminal_status="rejected"):
+        if terminal_status not in {"rejected", "superseded"}:
+            raise ValueError("terminal_status must be rejected or superseded")
+        self.reason = str(reason)[:256]
+        self.sequence = sequence
+        self.terminal_status = terminal_status
+        detail = self.reason
+        if sequence is not None:
+            detail = f"frame {sequence}: {detail}"
+        super().__init__(detail)
+
+
 class _PhysicalModeBridgeNode(Node):
     """Lifecycle hook that cancels synchronous mode waits on deactivation."""
 
@@ -429,8 +446,8 @@ class LanePerceptionNode(Node):
                         timestamp_ns=now_ns, outcome=freshness.reason,
                         details={"age_ns": freshness.age_ns},
                     )
-                raise RuntimeError(
-                    f"frame {sequence} rejected by freshness guard: {freshness.reason}"
+                raise PerceptionFrameRejected(
+                    freshness.reason, sequence=sequence
                 )
             if frame_key is not None and self.pipeline_coordinator is not None:
                 self.pipeline_coordinator.start_stage(
@@ -1057,9 +1074,13 @@ class PhysicalPerceptionPipeline:
                         reason=f"newer frame {latest_sequence} already published",
                         timestamp_ns=self.context.clock.now_ns(),
                     )
-                raise RuntimeError(
-                    f"frame {receipt.sequence} was not delivered; "
-                    f"newer frame {latest_sequence} superseded it"
+                self._frame_keys.pop(receipt.sequence, None)
+                self._frame_deadlines.pop(receipt.sequence, None)
+                self._published_sequences.pop(receipt.sequence, None)
+                raise PerceptionFrameRejected(
+                    f"superseded by newer frame {latest_sequence}",
+                    sequence=receipt.sequence,
+                    terminal_status="superseded",
                 )
 
             debug_was_staged = receipt.sequence in self._staged_debug_sequences
@@ -1105,15 +1126,29 @@ class PhysicalPerceptionPipeline:
                 self.perception_node.cancel_frame(receipt.sequence)
             self._staged_debug_sequences.discard(receipt.sequence)
         if error is not None:
+            rejected = isinstance(error, PerceptionFrameRejected)
+            terminal_status = (
+                error.terminal_status if rejected else "failed"
+            )
+            reason = error.reason if rejected else str(error)
             if frame_key is not None:
                 self.coordinator.finish_stage(
-                    frame_key, "mode_wait", outcome="failed",
+                    frame_key, "mode_wait",
+                    outcome=reason if rejected else "failed",
                     timestamp_ns=clock.now_ns(),
                 )
                 self.coordinator.finish_frame(
-                    frame_key, status="failed", reason=str(error),
+                    frame_key,
+                    status=terminal_status,
+                    reason=reason,
                     timestamp_ns=clock.now_ns(),
                 )
+            if rejected:
+                raise PerceptionFrameRejected(
+                    f"{self.mode} lane frame rejected: {reason}",
+                    sequence=receipt.sequence,
+                    terminal_status=terminal_status,
+                ) from error
             raise RuntimeError(
                 f"{self.mode} lane detector failed for frame {receipt.sequence}: "
                 f"{type(error).__name__}: {error}"
@@ -1177,9 +1212,8 @@ class PhysicalPerceptionPipeline:
                     frame_key, status="rejected", reason=freshness.reason,
                     timestamp_ns=clock.now_ns(),
                 )
-            raise RuntimeError(
-                f"{self.mode} lane result rejected for frame {receipt.sequence}: "
-                f"{freshness.reason}"
+            raise PerceptionFrameRejected(
+                freshness.reason, sequence=receipt.sequence
             )
         if frame_key is not None:
             self.coordinator.finish_stage(

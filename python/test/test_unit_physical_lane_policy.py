@@ -9,6 +9,7 @@ PYTHON_ROOT = Path(__file__).resolve().parents[1]
 if str(PYTHON_ROOT) not in sys.path:
     sys.path.insert(0, str(PYTHON_ROOT))
 
+from middleware.adapters.perception import PerceptionFrameRejected
 from controller.physical_lane_policy import (
     PhysicalLanePolicy,
     apply_physical_lane_policy,
@@ -359,6 +360,45 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         control = FakeControl(**control_options)
         runtime = FakePhysicalRuntime(make_config(), control)
         return runtime, control
+
+    def test_recoverable_frame_rejection_latches_safe_stop_and_returns_to_loop(self):
+        runtime, control = self.make_runtime()
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(
+                PerceptionFrameRejected("source_age_exceeded", sequence=12)
+            )
+        )
+
+        result = runtime._detect_lane_or_hold(object())
+
+        self.assertIsNone(result)
+        self.assertTrue(control.motion_inhibited)
+        self.assertEqual(control.stop_calls, ["perception_safety_stop"])
+        self.assertIn(
+            ("perception_frame_rejected", True),
+            [(name, active) for name, active, _ in runtime.runtime_faults],
+        )
+
+        runtime._detect_lane = lambda _frame, _debug=None: valid_lane_result()
+        recovered = runtime._detect_lane_or_hold(object())
+
+        self.assertTrue(recovered["perception_valid"])
+        self.assertIn(
+            ("perception_frame_rejected", False),
+            [(name, active) for name, active, _ in runtime.runtime_faults],
+        )
+        # The perception STOP latch itself remains in place for the existing
+        # physical lane-policy release path; a valid detection alone is not
+        # allowed to clear the actuator inhibit here.
+        self.assertTrue(control.motion_inhibited)
+
+    def test_unexpected_runtime_error_is_not_downgraded_to_frame_rejection(self):
+        runtime, _control = self.make_runtime()
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(RuntimeError("unexpected detector programming error"))
+        )
+        with self.assertRaisesRegex(RuntimeError, "unexpected detector programming error"):
+            runtime._detect_lane_or_hold(object())
 
     def test_repeated_safe_stop_frames_do_not_reissue_stop(self):
         runtime, control = self.make_runtime()

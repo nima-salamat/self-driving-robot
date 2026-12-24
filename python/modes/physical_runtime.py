@@ -585,19 +585,29 @@ class PhysicalModeRuntimeMixin:
                 context_setter(None)
             if self._consume_middleware_runtime_fault():
                 return None
-            if not (
+            frame_rejected = (
+                getattr(exc, "recoverable_perception_frame", False) is True
+            )
+            request_timed_out = (
                 isinstance(exc, TimeoutError)
                 or "request timed out" in str(exc).lower()
-            ):
-                raise
-            self._set_mode_runtime_fault(
-                "perception_request_timeout",
-                True,
-                (
-                    "Lane perception request timed out; motion is being held "
-                    "until a fresh frame is processed successfully."
-                ),
             )
+            if not (request_timed_out or frame_rejected):
+                raise
+
+            fault_name = (
+                "perception_frame_rejected"
+                if frame_rejected else "perception_request_timeout"
+            )
+            fault_message = (
+                "The lane frame was rejected as stale or superseded; "
+                "motion is being held until a fresh frame is processed successfully."
+                if frame_rejected
+                else
+                "Lane perception request timed out; motion is being held "
+                "until a fresh frame is processed successfully."
+            )
+            self._set_mode_runtime_fault(fault_name, True, fault_message)
             self._maintain_perception_safety_stop()
             return None
 
@@ -617,6 +627,11 @@ class PhysicalModeRuntimeMixin:
             "perception_request_timeout",
             False,
             "Lane perception recovered after a request timeout.",
+        )
+        self._set_mode_runtime_fault(
+            "perception_frame_rejected",
+            False,
+            "A fresh lane frame was accepted after a previous frame rejection.",
         )
         return result
 

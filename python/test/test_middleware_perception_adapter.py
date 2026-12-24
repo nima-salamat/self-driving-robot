@@ -9,7 +9,8 @@ import numpy as np
 from middleware import ArduinoTelemetry, ImageFrame, MessageHeader
 
 from middleware import ParameterDescriptor
-from middleware.adapters import PhysicalPerceptionPipeline
+from middleware.adapters import CameraPublishReceipt, PhysicalPerceptionPipeline
+from middleware.adapters.perception import PerceptionFrameRejected
 
 
 class FakeLaneProcessor:
@@ -150,6 +151,50 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         )["frames"][-1]
         self.assertEqual(record["status"], "failed")
         self.assertIn("no perception subscriber", record["reason"])
+
+    def test_stale_lane_input_is_a_typed_frame_rejection(self):
+        pipeline, _ = self.make_pipeline(debug=False)
+        old_timestamp = pipeline.context.clock.now_ns() - 1_000_000_000
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        header = MessageHeader(
+            timestamp_ns=old_timestamp,
+            sequence=71,
+            frame_id="camera",
+            source_node="/sensors/camera",
+            valid=True,
+            source_epoch="stale-input-test",
+        )
+        image = ImageFrame(
+            header=header,
+            width=6,
+            height=4,
+            channels=3,
+            encoding="rgb8",
+            data=frame,
+        )
+
+        # Feed the already-admitted callback directly. This isolates the lane
+        # worker's own freshness gate from TopicBus queue-age pruning.
+        pipeline.perception_node._on_frame(image)
+        deadline = time.monotonic() + 0.5
+        with pipeline._condition:
+            while 71 not in pipeline._observation_errors and time.monotonic() < deadline:
+                pipeline._condition.wait(max(0.0, deadline - time.monotonic()))
+            self.assertIn(71, pipeline._observation_errors)
+
+        receipt = CameraPublishReceipt(
+            sequence=71,
+            timestamp_ns=old_timestamp,
+            raw_subscribers=1,
+            resized_subscribers=1,
+        )
+        with self.assertRaises(PerceptionFrameRejected) as raised:
+            pipeline.detect(receipt)
+        self.assertEqual(raised.exception.reason, "source_age_exceeded")
+        self.assertEqual(raised.exception.sequence, 71)
+        self.assertEqual(
+            pipeline.perception_node.last_error_sequence, 71
+        )
 
     def test_failed_capture_does_not_refresh_camera_input_health(self):
         pipeline, _ = self.make_pipeline(debug=False)
