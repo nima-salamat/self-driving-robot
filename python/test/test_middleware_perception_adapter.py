@@ -113,7 +113,7 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
     def test_failed_capture_does_not_refresh_camera_input_health(self):
         pipeline, _ = self.make_pipeline(debug=False)
         frame = np.zeros((6, 8, 3), dtype=np.uint8)
-        future_timestamp = pipeline.context.clock.now_ns() + 1
+        future_timestamp = pipeline.context.clock.now_ns() + 1_000_000_000
 
         with self.assertRaisesRegex(ValueError, "future of the middleware clock"):
             pipeline.publish_capture(
