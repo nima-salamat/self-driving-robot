@@ -534,6 +534,84 @@ class StopHoldModeTests(unittest.TestCase):
         with patch.multiple(config, **settings):
             return robot.handle_read_sign_or_tag(frame, None, force_check=True)
 
+    def test_city_uses_sign_result_age_limit_outside_stop_monitoring(self):
+        robot = self.make_robot(city_module)
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        now = time.monotonic()
+        stale_result = (
+            7,
+            {
+                "coordinate": ((0, 0), (40, 40)),
+                "debug_frame": None,
+                "text": "TURN LEFT",
+                "sign_type": 3,
+            },
+            now - 2.0,
+            now - 1.9,
+            now - 2.0,
+        )
+        calls = []
+
+        def latest(*, max_age_s=None):
+            calls.append(max_age_s)
+            captured_at = stale_result[4]
+            if max_age_s is not None and time.monotonic() - captured_at >= max_age_s:
+                return None
+            return stale_result
+
+        robot.sign_detector = types.SimpleNamespace(
+            latest=latest,
+            submit=lambda *_args, **_kwargs: None,
+            multiprocess=False,
+        )
+
+        with patch.multiple(
+            city_module.config_city,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=10_000,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+            SIGN_RESULT_MAX_AGE=0.75,
+        ):
+            result = robot.handle_read_sign_or_tag(frame, None, force_check=False)
+
+        self.assertEqual(calls, [0.75])
+        self.assertIsNone(result[0])
+        self.assertFalse(robot.last_sign_observation_fresh)
+        self.assertIsNone(robot.last_tag)
+
+    def test_city_stop_monitor_keeps_unbounded_result_age_and_capture_time_filter(self):
+        robot = self.make_robot(city_module)
+        robot.stop_hold.observe(
+            stop_present=True,
+            fresh=True,
+            observation_time=time.monotonic() - 0.1,
+        )
+        robot.stop_hold_detector_kind = "sign"
+        calls = []
+        robot.sign_detector = types.SimpleNamespace(
+            latest=lambda **kwargs: calls.append(kwargs.get("max_age_s")) or None,
+            multiprocess=False,
+            submit=lambda *_args, **_kwargs: None,
+        )
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        with patch.multiple(
+            city_module.config_city,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=10_000,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+        ):
+            robot.handle_read_sign_or_tag(frame, None, force_check=True)
+
+        self.assertEqual(calls, [None])
+
     def test_area_filter_in_both_modes_blocks_small_stop_and_accepts_large_stop(self):
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name, size="small"):

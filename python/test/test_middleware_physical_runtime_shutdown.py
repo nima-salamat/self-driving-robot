@@ -4,6 +4,7 @@ import unittest
 
 from modes.physical_runtime import PhysicalModeRuntimeMixin
 from middleware import WorkerRegistry
+from middleware.pipeline import PerceptionRequestTimeout
 
 
 class _Runtime(PhysicalModeRuntimeMixin):
@@ -32,7 +33,7 @@ class _DetectorRuntime(_Runtime):
 
     def _detect_lane(self, frame, debug_frame=None):
         if self.fail_timeout:
-            raise RuntimeError("Physical lane detector request timed out")
+            raise PerceptionRequestTimeout(sequence=1, timeout_s=0.01)
         return {"perception_valid": True}
 
     def _maintain_perception_safety_stop(self):

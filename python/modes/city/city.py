@@ -1183,7 +1183,12 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             # than the configured age limit. Otherwise a slow detector can
             # discard both the STOP sighting and the later clear observation.
             # StopSignHold rejects clear frames captured before the hold began.
-            latest_sign = self.sign_detector.latest()
+            result_max_age = (
+                None
+                if force_check and hold_active
+                else getattr(config_city, "SIGN_RESULT_MAX_AGE", 0.75)
+            )
+            latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
             if (
                 latest_sign is not None
                 and latest_sign[0] > self.last_sign_result_id
