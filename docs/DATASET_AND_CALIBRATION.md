@@ -28,7 +28,7 @@ python -m train_sign_detector.workspace --host 127.0.0.1 --port 5052 --camera-mo
 
 Open [http://127.0.0.1:5052](http://127.0.0.1:5052). For a USB camera, use \`--camera-mode webcam --camera-index 0\`; \`--width\`, \`--height\` and \`--fps\` can be used to tune capture. \`--dataset\` changes the output directory.
 
-The capture form stores the class ID, optional crop padding, technique tag (natural, hard negative, far range, motion blur, partial occlusion or oblique view), lighting, view angle and note in a JSON sidecar. The gallery can browse all samples or individual class folders in Folders, Large, Details and List views, with search, pagination, preview and delete. Use **Dataset Home** to return from a class folder to the dataset root.
+The capture form stores the class ID, optional crop padding, technique tag (natural, hard negative, far range, motion blur, partial occlusion or oblique view), lighting, view angle and note in a JSON sidecar. The gallery can browse all samples or individual class folders in Folders, Large, Details and List views, with search, pagination, preview and delete. In Large, List and Details views, use the selection checkboxes or Ctrl/Cmd-click to toggle individual samples; Shift-click selects a contiguous range. **Select all matching** and Ctrl+A select all results matching the current folder and search, including results on other pages. **Review delete list** opens a confirmation queue with each selected crop's thumbnail, filename, class and size; remove any unwanted entry before confirming. Bulk deletion removes the image and its JSON metadata sidecar. Use **Dataset Home** to return from a class folder to the dataset root.
  
 The same page also includes:
  
