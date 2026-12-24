@@ -14,6 +14,7 @@ from ..core.node import Node
 from ..messages import ArduinoTelemetry, ImageFrame, LanePerception, MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from ..pipeline import FrameKey, FreshnessGuard, PipelineCoordinator
+from ..runtime import LatestFrameMailbox, WorkerManager
 from ..runtime_options import MiddlewareRuntimeOptions
 from .camera import CameraFramePublisher
 
@@ -98,14 +99,42 @@ class LanePerceptionNode(Node):
         self._worker_condition = threading.Condition(self._state_lock)
         self._stopping = False
         self._worker_active = False
-        self._worker_stop = False
-        self._worker_thread = None
-        self._pending_frame = None
+        self._worker_mailbox = LatestFrameMailbox()
+        self._worker_manager = WorkerManager(
+            self._worker_loop,
+            name=f"lane-perception-{self.name}",
+            wake=self._worker_mailbox.wake,
+            shutdown_timeout_s=self._worker_shutdown_timeout_s(),
+            daemon=True,
+        )
         self._processing_sequence = None
         self._callback_error_handler = None
         self.last_processed_sequence = None
         self.last_error_sequence = None
         self.last_error = None
+
+    @property
+    def _worker_thread(self):
+        """Compatibility view of the thread owned by WorkerManager."""
+        return self._worker_manager.thread
+
+    def worker_diagnostics(self):
+        return {
+            "lifecycle": self._worker_manager.snapshot(),
+            "mailbox": self._worker_mailbox.snapshot(),
+        }
+
+    def _worker_shutdown_timeout_s(self):
+        raw_timeout = getattr(
+            self.config, "MIDDLEWARE_WORKER_SHUTDOWN_TIMEOUT_S", 0.5
+        )
+        try:
+            timeout = float(raw_timeout)
+        except (TypeError, ValueError, OverflowError):
+            timeout = 0.5
+        if not math.isfinite(timeout) or timeout <= 0:
+            timeout = 0.5
+        return timeout
 
     def on_configure(self):
         self.result_publisher = create_schema_publisher(
@@ -177,13 +206,13 @@ class LanePerceptionNode(Node):
             self._stopping = True
             self._debug_frames.clear()
             self._debug_results.clear()
-            if self._pending_frame is not None:
-                pending_sequence = self._pending_frame[0].header.sequence
-                self._mark_cancelled_locked(pending_sequence)
-                self._pending_frame = None
+            pending = self._worker_mailbox.clear()
+            if pending is not None:
+                self._mark_cancelled_locked(pending[0].header.sequence)
             if self._processing_sequence is not None:
                 self._mark_cancelled_locked(self._processing_sequence)
             self._worker_condition.notify_all()
+        self._worker_mailbox.wake()
 
     def reopen(self):
         with self._worker_condition:
@@ -194,6 +223,7 @@ class LanePerceptionNode(Node):
             self._cancelled_sequences.clear()
             if active_sequence is not None:
                 self._mark_cancelled_locked(active_sequence)
+            self._worker_mailbox.reopen()
             self._worker_condition.notify_all()
 
     def take_debug_result(self, sequence):
@@ -218,97 +248,62 @@ class LanePerceptionNode(Node):
 
     def _start_worker(self):
         with self._worker_condition:
-            self._worker_stop = False
             self._worker_active = True
-            thread = self._worker_thread
-            if thread is None or not thread.is_alive():
-                thread = threading.Thread(
-                    target=self._worker_loop,
-                    name=f"lane-perception-{self.name}",
-                    daemon=True,
-                )
-                self._worker_thread = thread
-                try:
-                    thread.start()
-                except Exception:
-                    self._worker_thread = None
-                    self._worker_active = False
-                    raise
+            self._worker_mailbox.reopen()
+            self._worker_manager.start()
             self._worker_condition.notify_all()
 
     def _stop_worker(self):
         with self._worker_condition:
-            self._worker_stop = True
             self._worker_active = False
-            if self._pending_frame is not None:
-                pending_sequence = self._pending_frame[0].header.sequence
-                self._mark_cancelled_locked(pending_sequence)
-                self._pending_frame = None
+            pending = self._worker_mailbox.clear()
+            if pending is not None:
+                self._mark_cancelled_locked(pending[0].header.sequence)
             if self._processing_sequence is not None:
                 self._mark_cancelled_locked(self._processing_sequence)
+            self._worker_mailbox.close()
             self._worker_condition.notify_all()
-            thread = self._worker_thread
-
-        if thread is not None and thread.is_alive():
-            if threading.current_thread() is thread:
-                raise RuntimeError("Lane perception worker cannot join itself")
-            raw_timeout = getattr(
-                self.config, "MIDDLEWARE_WORKER_SHUTDOWN_TIMEOUT_S", 0.5
+        errors = self._worker_manager.stop(
+            timeout_s=self._worker_shutdown_timeout_s()
+        )
+        if errors:
+            raise RuntimeError(
+                "Lane perception worker shutdown failed: " + "; ".join(errors)
             )
-            try:
-                timeout = float(raw_timeout)
-            except (TypeError, ValueError, OverflowError):
-                timeout = 0.5
-            if not math.isfinite(timeout) or timeout <= 0:
-                timeout = 0.5
-            thread.join(timeout)
-            if thread.is_alive():
-                raise RuntimeError(
-                    "Lane perception worker shutdown timed out; detector callback may be blocked"
-                )
-        with self._worker_condition:
-            if self._worker_thread is thread:
-                self._worker_thread = None
 
-    def _worker_loop(self):
-        while True:
-            heartbeat_idle = False
-            with self._worker_condition:
-                while self._pending_frame is None and not self._worker_stop:
-                    notified = self._worker_condition.wait(timeout=0.05)
-                    if (
-                        not notified
-                        and self._worker_active
-                    ):
-                        # Node liveness is independent of sensor traffic. A
-                        # healthy idle worker must not be reported as a failed
-                        # lane detector just because City/Race is stopped.
-                        heartbeat_idle = True
-                        break
-                if self._worker_stop:
-                    return
+    def _worker_loop(self, stop_event):
+        while not stop_event.is_set():
+            pending = self._worker_mailbox.take(timeout=0.05)
+            if stop_event.is_set():
+                return
+            if pending is None:
+                # Node liveness is independent of sensor traffic. A healthy
+                # idle worker still renews its heartbeat while ACTIVE.
+                with self._state_lock:
+                    heartbeat_idle = self._worker_active and not self._stopping
                 if heartbeat_idle:
-                    image = None
-                    debug_frame = None
-                    sequence = None
-                elif not self._worker_active or self._stopping:
-                    self._pending_frame = None
-                    continue
-                else:
-                    image, debug_frame = self._pending_frame
-                    self._pending_frame = None
-                    sequence = image.header.sequence
-                    self._processing_sequence = sequence
-
-            if heartbeat_idle:
-                try:
-                    self.heartbeat()
-                except RuntimeError:
-                    # Deactivation/fault handling may race an idle heartbeat.
-                    # The Supervisor owns that lifecycle decision.
-                    pass
+                    try:
+                        self.heartbeat()
+                    except RuntimeError:
+                        # Deactivation/fault handling may race an idle heartbeat.
+                        # The Supervisor owns that lifecycle decision.
+                        pass
                 continue
 
+            image, debug_frame = pending
+            sequence = image.header.sequence
+            with self._worker_condition:
+                if (
+                    not self._worker_active
+                    or self._stopping
+                    or sequence in self._cancelled_sequences
+                ):
+                    self._mark_cancelled_locked(sequence)
+                    continue
+                self._processing_sequence = sequence
+
+            if self.metrics is not None:
+                self.metrics.try_increment("perception.worker_frames_dequeued")
             try:
                 self._process_frame(image, debug_frame)
             except Exception:
@@ -324,20 +319,35 @@ class LanePerceptionNode(Node):
 
     def _on_frame(self, image):
         sequence = image.header.sequence
+        replaced = None
         with self._worker_condition:
             if self.is_cancelled(sequence) or not self._worker_active:
                 self._mark_cancelled_locked(sequence)
                 return
 
             debug_frame = self._debug_frames.pop(sequence, None)
-            if self._pending_frame is not None:
-                dropped_sequence = self._pending_frame[0].header.sequence
-                self._mark_cancelled_locked(dropped_sequence)
-                self._debug_frames.pop(dropped_sequence, None)
-                if self.metrics is not None:
-                    self.metrics.try_increment("perception.worker_dropped_frames")
-            self._pending_frame = (image, debug_frame)
-            self._worker_condition.notify()
+            admission = self._worker_mailbox.put((image, debug_frame))
+            if not admission.accepted:
+                self._mark_cancelled_locked(sequence)
+                return
+            replaced = admission.replaced
+            if replaced is not None:
+                replaced_sequence = replaced[0].header.sequence
+                self._mark_cancelled_locked(replaced_sequence)
+                self._debug_frames.pop(replaced_sequence, None)
+
+        if replaced is not None:
+            replaced_key = self._frame_key(replaced[0].header)
+            if replaced_key is not None and self.pipeline_coordinator is not None:
+                self.pipeline_coordinator.finish_frame(
+                    replaced_key,
+                    status="superseded",
+                    reason=f"replaced by newer frame {sequence}",
+                    timestamp_ns=self.bus.clock.now_ns(),
+                )
+            if self.metrics is not None:
+                self.metrics.try_increment("perception.worker_dropped_frames")
+
         frame_key = self._frame_key(image.header)
         if frame_key is not None and self.pipeline_coordinator is not None:
             now_ns = self.bus.clock.now_ns()
@@ -482,13 +492,13 @@ class LanePerceptionNode(Node):
         with self._worker_condition:
             self._debug_frames.clear()
             self._debug_results.clear()
-            if self._pending_frame is not None:
-                pending_sequence = self._pending_frame[0].header.sequence
-                self._mark_cancelled_locked(pending_sequence)
-                self._pending_frame = None
+            pending = self._worker_mailbox.clear()
+            if pending is not None:
+                self._mark_cancelled_locked(pending[0].header.sequence)
             if self._processing_sequence is not None:
                 self._mark_cancelled_locked(self._processing_sequence)
             self._worker_condition.notify_all()
+        self._worker_mailbox.wake()
 
 
 class PhysicalPerceptionPipeline:
@@ -1186,6 +1196,8 @@ class PhysicalPerceptionPipeline:
                 "result_fresh": lane_age is not None and lane_age <= self.options.max_frame_age_ns,
                 "last_processed_sequence": self.perception_node.last_processed_sequence,
                 "last_error_sequence": self.perception_node.last_error_sequence,
+                "worker_manager": self.perception_node.worker_diagnostics()["lifecycle"],
+                "frame_mailbox": self.perception_node.worker_diagnostics()["mailbox"],
             },
             "arduino_telemetry_source": {
                 "configured": self.telemetry_node is not None,

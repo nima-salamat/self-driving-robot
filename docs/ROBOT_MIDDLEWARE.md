@@ -493,3 +493,30 @@ The initial implementation deliberately keeps the following constraints:
 - `--no-middleware` intentionally selects the legacy direct lane path. It does
   not modify City/Race behavior, controller ownership, Arduino serial ownership,
   firmware watchdog or E-stop behavior.
+
+
+## Latest-frame backpressure and worker lifecycle
+
+The physical required lane path uses a one-slot `LatestFrameMailbox` between
+the topic callback and the lane inference worker. The mailbox stores at most
+one unprocessed frame: a newer frame replaces the pending frame, the displaced
+frame is marked superseded, and counters expose accepted, replaced, taken,
+cleared and rejected-after-close samples. This bounds queue residence instead
+of allowing a slow detector to accumulate an image backlog. It is a policy for
+replaceable sensor samples only; commands, STOP signals, telemetry events and
+other non-droppable messages must use their own delivery contracts.
+
+`WorkerManager` owns the lane worker thread lifecycle. A worker receives a
+cooperative stop event, and mailbox wakeup breaks an idle wait during shutdown.
+A detector call already executing cannot be preempted. If it exceeds the
+configured shutdown timeout, the runtime reports the timeout and refuses to
+start a second worker while the old thread remains alive. The thread remains
+daemonized as before so a permanently blocked third-party detector cannot
+prevent process exit; this is fault reporting, not forced thread termination.
+
+The physical diagnostics graph exposes the worker lifecycle snapshot and
+mailbox counters under `input_health.lane_worker`. The worker remains separate
+from the cooperative middleware executor: it runs only the existing required
+lane inference callback. This does not introduce parallel executor callbacks,
+change the control-cycle sequence, or alter controller/Arduino Serial ownership,
+firmware watchdog, STOP policy or the physical emergency-stop path.

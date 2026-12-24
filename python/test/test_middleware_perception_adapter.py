@@ -117,6 +117,74 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "was not delivered"):
             pipeline.detect(stale_receipt)
 
+    def test_slow_worker_replaces_pending_frames_and_processes_latest(self):
+        class BlockingProcessor(FakeLaneProcessor):
+            def __init__(self):
+                super().__init__()
+                self.first_started = threading.Event()
+                self.release_first = threading.Event()
+
+            def detect(self, frame, debug_frame=None):
+                marker = int(frame[0, 0, 0])
+                if marker == 1:
+                    self.first_started.set()
+                    if not self.release_first.wait(1.5):
+                        raise RuntimeError("test timed out waiting to release first frame")
+                return super().detect(frame, debug_frame)
+
+        processor = BlockingProcessor()
+        pipeline, _ = self.make_pipeline(processor, debug=False)
+        first = pipeline.publish_capture(
+            np.full((4, 6, 3), 1, dtype=np.uint8)
+        )
+        first_result = []
+        first_error = []
+
+        def detect_first():
+            try:
+                first_result.append(pipeline.detect(first))
+            except Exception as exc:
+                first_error.append(exc)
+
+        waiter = threading.Thread(target=detect_first)
+        waiter.start()
+        self.assertTrue(processor.first_started.wait(0.5))
+
+        pipeline.publish_capture(np.full((4, 6, 3), 2, dtype=np.uint8))
+        deadline = time.monotonic() + 0.5
+        while (
+            pipeline.perception_node.worker_diagnostics()["mailbox"]["accepted"] < 2
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+        self.assertGreaterEqual(
+            pipeline.perception_node.worker_diagnostics()["mailbox"]["accepted"], 2
+        )
+
+        latest = pipeline.publish_capture(
+            np.full((4, 6, 3), 3, dtype=np.uint8)
+        )
+        deadline = time.monotonic() + 0.5
+        mailbox = pipeline.perception_node.worker_diagnostics()["mailbox"]
+        while mailbox["replaced"] < 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
+            mailbox = pipeline.perception_node.worker_diagnostics()["mailbox"]
+        self.assertGreaterEqual(mailbox["replaced"], 1)
+
+        processor.release_first.set()
+        waiter.join(1.0)
+        self.assertFalse(waiter.is_alive())
+        self.assertFalse(first_error, first_error)
+        self.assertEqual(first_result[0]["lane_type"], "both")
+
+        latest_result = pipeline.detect(latest)
+        self.assertEqual(latest_result["lane_type"], "both")
+        processed_markers = [int(call[0][0, 0, 0]) for call in processor.calls]
+        self.assertEqual(processed_markers, [1, 3])
+        self.assertEqual(
+            pipeline.perception_node.worker_diagnostics()["mailbox"]["replaced"], 1
+        )
+
     def test_detector_failure_is_reported_to_the_physical_cycle(self):
         pipeline, _ = self.make_pipeline(FakeLaneProcessor(fail=True), debug=False)
         frame = np.zeros((4, 6, 3), dtype=np.uint8)

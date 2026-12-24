@@ -307,3 +307,16 @@ wakeup strategy, not an asserted performance improvement. Compare it against
 `balanced` under the same Raspberry Pi workload before adopting it as a
 default. `FrameLease` remains an API-level opt-in; the physical runtime keeps
 safe copy mode until a measured buffer-pool/release contract is introduced.
+
+
+## Latest-frame mailbox and managed workers
+
+Physical lane perception uses a one-slot `LatestFrameMailbox` between the
+topic callback and inference worker. New samples replace an unprocessed sample;
+the displaced frame is marked superseded and accepted/replaced/taken/cleared
+counters are visible in diagnostics. This is only for replaceable sensor
+samples, never motor commands or reliable events.
+
+A shared `WorkerManager` owns the lane worker thread lifecycle. Shutdown wakes
+an idle mailbox wait, records worker errors, and reports blocked callbacks.
+A timed-out worker is not overlapped by a second worker during reactivation.
