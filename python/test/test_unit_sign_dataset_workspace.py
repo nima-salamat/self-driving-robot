@@ -259,6 +259,9 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 action_positions = [action_markup.index(f'id="{item}"') for item in action_ids]
                 self.assertEqual(action_positions, sorted(action_positions))
                 self.assertIn('height:clamp(220px,43vh,440px)', page)
+                self.assertIn('height:calc(100svh - 98px)', page)
+                self.assertIn('flex:1 1 auto', page)
+                self.assertIn('min-height:0', page)
                 self.assertIn('shell.clientHeight-12', scripts[0])
                 self.assertNotIn('class="model-toolbar"', page)
                 node = shutil.which("node")
