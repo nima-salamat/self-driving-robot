@@ -969,7 +969,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
                         class_id,
                         {
                             "source_session_id": "end-to-end-test",
-                            "source_frame_sequence": frame_sequence,
+                            "source_frame_sequence": (class_id * 5) + frame_sequence,
                         },
                     )
 
