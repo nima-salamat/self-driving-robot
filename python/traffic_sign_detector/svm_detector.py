@@ -1,202 +1,359 @@
-import cv2
-import numpy as np
+from __future__ import annotations
+
+import logging
 import os
 from pathlib import Path
+
+import cv2
+import numpy as np
 
 try:
     from base_config import BASE_DIR
 except ImportError:
     BASE_DIR = Path(__file__).resolve().parents[1]
 
-from train_sign_detector.labels import SIGN_NAMES
+from train_sign_detector.classification import (
+    LEGACY_FEATURE_VERSION,
+    extract_features,
+    load_model_metadata,
+    model_feature_version,
+)
+from train_sign_detector.labels import SIGN_LABELS, SIGN_NAMES
+
+
+logger = logging.getLogger(__name__)
 
 
 class TrafficSignDetector:
+    """Colour-proposal + HOG/HSV classifier for the project's six sign labels."""
+
     def __init__(self, model_path=None):
         self.SIGNS = list(SIGN_NAMES)
-        self.count = 0 
-        
+        self.count = 0
         self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        
-        winSize = (32, 32)
-        blockSize = (16, 16)
-        blockStride = (8, 8)
-        cellSize = (8, 8)
-        nbins = 9
-        
-        try:
-            self.hog = cv2.HOGDescriptor(winSize, blockSize, blockStride, cellSize, nbins, 1, 4.0, 0, 0.2, 0, 64)
-        except (TypeError, AttributeError):
-            self.hog = cv2.HOGDescriptor(winSize, blockSize, blockStride, cellSize, nbins)
-        
-        if model_path is None:
-            self.model_file = os.path.join(BASE_DIR, 'assets', 'svm_model.xml')
-        else:
-            self.model_file = model_path
-            
+
+        self.model_file = (
+            Path(BASE_DIR) / "assets" / "svm_model.xml"
+            if model_path is None else Path(model_path)
+        )
         self.model = None
         self.model_type = None
-        if os.path.exists(self.model_file):
+        self.feature_version = LEGACY_FEATURE_VERSION
+
+        if self.model_file.exists():
             try:
                 self.model = cv2.ml.SVM_load(str(self.model_file))
                 self.model_type = "svm"
             except Exception:
                 try:
                     self.model = cv2.ml.RTrees_load(str(self.model_file))
-                    self.model_type = "legacy-rtrees"
+                    self.model_type = "rtrees"
                 except Exception as exc:
-                    print(
-                        f"Warning: failed to load traffic-sign model "
-                        f"{self.model_file}: {exc}"
+                    logger.warning(
+                        "Could not load traffic-sign model %s: %s",
+                        self.model_file,
+                        exc,
                     )
         else:
-            alt_path = os.path.join(str(BASE_DIR), 'rf_model.xml')
-            if os.path.exists(alt_path):
-                self.model = cv2.ml.RTrees_load(alt_path)
-                self.model_type = "legacy-rtrees"
-            else:
-                print(
-                    f"Warning: Model file not found at "
-                    f"{self.model_file} or {alt_path}"
+            legacy_path = Path(BASE_DIR) / "rf_model.xml"
+            if legacy_path.exists():
+                try:
+                    self.model = cv2.ml.RTrees_load(str(legacy_path))
+                    self.model_file = legacy_path
+                    self.model_type = "rtrees"
+                except Exception as exc:
+                    logger.warning("Could not load legacy traffic-sign model: %s", exc)
+
+        if self.model is not None:
+            metadata = load_model_metadata(self.model_file)
+            metadata_path = self.model_file.with_suffix(
+                self.model_file.suffix + ".metadata.json"
+            )
+            if metadata_path.exists() and metadata is None:
+                logger.error(
+                    "Rejecting traffic-sign model with unreadable metadata: %s",
+                    metadata_path,
                 )
+                self.model = None
+            elif metadata is not None:
+                try:
+                    mapping = {
+                        int(key): value
+                        for key, value in metadata.get("class_mapping", {}).items()
+                    }
+                except (AttributeError, TypeError, ValueError):
+                    mapping = {}
+                expected_type = metadata.get("model_type")
+                valid = (
+                    expected_type == self.model_type
+                    and mapping == SIGN_LABELS
+                    and metadata.get("feature_version", LEGACY_FEATURE_VERSION)
+                    in {
+                        LEGACY_FEATURE_VERSION,
+                        "hs-hist-hog-clahe-v2",
+                    }
+                )
+                if not valid:
+                    logger.error(
+                        "Rejecting traffic-sign model with incompatible metadata: %s",
+                        self.model_file,
+                    )
+                    self.model = None
+                else:
+                    self.feature_version = model_feature_version(self.model_file)
+            else:
+                # The checked-in Random Trees model predates feature metadata and
+                # was trained with the original 580-value feature vector.
+                self.feature_version = LEGACY_FEATURE_VERSION
+
+        if self.model is None:
+            logger.warning(
+                "Traffic-sign model unavailable or incompatible: %s",
+                self.model_file,
+            )
+        else:
+            logger.info(
+                "Loaded traffic-sign %s model using feature contract %s",
+                self.model_type,
+                self.feature_version,
+            )
 
     def extract_features(self, image):
-        img_resized = cv2.resize(image, (32, 32))
-        
-        hsv = cv2.cvtColor(img_resized, cv2.COLOR_BGR2HSV)
-        hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
-        cv2.normalize(hist, hist)
-        color_features = hist.flatten()
-        
-        gray = cv2.cvtColor(img_resized, cv2.COLOR_BGR2GRAY)
-        hog_features = self.hog.compute(gray).flatten()
-        
-        combined_features = np.concatenate((color_features, hog_features))
-        return combined_features.astype(np.float32)
+        return extract_features(image, self.feature_version)
 
     def get_label(self, image):
-        if self.model is None or image is None or image.size == 0: 
-            return 0 
+        if self.model is None or image is None or getattr(image, "size", 0) == 0:
+            return 0
         try:
             features = self.extract_features(image)
-            _, result = self.model.predict(np.array([features]))
-            return int(result[0][0])
-        except Exception as e:
-            print(f"Prediction error: {e}")
-            return 0 
+            _, result = self.model.predict(
+                np.asarray([features], dtype=np.float32)
+            )
+            label = int(result[0][0])
+            return label if label in SIGN_LABELS else 0
+        except Exception:
+            logger.exception("Traffic-sign prediction failed")
+            return 0
 
     def get_roi(self, frame):
-        height, width = frame.shape[:2]
-        top_crop = int(height * 0.1)  
-        bottom_crop = int(height * 0.8) 
-        return top_crop, bottom_crop
+        height, _width = frame.shape[:2]
+        return int(height * 0.10), max(int(height * 0.10) + 1, int(height * 0.80))
 
-    def apply_clahe(self, img):
-        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-        l, a, b = cv2.split(lab)
-        l_clahe = self.clahe.apply(l)
-        lab_clahe = cv2.merge((l_clahe, a, b))
-        return cv2.cvtColor(lab_clahe, cv2.COLOR_LAB2BGR)
-
-    def extract_color_and_edge_mask(self, img):
-        enhanced_img = self.apply_clahe(img)
-        
-        hsv = cv2.cvtColor(enhanced_img, cv2.COLOR_BGR2HSV)
-        mask_red = cv2.bitwise_or(
-            cv2.inRange(hsv, np.array([0, 70, 50]), np.array([10, 255, 255])), 
-            cv2.inRange(hsv, np.array([170, 70, 50]), np.array([180, 255, 255]))
+    def apply_clahe(self, image):
+        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+        luminance, a_channel, b_channel = cv2.split(lab)
+        enhanced = self.clahe.apply(luminance)
+        return cv2.cvtColor(
+            cv2.merge((enhanced, a_channel, b_channel)),
+            cv2.COLOR_LAB2BGR,
         )
-        mask_blue = cv2.inRange(hsv, np.array([100, 100, 50]), np.array([140, 255, 255]))
-        color_mask = cv2.bitwise_or(mask_red, mask_blue)
-        color_mask = cv2.dilate(color_mask, np.ones((5,5), np.uint8), iterations=1)
 
-        gray = cv2.cvtColor(enhanced_img, cv2.COLOR_BGR2GRAY)
-        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-        edge_mask = cv2.Canny(blurred, 40, 120)
-        
-        combined_mask = cv2.bitwise_and(edge_mask, edge_mask, mask=color_mask)
-        combined_mask = cv2.morphologyEx(combined_mask, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8))
-        
-        return combined_mask
+    def extract_color_and_edge_mask(self, image):
+        """Create filled colour regions for candidate extraction.
+
+        The previous edge-intersection mask retained only thin Canny contours.
+        Its contour area was therefore not a stable estimate of sign size.
+        """
+        enhanced = self.apply_clahe(image)
+        hsv = cv2.cvtColor(enhanced, cv2.COLOR_BGR2HSV)
+
+        red_low = cv2.inRange(
+            hsv, np.array([0, 45, 28]), np.array([12, 255, 255])
+        )
+        red_high = cv2.inRange(
+            hsv, np.array([168, 45, 28]), np.array([180, 255, 255])
+        )
+        blue = cv2.inRange(
+            hsv, np.array([92, 45, 28]), np.array([145, 255, 255])
+        )
+        colour_mask = cv2.bitwise_or(cv2.bitwise_or(red_low, red_high), blue)
+
+        close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        colour_mask = cv2.morphologyEx(
+            colour_mask, cv2.MORPH_CLOSE, close_kernel, iterations=1
+        )
+        colour_mask = cv2.morphologyEx(
+            colour_mask, cv2.MORPH_OPEN, open_kernel, iterations=1
+        )
+        return colour_mask
+
+    @staticmethod
+    def _intersection_over_union(first, second):
+        ax1, ay1, ax2, ay2 = first
+        bx1, by1, bx2, by2 = second
+        ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+        ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+        intersection = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+        if not intersection:
+            return 0.0
+        first_area = max(0, ax2 - ax1) * max(0, ay2 - ay1)
+        second_area = max(0, bx2 - bx1) * max(0, by2 - by1)
+        union = first_area + second_area - intersection
+        return intersection / union if union else 0.0
+
+    def find_sign_candidates(self, image, original_image, mask, offset_y=0):
+        """Return multiple plausible crops instead of only the largest contour."""
+        contours, _ = cv2.findContours(
+            mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        image_height, image_width = image.shape[:2]
+        minimum_area = max(70, int(image_height * image_width * 0.00006))
+        minimum_dimension = max(10, int(min(image_height, image_width) * 0.012))
+        candidates = []
+
+        for contour in contours:
+            area = float(cv2.contourArea(contour))
+            if area < minimum_area:
+                continue
+
+            x, y, width, height = cv2.boundingRect(contour)
+            if width < minimum_dimension or height < minimum_dimension:
+                continue
+
+            aspect_ratio = width / float(height)
+            if aspect_ratio < 0.50 or aspect_ratio > 1.70:
+                continue
+
+            hull_area = float(cv2.contourArea(cv2.convexHull(contour)))
+            if hull_area <= 0:
+                continue
+            solidity = area / hull_area
+            fill_ratio = area / float(width * height)
+            if solidity < 0.52 or fill_ratio < 0.18:
+                continue
+
+            pad_x = max(3, int(round(width * 0.10)))
+            pad_y = max(3, int(round(height * 0.10)))
+            left = max(0, x - pad_x)
+            top = max(0, y - pad_y)
+            right = min(image_width, x + width + pad_x)
+            bottom = min(image_height, y + height + pad_y)
+
+            real_top = max(0, top + int(offset_y))
+            real_bottom = min(original_image.shape[0], bottom + int(offset_y))
+            real_left = max(0, left)
+            real_right = min(original_image.shape[1], right)
+            if real_right <= real_left or real_bottom <= real_top:
+                continue
+
+            coordinate = (real_left, real_top, real_right, real_bottom)
+            crop = original_image[real_top:real_bottom, real_left:real_right]
+            if crop.size == 0:
+                continue
+
+            if any(
+                self._intersection_over_union(coordinate, previous["bounds"]) > 0.68
+                for previous in candidates
+            ):
+                continue
+            candidates.append({
+                "bounds": coordinate,
+                "coordinate": [(real_left, real_top), (real_right, real_bottom)],
+                "crop": crop.copy(),
+                "area": area,
+            })
+
+        candidates.sort(key=lambda item: item["area"], reverse=True)
+        return candidates[:30]
 
     def find_robust_signs(self, image, original_image, mask, offset_y):
-        cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
-        best_coordinate = None
-        best_sign = None
-        best_score = 0
-        
-        for c in cnts:
-            area = cv2.contourArea(c)
-            if area < 300: 
-                continue 
-                
-            x, y, w, h = cv2.boundingRect(c)
-            aspect_ratio = float(w) / h
-            if aspect_ratio < 0.6 or aspect_ratio > 1.4: 
-                continue
+        """Compatibility helper returning the largest proposal, if any."""
+        candidates = self.find_sign_candidates(
+            image, original_image, mask, offset_y
+        )
+        if not candidates:
+            return None, None
+        return candidates[0]["crop"], candidates[0]["coordinate"]
 
-            hull = cv2.convexHull(c)
-            hull_area = cv2.contourArea(hull)
-            if hull_area == 0: 
-                continue
-            solidity = float(area) / hull_area
-            
-            if solidity > 0.7 and area > best_score:
-                best_score = area
-                pad = 5
-                left, top = max(0, x-pad), max(0, y-pad)
-                right, bottom = min(image.shape[1], x+w+pad), min(image.shape[0], y+h+pad)
-                
-                real_top = top + offset_y
-                real_bottom = bottom + offset_y
-                
-                best_coordinate = [(left, real_top), (right, real_bottom)]
-                best_sign = original_image[real_top:real_bottom, left:right]
+    def process_frame(
+        self,
+        original_image,
+        debug_frame=None,
+        confidence_threshold=None,
+        target_sign_types=None,
+    ):
+        """Classify every plausible proposal and expose all accepted detections.
 
-        return best_sign, best_coordinate
-
-    def process_frame(self, original_image, debug_frame=None):
+        OpenCV multi-class SVM decision values are not calibrated probabilities;
+        confidence_threshold is accepted for adapter compatibility but is not
+        falsely presented as a probability cutoff.
+        """
         self.count += 1
-        
+        empty_result = {
+            "coordinate": None,
+            "binary_mask": None,
+            "sign_type": -1,
+            "confidence": None,
+            "text": "",
+            "detections": [],
+            "candidate_count": 0,
+            "model_type": self.model_type,
+            "debug_frame": debug_frame,
+        }
+        if (
+            original_image is None
+            or getattr(original_image, "size", 0) == 0
+            or getattr(original_image, "ndim", 0) != 3
+            or original_image.shape[2] != 3
+        ):
+            return empty_result
+
         top_y, bottom_y = self.get_roi(original_image)
         roi_frame = original_image[top_y:bottom_y, :]
-        
-        binary_mask = self.extract_color_and_edge_mask(roi_frame)
-        
-        sign, coordinate = self.find_robust_signs(roi_frame, original_image, binary_mask, top_y)
-        
-        text = ""
-        sign_type = -1
-        
-        if sign is not None and sign.size > 0:
-            sign_type = self.get_label(sign)
-            
-            if 0 < sign_type < len(self.SIGNS):
-                text = self.SIGNS[sign_type]
-                
-                output_dir = Path(BASE_DIR) / "signs_output"
-                output_dir.mkdir(parents=True, exist_ok=True)
-                cv2.imwrite(
-                    str(output_dir / f"{self.count}_{text}.png"),
-                    sign,
-                )
-                
-                if debug_frame is not None:
-                    cv2.rectangle(debug_frame, coordinate[0], coordinate[1], (0, 255, 0), 2)
-                    
-                    cv2.putText(debug_frame, text, (coordinate[0][0], coordinate[0][1]-10),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
-            else:
-                sign_type = -1
+        if roi_frame.size == 0:
+            return empty_result
 
-        full_binary = np.zeros(original_image.shape[:2], dtype=np.uint8)
-        full_binary[top_y:bottom_y, :] = binary_mask
-        print(text)
+        binary_mask = self.extract_color_and_edge_mask(roi_frame)
+        candidates = self.find_sign_candidates(
+            roi_frame, original_image, binary_mask, top_y
+        )
+        allowed = (
+            None if target_sign_types is None
+            else {int(value) for value in target_sign_types}
+        )
+
+        detections = []
+        for candidate in candidates:
+            sign_type = self.get_label(candidate["crop"])
+            if sign_type <= 0 or sign_type not in SIGN_LABELS:
+                continue
+            if allowed is not None and sign_type not in allowed:
+                continue
+            detections.append({
+                "coordinate": candidate["coordinate"],
+                "sign_type": sign_type,
+                "text": SIGN_LABELS[sign_type],
+                "area": candidate["area"],
+            })
+
+        full_mask = np.zeros(original_image.shape[:2], dtype=np.uint8)
+        full_mask[top_y:bottom_y, :] = binary_mask
+
+        primary = max(detections, key=lambda item: item["area"]) if detections else None
+        if debug_frame is not None:
+            for detection in detections:
+                first, second = detection["coordinate"]
+                cv2.rectangle(debug_frame, first, second, (0, 255, 0), 2)
+                cv2.putText(
+                    debug_frame,
+                    detection["text"],
+                    (first[0], max(15, first[1] - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.65,
+                    (0, 255, 0),
+                    2,
+                    cv2.LINE_AA,
+                )
+
         return {
-            "coordinate": coordinate,
-            "binary_mask": full_binary,
-            "sign_type": sign_type,
-            "text": text,
-            "debug_frame": debug_frame 
+            "coordinate": primary["coordinate"] if primary else None,
+            "binary_mask": full_mask,
+            "sign_type": primary["sign_type"] if primary else -1,
+            "confidence": None,
+            "text": primary["text"] if primary else "",
+            "detections": detections,
+            "candidate_count": len(candidates),
+            "model_type": self.model_type,
+            "debug_frame": debug_frame,
         }
