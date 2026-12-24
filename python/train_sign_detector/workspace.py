@@ -380,13 +380,27 @@ class SignDatasetWorkspaceServer:
                 self._test_jpeg = None
                 self._test_sequence = None
                 self._test_result = None
+                self._test_candidate_frames.clear()
                 self._test_error = None
 
             accuracy = report.get("accuracy") if isinstance(report, dict) else None
+            open_set = report.get("open_set") if isinstance(report, dict) else None
+            open_set_message = ""
+            if isinstance(open_set, dict):
+                open_set_message = (
+                    " Open-set rejection calibrated; held-out "
+                    f"{open_set.get('rejected_samples', 0)}/"
+                    f"{open_set.get('accepted_samples', 0) + open_set.get('rejected_samples', 0)} "
+                    "candidates rejected, STOP precision "
+                    f"{float(open_set.get('stop_precision', 0.0)):.2f}."
+                )
             self._set_training_state(
                 status="completed",
                 phase="Training complete",
-                message="SVM trained and runtime detector loaded successfully.",
+                message=(
+                    "SVM trained and runtime detector loaded successfully."
+                    + open_set_message
+                ),
                 accuracy=accuracy,
                 report=report,
                 error=None,
@@ -830,6 +844,9 @@ class SignDatasetWorkspaceServer:
                 sequence = self._test_sequence
                 result = dict(self._test_result or {})
                 count = int(result.get("detection_count", 0))
+                candidate_count = int(result.get("candidate_count", 0))
+                rejected_count = int(result.get("rejected_count", 0))
+                rejection_enabled = bool(result.get("rejection_enabled", False))
                 width = int(result.get("width", 0))
                 height = int(result.get("height", 0))
                 fps = self._test_fps
@@ -846,6 +863,9 @@ class SignDatasetWorkspaceServer:
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["X-Frame-Sequence"] = str(sequence)
             response.headers["X-Detection-Count"] = str(count)
+            response.headers["X-Candidate-Count"] = str(candidate_count)
+            response.headers["X-Rejected-Count"] = str(rejected_count)
+            response.headers["X-Rejection-Enabled"] = "1" if rejection_enabled else "0"
             response.headers["X-Test-FPS"] = f"{fps:.2f}"
             response.headers["X-Frame-Width"] = str(width)
             response.headers["X-Frame-Height"] = str(height)
