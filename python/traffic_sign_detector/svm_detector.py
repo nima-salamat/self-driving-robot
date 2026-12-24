@@ -43,6 +43,7 @@ class TrafficSignDetector:
         self.rejection_calibration = None
         self.rejection_enabled = False
         self.rejection_status = "legacy model: open-set rejection unavailable"
+        self.hide_rejected_debug = False
 
         if self.model_file.exists():
             try:
@@ -139,6 +140,10 @@ class TrafficSignDetector:
                 self.feature_version,
                 self.rejection_status,
             )
+
+    def set_debug_overlay_options(self, *, hide_rejected=False):
+        """Hide rejected SVM annotations only; preserve all detector decisions."""
+        self.hide_rejected_debug = bool(hide_rejected)
 
     def extract_features(self, image):
         return extract_features(image, self.feature_version)
@@ -449,7 +454,9 @@ class TrafficSignDetector:
                     "novelty_ratio": decision["distance_ratio"],
                 })
 
-            if debug_frame is not None:
+            if debug_frame is not None and (
+                accepted or not self.hide_rejected_debug
+            ):
                 first, second = candidate["coordinate"]
                 color = (0, 210, 0) if accepted else (0, 165, 255)
                 detail = f"{'ACCEPT' if accepted else 'REJECT'} {predicted_text}"
