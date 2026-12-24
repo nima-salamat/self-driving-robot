@@ -81,6 +81,7 @@ class StreamControlsMixin:
             "error": False, "lane_type": False, "speed": False,
             "confidence": False, "obstacle": False,
                 "servo_guide": True, "candidate_labels": True,
+                "hide_reject_error": False,
         }
         }
         if os.path.exists(fname):
