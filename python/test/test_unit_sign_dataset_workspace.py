@@ -988,7 +988,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             rng = np.random.default_rng(2026)
 
             for class_id in (0, 1):
-                for frame_sequence in range(5):
+                for frame_sequence in range(8):
                     image = np.zeros((40, 40, 3), dtype=np.uint8)
                     if class_id == 1:
                         points = np.asarray(
@@ -1009,7 +1009,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
                         class_id,
                         {
                             "source_session_id": "end-to-end-test",
-                            "source_frame_sequence": (class_id * 5) + frame_sequence,
+                            "source_frame_sequence": (class_id * 8) + frame_sequence,
                         },
                     )
 
@@ -1031,7 +1031,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             self.assertEqual(metadata["open_set_rejection"]["algorithm"], "class-knn-envelope-v1")
             self.assertTrue(metadata["open_set_rejection"]["fingerprint"])
             self.assertEqual(report["validation_groups"], 2)
-            self.assertEqual(report["training_groups"], 8)
+            self.assertEqual(report["training_groups"], 14)
             self.assertIn("open_set", report)
 
             detector = TrafficSignDetector(model_path=model_file)
