@@ -896,6 +896,46 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 base_url="http://localhost",
             )
             self.assertEqual(duplicate.status_code, 409)
+
+            workspace._test_candidate_frames[44].append({
+                "diagnostic": {**diagnostic, "index": 4},
+                "jpeg": encoded.tobytes(),
+                "saved": False,
+            })
+            workspace._training_thread = mock.Mock()
+            workspace._training_thread.is_alive.return_value = True
+            blocked = client.post(
+                "/api/test/save-negative",
+                json={"frame_sequence": 44, "candidate_index": 4},
+                base_url="http://localhost",
+            )
+            self.assertEqual(blocked.status_code, 409)
+            self.assertEqual(workspace.store.count(0), 1)
+            workspace.stop()
+
+    def test_normal_sample_save_is_blocked_while_training_is_running(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            workspace._publish(np.full((60, 80, 3), 90, dtype=np.uint8))
+            workspace._training_thread = mock.Mock()
+            workspace._training_thread.is_alive.return_value = True
+            client = workspace.create_app().test_client()
+            response = client.post(
+                "/api/samples",
+                json={
+                    "class_id": 1,
+                    "frame_sequence": 1,
+                    "bbox": {"x1": 8, "y1": 8, "x2": 34, "y2": 34},
+                    "technique": "natural",
+                    "lighting": "unknown",
+                    "view_angle": "front",
+                    "padding_percent": 0,
+                    "note": "must not mutate a training snapshot",
+                },
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 409, response.get_json())
+            self.assertEqual(workspace.store.count(), 0)
             workspace.stop()
 
 
