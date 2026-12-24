@@ -725,6 +725,8 @@ function renderDeleteReview(){
  const queued=Array.from(selectedSamples.values());
  $("delete_review_count").textContent=String(queued.length);
  $("confirm_bulk_delete").disabled=queued.length===0||bulkDeleteBusy;
+ $("delete_review_close").disabled=bulkDeleteBusy;
+ $("cancel_bulk_delete").disabled=bulkDeleteBusy;
  $("confirm_bulk_delete").textContent=bulkDeleteBusy?"Deleting…":"Delete "+queued.length+" selected file"+(queued.length===1?"":"s");
  queued.forEach(item=>{
   const row=document.createElement("div");row.className="delete-review-row";
@@ -733,7 +735,7 @@ function renderDeleteReview(){
   const filename=document.createElement("strong");filename.textContent=item.filename;
   const details=document.createElement("small");details.textContent=item.class_id+" · "+item.label+" · "+(Number(item.size_bytes||0)/1024).toFixed(1)+" KB";
   copy.append(filename,details);
-  const remove=document.createElement("button");remove.className="queue-remove";remove.type="button";remove.textContent="Remove";
+  const remove=document.createElement("button");remove.className="queue-remove";remove.type="button";remove.textContent="Remove";remove.disabled=bulkDeleteBusy;
   remove.onclick=()=>{
    selectedSamples.delete(sampleKey(item));
    updateFileSelectionToolbar();
@@ -749,7 +751,8 @@ function openDeleteReview(){
  renderDeleteReview();
  $("delete_review_modal").classList.add("show");
 }
-function closeDeleteReview(){
+function closeDeleteReview(force=false){
+ if(bulkDeleteBusy&&!force)return;
  $("delete_review_modal").classList.remove("show");
 }
 async function confirmBulkDelete(){
@@ -763,7 +766,7 @@ async function confirmBulkDelete(){
   const deleted=result.deleted||[];
   deleted.forEach(item=>selectedSamples.delete(String(item.class_id)+"/"+item.filename));
   selectionAnchorKey=null;
-  closeDeleteReview();
+  closeDeleteReview(true);
   banner(result.message||("Deleted "+deleted.length+" samples."),"success");
   await refreshGallery();
  }catch(error){
@@ -852,9 +855,9 @@ function openSample(item){
 function closeModal(){$("sample_modal").classList.remove("show");$("modal_image").removeAttribute("src");selectedSample=null;}
 $("modal_close").onclick=closeModal;
 $("sample_modal").onclick=e=>{if(e.target===$("sample_modal"))closeModal();};
-$("delete_review_close").onclick=closeDeleteReview;
-$("cancel_bulk_delete").onclick=closeDeleteReview;
-$("delete_review_modal").onclick=e=>{if(e.target===$("delete_review_modal"))closeDeleteReview();};
+$("delete_review_close").onclick=()=>closeDeleteReview();
+$("cancel_bulk_delete").onclick=()=>closeDeleteReview();
+$("delete_review_modal").onclick=e=>{if(e.target===$("delete_review_modal")&&!bulkDeleteBusy)closeDeleteReview();};
 $("confirm_bulk_delete").onclick=confirmBulkDelete;
 $("select_all_filtered").onclick=selectAllFilteredSamples;
 $("clear_file_selection").onclick=clearFileSelection;
