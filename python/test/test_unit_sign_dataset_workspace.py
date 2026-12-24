@@ -285,7 +285,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             response = client.get(
                 "/api/test/frame.jpg", base_url="http://localhost"
             )
-            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            self.assertEqual(response.status_code, 200, response.data[:200])
             self.assertEqual(response.mimetype, "image/jpeg")
             self.assertEqual(response.headers["X-Detection-Count"], "1")
             self.assertEqual(response.headers["X-Frame-Sequence"], "1")
