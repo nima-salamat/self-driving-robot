@@ -26,14 +26,16 @@ class PerceptionFrameRejected(RuntimeError):
 
     recoverable_perception_frame = True
 
-    def __init__(self, reason, *, sequence=None, terminal_status="rejected"):
+    def __init__(
+        self, reason, *, sequence=None, terminal_status="rejected", message=None
+    ):
         if terminal_status not in {"rejected", "superseded"}:
             raise ValueError("terminal_status must be rejected or superseded")
         self.reason = str(reason)[:256]
         self.sequence = sequence
         self.terminal_status = terminal_status
-        detail = self.reason
-        if sequence is not None:
+        detail = message if message is not None else self.reason
+        if message is None and sequence is not None:
             detail = f"frame {sequence}: {detail}"
         super().__init__(detail)
 
@@ -1081,6 +1083,10 @@ class PhysicalPerceptionPipeline:
                     f"superseded by newer frame {latest_sequence}",
                     sequence=receipt.sequence,
                     terminal_status="superseded",
+                    message=(
+                        f"frame {receipt.sequence} was not delivered; "
+                        f"newer frame {latest_sequence} superseded it"
+                    ),
                 )
 
             debug_was_staged = receipt.sequence in self._staged_debug_sequences
@@ -1145,9 +1151,10 @@ class PhysicalPerceptionPipeline:
                 )
             if rejected:
                 raise PerceptionFrameRejected(
-                    f"{self.mode} lane frame rejected: {reason}",
+                    reason,
                     sequence=receipt.sequence,
                     terminal_status=terminal_status,
+                    message=f"{self.mode} lane frame rejected: {reason}",
                 ) from error
             raise RuntimeError(
                 f"{self.mode} lane detector failed for frame {receipt.sequence}: "
