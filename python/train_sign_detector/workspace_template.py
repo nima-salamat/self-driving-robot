@@ -300,7 +300,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
     <div class="file-selection-bar" id="file_selection_bar">
      <span class="file-selection-status" id="selection_status"><strong>0</strong> selected</span>
      <div class="file-selection-actions">
-      <button id="select_all_filtered" type="button">Select all in view</button>
+      <button id="select_all_filtered" type="button">Select all matching</button>
       <button id="clear_file_selection" type="button" disabled>Clear selection</button>
       <button id="review_bulk_delete" class="danger" type="button" disabled>Review delete list</button>
      </div>
@@ -990,7 +990,7 @@ document.addEventListener("keydown",event=>{
  if(event.key==="Escape"){closeDeleteReview();closeModal();clearSelection();resumeLiveStream();return;}
  const tag=(event.target&&event.target.tagName||"").toLowerCase();
  if(["input","textarea","select"].includes(tag))return;
- if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a"){event.preventDefault();selectAllFilteredSamples();return;}
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a"&&event.target.closest&&event.target.closest(".gallery-panel")){event.preventDefault();selectAllFilteredSamples();return;}
  if(/^[0-5]$/.test(event.key)){chooseLabel(event.key);return;}
  if(event.key==="Enter"&&!$("save_sample").disabled){$("save_sample").click();}
 });
