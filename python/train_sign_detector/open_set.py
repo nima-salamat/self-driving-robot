@@ -8,6 +8,7 @@ The distance ratio is a novelty diagnostic, not a probability.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 from pathlib import Path
@@ -160,14 +161,27 @@ def classify_with_envelope(
     }
 
 
+def _calibration_fingerprint(features, labels):
+    digest = hashlib.sha256()
+    digest.update(np.asarray(features, dtype=np.float32).tobytes(order="C"))
+    digest.update(np.asarray(labels, dtype=np.int32).tobytes(order="C"))
+    return digest.hexdigest()
+
+
 def save_calibration(model_file, features, labels, calibration):
-    """Atomically persist numeric references; never requires pickle loading."""
+    """Atomically persist numeric references; never requires pickle loading.
+
+    The fingerprint binds the sidecar to the metadata written for this model.
+    It prevents a partially completed retrain from pairing a stale threshold
+    configuration with a newly replaced reference archive (or vice versa).
+    """
     path = Path(str(model_file) + ".rejection.npz")
     path.parent.mkdir(parents=True, exist_ok=True)
     feature_matrix = _as_feature_matrix(features)
     class_labels = np.asarray(labels, dtype=np.int32).reshape(-1)
     if len(class_labels) != len(feature_matrix):
         raise ValueError("Open-set calibration feature and label counts do not match.")
+    fingerprint = _calibration_fingerprint(feature_matrix, class_labels)
 
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
@@ -180,6 +194,7 @@ def save_calibration(model_file, features, labels, calibration):
                 stream,
                 features=feature_matrix,
                 labels=class_labels,
+                fingerprint=np.asarray(fingerprint),
             )
             stream.flush()
             os.fsync(stream.fileno())
@@ -190,7 +205,7 @@ def save_calibration(model_file, features, labels, calibration):
         except OSError:
             pass
         raise
-    return path
+    return path, fingerprint
 
 
 def load_calibration(model_file, metadata):
@@ -204,7 +219,16 @@ def load_calibration(model_file, metadata):
         with np.load(path, allow_pickle=False) as archive:
             features = _as_feature_matrix(archive["features"])
             labels = np.asarray(archive["labels"], dtype=np.int32).reshape(-1)
+            fingerprint = str(np.asarray(archive["fingerprint"]).item())
     except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+    expected_fingerprint = settings.get("fingerprint")
+    if (
+        not isinstance(expected_fingerprint, str)
+        or fingerprint != expected_fingerprint
+        or fingerprint != _calibration_fingerprint(features, labels)
+    ):
         return None
 
     if len(features) != len(labels):
