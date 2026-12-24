@@ -545,10 +545,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 banner_index = page.index('id="banner"')
                 self.assertGreater(banner_index, page.index("</main>"))
                 self.assertIn('class="toast-host"', page)
-                self.assertRegex(
-                    page,
-                    r"\.toast-host\\{[^}]*position:fixed[^}]*pointer-events:none",
-                )
+                self.assertIn(".toast-host{position:fixed;", page)
+                self.assertIn("pointer-events:none}", page)
                 self.assertIn(".toast.show{", page)
                 self.assertIn('role="status"', page)
                 # The visibility control must stay outside the Test Mode-only
