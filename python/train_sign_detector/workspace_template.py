@@ -257,7 +257,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  .workspace-grid{grid-template-columns:1fr}
  .frame-shell{height:clamp(240px,48vh,420px)}
  .side-panel{display:grid;grid-template-columns:1fr 1fr;align-items:start}
- .side-panel .side-title,.side-panel .compact-field,.side-panel .note-field,.side-panel .selection-info,.side-panel .selection-actions{grid-column:1/-1}
+ .side-panel .side-title,.side-panel .compact-field,.side-panel .context-fields,.side-panel .note-field,.side-panel .selection-info,.side-panel .selection-actions{grid-column:1/-1}
  .side-shortcuts{font-size:9px}
 }
 @media(max-width:700px){
