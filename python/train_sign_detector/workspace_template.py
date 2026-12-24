@@ -117,6 +117,25 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .gallery-path{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px;color:var(--muted);font-size:11px}
 .gallery-path b{color:#dbe6f5}
 .gallery-content{min-height:245px}
+.file-selection-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:rgba(7,13,23,.32)}
+.file-selection-status{font-size:11px;color:var(--muted)}
+.file-selection-status strong{color:#e1edf9;font-variant-numeric:tabular-nums}
+.file-selection-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.file-selection-actions button{min-height:30px;padding:5px 9px;font-size:10px}
+.file-selection-actions button:disabled{opacity:.42;cursor:not-allowed}
+.bulk-delete-card{width:min(720px,100%);max-height:88vh;overflow:hidden;background:#101a2a;border:1px solid var(--line);border-radius:15px;box-shadow:0 25px 80px rgba(0,0,0,.55);display:flex;flex-direction:column}
+.delete-review-intro{padding:12px 16px;color:var(--muted);font-size:11px;border-bottom:1px solid var(--line)}
+.delete-review-intro strong{display:block;color:#f2d6d9;font-size:13px;margin-bottom:4px}
+.delete-review-list{padding:8px 14px;overflow:auto;min-height:90px}
+.delete-review-row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;gap:11px;padding:8px 2px;border-bottom:1px solid rgba(148,163,184,.12)}
+.delete-review-row:last-child{border-bottom:0}
+.delete-review-row img{width:52px;height:44px;object-fit:contain;background:#080f1c;border-radius:6px}
+.delete-review-copy{min-width:0}
+.delete-review-copy strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e3edf8;font-size:11px}
+.delete-review-copy small{display:block;color:var(--muted);font-size:10px;margin-top:3px}
+.queue-remove{min-height:28px;padding:4px 8px;color:#ffd9df;border-color:rgba(244,119,135,.3);font-size:10px}
+.bulk-delete-card .modal-actions{border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:520px){.file-selection-bar{align-items:flex-start}.file-selection-actions{width:100%}.file-selection-actions button{flex:1}.delete-review-row{grid-template-columns:44px minmax(0,1fr) auto}.delete-review-row img{width:44px;height:40px}}
 .folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
 .folder-card{padding:0;overflow:hidden;text-align:left;background:#0b1422;border-radius:11px}
 .folder-preview{height:104px;background:#101d2e;display:grid;place-items:center;overflow:hidden}
@@ -126,8 +145,13 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .folder-card-info strong{font-size:11px}.folder-card-info small{color:var(--muted);font-size:10px}
 .sample-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:11px}
 .sample-card{background:#0b1422;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;transition:border-color .14s,transform .14s}
+.sample-card.selected{border-color:rgba(65,201,232,.88);box-shadow:0 0 0 1px rgba(65,201,232,.28)}
+.sample-select{position:absolute;top:8px;left:8px;z-index:2;width:19px;height:19px;margin:0;accent-color:#42cbe4;cursor:pointer;filter:drop-shadow(0 1px 3px rgba(0,0,0,.7))}
+.sample-list-select{width:17px;height:17px;margin:0 7px 0 0;vertical-align:middle;accent-color:#42cbe4;cursor:pointer}
+.sample-details .select-cell{width:38px;text-align:center}
+.sample-details .select-cell input{width:16px;height:16px;accent-color:#42cbe4;cursor:pointer}
 .sample-card:hover{border-color:rgba(65,201,232,.5);transform:translateY(-2px)}
-.sample-thumb{height:132px;background:#101b2b;display:grid;place-items:center;overflow:hidden}
+.sample-thumb{position:relative;height:132px;background:#101b2b;display:grid;place-items:center;overflow:hidden}
 .sample-thumb img{width:100%;height:100%;object-fit:contain;padding:5px}
 .sample-info{padding:8px 9px;min-width:0}
 .sample-name{font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -273,6 +297,14 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
       <button id="gallery_home" class="dataset-home" type="button" title="Return to dataset root">⌂ Dataset Home</button>
      </div>
     </div>
+    <div class="file-selection-bar" id="file_selection_bar">
+     <span class="file-selection-status" id="selection_status"><strong>0</strong> selected</span>
+     <div class="file-selection-actions">
+      <button id="select_all_filtered" type="button">Select all in view</button>
+      <button id="clear_file_selection" type="button" disabled>Clear selection</button>
+      <button id="review_bulk_delete" class="danger" type="button" disabled>Review delete list</button>
+     </div>
+    </div>
     <div id="gallery_content" class="gallery-content"><div class="empty-state"><strong>Loading dataset…</strong>Reading sample folders.</div></div>
     <div class="pagination"><span id="page_label">—</span><span class="pagination-controls"><button id="page_prev" disabled>Previous</button><button id="page_next" disabled>Next</button></span></div>
    </div>
@@ -292,12 +324,31 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
  </div>
 </div>
 
+<div class="modal" id="delete_review_modal">
+ <div class="bulk-delete-card">
+  <div class="modal-head">
+   <div class="modal-title">Review files before deletion</div>
+   <button id="delete_review_close" type="button">Close ✕</button>
+  </div>
+  <div class="delete-review-intro">
+   <strong><span id="delete_review_count">0</span> files will be permanently deleted</strong>
+   Check the thumbnails, class folders and filenames below. Remove anything from this queue before confirming.
+  </div>
+  <div class="delete-review-list" id="delete_review_list"></div>
+  <div class="modal-actions">
+   <button id="cancel_bulk_delete" type="button">Cancel</button>
+   <button id="confirm_bulk_delete" class="danger" type="button" disabled>Delete selected files</button>
+  </div>
+ </div>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
 let frameSequence = null, frameWidth = 0, frameHeight = 0, frameBusy = false, frameTimer = null;
 let frameObjectUrl = null, drawing = false, dragStart = null, selection = null, selectionSequence = null;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
 let pageIndex = 0, pageSize = 48, selectedSample = null, galleryLoading = false;
+let selectedSamples = new Map(), selectionAnchorKey = null, bulkDeleteBusy = false;
 let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
 function banner(message, kind="info"){
@@ -553,16 +604,83 @@ function sampleDate(item){
  const value=(item.metadata||{}).created_at||"";
  return value?new Date(value).toLocaleString():"—";
 }
+function sampleKey(item){return String(item.class_id)+"/"+item.filename;}
+function filteredSamplesForSelection(){
+ if(activeView==="folders"&&activeFolder===null)return [];
+ const query=$("gallery_search").value.trim().toLowerCase();
+ return samples.filter(item=>!query||sampleSearchText(item).includes(query));
+}
+function updateFileSelectionToolbar(){
+ const count=selectedSamples.size;
+ const filtered=filteredSamplesForSelection();
+ $("selection_status").innerHTML="<strong>"+count+"</strong> selected";
+ $("clear_file_selection").disabled=count===0;
+ $("review_bulk_delete").disabled=count===0||bulkDeleteBusy;
+ $("select_all_filtered").disabled=filtered.length===0||filtered.every(item=>selectedSamples.has(sampleKey(item)));
+}
+function changeSampleSelection(item,checked,event){
+ const key=sampleKey(item),filtered=filteredSamplesForSelection();
+ const anchorIndex=selectionAnchorKey?filtered.findIndex(candidate=>sampleKey(candidate)===selectionAnchorKey):-1;
+ const itemIndex=filtered.findIndex(candidate=>sampleKey(candidate)===key);
+ if(event&&event.shiftKey&&anchorIndex>=0&&itemIndex>=0){
+  const start=Math.min(anchorIndex,itemIndex),end=Math.max(anchorIndex,itemIndex);
+  filtered.slice(start,end+1).forEach(candidate=>{
+   const candidateKey=sampleKey(candidate);
+   if(checked)selectedSamples.set(candidateKey,candidate);
+   else selectedSamples.delete(candidateKey);
+  });
+ }else if(checked){
+  selectedSamples.set(key,item);
+ }else{
+  selectedSamples.delete(key);
+ }
+ selectionAnchorKey=key;
+ updateFileSelectionToolbar();
+ renderSamples();
+}
+function makeSampleCheckbox(item){
+ const checkbox=document.createElement("input");
+ checkbox.type="checkbox";checkbox.className="sample-select sample-list-select";
+ checkbox.checked=selectedSamples.has(sampleKey(item));
+ checkbox.setAttribute("aria-label","Select "+item.filename);
+ let clickEvent=null;
+ checkbox.addEventListener("click",event=>{event.stopPropagation();clickEvent=event;});
+ checkbox.addEventListener("change",()=>{
+  changeSampleSelection(item,checkbox.checked,clickEvent);
+  clickEvent=null;
+ });
+ return checkbox;
+}
+function activateSample(item,event){
+ if(event&&(event.ctrlKey||event.metaKey||event.shiftKey)){
+  changeSampleSelection(item,!selectedSamples.has(sampleKey(item)),event);
+  return;
+ }
+ openSample(item);
+}
+function selectAllFilteredSamples(){
+ const filtered=filteredSamplesForSelection();
+ filtered.forEach(item=>selectedSamples.set(sampleKey(item),item));
+ if(filtered.length)selectionAnchorKey=sampleKey(filtered[filtered.length-1]);
+ updateFileSelectionToolbar();
+ renderSamples();
+}
+function clearFileSelection(){
+ selectedSamples.clear();selectionAnchorKey=null;
+ updateFileSelectionToolbar();
+ renderSamples();
+}
 function renderLarge(items){
  const grid=document.createElement("div");grid.className="sample-grid";
  items.forEach(item=>{
-  const card=document.createElement("div");card.className="sample-card";card.tabIndex=0;
+  const key=sampleKey(item);
+  const card=document.createElement("div");card.className="sample-card"+(selectedSamples.has(key)?" selected":"");card.tabIndex=0;
   const thumb=document.createElement("div");thumb.className="sample-thumb";
-  const image=document.createElement("img");image.src=item.url;image.loading="lazy";image.alt=item.filename;thumb.appendChild(image);
+  const image=document.createElement("img");image.src=item.url;image.loading="lazy";image.alt=item.filename;thumb.append(image,makeSampleCheckbox(item));
   const info=document.createElement("div");info.className="sample-info";
   const name=document.createElement("div");name.className="sample-name";name.textContent=item.filename;
   const meta=document.createElement("div");meta.className="sample-meta";meta.textContent=item.label+" · "+((item.metadata||{}).lighting_label||"Not specified");
-  info.append(name,meta);card.append(thumb,info);card.onclick=()=>openSample(item);
+  info.append(name,meta);card.append(thumb,info);card.onclick=event=>activateSample(item,event);
   card.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openSample(item);}};
   grid.appendChild(card);
  });
@@ -571,26 +689,82 @@ function renderLarge(items){
 function renderList(items){
  const list=document.createElement("div");list.className="sample-list";
  items.forEach(item=>{
-  const row=document.createElement("div");row.className="sample-list-row compact";
+  const row=document.createElement("div");row.className="sample-list-row compact"+(selectedSamples.has(sampleKey(item))?" selected":"");
   const name=document.createElement("span");name.textContent="▧  "+item.filename;
   const label=document.createElement("span");label.className="muted";label.textContent=item.label;
-  row.append(name,label);row.onclick=()=>openSample(item);list.appendChild(row);
+  const selection=makeSampleCheckbox(item);selection.className="sample-list-select";
+  row.append(selection,name,label);row.onclick=event=>activateSample(item,event);list.appendChild(row);
  });
  return list;
 }
 function renderDetails(items){
  const wrap=document.createElement("div");wrap.className="sample-details";
  const table=document.createElement("table");
- table.innerHTML="<thead><tr><th>Name</th><th>Class</th><th>Technique</th><th>Lighting</th><th>View</th><th>Created</th></tr></thead>";
+ table.innerHTML="<thead><tr><th></th><th>Name</th><th>Class</th><th>Technique</th><th>Lighting</th><th>View</th><th>Created</th></tr></thead>";
  const body=document.createElement("tbody");
  items.forEach(item=>{
   const m=item.metadata||{},tr=document.createElement("tr");
+  const selectCell=document.createElement("td");selectCell.className="select-cell";selectCell.appendChild(makeSampleCheckbox(item));tr.appendChild(selectCell);
   [item.filename,item.label,m.technique_label||"—",m.lighting_label||"—",m.view_angle_label||"—",sampleDate(item)].forEach(value=>{
    const td=document.createElement("td");td.textContent=value;tr.appendChild(td);
   });
-  tr.onclick=()=>openSample(item);body.appendChild(tr);
+  tr.onclick=event=>activateSample(item,event);body.appendChild(tr);
  });
  table.appendChild(body);wrap.appendChild(table);return wrap;
+}
+function renderDeleteReview(){
+ const list=$("delete_review_list");list.innerHTML="";
+ const queued=Array.from(selectedSamples.values());
+ $("delete_review_count").textContent=String(queued.length);
+ $("confirm_bulk_delete").disabled=queued.length===0||bulkDeleteBusy;
+ $("confirm_bulk_delete").textContent=bulkDeleteBusy?"Deleting…":"Delete "+queued.length+" selected file"+(queued.length===1?"":"s");
+ queued.forEach(item=>{
+  const row=document.createElement("div");row.className="delete-review-row";
+  const image=document.createElement("img");image.src=item.url;image.alt=item.filename;image.loading="lazy";
+  const copy=document.createElement("div");copy.className="delete-review-copy";
+  const filename=document.createElement("strong");filename.textContent=item.filename;
+  const details=document.createElement("small");details.textContent=item.class_id+" · "+item.label+" · "+(Number(item.size_bytes||0)/1024).toFixed(1)+" KB";
+  copy.append(filename,details);
+  const remove=document.createElement("button");remove.className="queue-remove";remove.type="button";remove.textContent="Remove";
+  remove.onclick=()=>{
+   selectedSamples.delete(sampleKey(item));
+   updateFileSelectionToolbar();
+   renderDeleteReview();
+   renderSamples();
+  };
+  row.append(image,copy,remove);list.appendChild(row);
+ });
+ if(!queued.length)list.appendChild(makeEmpty("Nothing in the deletion list","Close this window and select the files you want to remove."));
+}
+function openDeleteReview(){
+ if(!selectedSamples.size)return;
+ renderDeleteReview();
+ $("delete_review_modal").classList.add("show");
+}
+function closeDeleteReview(){
+ $("delete_review_modal").classList.remove("show");
+}
+async function confirmBulkDelete(){
+ if(bulkDeleteBusy||!selectedSamples.size)return;
+ const requested=Array.from(selectedSamples.values()).map(item=>({
+  class_id:item.class_id,filename:item.filename
+ }));
+ bulkDeleteBusy=true;updateFileSelectionToolbar();renderDeleteReview();
+ try{
+  const result=await post("/api/samples/bulk-delete",{samples:requested});
+  const deleted=result.deleted||[];
+  deleted.forEach(item=>selectedSamples.delete(String(item.class_id)+"/"+item.filename));
+  selectionAnchorKey=null;
+  closeDeleteReview();
+  banner(result.message||("Deleted "+deleted.length+" samples."),"success");
+  await refreshGallery();
+ }catch(error){
+  banner(error.message,"error");
+ }finally{
+  bulkDeleteBusy=false;
+  updateFileSelectionToolbar();
+  if($("delete_review_modal").classList.contains("show"))renderDeleteReview();
+ }
 }
 function renderPagination(total){
  const pages=Math.max(1,Math.ceil(total/pageSize));
@@ -603,6 +777,7 @@ function renderSamples(){
  const query=$("gallery_search").value.trim().toLowerCase();
  const filtered=samples.filter(item=>!query||sampleSearchText(item).includes(query));
  const start=pageIndex*pageSize,visible=filtered.slice(start,start+pageSize);
+ updateFileSelectionToolbar();
  $("gallery_summary").textContent=filtered.length+" items";
  $("gallery_path").innerHTML="<b>Dataset</b> / "+(activeFolder===null?"All samples":(activeFolder+" · "+(folders.find(f=>f.class_id===activeFolder)?.label||"Class")));
  if(!filtered.length){content.appendChild(makeEmpty("No samples in this view","Draw and save a crop, or choose another folder."));renderPagination(0);return;}
@@ -668,10 +843,17 @@ function openSample(item){
 function closeModal(){$("sample_modal").classList.remove("show");$("modal_image").removeAttribute("src");selectedSample=null;}
 $("modal_close").onclick=closeModal;
 $("sample_modal").onclick=e=>{if(e.target===$("sample_modal"))closeModal();};
+$("delete_review_close").onclick=closeDeleteReview;
+$("cancel_bulk_delete").onclick=closeDeleteReview;
+$("delete_review_modal").onclick=e=>{if(e.target===$("delete_review_modal"))closeDeleteReview();};
+$("confirm_bulk_delete").onclick=confirmBulkDelete;
+$("select_all_filtered").onclick=selectAllFilteredSamples;
+$("clear_file_selection").onclick=clearFileSelection;
+$("review_bulk_delete").onclick=openDeleteReview;
 $("modal_delete").onclick=async()=>{
  if(!selectedSample)return;
  if(!confirm("Delete "+selectedSample.filename+"?"))return;
- try{await api(selectedSample.url,{method:"DELETE"});banner("Sample deleted.","success");closeModal();await refreshGallery();}
+ try{await api(selectedSample.url,{method:"DELETE"});selectedSamples.delete(sampleKey(selectedSample));updateFileSelectionToolbar();banner("Sample deleted.","success");closeModal();await refreshGallery();}
  catch(error){banner(error.message,"error");}
 };
 function setTrainingButtonState(running){
@@ -793,9 +975,10 @@ async function refreshStatus(){
  await Promise.all([refreshTrainingStatus(),refreshTestStatus()]);
 }
 document.addEventListener("keydown",event=>{
- if(event.key==="Escape"){closeModal();clearSelection();resumeLiveStream();return;}
+ if(event.key==="Escape"){closeDeleteReview();closeModal();clearSelection();resumeLiveStream();return;}
  const tag=(event.target&&event.target.tagName||"").toLowerCase();
  if(["input","textarea","select"].includes(tag))return;
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a"){event.preventDefault();selectAllFilteredSamples();return;}
  if(/^[0-5]$/.test(event.key)){chooseLabel(event.key);return;}
  if(event.key==="Enter"&&!$("save_sample").disabled){$("save_sample").click();}
 });
