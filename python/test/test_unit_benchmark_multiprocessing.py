@@ -1,7 +1,18 @@
 import math
+import os
+from pathlib import Path
+import tempfile
 import unittest
 
-from tools.benchmark_multiprocessing import parse_performance_line, summarize_values
+from tools.benchmark_multiprocessing import (
+    EXECUTION_MATRIX,
+    _make_command,
+    _process_tree_totals,
+    _trial_status,
+    parse_performance_line,
+    summarize_values,
+    variant_name,
+)
 
 
 class MultiprocessingBenchmarkParsingTests(unittest.TestCase):
@@ -33,8 +44,102 @@ class MultiprocessingBenchmarkParsingTests(unittest.TestCase):
         self.assertIsNotNone(result)
         assert result is not None
         self.assertEqual(result["median"], 50.5)
+        self.assertEqual(result["p50"], 50)
         self.assertEqual(result["p95"], 95)
+        self.assertEqual(result["p99"], 99)
         self.assertEqual(result["max"], 100)
+
+    def test_trial_requires_performance_samples_to_count_as_complete(self):
+        self.assertEqual(_trial_status(0, 1), "completed")
+        self.assertEqual(_trial_status(0, 0), "no_performance_samples")
+        self.assertEqual(_trial_status(1, 10), "exited")
+        self.assertEqual(_trial_status(-2, 0), "exited")
+
+    def test_execution_matrix_covers_all_independent_backend_pairs(self):
+        self.assertEqual(
+            EXECUTION_MATRIX,
+            (
+                ("in-process", "thread"),
+                ("process", "thread"),
+                ("in-process", "process"),
+                ("process", "process"),
+            ),
+        )
+        self.assertEqual(
+            variant_name("process", "thread"),
+            "camera-process__sign-thread",
+        )
+
+    def test_commands_select_backends_independently_and_disable_arduino(self):
+        camera_only = _make_command(
+            "race", 30.0, "process", "thread"
+        )
+        self.assertIn("--without-arduino", camera_only)
+        self.assertEqual(
+            camera_only[camera_only.index("--camera-execution") + 1],
+            "process",
+        )
+        self.assertEqual(
+            camera_only[camera_only.index("--sign-execution") + 1],
+            "thread",
+        )
+        self.assertNotIn("--multiprocess", camera_only)
+        self.assertNotIn("--sign-intra-op-threads", camera_only)
+
+        sign_only = _make_command(
+            "race", 30.0, "in-process", "process", 3
+        )
+        self.assertEqual(
+            sign_only[sign_only.index("--camera-execution") + 1],
+            "in-process",
+        )
+        self.assertEqual(
+            sign_only[sign_only.index("--sign-execution") + 1],
+            "process",
+        )
+        self.assertEqual(
+            sign_only[sign_only.index("--sign-intra-op-threads") + 1],
+            "3",
+        )
+        with self.assertRaises(ValueError):
+            _make_command("race", 30.0, "in-process", "thread", 2)
+
+    def test_process_tree_sampling_includes_pss_and_thread_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            proc_root = Path(temporary)
+
+            def add_process(pid, parent_pid, user_ticks, system_ticks, rss_pages, pss_kb, threads):
+                process_dir = proc_root / str(pid)
+                task_dir = process_dir / "task"
+                task_dir.mkdir(parents=True)
+                for thread_id in range(pid, pid + threads):
+                    (task_dir / str(thread_id)).mkdir()
+                fields = ["S", str(parent_pid)] + ["0"] * 20
+                fields[11] = str(user_ticks)
+                fields[12] = str(system_ticks)
+                fields[21] = str(rss_pages)
+                (process_dir / "stat").write_text(
+                    f"{pid} (robot (worker)) " + " ".join(fields),
+                    encoding="utf-8",
+                )
+                (process_dir / "smaps_rollup").write_text(
+                    f"Rss: {rss_pages * 4} kB\nPss: {pss_kb} kB\n",
+                    encoding="utf-8",
+                )
+
+            add_process(101, 1, 10, 5, 8, 600, 2)
+            add_process(102, 101, 7, 3, 4, 250, 3)
+
+            snapshot = _process_tree_totals(101, proc_root)
+
+            self.assertEqual(snapshot["process_count"], 2)
+            self.assertEqual(snapshot["thread_count"], 5)
+            self.assertEqual(snapshot["cpu_ticks"], 25)
+            self.assertEqual(snapshot["pss_bytes"], 850 * 1024)
+            self.assertEqual(
+                snapshot["rss_bytes"],
+                12 * os.sysconf("SC_PAGE_SIZE"),
+            )
 
     def test_empty_and_nonfinite_samples_are_safe(self):
         self.assertIsNone(summarize_values([]))

@@ -65,6 +65,70 @@ The sign process accepts ROI requests, performs inference and publishes results.
 
 Lane perception stays a serial worker; the middleware executor stays a single-dispatch-owner. The main mode thread retains mode decisions, STOP/phase handling, steering, speed decisions and Arduino I/O. These boundaries are deliberately not exposed as execution-backend settings.
 
+## Four-way execution-backend benchmark
+
+The benchmark runner compares camera and sign inference independently instead
+of comparing only the historical combined `--multiprocess` alias. Run it on
+the target Linux/Raspberry Pi device with the robot stationary and all other
+programs that may own the camera stopped:
+
+```bash
+python python/tools/benchmark_multiprocessing.py \
+  --mode race \
+  --target-fps 30 \
+  --warmup-seconds 10 \
+  --duration-seconds 30 \
+  --cooldown-seconds 5 \
+  --rounds 2 \
+  --sign-intra-op-threads 2
+```
+
+Every trial explicitly passes `--without-arduino`; the runner never opens the
+Arduino serial connection or issues motor/steering commands. It still opens
+the selected camera and runs the perception pipeline, so do not run it while
+another application is using that camera. Select a mode configuration with
+the traffic-sign detector enabled and a valid model if the sign-process
+comparison is part of the experiment. Check the per-trial
+`latest_worker_status` and performance source lines to confirm that the sign
+worker is actually active; a disabled detector is not a valid sign-backend
+measurement.
+
+The default four variants are:
+
+| Variant | Camera capture | Sign inference |
+|---|---|---|
+| Baseline | `in-process` | `thread` |
+| Camera isolation | `process` | `thread` |
+| Sign isolation | `in-process` | `process` |
+| Both isolated | `process` | `process` |
+
+With the default two rounds, each variant is measured twice (eight trials in
+total). Variant order rotates and reverses between rounds. Each trial has a
+warm-up interval, a measured interval and an optional cool-down before the next
+trial. Use the same camera, resolution, target FPS, mode features, detector
+model, debug options and sign ONNX thread budget across paired runs.
+
+The JSON report includes the runtime's emitted performance timing fields
+(including p50/p95/p99 where available), measured FPS and frame-age values,
+plus process-tree CPU, aggregate RSS, aggregate PSS, process/thread counts,
+startup-to-first-performance-log time, graceful shutdown duration and CPU
+temperature. PSS is the more useful memory comparison when processes share
+libraries or mapped pages; aggregate RSS can count shared pages more than
+once. PSS is reported as unavailable if the operating system does not expose
+it for every process in the trial. Raspberry Pi throttle flags are recorded
+before and after the full run when `vcgencmd` is installed, and thermal-zone
+temperature is recorded only when the host exposes it.
+
+The tool writes a versioned JSON report under `output/` by default. A trial
+with zero `performance_samples`, an inactive sign worker, or a non-zero exit
+status should be investigated rather than treated as a successful comparison.
+This harness measures process-level recovery only through graceful shutdown
+timing; it does not inject camera/inference faults or measure automatic worker
+recovery. Run separate, controlled fault/restart checks before drawing
+lifecycle-reliability conclusions. It does not collect a direct per-thread CPU
+profile or guarantee that temperature readings map to the CPU package on every
+board.
+
 ## Profiling workflow
 
 1. Use the same mode, camera backend/resolution, lane detector, target FPS, model, debug settings and run duration for baseline and candidate.
