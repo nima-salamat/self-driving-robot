@@ -837,6 +837,30 @@ class SignDatasetWorkspaceServer:
             self.stop_test()
             return jsonify(success=True, message="Test Mode stopped.", test=self.test_status())
 
+        @app.get("/api/test/candidate/<int:sequence>/<int:candidate_index>.jpg")
+        def api_test_candidate(sequence, candidate_index):
+            with self._test_lock:
+                frame_candidates = self._test_candidate_frames.get(sequence)
+                candidate = next(
+                    (
+                        item for item in (frame_candidates or [])
+                        if int(item["diagnostic"].get("index", -1)) == candidate_index
+                    ),
+                    None,
+                )
+                if candidate is None:
+                    return jsonify(
+                        success=False,
+                        message="That candidate crop has expired.",
+                    ), 404
+                jpeg = bytes(candidate["jpeg"])
+
+            response = Response(jpeg, mimetype="image/jpeg")
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["X-Frame-Sequence"] = str(sequence)
+            response.headers["X-Candidate-Index"] = str(candidate_index)
+            return response
+
         @app.get("/api/test/frame.jpg")
         def api_test_frame():
             with self._test_lock:
