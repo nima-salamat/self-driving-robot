@@ -25,6 +25,34 @@ middleware/
 The old top-level modules are compatibility shims. New internal code should
 depend on the grouped package APIs, not the shims.
 
+## Optional auxiliary detector process pool
+
+The default execution topology is unchanged. To explicitly enable process-based
+inference for independent AprilTag, traffic-light and object detections in
+physical City/Race modes, pass:
+
+```bash
+python main.py --mode race --process-pool
+python main.py --mode city --process-pool --process-pool-max-workers 2
+```
+
+The worker count is selected from CPUs visible to the running process, taking
+CPU affinity and Linux cgroup quotas into account. One CPU slot is reserved
+for the main mode process; existing camera-process and sign-process/ONNX thread
+budgets are reserved too. The pool is capped by the number of configured
+auxiliary detectors and can be further limited with
+`--process-pool-max-workers`. If no spare CPU capacity is available, startup
+falls back to the existing detector threads.
+
+This pool does not include stateful lane tracking, the existing sign worker,
+the middleware executor, the PID/controller, emergency STOP policy, or
+Arduino serial I/O. It transports image data and detector settings only.
+Pool startup failure falls back to the existing thread path; a timed-out pool
+is terminated and the affected detector request fails rather than being
+silently rerun. Later requests can use the detector's thread fallback. The
+pool is experimental and may not improve latency on every workload because
+image arrays must be copied to worker processes.
+
 ## Included capabilities
 
 - Typed topics with bounded per-subscriber queues and explicit overflow rules.

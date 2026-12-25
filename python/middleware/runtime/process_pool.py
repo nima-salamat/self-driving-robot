@@ -226,19 +226,30 @@ def build_detector_specs(detectors):
                 "TL_LEFT_ROI": 0.0, "TL_RIGHT_ROI": 1.0,
                 "TL_MIN_SATURATION": 50, "TL_MIN_VALUE": 50,
                 "TL_MIN_CONTOUR_AREA": 5.0, "TL_MIN_ACTIVE_BRIGHTNESS": 180,
-                "TL_RED_HUE_MIN": 0, "TL_RED_HUE_MAX": 10,
-                "TL_RED_HUE_WRAP_MIN": 170, "TL_GREEN_HUE_MIN": 40,
-                "TL_GREEN_HUE_MAX": 90, "DEBUG": False,
+                "DEBUG": False,
                 "TL_RED_HSV_RANGES": (
                     ((0, 100, 100), (10, 255, 255)),
                     ((170, 100, 100), (180, 255, 255)),
                 ),
                 "TL_GREEN_HSV_RANGES": (((40, 50, 50), (90, 255, 255)),),
             }
-            specs[kind] = {"config": {
+            values = {
                 name: _safe_value(getattr(config, name, default))
                 for name, default in defaults.items()
-            }}
+            }
+            hue_fields = (
+                "TL_RED_HUE_MIN", "TL_RED_HUE_MAX", "TL_RED_HUE_WRAP_MIN",
+                "TL_GREEN_HUE_MIN", "TL_GREEN_HUE_MAX",
+            )
+            # Preserve the source detector's selected HSV scheme: the
+            # TrafficLightDetector uses tunable hue ranges only when all five
+            # fields exist; otherwise it must retain configured HSV tuples.
+            if all(hasattr(config, name) for name in hue_fields):
+                values.update({
+                    name: _safe_value(getattr(config, name))
+                    for name in hue_fields
+                })
+            specs[kind] = {"config": values}
         elif kind == "object":
             lower, upper = getattr(detector, "lower", None), getattr(detector, "upper", None)
             if lower is None or upper is None:
