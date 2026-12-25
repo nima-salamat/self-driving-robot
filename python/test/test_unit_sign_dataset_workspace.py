@@ -875,6 +875,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
     def test_live_test_mode_returns_annotated_frames_and_detection_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = self.create_workspace(temporary)
+            workspace.temporal_tracking_enabled = True
             workspace._test_detector = FakeDetector()
             workspace._test_detector_checked = True
             workspace._publish(np.zeros((60, 80, 3), dtype=np.uint8))
@@ -1214,6 +1215,8 @@ class SignCandidateNmsTests(unittest.TestCase):
         detector.rejection_enabled = False
         detector.rejection_calibration = None
         detector.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        detector.temporal_tracking_enabled = True
+        detector._temporal_tracker = None
         detector.count = 0
 
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
@@ -1304,30 +1307,39 @@ class SignCandidateNmsTests(unittest.TestCase):
         self.assertFalse(diagnostic["temporal_confirmed"])
         detector._temporal_tracker.update.assert_not_called()
 
-    def test_workspace_cli_forwards_temporal_tracking_option(self):
+    def test_workspace_cli_defaults_tracking_off_and_forwards_stream_limits(self):
         base_args = [
             "--host", "127.0.0.1",
             "--port", "5052",
             "--camera-mode", "webcam",
             "--fps", "30",
+            "--stream-fps", "7",
+            "--stream-width", "960",
         ]
-        for disabled in (False, True):
-            with self.subTest(disabled=disabled):
+        for tracking_args, expected in (([], False), (["--enable-temporal-tracking"], True),
+                                        (["--disable-temporal-tracking"], False)):
+            with self.subTest(tracking_args=tracking_args):
                 server = mock.Mock()
-                arguments = list(base_args)
-                if disabled:
-                    arguments.append("--disable-temporal-tracking")
+                arguments = [*base_args, *tracking_args]
                 with mock.patch(
                     "train_sign_detector.workspace.SignDatasetWorkspaceServer.from_options",
                     return_value=server,
                 ) as from_options:
                     self.assertEqual(workspace_main(arguments), 0)
-                self.assertEqual(
-                    from_options.call_args.kwargs["temporal_tracking_enabled"],
-                    not disabled,
-                )
+                options = from_options.call_args.kwargs
+                self.assertEqual(options["temporal_tracking_enabled"], expected)
+                self.assertEqual(options["stream_fps"], 7.0)
+                self.assertEqual(options["stream_width"], 960)
                 server.serve_forever.assert_called_once()
                 server.stop.assert_called_once()
+
+    def test_workspace_cli_rejects_invalid_preview_limits(self):
+        with mock.patch("train_sign_detector.workspace.SignDatasetWorkspaceServer.from_options") as factory:
+            with self.assertRaises(SystemExit):
+                workspace_main(["--stream-fps", "0"])
+            with self.assertRaises(SystemExit):
+                workspace_main(["--stream-width", "200"])
+            factory.assert_not_called()
 
     def test_stop_visual_gate_rejects_brown_objects_and_accepts_red_octagons(self):
         brown_object = np.full((48, 48, 3), 245, dtype=np.uint8)
