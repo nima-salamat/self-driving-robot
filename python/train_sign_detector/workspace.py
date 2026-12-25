@@ -1590,13 +1590,31 @@ def main(argv=None):
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     parser.add_argument("--fps", type=float, default=20.0)
-    parser.add_argument(
-        "--disable-temporal-tracking",
+    tracking = parser.add_mutually_exclusive_group()
+    tracking.add_argument(
+        "--enable-temporal-tracking",
         action="store_true",
-        help=(
-            "Disable multi-frame object tracking/confirmation in Live Test Mode. "
-            "Detections are reported immediately from each frame."
-        ),
+        dest="temporal_tracking_enabled",
+        help="Enable SVM multi-frame object tracking/confirmation in Live Test Mode.",
+    )
+    tracking.add_argument(
+        "--disable-temporal-tracking",
+        action="store_false",
+        dest="temporal_tracking_enabled",
+        help=argparse.SUPPRESS,
+    )
+    parser.set_defaults(temporal_tracking_enabled=False)
+    parser.add_argument(
+        "--stream-fps",
+        type=float,
+        default=8.0,
+        help="Maximum browser preview and Live Test inference rate (1-30 FPS).",
+    )
+    parser.add_argument(
+        "--stream-width",
+        type=int,
+        default=1280,
+        help="Maximum JPEG preview width; source-resolution crops are preserved.",
     )
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_DIR)
     args = parser.parse_args(argv)
@@ -1607,6 +1625,10 @@ def main(argv=None):
         parser.error("--camera-index must be non-negative")
     if args.fps <= 0:
         parser.error("--fps must be positive")
+    if not np.isfinite(args.stream_fps) or not 1.0 <= args.stream_fps <= 30.0:
+        parser.error("--stream-fps must be between 1 and 30")
+    if not 320 <= args.stream_width <= 3840:
+        parser.error("--stream-width must be between 320 and 3840")
 
     server = SignDatasetWorkspaceServer.from_options(
         camera_mode=args.camera_mode,
@@ -1614,7 +1636,9 @@ def main(argv=None):
         width=args.width,
         height=args.height,
         fps=args.fps,
-        temporal_tracking_enabled=not args.disable_temporal_tracking,
+        temporal_tracking_enabled=args.temporal_tracking_enabled,
+        stream_fps=args.stream_fps,
+        stream_width=args.stream_width,
         dataset_dir=args.dataset,
         host=args.host,
         port=args.port,
