@@ -633,13 +633,15 @@ async function post(url,body){
  return api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
 }
 function updateCameraState(status){
- const c=status.camera||{};
+ const c=status.camera||{},stream=status.stream||{};
  const ready=!!c.frame_sequence;
  $("camera_dot").className="dot "+(ready?"ok":(c.last_error?"err":"warn"));
  $("camera_state").textContent=ready?"Camera live":(c.last_error?"Camera error":"Connecting camera");
  const res=c.resolution||[];
  $("resolution_meta").textContent=res.length===2&&res[0]?" "+res[0]+" × "+res[1]:"";
- $("camera_fps").textContent=Number(c.measured_fps||c.requested_fps||0).toFixed(1);
+ const previewFps=Number(stream.preview_encoded_fps||0);
+ const previewLimit=Number(stream.preview_fps_limit||0);
+ $("camera_fps").textContent=(previewFps>0?previewFps:previewLimit||c.measured_fps||c.requested_fps||0).toFixed(1);
  $("total_count").textContent=(status.sample_count||0)+" samples";
 }
 function releaseFramePin(sequence){
