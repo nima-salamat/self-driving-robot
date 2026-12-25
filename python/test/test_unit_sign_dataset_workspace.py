@@ -1239,6 +1239,34 @@ class SignCandidateNmsTests(unittest.TestCase):
         })
 
 
+    def test_stop_visual_gate_rejects_brown_objects_and_accepts_red_octagons(self):
+        brown_object = np.full((48, 48, 3), 245, dtype=np.uint8)
+        cv2.ellipse(
+            brown_object,
+            (24, 24),
+            (10, 14),
+            0,
+            0,
+            360,
+            (35, 85, 125),
+            -1,
+        )
+        rejected = TrafficSignDetector._stop_visual_evidence(brown_object)
+        self.assertFalse(rejected["accepted"])
+        self.assertEqual(rejected["reason"], "insufficient_red_evidence")
+
+        stop_crop = np.full((48, 48, 3), 245, dtype=np.uint8)
+        stop_points = np.asarray(
+            [[24, 5], [36, 5], [43, 12], [43, 36],
+             [36, 43], [12, 43], [5, 36], [5, 12]],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(stop_crop, [stop_points], (0, 0, 220))
+        accepted = TrafficSignDetector._stop_visual_evidence(stop_crop)
+        self.assertTrue(accepted["accepted"], accepted)
+        self.assertGreaterEqual(accepted["vertices"], 6)
+        self.assertLessEqual(accepted["vertices"], 10)
+
     def test_overlapping_contours_are_preserved_for_classification(self):
         detector = TrafficSignDetector.__new__(TrafficSignDetector)
         small = np.asarray([[1]], dtype=np.int32)
