@@ -99,6 +99,131 @@ class RaceObstacleBehaviorMixin:
             min(self.control.max_servo_angle, servo),
         )))
 
+    @staticmethod
+    def _trace_scalar_number(value, *, integer=False):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except (OverflowError, TypeError, ValueError):
+            return None
+        if not math.isfinite(number):
+            return None
+        if integer and number.is_integer():
+            return int(number)
+        return number
+
+    def _trace_adaptive_obstacle_decision(
+        self,
+        observation,
+        decision,
+        *,
+        confidence,
+        telemetry_record=None,
+        odometry_snapshot=None,
+    ):
+        """Record planner evidence without changing the planner or actuator path.
+
+        The camera FrameKey identifies the image/lane input only. Front sonar
+        and encoder odometry retain their own sequence/timestamp provenance.
+        """
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is None or getattr(pipeline, "closed", True):
+            return False
+        trace = getattr(pipeline, "trace", None)
+        record_event = getattr(trace, "record", None)
+        if not callable(record_event):
+            return False
+
+        frame_key = None
+        key_reader = getattr(self, "_current_camera_frame_key", None)
+        if callable(key_reader):
+            try:
+                frame_key = key_reader()
+            except Exception:
+                logger.debug(
+                    "Could not resolve obstacle planner camera FrameKey",
+                    exc_info=True,
+                )
+        telemetry_record = telemetry_record if isinstance(telemetry_record, dict) else {}
+        odometry_snapshot = (
+            odometry_snapshot if isinstance(odometry_snapshot, dict) else {}
+        )
+        front_received_at = self._trace_scalar_number(
+            telemetry_record.get("received_at")
+        )
+        front_sequence = telemetry_record.get("front_sequence")
+        if isinstance(front_sequence, bool) or not isinstance(front_sequence, int):
+            front_sequence = None
+        odometry_timestamp_ns = odometry_snapshot.get("sample_timestamp_ns")
+        if (
+            isinstance(odometry_timestamp_ns, bool)
+            or not isinstance(odometry_timestamp_ns, int)
+            or odometry_timestamp_ns < 0
+        ):
+            odometry_timestamp_ns = None
+
+        details = {
+            "frame_role": "planner_camera_input",
+            "camera_key_available": isinstance(frame_key, dict),
+            "camera_frame_token": self._trace_scalar_number(
+                observation.get("frame_token"), integer=True
+            ),
+            "camera_fresh": observation.get("camera_fresh") is True,
+            "camera_geometry_valid": observation.get("camera_geometry_valid") is True,
+            "front_sensor_source": "arduino_front_ultrasonic",
+            "front_sample_sequence": front_sequence,
+            "front_distance_cm": self._trace_scalar_number(
+                observation.get("front_right_cm")
+            ),
+            "front_age_s": self._trace_scalar_number(
+                observation.get("front_age_s")
+            ),
+            "front_received_at_ns": (
+                int(round(front_received_at * 1_000_000_000))
+                if front_received_at is not None else None
+            ),
+            "odometry_sample_timestamp_ns": odometry_timestamp_ns,
+            "odometry_sample_age_s": self._trace_scalar_number(
+                odometry_snapshot.get("sample_age_s")
+            ),
+            "odometry_valid": odometry_snapshot.get("valid") is True,
+            "odometry_travel_cm": self._trace_scalar_number(
+                odometry_snapshot.get("travel_cm")
+            ),
+            "connection_lost": observation.get("connection_lost") is True,
+            "obstacle_detected_in_lane": (
+                observation.get("orange_obstacle_detected") is True
+            ),
+            "lane_relation": observation.get("obstacle_lane_relation"),
+            "confidence": self._trace_scalar_number(confidence),
+            "reason": str(decision.get("reason", ""))[:120],
+            "selected_side": decision.get("selected_side"),
+            "target_fraction": self._trace_scalar_number(
+                decision.get("target_fraction")
+            ),
+            "target_speed": self._trace_scalar_number(
+                decision.get("speed")
+            ),
+            "target_steering": self._trace_scalar_number(
+                decision.get("steering")
+            ),
+        }
+        try:
+            return bool(record_event(
+                "obstacle_planner_decision",
+                frame_key=frame_key,
+                stage="adaptive_obstacle",
+                outcome=str(decision.get("state", "unknown")),
+                details=details,
+            ))
+        except Exception:
+            logger.debug(
+                "Could not record adaptive obstacle planner decision",
+                exc_info=True,
+            )
+            return False
+
     def _run_adaptive_obstacle_cycle(self, result, configured_speed, confidence):
         """Collect distinct camera/sensor evidence and apply one planner-owned target."""
         # ACK/status lines can interleave with ODOM1; select the newest parsed
@@ -271,6 +396,13 @@ class RaceObstacleBehaviorMixin:
             "connection_lost": not connection.connected,
         }
         decision = self.obstacle_planner.update(observation)
+        self._trace_adaptive_obstacle_decision(
+            observation,
+            decision,
+            confidence=confidence,
+            telemetry_record=record,
+            odometry_snapshot=snapshot,
+        )
         config_race.obstacle_diagnostics = {
             "state": decision["state"],
             "reason": decision["reason"],

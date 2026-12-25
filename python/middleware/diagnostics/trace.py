@@ -26,6 +26,7 @@ class TraceRecorder:
         "control_input_accepted",
         "auxiliary_detector_result",
         "detector_decision_consumed",
+        "obstacle_planner_decision",
         "actuator_command",
     }
 
@@ -49,7 +50,7 @@ class TraceRecorder:
         if not isinstance(details, dict):
             raise TypeError("trace details must be a dictionary of scalar values")
         result = {}
-        for key, value in islice(details.items(), 16):
+        for key, value in islice(details.items(), 24):
             if not isinstance(key, str):
                 continue
             if isinstance(value, str):
