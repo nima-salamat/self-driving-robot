@@ -142,11 +142,20 @@ class RuntimeSupervisor:
         gate = getattr(node, "_callback_gate", None)
         return bool(getattr(gate, "accepting", True))
 
+    @staticmethod
+    def _node_transitioning(node):
+        condition = getattr(node, "_lifecycle_condition", None)
+        if condition is None:
+            return False
+        with condition:
+            return getattr(node, "_lifecycle_transition_owner", None) is not None
+
     @classmethod
     def _node_operational(cls, node):
         return (
             node.state == LifecycleState.ACTIVE
             and cls._callbacks_accepting(node)
+            and not cls._node_transitioning(node)
         )
 
     def _graph_operational_locked(self):
@@ -183,6 +192,7 @@ class RuntimeSupervisor:
         self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             with self._lock:
+                self._started = self._graph_operational_locked()
                 if self._started:
                     raise RuntimeError("supervisor is already started")
                 order = self._ordered_names()
@@ -217,7 +227,11 @@ class RuntimeSupervisor:
                     self._record("supervisor_node_started", name)
 
                 with self._lock:
-                    self._started = True
+                    self._started = self._graph_operational_locked()
+                    if not self._started:
+                        raise RuntimeError(
+                            "supervisor startup finished without an operational graph"
+                        )
                 self._record("supervisor_started", details_count=len(started))
                 return tuple(self._display_name(name) for name in started)
             except Exception as exc:
@@ -357,10 +371,26 @@ class RuntimeSupervisor:
             with self._lock:
                 candidates = []
                 for name, (node, policy) in self._policies.items():
-                    if node.state != LifecycleState.ACTIVE:
+                    if (
+                        node.state != LifecycleState.ACTIVE
+                        or self._node_transitioning(node)
+                    ):
                         continue
                     if not self._callbacks_accepting(node):
                         candidates.append((name, "callback_gate_closed", None))
+                        continue
+
+                    unavailable_dependencies = [
+                        dependency for dependency in policy.dependencies
+                        if not self._node_operational(self._policies[dependency][0])
+                    ]
+                    if unavailable_dependencies:
+                        candidates.append((
+                            name,
+                            "dependency_inactive:"
+                            + ",".join(sorted(unavailable_dependencies)),
+                            None,
+                        ))
                     elif (
                         policy.heartbeat_timeout_ns is not None
                         and now - self._heartbeats[name] >= policy.heartbeat_timeout_ns
@@ -374,11 +404,26 @@ class RuntimeSupervisor:
             results = []
             for name, reason, heartbeat_cutoff_ns in candidates:
                 with self._lock:
-                    plan = self._prepare_fault_locked(
-                        name,
-                        reason,
-                        heartbeat_cutoff_ns=heartbeat_cutoff_ns,
-                    )
+                    node = self._policies[name][0]
+                    if (
+                        node.state != LifecycleState.ACTIVE
+                        or self._node_transitioning(node)
+                    ):
+                        plan = None
+                    elif reason.startswith("dependency_inactive:") and all(
+                        self._node_operational(self._policies[dependency][0])
+                        for dependency in self._policies[name][1].dependencies
+                    ):
+                        # Dependency recovered while candidates were being built.
+                        plan = None
+                    elif reason == "callback_gate_closed" and self._callbacks_accepting(node):
+                        plan = None
+                    else:
+                        plan = self._prepare_fault_locked(
+                            name,
+                            reason,
+                            heartbeat_cutoff_ns=heartbeat_cutoff_ns,
+                        )
                 if plan is not None:
                     self._apply_fault_plan(plan)
                     results.append(self._display_name(name))
@@ -586,6 +631,7 @@ class RuntimeSupervisor:
                         "callbacks_in_flight": getattr(
                             getattr(node, "_callback_gate", None), "in_flight", 0
                         ),
+                        "lifecycle_transition_in_progress": self._node_transitioning(node),
                         "dependencies": policy.dependencies,
                         "heartbeat_ns": self._heartbeats[name],
                         "heartbeat_timeout_ns": policy.heartbeat_timeout_ns,
