@@ -153,11 +153,25 @@ class SignDatasetWorkspaceServer:
         port=5052,
         target_fps=20.0,
         camera_factory=Camera,
-        temporal_tracking_enabled=True,
+        temporal_tracking_enabled=False,
+        stream_fps=8.0,
+        stream_width=1280,
     ):
         if not isinstance(temporal_tracking_enabled, bool):
             raise ValueError("temporal_tracking_enabled must be a boolean")
+        if isinstance(stream_fps, bool) or not np.isfinite(float(stream_fps)):
+            raise ValueError("stream_fps must be finite")
+        if not 1.0 <= float(stream_fps) <= 30.0:
+            raise ValueError("stream_fps must be between 1 and 30")
+        if isinstance(stream_width, bool) or not isinstance(stream_width, int):
+            raise ValueError("stream_width must be an integer")
+        if not 320 <= stream_width <= 3840:
+            raise ValueError("stream_width must be between 320 and 3840")
         self.temporal_tracking_enabled = temporal_tracking_enabled
+        self.stream_fps = float(stream_fps)
+        self.stream_width = int(stream_width)
+        self._source_jpeg_quality = 90
+        self._preview_jpeg_quality = 78
         self.host = str(host).strip()
         if not _is_loopback_bind_host(self.host):
             logger.warning(
@@ -222,9 +236,16 @@ class SignDatasetWorkspaceServer:
 
         self._condition = threading.Condition()
         self._frames = collections.deque(maxlen=8)
-        # Keep a small, short-lived reference to frames actually delivered to
-        # the browser. A slow JPEG decode/network must not make the displayed
-        # frame disappear from the camera ring before the user can pin it.
+        # The browser only receives a downscaled, pre-encoded preview. Keep the
+        # source frame reference for its sequence so drawn crops remain full-res.
+        self._preview_jpeg = None
+        self._preview_sequence = None
+        self._preview_source_frame = None
+        self._preview_width = 0
+        self._preview_height = 0
+        self._preview_encoded_fps = 0.0
+        self._preview_times = deque(maxlen=20)
+        self._preview_thread = None
         self._served_frames = collections.OrderedDict()
         self._pinned_frames = {}
         self._frame_sequence = 0
@@ -277,7 +298,9 @@ class SignDatasetWorkspaceServer:
         width=None,
         height=None,
         fps=20.0,
-        temporal_tracking_enabled=True,
+        temporal_tracking_enabled=False,
+        stream_fps=8.0,
+        stream_width=1280,
         **kwargs,
     ):
         config = create_camera_config(
@@ -291,6 +314,8 @@ class SignDatasetWorkspaceServer:
             config,
             target_fps=fps,
             temporal_tracking_enabled=temporal_tracking_enabled,
+            stream_fps=stream_fps,
+            stream_width=stream_width,
             **kwargs,
         )
 
