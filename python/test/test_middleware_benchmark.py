@@ -29,6 +29,48 @@ class MiddlewareBenchmarkTests(unittest.TestCase):
                 phase["round_trip_latency_ns"]["min"],
             )
 
+    def test_trace_modes_measure_callback_recording_and_report_ring_buffer_drops(self):
+        off = run_benchmark(iterations=5, warmup=2, trace_mode="off")
+        summary = run_benchmark(iterations=5, warmup=2, trace_mode="summary")
+        detailed = run_benchmark(iterations=5, warmup=2, trace_mode="detailed")
+
+        self.assertEqual(off["trace"]["mode"], "off")
+        self.assertEqual(off["trace"]["total_events"], 0)
+        self.assertEqual(off["trace"]["retained_events"], 0)
+        self.assertEqual(off["trace"]["dropped_events"], 0)
+
+        expected_per_phase = 7
+        expected_total = expected_per_phase * 4
+        expected_stages = {
+            "benchmark_subscription",
+            "benchmark_timer",
+            "benchmark_service",
+            "benchmark_action",
+        }
+        for report, mode in ((summary, "summary"), (detailed, "detailed")):
+            with self.subTest(mode=mode):
+                trace = report["trace"]
+                self.assertEqual(trace["mode"], mode)
+                self.assertEqual(trace["total_events"], expected_total)
+                self.assertEqual(trace["retained_events"], expected_total)
+                self.assertEqual(trace["dropped_events"], 0)
+                self.assertEqual(set(trace["events_by_stage"]), expected_stages)
+                self.assertEqual(
+                    set(trace["events_by_stage"].values()),
+                    {expected_per_phase},
+                )
+
+    def test_trace_report_distinguishes_retained_from_dropped_events(self):
+        report = run_benchmark(
+            iterations=5,
+            warmup=2,
+            trace_mode="detailed",
+        )
+        self.assertEqual(
+            report["trace"]["retained_events"] + report["trace"]["dropped_events"],
+            report["trace"]["total_events"],
+        )
+
     def test_microbenchmark_rejects_unbounded_or_invalid_options(self):
         for kwargs in (
             {"iterations": 0},

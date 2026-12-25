@@ -409,9 +409,15 @@ python python/tools/benchmark_middleware.py --iterations 20000 --warmup 2000 --t
 ~~~
 
 Run it on the target Raspberry Pi to compare its Python/CPU/thermal environment
-and the Subscription, Timer, Service and Action dispatch paths. The report
-includes throughput, median/p95/p99/max round-trip latency, available thermal
-zones and peak RSS where the platform exposes it. It does not access the
+and the Subscription, Timer, Service and Action dispatch paths. In summary
+and detailed modes, each measured callback/handler also records a
+stage_completed event inside the timed path; off mode records none. The JSON
+report separates total trace events from retained-ring events and dropped
+events, so buffer saturation is visible rather than mistaken for missing
+samples. Compare off, summary and detailed on the same target and workload to
+estimate the cost of each trace mode. The report also includes throughput,
+median/p95/p99/max round-trip latency, available thermal zones and peak RSS
+where the platform exposes it. It does not access the
 camera, Arduino, sensors or motors and is not a substitute for a physical
 camera-to-actuator benchmark. Use the middleware trace from a real robot run
 for end-to-end camera/lane/planner/actuator latency; do not infer those costs

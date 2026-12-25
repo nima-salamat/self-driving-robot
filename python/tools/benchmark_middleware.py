@@ -132,6 +132,19 @@ def run_benchmark(
     clock = ManualClock(0)
     context = MiddlewareContext(clock=clock, trace_mode=trace_mode)
     results: dict[str, Any] = {}
+
+    def record_trace(stage: str) -> None:
+        # Keep trace work inside the measured callback/handler path. With
+        # trace_mode=off this is a cheap no-op; summary/detailed include the
+        # actual metadata serialization, lock and bounded-ring update costs.
+        context.trace.record(
+            "stage_completed",
+            stage=stage,
+            timestamp_ns=clock.now_ns(),
+            outcome="completed",
+            details={"benchmark_phase": stage},
+        )
+
     try:
         publisher_node = context.create_node("bench_publisher")
         subscriber_node = context.create_node("bench_subscriber")
@@ -148,6 +161,7 @@ def run_benchmark(
         def on_message(_message):
             nonlocal received
             received += 1
+            record_trace("benchmark_subscription")
 
         subscriber_node.create_subscription(
             "/benchmark/messages", int, on_message, qos=qos
@@ -158,15 +172,21 @@ def run_benchmark(
         def on_timer(_event):
             nonlocal timer_ticks
             timer_ticks += 1
+            record_trace("benchmark_timer")
 
         timer = timer_node.create_timer(1, on_timer)
 
+        def service_handler(value: int) -> int:
+            record_trace("benchmark_service")
+            return value + 1
+
         service_node.create_service(
-            "/benchmark/service", int, int, lambda value: value + 1
+            "/benchmark/service", int, int, service_handler
         )
 
         def action_handler(goal, _action_context):
             for index in range(goal):
+                record_trace("benchmark_action")
                 yield index
             return goal
 
@@ -266,6 +286,7 @@ def run_benchmark(
             action_samples, action_wall
         )
 
+        trace_snapshot = context.trace.snapshot(limit=context.trace.capacity)
         return {
             "schema_version": 1,
             "benchmark": "process_local_middleware_only",
@@ -278,6 +299,25 @@ def run_benchmark(
             },
             "phases": results,
             "middleware_metrics": context.metrics.snapshot(),
+            "trace": {
+                "mode": trace_snapshot["mode"],
+                "capacity": trace_snapshot["capacity"],
+                "retained_events": trace_snapshot["count"],
+                "dropped_events": trace_snapshot["dropped"],
+                "total_events": trace_snapshot["latest_sequence"],
+                "events_by_stage": {
+                    stage: sum(
+                        1 for event in trace_snapshot["events"]
+                        if event["stage"] == stage
+                    )
+                    for stage in (
+                        "benchmark_subscription",
+                        "benchmark_timer",
+                        "benchmark_service",
+                        "benchmark_action",
+                    )
+                },
+            },
             "process_peak_rss_bytes": _peak_rss_bytes(),
         }
     finally:
