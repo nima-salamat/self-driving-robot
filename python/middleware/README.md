@@ -48,6 +48,10 @@ depend on the grouped package APIs, not the shims.
   parameters, world state, diagnostics, node registry and executor.
 - Node-owned services/actions and full configure/activate/deactivate/cleanup/shutdown
   lifecycle, including bounded transition history and failure rollback.
+- A per-Node callback-admission gate shared by subscriptions, timers, service
+  handlers and action-generator steps. Deactivation closes admission first,
+  requests action cancellation, then waits for admitted work to leave before
+  invoking resource-release hooks.
 - Node namespaces and endpoint remapping.
 - Injectable system/manual clocks for deterministic tests and simulation.
 - Validated, versioned parameters with atomic multi-key updates, descriptors,
@@ -200,8 +204,28 @@ approval before it can safely be reactivated.
   `recover()` is allowed only when the node's `on_cleanup()` rollback completed
   successfully; it then explicitly resets to UNCONFIGURED, configures and
   activates. `recover_subtree()` performs this recovery in dependency order.
-- Service handlers are synchronous. Their timeout uses the runtime's injected
-  clock and is detected after return, not used to preempt Python code.
+- Service handlers are synchronous. Their request timeout uses the runtime's
+  injected clock and is detected after return, not used to preempt Python code.
+  Node-owned handlers also participate in the owner's callback-quiescence gate.
+- Node deactivation closes callback admission before disabling subscriptions,
+  timers, services and actions. Work admitted earlier is allowed to finish;
+  pending subscription samples are cleared and active Node-owned action goals
+  receive cancellation. on_deactivate(), on_cleanup() and on_shutdown() do not
+  release resources until the common barrier is idle.
+- Node defaults callback_quiescence_timeout_s to 5 seconds. Configure a
+  different finite non-negative timeout with
+  runtime.create_node("worker", node_options={"callback_quiescence_timeout_s": 2.0}).
+  If admitted work does not finish before the deadline, the Node fails closed
+  into ERROR, raises CallbackQuiescenceTimeout, and does not run cleanup hooks
+  or claim recovery is safe. Python callbacks are never forcibly preempted;
+  after the work eventually returns, an explicit shutdown can finish releasing
+  the resources.
+- Synchronous lifecycle transitions and Supervisor operations from inside a
+  Node-owned callback are rejected before mutating lifecycle/fault state.
+  Request those transitions through an external coordinator instead.
+- Standalone ServiceRegistry and ActionRegistry registrations without a
+  Node-owned callback gate retain their registry-local synchronous drain and
+  cancellation behavior.
 - Action handlers must be generator functions and yield progress frequently.
   Cancellation and deadlines are checked between yields; a blocking step still
   blocks the cooperative executor.
