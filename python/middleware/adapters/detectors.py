@@ -5,6 +5,7 @@ workers run image inference and return typed observations on correlated topics.
 The sign adapter preserves the existing latest-frame async/process worker.
 """
 from collections import OrderedDict, deque
+import asyncio
 import logging
 import math
 import threading
@@ -595,6 +596,7 @@ class _SynchronousDetectorClient:
         self._timeout_s = float(timeout_s)
         self._max_frame_age_ns = max_frame_age_ns
         self._pending = OrderedDict()
+        self._async_waiters = {}
         self._results = OrderedDict()
         self._errors = OrderedDict()
         self._closed = False
@@ -608,6 +610,15 @@ class _SynchronousDetectorClient:
         )
         detector_node.set_request_error_handler(self._receive_error)
 
+    @staticmethod
+    def _complete_async_future(future, value=None, error=None):
+        if future.done():
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(value)
+
     def _receive(self, result):
         sequence = result.header.sequence
         with self._condition:
@@ -617,14 +628,38 @@ class _SynchronousDetectorClient:
             ):
                 self.detector_node.take_debug_result(sequence)
                 return
-            self._results[sequence] = result
-            self._condition.notify_all()
+            waiter = self._async_waiters.get(sequence)
+            if waiter is None:
+                self._results[sequence] = result
+                self._condition.notify_all()
+                return
+        loop, future = waiter
+        try:
+            loop.call_soon_threadsafe(
+                self._complete_async_future, future, result, None
+            )
+        except RuntimeError:
+            self.detector_node.take_debug_result(sequence)
 
     def _receive_error(self, sequence, error):
         with self._condition:
-            if sequence in self._pending:
+            if sequence not in self._pending:
+                return
+            waiter = self._async_waiters.get(sequence)
+            if waiter is None:
                 self._errors[sequence] = error
                 self._condition.notify_all()
+                return
+        loop, future = waiter
+        try:
+            loop.call_soon_threadsafe(
+                self._complete_async_future, future, None, error
+            )
+        except RuntimeError:
+            logger.debug(
+                "%s async result loop closed before error delivery for request %s",
+                self.detector_kind, sequence,
+            )
 
     @property
     def last_result_provenance(self):
@@ -784,15 +819,188 @@ class _SynchronousDetectorClient:
                     )
         return sequence, result
 
+    async def _request_async(
+        self, frame, debug_frame=None, *,
+        timestamp_ns=None, source_frame_key=None,
+    ):
+        """Await a correlated detector result without blocking the event-loop thread."""
+        loop = asyncio.get_running_loop()
+        with self._condition:
+            self._last_result_provenance = None
+
+        frame_key = None
+        if source_frame_key is not None:
+            try:
+                if isinstance(source_frame_key, FrameKey):
+                    frame_key = source_frame_key
+                elif isinstance(source_frame_key, dict):
+                    frame_key = FrameKey(
+                        run_id=source_frame_key.get("run_id"),
+                        source_epoch=source_frame_key.get("source_epoch"),
+                        sequence=source_frame_key.get("sequence"),
+                    )
+                else:
+                    raise TypeError("source_frame_key must be a FrameKey or mapping")
+            except (TypeError, ValueError):
+                raise ValueError("source_frame_key is invalid") from None
+
+        if frame is None:
+            raise ValueError(f"{self.detector_kind} frame cannot be None")
+        clock = self.mode_node.bus.clock
+        if timestamp_ns is None:
+            timestamp_ns = clock.now_ns()
+        freshness = FreshnessGuard.check(
+            timestamp_ns,
+            now_ns=clock.now_ns(),
+            max_age_ns=self._max_frame_age_ns,
+        )
+        if not freshness.fresh:
+            raise PerceptionFrameRejected(freshness.reason)
+
+        future = loop.create_future()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError(f"{self.detector_kind} detector client is closed")
+            if len(self._pending) >= 8:
+                raise RuntimeError(
+                    f"{self.detector_kind} detector already has 8 pending requests"
+                )
+            self._sequence += 1
+            sequence = self._sequence
+            self._pending[sequence] = True
+            self._async_waiters[sequence] = (loop, future)
+
+        published = False
+        succeeded = False
+        try:
+            request = ImageDetectionRequest(
+                header=_header(
+                    self.mode_node, sequence, self._epoch,
+                    timestamp_ns=timestamp_ns,
+                ),
+                detector=self.detector_kind,
+                frame=frame,
+                debug_frame=debug_frame,
+            )
+            accepted = self._request_publisher.publish(request)
+            if accepted < 1:
+                raise RuntimeError(
+                    f"no detector subscriber for {self.detector_kind} requests"
+                )
+            published = True
+            runner = getattr(
+                getattr(self.mode_node, "context", None), "runner", None
+            )
+            if runner is not None:
+                runner.wake()
+
+            source_deadline_ns = timestamp_ns + self._max_frame_age_ns
+            remaining_age_s = max(
+                0.0, (source_deadline_ns - clock.now_ns()) / 1_000_000_000
+            )
+            wait_s = min(self._timeout_s, remaining_age_s)
+            if wait_s <= 0:
+                raise PerceptionFrameRejected(
+                    "source_age_exceeded",
+                    sequence=sequence,
+                    message=f"{self.detector_kind} input expired before inference",
+                )
+
+            try:
+                observation = await asyncio.wait_for(future, timeout=wait_s)
+            except asyncio.TimeoutError as exc:
+                raise PerceptionFrameRejected(
+                    "detector_request_timeout",
+                    sequence=sequence,
+                    message=(
+                        f"{self.detector_kind} request {sequence} exceeded its "
+                        f"freshness deadline ({wait_s:.3f}s)"
+                    ),
+                ) from exc
+
+            result_freshness = FreshnessGuard.check_header(
+                observation.header,
+                now_ns=clock.now_ns(),
+                max_age_ns=self._max_frame_age_ns,
+                deadline_ns=source_deadline_ns,
+            )
+            if not result_freshness.fresh:
+                raise PerceptionFrameRejected(
+                    result_freshness.reason, sequence=sequence
+                )
+
+            if frame_key is not None:
+                provenance = {
+                    "frame_key": frame_key.as_dict(),
+                    "detector": self.detector_kind,
+                    "detector_request_sequence": sequence,
+                    "detector_source_epoch": self._epoch,
+                    "source_timestamp_ns": timestamp_ns,
+                    "result_age_ns": result_freshness.age_ns,
+                }
+                with self._condition:
+                    self._last_result_provenance = provenance
+                runtime_context = getattr(self.mode_node, "context", None)
+                trace = getattr(runtime_context, "trace", None)
+                record = getattr(trace, "record", None)
+                if callable(record):
+                    try:
+                        record(
+                            "auxiliary_detector_result",
+                            frame_key=frame_key,
+                            stage=self.detector_kind,
+                            timestamp_ns=clock.now_ns(),
+                            outcome="accepted",
+                            details={
+                                "frame_role": "auxiliary_detector_input",
+                                "detector": self.detector_kind,
+                                "detector_request_sequence": sequence,
+                                "detector_source_epoch": self._epoch,
+                                "source_timestamp_ns": timestamp_ns,
+                                "result_age_ns": result_freshness.age_ns,
+                                "execution_mode": "async-coordinated",
+                            },
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Could not record async detector result provenance",
+                            exc_info=True,
+                        )
+
+            succeeded = True
+            return sequence, observation
+        except asyncio.CancelledError:
+            raise
+        except PerceptionFrameRejected:
+            raise
+        except Exception as error:
+            raise RuntimeError(
+                f"{self.detector_kind} async request {sequence} failed: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+        finally:
+            with self._condition:
+                self._async_waiters.pop(sequence, None)
+                self._pending.pop(sequence, None)
+            if published and not succeeded:
+                self.detector_node.cancel_request(sequence)
+
     def cancel_pending(self, reason="detector client is shutting down"):
         with self._condition:
             self._closed = True
             self._last_result_provenance = None
             sequences = tuple(self._pending)
+            waiters = tuple(self._async_waiters.items())
             self._pending.clear()
+            self._async_waiters.clear()
             self._results.clear()
             self._errors.clear()
             self._condition.notify_all()
+        for _sequence, (loop, future) in waiters:
+            try:
+                loop.call_soon_threadsafe(future.cancel)
+            except RuntimeError:
+                pass
         self.detector_node.set_request_error_handler(None)
         for sequence in sequences:
             self.detector_node.cancel_request(sequence)
@@ -802,6 +1010,7 @@ class _SynchronousDetectorClient:
         with self._condition:
             self._closed = False
             self._pending.clear()
+            self._async_waiters.clear()
             self._results.clear()
             self._errors.clear()
         self.detector_node.reopen()
@@ -822,6 +1031,22 @@ class AprilTagDetectionClient(_SynchronousDetectorClient):
         timestamp_ns=None, source_frame_key=None,
     ):
         sequence, observation = self._request(
+            frame, debug_frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
+        )
+        tags, largest, coordinate = observation.to_legacy()
+        return (
+            tags,
+            self._debug(self.detector_node, sequence),
+            largest,
+            coordinate,
+        )
+
+    async def detect_async(
+        self, frame, debug_frame=None, *,
+        timestamp_ns=None, source_frame_key=None,
+    ):
+        sequence, observation = await self._request_async(
             frame, debug_frame, timestamp_ns=timestamp_ns,
             source_frame_key=source_frame_key,
         )
@@ -857,6 +1082,14 @@ class TrafficLightDetectionClient(_SynchronousDetectorClient):
         self.last_observation = observation
         return observation.color, self._debug(self.detector_node, sequence)
 
+    async def detect_async(self, frame, *, timestamp_ns=None, source_frame_key=None):
+        sequence, observation = await self._request_async(
+            frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
+        )
+        self.last_observation = observation
+        return observation.color, self._debug(self.detector_node, sequence)
+
 
 class ObjectDetectionClient(_SynchronousDetectorClient):
     detector_kind = "object"
@@ -865,6 +1098,17 @@ class ObjectDetectionClient(_SynchronousDetectorClient):
 
     def detect(self, frame, *, timestamp_ns=None, source_frame_key=None):
         _sequence, observation = self._request(
+            frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
+        )
+        return (
+            observation.detected,
+            observation.orange_percent,
+            observation.to_component(),
+        )
+
+    async def detect_async(self, frame, *, timestamp_ns=None, source_frame_key=None):
+        _sequence, observation = await self._request_async(
             frame, timestamp_ns=timestamp_ns,
             source_frame_key=source_frame_key,
         )
