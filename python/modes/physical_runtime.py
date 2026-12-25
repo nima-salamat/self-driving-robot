@@ -494,7 +494,11 @@ class PhysicalModeRuntimeMixin:
             if not (wait_before_check and elapsed < dwell):
                 requests["traffic_light"] = (raw_frame, None)
 
-        if bool(getattr(config, "DETECT_OBJECT", False)) and pipeline.object_client is not None:
+        if (
+            not crossing_active
+            and bool(getattr(config, "DETECT_OBJECT", False))
+            and pipeline.object_client is not None
+        ):
             object_frame = crop_image(
                 raw_frame,
                 getattr(config, "OBJ_TOP_ROI", 0.0),

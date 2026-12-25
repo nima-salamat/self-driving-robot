@@ -229,6 +229,10 @@ class _SynchronousDetectorNode(Node):
         if rejected is not None:
             self._notify_request_error(sequence, rejected)
         for old_sequence in superseded:
+            if self.metrics is not None:
+                self.metrics.try_increment(
+                    f"perception.{self.detector_kind}.superseded"
+                )
             self._notify_request_error(
                 old_sequence,
                 PerceptionFrameRejected(

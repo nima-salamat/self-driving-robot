@@ -465,9 +465,11 @@ The first opt-in implementation is now present on
 - `AsyncFrameSession` correlates results to the camera `FrameKey`, enforces
   a single-use result contract and cancels outstanding requests when a newer
   frame or shutdown supersedes them.
-- Physical City/Race submit configured AprilTag and object requests, plus
-  crosswalk-only traffic-light requests, after publishing the camera frame and
-  before waiting for lane perception.
+- Physical City/Race submit configured AprilTag and normal-road object
+  requests, plus crosswalk-only traffic-light requests when that path has
+  admitted a lane-backed FrameSession, after publishing the camera frame and
+  before waiting for lane perception. Crosswalk paths that intentionally skip
+  lane admission preserve their synchronous traffic-light behavior.
 - The physical control loop remains synchronous and owns every motion and STOP
   decision. The asyncio loop does not execute inference or control.
 - AprilTag timeout/failure rejects the current decision frame and keeps
