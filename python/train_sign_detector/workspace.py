@@ -977,6 +977,13 @@ class SignDatasetWorkspaceServer:
         thread = self._camera_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=3.0)
+        preview_thread = self._preview_thread
+        if (
+            preview_thread is not None
+            and preview_thread.is_alive()
+            and preview_thread is not threading.current_thread()
+        ):
+            preview_thread.join(timeout=2.0)
         if thread is None and not self._camera_released:
             with self._camera_lock:
                 try:
@@ -1007,6 +1014,16 @@ class SignDatasetWorkspaceServer:
                 "resolution": resolution,
                 "frame_sequence": latest[0] if latest is not None else None,
                 "last_error": self._last_camera_error,
+            },
+            "stream": {
+                "preview_fps_limit": self.stream_fps,
+                "preview_encoded_fps": self._preview_encoded_fps,
+                "preview_width_limit": self.stream_width,
+                "preview_sequence": self._preview_sequence,
+                "preview_resolution": [
+                    self._preview_width,
+                    self._preview_height,
+                ],
             },
         }
 
@@ -1040,29 +1057,31 @@ class SignDatasetWorkspaceServer:
 
         @app.get("/api/frame.jpg")
         def api_frame():
-            sequence, frame = self._frame_by_sequence()
-            if frame is None:
-                return jsonify(success=False, message="Waiting for a camera frame."), 503
-            try:
-                ok, encoded = cv2.imencode(
-                    ".jpg", frame,
-                    [cv2.IMWRITE_JPEG_QUALITY, 88],
-                )
-            except Exception:
-                logger.exception("Could not encode sign dataset frame")
-                return jsonify(success=False, message="Frame encoding failed."), 500
-            if not ok:
-                return jsonify(success=False, message="Frame encoding failed."), 500
-            # Retain the exact JPEG served to the browser, not a second raw
-            # full-resolution copy. Save can decode it later using the same
-            # frame sequence even after the live ring has advanced.
-            jpeg_bytes = encoded.tobytes()
-            self._remember_served_frame(sequence, jpeg_bytes)
-            response = Response(jpeg_bytes, mimetype="image/jpeg")
+            with self._condition:
+                jpeg = self._preview_jpeg
+                sequence = self._preview_sequence
+                width = self._preview_width
+                height = self._preview_height
+                encoded_fps = self._preview_encoded_fps
+            if jpeg is None or sequence is None:
+                return jsonify(success=False, message="Waiting for the preview encoder."), 503
+
+            # Pin the exact full-resolution source associated with this preview.
+            # The next browser poll releases the old sequence, so idle browsing
+            # retains only a tiny bounded number of raw frames.
+            if not self.pin_frame(sequence):
+                return jsonify(
+                    success=False,
+                    message="The source frame expired before it could be pinned.",
+                ), 503
+
+            response = Response(jpeg, mimetype="image/jpeg")
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["X-Frame-Sequence"] = str(sequence)
-            response.headers["X-Frame-Width"] = str(frame.shape[1])
-            response.headers["X-Frame-Height"] = str(frame.shape[0])
+            response.headers["X-Frame-Width"] = str(width)
+            response.headers["X-Frame-Height"] = str(height)
+            response.headers["X-Preview-FPS"] = f"{self.stream_fps:.2f}"
+            response.headers["X-Encoded-FPS"] = f"{encoded_fps:.2f}"
             return response
 
         @app.post("/api/frame/<int:sequence>/pin")
@@ -1175,6 +1194,7 @@ class SignDatasetWorkspaceServer:
             response.headers["X-Rejected-Count"] = str(rejected_count)
             response.headers["X-Rejection-Enabled"] = "1" if rejection_enabled else "0"
             response.headers["X-Test-FPS"] = f"{fps:.2f}"
+            response.headers["X-Preview-FPS"] = f"{self.stream_fps:.2f}"
             response.headers["X-Frame-Width"] = str(width)
             response.headers["X-Frame-Height"] = str(height)
             return response
