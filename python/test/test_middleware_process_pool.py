@@ -421,6 +421,9 @@ class PipelineProcessPoolIntegrationTests(unittest.TestCase):
                 captured.update(specs)
                 self.detector_specs = dict(specs)
 
+            def run(self, *_args, **_kwargs):
+                raise AssertionError("detector inference is not part of this test")
+
             def snapshot(self):
                 return {"available": True, "state": "running"}
 
