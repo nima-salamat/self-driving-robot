@@ -21,7 +21,13 @@ class SvmDebugOverlayTests(unittest.TestCase):
         detector.hide_rejected_debug = False
         detector.count = 0
 
-        crop = np.full((24, 24, 3), (0, 0, 220), dtype=np.uint8)
+        crop = np.zeros((24, 24, 3), dtype=np.uint8)
+        stop_points = np.asarray(
+            [[12, 1], [18, 1], [23, 6], [23, 17],
+             [18, 23], [6, 23], [1, 17], [1, 6]],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(crop, [stop_points], (0, 0, 220))
         detector._test_candidates = [
             {
                 "bounds": (4, 4, 30, 30),
