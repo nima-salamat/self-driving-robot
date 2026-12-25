@@ -1291,20 +1291,25 @@ class PhysicalPerceptionPipeline:
         }
         if frame_key is not None:
             safety_context["frame_key"] = frame_key.as_dict()
-            self.trace.record(
-                "lane_result_delivered",
-                frame_key=frame_key,
-                stage="mode_wait",
-                timestamp_ns=clock.now_ns(),
-                outcome="accepted",
-                details={
-                    "lane_type": str(result.get("lane_type", "")),
-                    "perception_valid": bool(result.get("perception_valid", False)),
-                    "source_node": observation.header.source_node,
-                    "source_sequence": observation.header.sequence,
-                    "result_age_ns": freshness.age_ns,
-                },
-            )
+            try:
+                self.trace.record(
+                    "lane_result_delivered",
+                    frame_key=frame_key,
+                    stage="mode_wait",
+                    timestamp_ns=clock.now_ns(),
+                    outcome="accepted",
+                    details={
+                        "lane_type": str(result.get("lane_type", "")),
+                        "perception_valid": bool(result.get("perception_valid", False)),
+                        "source_node": observation.header.source_node,
+                        "source_sequence": observation.header.sequence,
+                        "result_age_ns": freshness.age_ns,
+                    },
+                )
+            except Exception:
+                # Trace is diagnostic-only and cannot become a dependency of
+                # returning an otherwise accepted lane observation.
+                logger.debug("Could not record lane result delivery trace", exc_info=True)
         result["_middleware_safety_context"] = safety_context
         result["debug"] = self.perception_node.take_debug_result(sequence)
         self._release_frame_tracking(sequence)

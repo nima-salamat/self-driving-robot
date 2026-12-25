@@ -505,14 +505,16 @@ class RobotController(
             validation_reason = getattr(validation, "reason", None)
             if validation_reason is None and isinstance(validation, dict):
                 validation_reason = validation.get("reason")
+            if validation is None:
+                validation_accepted = True
+            elif isinstance(validation, dict):
+                validation_accepted = validation.get("accepted") is True
+            else:
+                validation_accepted = getattr(validation, "accepted", False) is True
             self._record_middleware_actuator_trace(
                 expected_ack,
                 outcome="acknowledged" if success else "unacknowledged",
-                validation=(
-                    "accepted"
-                    if validation is None or getattr(validation, "accepted", True) is True
-                    else "rejected"
-                ),
+                validation="accepted" if validation_accepted else "rejected",
                 reason=validation_reason,
                 duration_ns=int((finished - started) * 1_000_000_000),
                 acknowledgement_status=acknowledgement_status,

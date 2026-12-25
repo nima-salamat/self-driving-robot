@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from middleware import FrameKey, MiddlewareContext
+from middleware import MiddlewareContext
 from middleware.adapters import PhysicalPerceptionPipeline
 
 
@@ -136,7 +136,7 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
         self.assertEqual(safety_context["frame_key"], expected_key)
         self.assertTrue(controller.set_motion_safety_context(safety_context))
         self.assertTrue(controller.set_pwm(120))
-        self.assertEqual(controller.connection.commands, ["pwm 120\\n"])
+        self.assertEqual(controller.connection.commands, ["pwm 120\n"])
 
         events = pipeline.trace.snapshot(limit=64)["events"]
         lane_event = next(
@@ -159,14 +159,20 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
         )
         self.assertNotIn("command", actuator_event["details"])
 
-    def test_stale_camera_observation_is_rejected_without_serial_write(self):
+    def test_stale_camera_observation_is_rejected_and_traced_without_serial_write(self):
         controller = self.make_controller()
+        trace_context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(trace_context.shutdown)
+        controller.config.middleware_context = trace_context
         try:
+            from middleware import FrameKey
+            now_ns = __import__("time").monotonic_ns()
             controller.set_motion_safety_context({
-                "timestamp_ns": __import__("time").monotonic_ns() - 250_000_000,
+                "timestamp_ns": now_ns - 250_000_000,
                 "sequence": 12,
                 "source_node": "/perception/city/lane_detector",
-                "source_epoch": "camera-epoch-1",
+                "source_epoch": "lane-epoch-1",
+                "frame_key": FrameKey("run-stale", "camera-epoch-1", 12).as_dict(),
             })
             self.assertFalse(controller.set_pwm(120))
             self.assertEqual(controller.connection.commands, [])
@@ -174,6 +180,43 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
             self.assertEqual(
                 controller.last_motion_validation.reason,
                 "source_stale",
+            )
+            event = next(
+                item for item in trace_context.trace.snapshot()["events"]
+                if item["event"] == "actuator_command"
+            )
+            self.assertEqual(event["frame"], {
+                "run_id": "run-stale",
+                "source_epoch": "camera-epoch-1",
+                "sequence": 12,
+            })
+            self.assertEqual(event["outcome"], "rejected")
+            self.assertEqual(event["details"]["reason"], "source_stale")
+            self.assertFalse(event["details"]["firmware_acknowledged"])
+            self.assertNotIn("command", event["details"])
+        finally:
+            controller.connection.close()
+
+    def test_frame_key_sequence_must_match_lane_result_sequence(self):
+        controller = self.make_controller()
+        try:
+            accepted = controller.set_motion_safety_context({
+                "timestamp_ns": __import__("time").monotonic_ns(),
+                "sequence": 12,
+                "source_node": "/perception/city/lane_detector",
+                "source_epoch": "lane-epoch-1",
+                "frame_key": {
+                    "run_id": "run-mismatch",
+                    "source_epoch": "camera-epoch-1",
+                    "sequence": 13,
+                },
+            })
+            self.assertFalse(accepted)
+            self.assertFalse(controller.set_pwm(120))
+            self.assertEqual(controller.connection.commands, [])
+            self.assertEqual(
+                controller.last_motion_validation.reason,
+                "invalid_motion_safety_context",
             )
         finally:
             controller.connection.close()
