@@ -125,29 +125,33 @@ class ProcessSignDetectorTests(unittest.TestCase):
         self.assertFalse(detector._worker.is_alive())
 
 
-    def test_svm_temporal_confirmation_option_is_forwarded_to_worker(self):
-        detector = ProcessSignDetector(
-            "svm",
-            detector_factory=_FakeSvmSignDetector,
-            svm_temporal_tracking_enabled=True,
-        )
-        try:
-            request_id = detector.submit(
-                np.zeros((16, 16, 3), dtype=np.uint8),
-                frame_captured_at=time.monotonic(),
-            )
-            self.assertIsNotNone(request_id)
-            deadline = time.monotonic() + 5.0
-            result = None
-            while time.monotonic() < deadline:
-                result = detector.latest()
-                if result is not None and result[0] == request_id:
-                    break
-                time.sleep(0.01)
-            self.assertIsNotNone(result)
-            self.assertTrue(result[1]["temporal_tracking_enabled"])
-        finally:
-            detector.close()
+    def test_svm_temporal_confirmation_defaults_off_and_is_configurable(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                detector = ProcessSignDetector(
+                    "svm",
+                    detector_factory=_FakeSvmSignDetector,
+                    svm_temporal_tracking_enabled=enabled,
+                )
+                try:
+                    request_id = detector.submit(
+                        np.zeros((16, 16, 3), dtype=np.uint8),
+                        frame_captured_at=time.monotonic(),
+                    )
+                    self.assertIsNotNone(request_id)
+                    deadline = time.monotonic() + 5.0
+                    result = None
+                    while time.monotonic() < deadline:
+                        result = detector.latest()
+                        if result is not None and result[0] == request_id:
+                            break
+                        time.sleep(0.01)
+                    self.assertIsNotNone(result)
+                    self.assertEqual(
+                        result[1]["temporal_tracking_enabled"], enabled
+                    )
+                finally:
+                    detector.close()
 
     def test_pause_and_idle_state_are_consistent_during_frame_handoff(self):
         detector = ProcessSignDetector("yolo", detector_factory=_FakeSignDetector)
