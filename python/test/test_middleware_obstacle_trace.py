@@ -1,8 +1,14 @@
 """Metadata-only trace coverage for adaptive Race obstacle decisions."""
+import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
 
 from middleware import FrameKey, MiddlewareContext
+import modes.race.config_race as config_race
+import modes.race.behaviors.obstacle_avoidance as obstacle_behavior_module
 from modes.race.behaviors.obstacle_avoidance import RaceObstacleBehaviorMixin
 
 
@@ -20,6 +26,138 @@ class _ObstacleTraceProbe(RaceObstacleBehaviorMixin):
 
 
 class AdaptiveObstacleTraceTests(unittest.TestCase):
+    def test_live_obstacle_cycle_traces_planner_before_steering_and_speed_writes(self):
+        context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(context.shutdown)
+        camera_key = FrameKey("race-live", "camera-epoch", 64).as_dict()
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        now = time.monotonic()
+        operations = []
+        observation_seen = []
+        decision = {
+            "state": "FOLLOW_LANE",
+            "reason": "lane clear",
+            "selected_side": None,
+            "target_fraction": None,
+            "speed": 72,
+            "steering": 95,
+        }
+
+        class Control:
+            servo_center = 95
+            min_servo_angle = 55
+            max_servo_angle = 125
+            motion_inhibited = False
+
+            def __init__(self):
+                self.connection = SimpleNamespace(connected=True)
+
+            def encoder_telemetry(self, limit=20):
+                return [{
+                    "extended": True,
+                    "front_valid": True,
+                    "right_ultrasonic_dist": 86.0,
+                    "front_age_ms": 14,
+                    "received_at": now,
+                    "front_sequence": 911,
+                }]
+
+            def set_angle(self, value):
+                events = context.trace.snapshot()["events"]
+                self.assert_planner_decision_precedes_write(events)
+                operations.append(("steering", value))
+                return True
+
+            def set_speed(self, value):
+                events = context.trace.snapshot()["events"]
+                self.assert_planner_decision_precedes_write(events)
+                operations.append(("speed", value))
+                return True
+
+            @staticmethod
+            def assert_planner_decision_precedes_write(events):
+                assert any(
+                    event["event"] == "obstacle_planner_decision"
+                    and event["outcome"] == "FOLLOW_LANE"
+                    for event in events
+                )
+
+        class Planner:
+            target_fraction = None
+            selected_side = None
+
+            def update(self, observation):
+                observation_seen.append(dict(observation))
+                return dict(decision)
+
+        probe = _ObstacleTraceProbe(context, camera_key)
+        probe.control = Control()
+        probe.camera = SimpleNamespace(
+            last_frame=frame,
+            last_capture_at=now,
+            last_capture_valid=True,
+            frame_sequence=64,
+        )
+        probe.object_detector = SimpleNamespace(
+            lane_bounds_at_y=lambda *_args: (180.0, 460.0)
+        )
+        probe.odometry = SimpleNamespace(
+            calibrated=True,
+            snapshot=lambda: {
+                "valid": True,
+                "travel_cm": 42.5,
+                "sample_age_s": 0.018,
+                "sample_timestamp_ns": 222_000_000_000,
+            },
+        )
+        probe.obstacle_planner = Planner()
+        probe._lane_fraction_under_camera = lambda *_args: 0.5
+        probe._path_servo_for_fraction = lambda *_args: None
+        probe._detect_object = lambda _frame: (False, 0.0, None)
+        probe._perception_middleware = SimpleNamespace(
+            closed=False,
+            context=context,
+            trace=context.trace,
+        )
+
+        result = {
+            "lane_segments_px": [[210, 220, 180, 479], [430, 220, 460, 479]],
+            "frame_width_px": 640,
+            "frame_height_px": 480,
+            "observed_lane_boundaries": 2,
+            "lane_type": "both",
+            "perception_valid": True,
+            "steering_angle": 95,
+        }
+        with patch.object(
+            obstacle_behavior_module,
+            "crop_image",
+            side_effect=lambda image, *_args: image,
+        ):
+            probe._run_adaptive_obstacle_cycle(
+                result,
+                configured_speed=90,
+                confidence=0.88,
+            )
+
+        self.assertEqual(len(observation_seen), 1)
+        self.assertEqual(observation_seen[0]["frame_token"], 64)
+        self.assertEqual(observation_seen[0]["front_sample_sequence"], 911)
+        self.assertAlmostEqual(observation_seen[0]["front_age_s"], 0.014)
+        self.assertEqual(operations, [("steering", 95), ("speed", 72)])
+        event = next(
+            item for item in context.trace.snapshot()["events"]
+            if item["event"] == "obstacle_planner_decision"
+        )
+        self.assertEqual(event["frame"], camera_key)
+        self.assertEqual(event["details"]["front_sample_sequence"], 911)
+        self.assertEqual(
+            event["details"]["odometry_sample_timestamp_ns"],
+            222_000_000_000,
+        )
+        self.assertEqual(event["details"]["target_speed"], 72)
+        self.assertEqual(event["details"]["target_steering"], 95)
+
     def test_planner_decision_keeps_camera_front_sensor_and_odometry_sources_separate(self):
         context = MiddlewareContext(trace_mode="detailed")
         self.addCleanup(context.shutdown)
