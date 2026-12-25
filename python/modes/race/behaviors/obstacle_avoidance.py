@@ -163,6 +163,15 @@ class RaceObstacleBehaviorMixin:
         ):
             odometry_timestamp_ns = None
 
+        front_received_at_ns = None
+        if (
+            front_received_at is not None
+            and abs(front_received_at) <= ((2**63 - 1) / 1_000_000_000)
+        ):
+            front_received_at_ns = int(round(
+                front_received_at * 1_000_000_000
+            ))
+
         details = {
             "frame_role": "planner_camera_input",
             "camera_key_available": isinstance(frame_key, dict),
@@ -179,10 +188,7 @@ class RaceObstacleBehaviorMixin:
             "front_age_s": self._trace_scalar_number(
                 observation.get("front_age_s")
             ),
-            "front_received_at_ns": (
-                int(round(front_received_at * 1_000_000_000))
-                if front_received_at is not None else None
-            ),
+            "front_received_at_ns": front_received_at_ns,
             "odometry_sample_timestamp_ns": odometry_timestamp_ns,
             "odometry_sample_age_s": self._trace_scalar_number(
                 odometry_snapshot.get("sample_age_s")
