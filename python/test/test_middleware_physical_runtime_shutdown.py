@@ -2,7 +2,9 @@
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+import modes.city.config_city as city_config
 from modes.city.behaviors.crosswalk import CrosswalkBehaviorMixin
 from modes.physical_runtime import PhysicalModeRuntimeMixin
 from middleware import FrameKey, MiddlewareContext, WorkerRegistry
@@ -400,8 +402,13 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         runtime._shutdown_requested = lambda: False
         runtime._detect_traffic_light = lambda _frame: ("GREEN", None)
 
-        # A first green result is only a candidate, not permission to move.
-        self.assertFalse(runtime.check_crosswalk(object()))
+        # CrosswalkBehaviorMixin reads the live City module configuration,
+        # not the runtime's generic config reference.
+        with patch.object(city_config, "TRAFFIC_LIGHTS_ENABLED", True), patch.object(
+            city_config, "TRAFFIC_LIGHT_WAIT_BEFORE_CHECK", False
+        ), patch.object(city_config, "CROSSWALK_SLEEP", 3.0):
+            # A first green result is only a candidate, not permission to move.
+            self.assertFalse(runtime.check_crosswalk(object()))
 
         self.assertEqual(observed_calls, [("GREEN", 987.654)])
         event = next(
