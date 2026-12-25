@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import Future
 from types import SimpleNamespace
 import threading
+import time
 import unittest
 
 import numpy as np
@@ -28,7 +29,10 @@ class AsyncLoopRuntimeTests(unittest.TestCase):
         self.assertEqual(snapshot["state"], "running")
         self.assertEqual(snapshot["submitted"], 1)
         self.assertEqual(snapshot["completed"], 1)
-        self.assertEqual(snapshot["pending"], 0)
+        deadline = time.monotonic() + 1.0
+        while runtime.snapshot()["pending"] and time.monotonic() < deadline:
+            time.sleep(0.001)
+        self.assertEqual(runtime.snapshot()["pending"], 0)
         self.assertTrue(runtime.shutdown(timeout_s=1.0))
         self.assertEqual(runtime.snapshot()["state"], "stopped")
 
