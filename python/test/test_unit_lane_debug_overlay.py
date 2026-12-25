@@ -35,9 +35,10 @@ class LaneDebugOverlayTests(unittest.TestCase):
     def test_non_legacy_without_known_controller_angle_does_not_fabricate_one(self):
         self.assertIsNone(resolve_visual_steering_angle(self.config, None, 91))
 
-    def test_legacy_system_keeps_vision_angle(self):
+    def test_legacy_system_still_shows_only_the_applied_controller_angle(self):
         self.config.OLD_METHOD = True
-        self.assertEqual(resolve_visual_steering_angle(self.config, 108, 91), 91)
+        self.assertEqual(resolve_visual_steering_angle(self.config, 108, 91), 108)
+        self.assertIsNone(resolve_visual_steering_angle(self.config, None, 91))
 
     def test_marker_follows_physical_servo_direction(self):
         width = 640
