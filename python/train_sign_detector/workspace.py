@@ -1301,10 +1301,45 @@ class SignDatasetWorkspaceServer:
             raw_class_id = request.args.get("class_id")
             try:
                 class_id = None if raw_class_id in (None, "", "all") else int(raw_class_id)
-                samples = self.store.samples(class_id)
+                # Keep the no-parameters form for existing integrations, while
+                # the browser gallery always uses bounded server-side pages.
+                if "limit" not in request.args and "offset" not in request.args:
+                    samples = self.store.samples(class_id)
+                    return jsonify(samples=samples, total=len(samples))
+                raw_offset = request.args.get("offset", "0")
+                raw_limit = request.args.get("limit", "48")
+                if not raw_offset.isdecimal() or not raw_limit.isdecimal():
+                    raise ValueError("offset and limit must be non-negative integers")
+                offset, limit = int(raw_offset), int(raw_limit)
+                query = request.args.get("q", "")
+                samples, total = self.store.sample_page(
+                    class_id,
+                    offset=offset,
+                    limit=limit,
+                    query=query,
+                )
             except ValueError as exc:
                 return jsonify(success=False, message=str(exc)), 400
-            return jsonify(samples=samples)
+            return jsonify(
+                samples=samples,
+                total=total,
+                offset=offset,
+                limit=limit,
+                has_more=(offset + len(samples)) < total,
+            )
+
+        @app.get("/api/sample-refs")
+        def api_sample_refs():
+            raw_class_id = request.args.get("class_id")
+            try:
+                class_id = None if raw_class_id in (None, "", "all") else int(raw_class_id)
+                references = self.store.sample_refs(
+                    class_id,
+                    query=request.args.get("q", ""),
+                )
+            except ValueError as exc:
+                return jsonify(success=False, message=str(exc)), 400
+            return jsonify(samples=references, total=len(references))
 
         @app.post("/api/samples")
         def api_save_sample():
