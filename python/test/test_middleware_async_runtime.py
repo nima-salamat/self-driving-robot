@@ -63,6 +63,17 @@ class AsyncFrameSessionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             session.result("apriltag", timeout_s=0.1)
 
+    def test_optional_pending_result_can_be_discarded_without_waiting(self):
+        key = FrameKey("run-a", "camera-epoch", 44)
+        future = Future()
+        session = AsyncFrameSession(key, {"object": future}, deadline_ns=1000)
+
+        self.assertFalse(session.ready("object"))
+        self.assertTrue(session.discard("object"))
+        self.assertTrue(future.cancelled())
+        self.assertTrue(session.fully_consumed())
+        self.assertFalse(session.discard("object"))
+
     def test_missing_result_is_a_typed_frame_rejection(self):
         key = FrameKey("run-a", "camera-epoch", 43)
         future = Future()

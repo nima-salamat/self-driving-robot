@@ -733,8 +733,14 @@ class PhysicalModeRuntimeMixin:
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.object_client is not None:
             frame_key = self._current_camera_frame_key()
-            if pipeline.has_async_request("object", frame_key):
-                result = pipeline.take_async_result("object", frame_key)
+            if bool(getattr(pipeline, "async_enabled", False)):
+                if not pipeline.has_async_request("object", frame_key):
+                    return None
+                result = pipeline.take_async_result(
+                    "object", frame_key, wait=False
+                )
+                if result is None:
+                    return None
             else:
                 result = pipeline.detect_object(
                     frame,

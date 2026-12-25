@@ -978,7 +978,10 @@ class Robot(
                                     config_race.OBJ_RIGHT_ROI
         )
         try:
-            detected = self._detect_object(object_frame)[1]
+            detection_result = self._detect_object(object_frame)
+            if detection_result is None:
+                return
+            detected = detection_result[1]
         except PerceptionFrameRejected as exc:
             logger.warning(
                 "Object observation was discarded for this frame: %s", exc

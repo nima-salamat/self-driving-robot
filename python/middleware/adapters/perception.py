@@ -1639,7 +1639,9 @@ class PhysicalPerceptionPipeline:
             and session.has(detector)
         )
 
-    def take_async_result(self, detector, source_frame_key):
+    def take_async_result(self, detector, source_frame_key, *, wait=True):
+        if not isinstance(wait, bool):
+            raise TypeError("wait must be bool")
         expected = (
             source_frame_key.as_dict()
             if isinstance(source_frame_key, FrameKey)
@@ -1654,13 +1656,17 @@ class PhysicalPerceptionPipeline:
             )
         now_ns = self.context.clock.now_ns()
         if now_ns >= session.deadline_ns:
-            session.close("frame freshness deadline already expired")
-            with self._async_session_lock:
-                if self._active_async_session is session:
-                    self._active_async_session = None
+            session.discard(detector)
+            if session.fully_consumed():
+                session.close("all frame results expired or discarded")
+                with self._async_session_lock:
+                    if self._active_async_session is session:
+                        self._active_async_session = None
             self.context.metrics.try_increment(
                 f"async_perception.{detector}.rejected"
             )
+            if not wait:
+                return None
             raise PerceptionFrameRejected(
                 "async_detector_deadline_expired",
                 sequence=session.frame_key.sequence,
@@ -1668,6 +1674,17 @@ class PhysicalPerceptionPipeline:
                     f"{detector} result was not consumed before its frame deadline"
                 ),
             )
+        if not wait and not session.ready(detector):
+            session.discard(detector)
+            self.context.metrics.try_increment(
+                f"async_perception.{detector}.skipped_before_ready"
+            )
+            if session.fully_consumed():
+                session.close("optional frame results not ready at decision point")
+                with self._async_session_lock:
+                    if self._active_async_session is session:
+                        self._active_async_session = None
+            return None
         remaining_s = max(
             0.0, (session.deadline_ns - now_ns) / 1_000_000_000
         )

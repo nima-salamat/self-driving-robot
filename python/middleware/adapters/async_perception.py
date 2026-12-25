@@ -54,6 +54,22 @@ class AsyncFrameSession:
                 message=f"{detector} request was cancelled",
             ) from exc
 
+    def ready(self, detector):
+        with self._lock:
+            future = self._futures.get(detector)
+            return future is not None and future.done()
+
+    def discard(self, detector):
+        """Mark an optional result unused and cancel its waiter if still pending."""
+        with self._lock:
+            future = self._futures.get(detector)
+            if future is None or detector in self._consumed:
+                return False
+            self._consumed.add(detector)
+        if not future.done():
+            future.cancel()
+        return True
+
     def fully_consumed(self):
         with self._lock:
             return bool(self._futures) and self._consumed.issuperset(self._futures)
