@@ -919,6 +919,12 @@ class SignDatasetWorkspaceServer:
                 self._stop_event.wait(next_tick - now)
                 continue
 
+            if self._test_enabled:
+                # Test Mode publishes its own annotated preview. Avoid encoding
+                # a second unannotated JPEG in parallel at the same FPS.
+                self._stop_event.wait(1.0 / self.stream_fps)
+                continue
+
             try:
                 jpeg = self._encode_stream_jpeg(frame)
                 completed_at = time.monotonic()
@@ -1080,6 +1086,11 @@ class SignDatasetWorkspaceServer:
         @app.get("/api/status")
         def api_status():
             return jsonify(self.status())
+
+        @app.delete("/api/frame/<int:sequence>/pin")
+        def api_release_frame_pin(sequence):
+            self.release_pinned_frame(sequence)
+            return jsonify(success=True, released=True, sequence=sequence)
 
         @app.get("/api/frame.jpg")
         def api_frame():
