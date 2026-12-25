@@ -22,6 +22,20 @@ class _FakeSignDetector:
         }
 
 
+class _FakeSvmSignDetector:
+    def __init__(self):
+        self.temporal_tracking_enabled = False
+
+    def set_temporal_tracking_enabled(self, enabled):
+        self.temporal_tracking_enabled = bool(enabled)
+
+    def process_frame(self, original_image, debug_frame=None, **_kwargs):
+        return {
+            "text": "STOP",
+            "temporal_tracking_enabled": self.temporal_tracking_enabled,
+        }
+
+
 class ProcessSignDetectorTests(unittest.TestCase):
     def test_yolo_detector_uses_explicit_onnx_thread_budget(self):
         from traffic_sign_detector import yolo_detector
@@ -110,6 +124,30 @@ class ProcessSignDetectorTests(unittest.TestCase):
 
         self.assertFalse(detector._worker.is_alive())
 
+
+    def test_svm_temporal_confirmation_option_is_forwarded_to_worker(self):
+        detector = ProcessSignDetector(
+            "svm",
+            detector_factory=_FakeSvmSignDetector,
+            svm_temporal_tracking_enabled=True,
+        )
+        try:
+            request_id = detector.submit(
+                np.zeros((16, 16, 3), dtype=np.uint8),
+                frame_captured_at=time.monotonic(),
+            )
+            self.assertIsNotNone(request_id)
+            deadline = time.monotonic() + 5.0
+            result = None
+            while time.monotonic() < deadline:
+                result = detector.latest()
+                if result is not None and result[0] == request_id:
+                    break
+                time.sleep(0.01)
+            self.assertIsNotNone(result)
+            self.assertTrue(result[1]["temporal_tracking_enabled"])
+        finally:
+            detector.close()
 
     def test_pause_and_idle_state_are_consistent_during_frame_handoff(self):
         detector = ProcessSignDetector("yolo", detector_factory=_FakeSignDetector)
