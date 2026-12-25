@@ -168,6 +168,111 @@ class ProcessPerceptionPoolTests(unittest.TestCase):
 
 
 class PipelineProcessPoolIntegrationTests(unittest.TestCase):
+    def test_pool_startup_failure_falls_back_to_existing_detector_thread(self):
+        from middleware.adapters import PhysicalPerceptionPipeline
+
+        class LaneProcessor:
+            def detect(self, frame, debug_frame=None):
+                return {
+                    "steering_angle": 90.0,
+                    "error": 0.0,
+                    "lane_type": "both",
+                    "perception_valid": True,
+                }
+
+        detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        config = SimpleNamespace(
+            DEBUG=False,
+            STREAM=False,
+            DETECT_OBJECT=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=1,
+        )
+        with patch(
+            "middleware.runtime.process_pool.available_cpu_count",
+            return_value=4,
+        ), patch(
+            "middleware.adapters.perception.ProcessPerceptionPool",
+            side_effect=RuntimeError("injected child startup failure"),
+        ):
+            pipeline = PhysicalPerceptionPipeline(
+                LaneProcessor(),
+                mode="city",
+                config=config,
+                object_detector=detector,
+            )
+        self.addCleanup(pipeline.shutdown)
+
+        self.assertIsNone(pipeline.process_pool)
+        self.assertFalse(pipeline.process_pool_plan.enabled)
+        self.assertEqual(pipeline.process_pool_plan.reason, "startup_failed")
+        self.assertIn("injected child startup failure", pipeline.process_pool_startup_error)
+
+        hsv = np.zeros((96, 96, 3), dtype=np.uint8)
+        hsv[20:76, 20:76] = (15, 255, 255)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        detected, percent, component = pipeline.detect_object(frame)
+
+        self.assertTrue(detected)
+        self.assertGreater(percent, 1.0)
+        self.assertTrue(component["valid"])
+        health = pipeline.input_health()["auxiliary_process_pool"]
+        self.assertEqual(health["state"], "thread_fallback")
+        self.assertIn("injected child startup failure", health["last_error"])
+
+    def test_pool_runtime_failure_falls_back_without_repeating_timeout(self):
+        from middleware.adapters import PhysicalPerceptionPipeline
+        from middleware.runtime.process_pool import ProcessPoolUnavailable
+
+        class LaneProcessor:
+            def detect(self, frame, debug_frame=None):
+                return {
+                    "steering_angle": 90.0,
+                    "error": 0.0,
+                    "lane_type": "both",
+                    "perception_valid": True,
+                }
+
+        class UnavailablePool:
+            def run(self, *_args, **_kwargs):
+                raise ProcessPoolUnavailable("worker pool became unavailable")
+
+        detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        pipeline = PhysicalPerceptionPipeline(
+            LaneProcessor(),
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            object_detector=detector,
+        )
+        self.addCleanup(pipeline.shutdown)
+        pipeline.object_node.process_pool = UnavailablePool()
+
+        hsv = np.zeros((96, 96, 3), dtype=np.uint8)
+        hsv[20:76, 20:76] = (15, 255, 255)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        detected, percent, component = pipeline.detect_object(frame)
+
+        self.assertTrue(detected)
+        self.assertGreater(percent, 1.0)
+        self.assertTrue(component["valid"])
+        self.assertTrue(pipeline.object_node._process_pool_fallback)
+        self.assertIn(
+            "worker pool became unavailable",
+            pipeline.object_node._process_pool_fallback_reason,
+        )
+        self.assertEqual(
+            pipeline.object_node.worker_diagnostics()["inference_backend"],
+            "thread-fallback",
+        )
+
     def test_physical_pipeline_uses_pool_for_auxiliary_detector_only(self):
         from middleware.adapters import PhysicalPerceptionPipeline
 
@@ -191,6 +296,7 @@ class PipelineProcessPoolIntegrationTests(unittest.TestCase):
             STREAM=False,
             AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
             AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=1,
+            DETECT_OBJECT=True,
         )
         with patch(
             "middleware.runtime.process_pool.available_cpu_count",
