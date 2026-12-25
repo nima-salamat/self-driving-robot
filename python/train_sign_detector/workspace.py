@@ -120,8 +120,8 @@ def _workspace_access_urls(bind_host, port):
     ]
 
 
-def normalize_bbox(value, frame_shape, minimum_size=8):
-    """Validate a source-frame rectangle and return integer x1,y1,x2,y2."""
+def normalize_bbox(value, frame_shape, minimum_size=20):
+    """Validate a source-frame crop large enough to retain useful sign geometry."""
     if not isinstance(value, dict):
         raise ValueError("Draw a rectangle around the sign before saving.")
     values = []
