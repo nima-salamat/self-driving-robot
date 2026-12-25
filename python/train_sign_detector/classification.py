@@ -29,37 +29,53 @@ MODEL_FILE = Path(BASE_DIR) / "assets" / "svm_model.xml"
 MODEL_METADATA_FILE = MODEL_FILE.with_suffix(MODEL_FILE.suffix + ".metadata.json")
 MODEL_REPORT_FILE = MODEL_FILE.with_suffix(MODEL_FILE.suffix + ".report.json")
 
-FEATURE_VERSION = "hs-hist-hog-clahe-v2"
+FEATURE_VERSION = "hs-spatial-hist-hog-letterbox-v3"
+PREVIOUS_FEATURE_VERSION = "hs-hist-hog-clahe-v2"
 LEGACY_FEATURE_VERSION = "hs-hist-hog-v1"
+SUPPORTED_FEATURE_VERSIONS = frozenset({
+    FEATURE_VERSION,
+    PREVIOUS_FEATURE_VERSION,
+    LEGACY_FEATURE_VERSION,
+})
 
-WIN_SIZE = (32, 32)
+LEGACY_IMAGE_SIZE = (32, 32)
+IMAGE_SIZE = (48, 48)
 BLOCK_SIZE = (16, 16)
 BLOCK_STRIDE = (8, 8)
 CELL_SIZE = (8, 8)
 NBINS = 9
-IMAGE_SIZE = (32, 32)
 COLOR_BINS = (16, 16)
 HOG_FEATURE_COUNT = 324
 COLOR_FEATURE_COUNT = 256
-FEATURE_COUNT = HOG_FEATURE_COUNT + COLOR_FEATURE_COUNT
+FEATURE_COUNT = 900 + 320
+V3_HOG_FEATURE_COUNT = 900
+V3_COLOR_FEATURE_COUNT = 320
+MIN_TRAIN_CROP_SIZE = 20
 
 _FEATURE_CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
 
-def _numpy_hog(gray):
-    """Deterministic HOG fallback matching the 32x32/9-bin descriptor layout."""
+def _numpy_hog(gray, cells_per_axis=4):
+    """Deterministic HOG fallback for the 32px legacy and 48px current contracts."""
     gray = np.asarray(gray, dtype=np.float32)
+    expected_size = int(cells_per_axis) * 8
+    if gray.shape != (expected_size, expected_size):
+        raise ValueError(
+            f"HOG fallback expects {expected_size}x{expected_size}, got {gray.shape}."
+        )
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=1)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=1)
     magnitude, angle = cv2.cartToPolar(gx, gy, angleInDegrees=True)
     angle = np.mod(angle, 180.0)
 
-    hist = np.zeros((4, 4, NBINS), dtype=np.float32)
+    hist = np.zeros((cells_per_axis, cells_per_axis, NBINS), dtype=np.float32)
     bin_width = 180.0 / NBINS
-    for cy in range(4):
-        for cx in range(4):
-            cell_mag = magnitude[cy * 8:(cy + 1) * 8, cx * 8:(cx + 1) * 8]
-            cell_ang = angle[cy * 8:(cy + 1) * 8, cx * 8:(cx + 1) * 8]
+    for cy in range(cells_per_axis):
+        for cx in range(cells_per_axis):
+            y1, y2 = cy * 8, (cy + 1) * 8
+            x1, x2 = cx * 8, (cx + 1) * 8
+            cell_mag = magnitude[y1:y2, x1:x2]
+            cell_ang = angle[y1:y2, x1:x2]
             position = cell_ang / bin_width
             lower = np.floor(position).astype(np.int32) % NBINS
             upper = (lower + 1) % NBINS
@@ -78,8 +94,8 @@ def _numpy_hog(gray):
 
     blocks = []
     eps = 1e-5
-    for by in range(3):
-        for bx in range(3):
+    for by in range(cells_per_axis - 1):
+        for bx in range(cells_per_axis - 1):
             block = hist[by:by + 2, bx:bx + 2].reshape(-1)
             block = block / np.sqrt(np.sum(block * block) + eps * eps)
             block = np.minimum(block, 0.2)
@@ -90,7 +106,20 @@ def _numpy_hog(gray):
 
 if hasattr(cv2, "HOGDescriptor"):
     _HOG = cv2.HOGDescriptor(
-        WIN_SIZE,
+        LEGACY_IMAGE_SIZE,
+        BLOCK_SIZE,
+        BLOCK_STRIDE,
+        CELL_SIZE,
+        NBINS,
+        1,
+        4.0,
+        0,
+        0.2,
+        0,
+        64,
+    )
+    _HOG_V3 = cv2.HOGDescriptor(
+        IMAGE_SIZE,
         BLOCK_SIZE,
         BLOCK_STRIDE,
         CELL_SIZE,
@@ -105,71 +134,163 @@ if hasattr(cv2, "HOGDescriptor"):
 
     def _compute_hog(gray):
         return _HOG.compute(gray).reshape(-1).astype(np.float32)
+
+    def _compute_hog_v3(gray):
+        return _HOG_V3.compute(gray).reshape(-1).astype(np.float32)
 else:  # pragma: no cover - OpenCV builds normally expose HOGDescriptor.
     _HOG = None
+    _HOG_V3 = None
 
     def _compute_hog(gray):
-        return _numpy_hog(gray)
+        return _numpy_hog(gray, cells_per_axis=4)
+
+    def _compute_hog_v3(gray):
+        return _numpy_hog(gray, cells_per_axis=6)
 
 
-def _prepare_image(image, interpolation=cv2.INTER_LINEAR):
+def _prepare_image(image, interpolation=cv2.INTER_LINEAR, size=LEGACY_IMAGE_SIZE):
     if image is None or getattr(image, "size", 0) == 0:
         raise ValueError("Cannot extract traffic-sign features from an empty image.")
     if getattr(image, "ndim", 0) != 3 or image.shape[2] != 3:
         raise ValueError("Traffic-sign feature extraction expects a BGR color image.")
-    return cv2.resize(image, IMAGE_SIZE, interpolation=interpolation)
+    return cv2.resize(image, size, interpolation=interpolation)
+
+
+def _prepare_letterboxed_image(image):
+    """Resize to 48px without stretching; pad the shorter axis with neutral gray."""
+    if image is None or getattr(image, "size", 0) == 0:
+        raise ValueError("Cannot extract traffic-sign features from an empty image.")
+    if getattr(image, "ndim", 0) != 3 or image.shape[2] != 3:
+        raise ValueError("Traffic-sign feature extraction expects a BGR color image.")
+
+    height, width = image.shape[:2]
+    if height < 1 or width < 1:
+        raise ValueError("Traffic-sign crop must have positive dimensions.")
+    scale = min(IMAGE_SIZE[0] / float(width), IMAGE_SIZE[1] / float(height))
+    resized_width = max(1, min(IMAGE_SIZE[0], int(round(width * scale))))
+    resized_height = max(1, min(IMAGE_SIZE[1], int(round(height * scale))))
+    interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    resized = cv2.resize(
+        image,
+        (resized_width, resized_height),
+        interpolation=interpolation,
+    )
+    canvas = np.full(
+        (IMAGE_SIZE[1], IMAGE_SIZE[0], 3),
+        114,
+        dtype=np.uint8,
+    )
+    x_offset = (IMAGE_SIZE[0] - resized_width) // 2
+    y_offset = (IMAGE_SIZE[1] - resized_height) // 2
+    canvas[
+        y_offset:y_offset + resized_height,
+        x_offset:x_offset + resized_width,
+    ] = resized
+    return canvas
+
+
+def _normalized_hs_histogram(hsv, x1, y1, x2, y2, bins=(8, 8)):
+    patch = hsv[y1:y2, x1:x2]
+    if patch.size == 0:
+        return np.zeros(int(bins[0] * bins[1]), dtype=np.float32)
+    histogram = cv2.calcHist(
+        [patch],
+        [0, 1],
+        None,
+        list(bins),
+        [0, 180, 0, 256],
+    )
+    histogram = cv2.normalize(
+        histogram,
+        None,
+        alpha=1.0,
+        norm_type=cv2.NORM_L1,
+    )
+    return histogram.reshape(-1).astype(np.float32)
 
 
 def extract_features(image, feature_version=FEATURE_VERSION):
-    """Return one fixed-length feature vector for both training and inference.
-
-    v1 preserves the original 580-value Random Trees/SVM feature pipeline
-    exactly (including OpenCV's default linear resize and L2 colour histogram).
-    v2 applies CLAHE to luminance and uses an L1-normalized H-S histogram.
-    """
-    if feature_version not in {FEATURE_VERSION, LEGACY_FEATURE_VERSION}:
+    """Extract versioned features; v3 preserves geometry and spatial colour layout."""
+    if feature_version not in SUPPORTED_FEATURE_VERSIONS:
         raise ValueError(f"Unsupported traffic-sign feature version: {feature_version}")
-    interpolation = (
-        cv2.INTER_LINEAR
-        if feature_version == LEGACY_FEATURE_VERSION
-        else (
+
+    if feature_version == LEGACY_FEATURE_VERSION:
+        resized = _prepare_image(
+            image,
+            interpolation=cv2.INTER_LINEAR,
+            size=LEGACY_IMAGE_SIZE,
+        )
+        hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
+        color_hist = cv2.calcHist(
+            [hsv], [0, 1], None, list(COLOR_BINS), [0, 180, 0, 256]
+        )
+        color_hist = cv2.normalize(
+            color_hist, None, alpha=1.0, norm_type=cv2.NORM_L2
+        )
+        gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+        features = np.concatenate((
+            color_hist.reshape(-1).astype(np.float32),
+            _compute_hog(gray),
+        )).astype(np.float32)
+        expected_count = COLOR_FEATURE_COUNT + HOG_FEATURE_COUNT
+
+    elif feature_version == PREVIOUS_FEATURE_VERSION:
+        interpolation = (
             cv2.INTER_AREA
             if image is not None and (image.shape[0] > 32 or image.shape[1] > 32)
             else cv2.INTER_LINEAR
         )
-    )
-    resized = _prepare_image(image, interpolation)
-
-    hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
-    color_hist = cv2.calcHist(
-        [hsv], [0, 1], None, list(COLOR_BINS), [0, 180, 0, 256]
-    )
-    histogram_norm = (
-        cv2.NORM_L2
-        if feature_version == LEGACY_FEATURE_VERSION
-        else cv2.NORM_L1
-    )
-    color_hist = cv2.normalize(
-        color_hist, None, alpha=1.0, norm_type=histogram_norm
-    )
-    color_features = color_hist.reshape(-1).astype(np.float32)
-
-    if feature_version == LEGACY_FEATURE_VERSION:
-        gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
-    else:
+        resized = _prepare_image(
+            image,
+            interpolation=interpolation,
+            size=LEGACY_IMAGE_SIZE,
+        )
+        hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
+        color_hist = cv2.calcHist(
+            [hsv], [0, 1], None, list(COLOR_BINS), [0, 180, 0, 256]
+        )
+        color_hist = cv2.normalize(
+            color_hist, None, alpha=1.0, norm_type=cv2.NORM_L1
+        )
         lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
-        luminance = lab[:, :, 0]
-        gray = _FEATURE_CLAHE.apply(luminance)
+        gray = _FEATURE_CLAHE.apply(lab[:, :, 0])
+        features = np.concatenate((
+            color_hist.reshape(-1).astype(np.float32),
+            _compute_hog(gray),
+        )).astype(np.float32)
+        expected_count = COLOR_FEATURE_COUNT + HOG_FEATURE_COUNT
 
-    hog_features = _compute_hog(gray)
-    features = np.concatenate((color_features, hog_features)).astype(np.float32)
-    if features.shape != (FEATURE_COUNT,):
+    else:
+        resized = _prepare_letterboxed_image(image)
+        hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
+        global_histogram = _normalized_hs_histogram(
+            hsv, 0, 0, IMAGE_SIZE[0], IMAGE_SIZE[1]
+        )
+        half_width = IMAGE_SIZE[0] // 2
+        half_height = IMAGE_SIZE[1] // 2
+        spatial_histograms = []
+        for y1, y2 in ((0, half_height), (half_height, IMAGE_SIZE[1])):
+            for x1, x2 in ((0, half_width), (half_width, IMAGE_SIZE[0])):
+                spatial_histograms.append(
+                    _normalized_hs_histogram(hsv, x1, y1, x2, y2)
+                )
+        color_features = np.concatenate(
+            (global_histogram, *spatial_histograms)
+        ).astype(np.float32)
+
+        lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
+        gray = _FEATURE_CLAHE.apply(lab[:, :, 0])
+        features = np.concatenate(
+            (color_features, _compute_hog_v3(gray))
+        ).astype(np.float32)
+        expected_count = FEATURE_COUNT
+
+    if features.shape != (expected_count,):
         raise RuntimeError(
-            f"Traffic-sign feature contract mismatch: expected {FEATURE_COUNT}, "
+            f"Traffic-sign feature contract mismatch: expected {expected_count}, "
             f"got {features.shape}"
         )
     return features
-
 
 def _sample_metadata_path(image_path):
     return Path(image_path).with_suffix(".json")
@@ -200,6 +321,7 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False, include_groups
     )
 
     labels, features_list, images_list, groups_list = [], [], [], []
+    undersized_count = 0
     seen_images = {}
     duplicate_count = 0
     for label_dir in sorted(dataset_path.iterdir()):
@@ -237,6 +359,10 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False, include_groups
                 logger.warning("Skipping unreadable traffic-sign image: %s", img_path)
                 continue
 
+            if min(image.shape[:2]) < MIN_TRAIN_CROP_SIZE:
+                undersized_count += 1
+                continue
+
             digest = _image_digest(image)
             previous_label = seen_images.get(digest)
             if previous_label is not None:
@@ -266,6 +392,13 @@ def load_dataset(dataset_path=DATASET_PATH, include_images=False, include_groups
                     group_id = f"sample:{img_path.relative_to(dataset_path).as_posix()}"
                 groups_list.append(group_id)
 
+    if undersized_count:
+        logger.warning(
+            "Ignored %d traffic-sign crops smaller than %d pixels on one side while loading %s.",
+            undersized_count,
+            MIN_TRAIN_CROP_SIZE,
+            dataset_path,
+        )
     if duplicate_count:
         logger.warning(
             "Ignored %d exact duplicate traffic-sign images while loading %s.",
@@ -307,7 +440,7 @@ def load_model_metadata(model_file=MODEL_FILE):
 def model_feature_version(model_file=MODEL_FILE):
     metadata = load_model_metadata(model_file)
     version = metadata.get("feature_version") if metadata else None
-    if version in {FEATURE_VERSION, LEGACY_FEATURE_VERSION}:
+    if version in SUPPORTED_FEATURE_VERSIONS:
         return version
     # Existing unversioned assets were trained with the original v1 contract.
     return LEGACY_FEATURE_VERSION
@@ -327,7 +460,7 @@ def _valid_metadata(metadata, model_type):
         metadata.get("model_type") == model_type
         and mapping == SIGN_LABELS
         and metadata.get("feature_version", LEGACY_FEATURE_VERSION)
-        in {FEATURE_VERSION, LEGACY_FEATURE_VERSION}
+        in SUPPORTED_FEATURE_VERSIONS
     )
 
 
