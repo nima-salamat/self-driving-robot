@@ -457,6 +457,52 @@ class PhysicalModeRuntimeMixin:
             )
             return None
 
+    def _trace_auxiliary_decision_consumed(
+        self, detector_name, provenance, *, decision, details=None
+    ):
+        """Record how a mode consumed an already-correlated detector result."""
+        if not isinstance(provenance, dict):
+            return False
+        frame_key = provenance.get("frame_key")
+        if not isinstance(frame_key, dict):
+            return False
+        pipeline = getattr(self, "_perception_middleware", None)
+        trace = getattr(pipeline, "trace", None)
+        record = getattr(trace, "record", None)
+        if not callable(record):
+            return False
+        event_details = {
+            "frame_role": "decision_input_consumed",
+            "detector": str(detector_name)[:32],
+            "decision": str(decision)[:64],
+        }
+        request_sequence = provenance.get("detector_request_sequence")
+        if isinstance(request_sequence, int) and not isinstance(request_sequence, bool):
+            event_details["detector_request_sequence"] = request_sequence
+        event_details.update(details if isinstance(details, dict) else {})
+        runtime_context = getattr(pipeline, "context", None)
+        clock = getattr(runtime_context, "clock", None)
+        timestamp_ns = (
+            clock.now_ns()
+            if callable(getattr(clock, "now_ns", None))
+            else time.monotonic_ns()
+        )
+        try:
+            return bool(record(
+                "detector_decision_consumed",
+                frame_key=frame_key,
+                stage=f"{detector_name}_decision",
+                timestamp_ns=timestamp_ns,
+                outcome=decision,
+                details=event_details,
+            ))
+        except Exception:
+            self.runtime_logger.debug(
+                "Could not record auxiliary detector decision consumption",
+                exc_info=True,
+            )
+            return False
+
     def _trace_sign_decision_consumed(
         self,
         request_id,
@@ -541,11 +587,16 @@ class PhysicalModeRuntimeMixin:
     def _detect_apriltag(self, frame, debug_frame=None):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
-            return pipeline.detect_apriltag(
+            result = pipeline.detect_apriltag(
                 frame, debug_frame,
                 timestamp_ns=self._camera_capture_timestamp_ns(),
                 source_frame_key=self._current_camera_frame_key(),
             )
+            self._last_apriltag_provenance = (
+                pipeline.apriltag_client.last_result_provenance
+            )
+            return result
+        self._last_apriltag_provenance = None
         return self.apriltag_detector.detect(frame, debug_frame)
 
     def _detect_traffic_light(self, frame):

@@ -294,6 +294,32 @@ class DetectorAdapterTests(unittest.TestCase):
 
         self.assertEqual(observed_timestamps, [timestamp_ns])
 
+    def test_apriltag_client_exposes_frame_provenance_for_mode_decision_trace(self):
+        pipeline = self.make_pipeline(traffic=False, objects=False)
+        pipeline.trace.mode = "detailed"
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        frame_key = pipeline.frame_key_for_receipt(receipt)
+
+        pipeline.detect_apriltag(
+            frame,
+            timestamp_ns=receipt.timestamp_ns,
+            source_frame_key=frame_key,
+        )
+
+        provenance = pipeline.apriltag_client.last_result_provenance
+        self.assertEqual(provenance["frame_key"], frame_key.as_dict())
+        self.assertEqual(provenance["detector"], "apriltag")
+        self.assertEqual(provenance["detector_request_sequence"], 1)
+        self.assertEqual(
+            provenance["detector_source_epoch"],
+            pipeline.apriltag_client._epoch,
+        )
+        self.assertEqual(
+            pipeline.apriltag_client.last_result_provenance,
+            provenance,
+        )
+
     def test_auxiliary_detector_result_is_linked_to_camera_capture_frame_key(self):
         pipeline = self.make_pipeline(traffic=False, objects=False)
         pipeline.trace.mode = "detailed"

@@ -269,6 +269,41 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertEqual(event["details"]["lane_type"], "both")
         self.assertEqual(event["details"]["source_sequence"], 23)
 
+    def test_apriltag_decision_consumption_uses_detector_frame_provenance(self):
+        context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(context.shutdown)
+        frame_key = FrameKey("run-tag", "camera-epoch", 41).as_dict()
+        provenance = {
+            "frame_key": frame_key,
+            "detector": "apriltag",
+            "detector_request_sequence": 12,
+            "detector_source_epoch": "apriltag-epoch",
+        }
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace()
+        runtime._perception_middleware = SimpleNamespace(
+            closed=False, context=context, trace=context.trace
+        )
+
+        recorded = runtime._trace_auxiliary_decision_consumed(
+            "apriltag",
+            provenance,
+            decision="tag_detected",
+            details={"tag_id": 5, "stop_seen": False},
+        )
+
+        self.assertTrue(recorded)
+        event = next(
+            item for item in context.trace.snapshot()["events"]
+            if item["event"] == "detector_decision_consumed"
+        )
+        self.assertEqual(event["frame"], frame_key)
+        self.assertEqual(event["stage"], "apriltag_decision")
+        self.assertEqual(event["outcome"], "tag_detected")
+        self.assertEqual(event["details"]["detector_request_sequence"], 12)
+        self.assertEqual(event["details"]["tag_id"], 5)
+        self.assertFalse(event["details"]["stop_seen"])
+
     def test_sign_decision_consumption_records_exact_detector_capture(self):
         context = MiddlewareContext(trace_mode="detailed")
         self.addCleanup(context.shutdown)

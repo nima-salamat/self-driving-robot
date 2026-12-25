@@ -1142,6 +1142,16 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 elif largest_tag["corners"][1][1] > 180:
                     self.last_tag = tag_id
 
+            self._trace_auxiliary_decision_consumed(
+                "apriltag",
+                getattr(self, "_last_apriltag_provenance", None),
+                decision="tag_detected" if largest_tag is not None else "no_tag",
+                details={
+                    "tag_id": tag_id if isinstance(tag_id, int) and not isinstance(tag_id, bool) else None,
+                    "stop_seen": bool(stop_seen),
+                },
+            )
+
         elif use_sign:
             if self.sign_detector is None:
                 self._ensure_sign_detector()

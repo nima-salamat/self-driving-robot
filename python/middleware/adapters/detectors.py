@@ -500,6 +500,7 @@ class _SynchronousDetectorClient:
         self._results = OrderedDict()
         self._errors = OrderedDict()
         self._closed = False
+        self._last_result_provenance = None
         self._request_publisher = create_schema_publisher(
             mode_node, request_topic, ImageDetectionRequest, qos=STATE_BOUNDED
         )
@@ -527,10 +528,20 @@ class _SynchronousDetectorClient:
                 self._errors[sequence] = error
                 self._condition.notify_all()
 
+    @property
+    def last_result_provenance(self):
+        with self._condition:
+            return (
+                dict(self._last_result_provenance)
+                if isinstance(self._last_result_provenance, dict) else None
+            )
+
     def _request(
         self, frame, debug_frame=None, *,
         timestamp_ns=None, source_frame_key=None,
     ):
+        with self._condition:
+            self._last_result_provenance = None
         frame_key = None
         if source_frame_key is not None:
             try:
@@ -639,6 +650,15 @@ class _SynchronousDetectorClient:
                 result_freshness.reason, sequence=sequence
             )
         if frame_key is not None:
+            with self._condition:
+                self._last_result_provenance = {
+                    "frame_key": frame_key.as_dict(),
+                    "detector": self.detector_kind,
+                    "detector_request_sequence": sequence,
+                    "detector_source_epoch": self._epoch,
+                    "source_timestamp_ns": timestamp_ns,
+                    "result_age_ns": result_freshness.age_ns,
+                }
             runtime_context = getattr(self.mode_node, "context", None)
             trace = getattr(runtime_context, "trace", None)
             record = getattr(trace, "record", None)
@@ -669,6 +689,7 @@ class _SynchronousDetectorClient:
     def cancel_pending(self, reason="detector client is shutting down"):
         with self._condition:
             self._closed = True
+            self._last_result_provenance = None
             sequences = tuple(self._pending)
             self._pending.clear()
             self._results.clear()
