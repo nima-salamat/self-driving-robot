@@ -81,6 +81,27 @@ class RuntimeSupervisor:
             self._faults_dropped += 1
         self._faults.append(event)
 
+    def _ensure_current_thread_outside_callbacks(self):
+        """Fail fast before taking the transition lock from callback context.
+
+        This prevents a callback from blocking on a Supervisor transition that
+        is itself waiting for that callback to leave its Node.
+        """
+        with self._lock:
+            nodes = tuple(node for node, _policy in self._policies.values())
+        for node in nodes:
+            ensure_safe = getattr(node, "_ensure_lifecycle_transition_safe", None)
+            if callable(ensure_safe):
+                ensure_safe()
+
+    def _ensure_nodes_transition_safe(self, node_names):
+        """Preflight affected nodes before mutating Supervisor fault state."""
+        for name in node_names:
+            node = self._policies[name][0]
+            ensure_safe = getattr(node, "_ensure_lifecycle_transition_safe", None)
+            if callable(ensure_safe):
+                ensure_safe()
+
     def register(self, node, *, dependencies=(), heartbeat_timeout_ns=None, critical=False):
         if not hasattr(node, "name") or not hasattr(node, "state"):
             raise TypeError("node must provide name and lifecycle state")
@@ -141,6 +162,7 @@ class RuntimeSupervisor:
         return tuple(ordered)
 
     def start_all(self):
+        self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             with self._lock:
                 if self._started:
@@ -242,6 +264,9 @@ class RuntimeSupervisor:
                     affected.add(name)
                     changed = True
         order = self._ordered_names()
+        # Do not mark a fault in progress if its lifecycle transition would
+        # synchronously wait for a callback on the current thread.
+        self._ensure_nodes_transition_safe(affected)
         self._faulting.update(affected)
         return node_name, reason, critical, affected, order
 
@@ -291,6 +316,7 @@ class RuntimeSupervisor:
                     )
 
     def check_health(self):
+        self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             now = self.clock.now_ns()
             with self._lock:
@@ -318,6 +344,7 @@ class RuntimeSupervisor:
     def report_fault(self, node_name, reason):
         if not isinstance(reason, str) or not reason:
             raise ValueError("reason must be a non-empty string")
+        self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             with self._lock:
                 key = self._resolve_key(node_name)
@@ -328,6 +355,7 @@ class RuntimeSupervisor:
             return True
 
     def recover(self, node_name):
+        self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             with self._lock:
                 node_key = self._resolve_key(node_name)
@@ -385,6 +413,7 @@ class RuntimeSupervisor:
 
     def recover_subtree(self, node_name):
         """Explicitly reconfigure and reactivate a failed node and its dependents."""
+        self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             with self._lock:
                 root = self._resolve_key(node_name)
@@ -473,10 +502,12 @@ class RuntimeSupervisor:
         Nodes remain INACTIVE so an operator can deliberately call start_all()
         again. Final resource destruction belongs to MiddlewareContext.shutdown().
         """
+        self._ensure_current_thread_outside_callbacks()
         with self._transition_lock:
             with self._lock:
                 order = self._ordered_names()
                 policies = {name: self._policies[name] for name in order}
+                self._ensure_nodes_transition_safe(order)
                 self._faulting.update(order)
             stopped = []
             for name in reversed(order):

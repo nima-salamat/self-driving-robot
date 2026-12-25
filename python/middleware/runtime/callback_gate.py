@@ -84,16 +84,20 @@ class CallbackGate:
             self._accepting = True
             self._condition.notify_all()
 
-    def ensure_not_in_callback(self):
-        """Reject synchronous lifecycle transitions from this Node's callback."""
+    def active_on_current_thread(self):
+        """Return whether the caller currently owns an admitted callback."""
         thread_id = threading.get_ident()
         with self._condition:
-            if self._active_by_thread.get(thread_id, 0):
-                raise RuntimeError(
-                    "Node lifecycle transitions cannot run inside the Node's "
-                    "subscription or timer callback; request the transition "
-                    "from another thread"
-                )
+            return self._active_by_thread.get(thread_id, 0) > 0
+
+    def ensure_not_in_callback(self):
+        """Reject synchronous lifecycle transitions from this Node's callback."""
+        if self.active_on_current_thread():
+            raise RuntimeError(
+                "Node lifecycle transitions cannot run inside the Node's "
+                "subscription or timer callback; request the transition "
+                "from another thread"
+            )
 
     def wait_for_idle(self, timeout_s):
         """Wait for admitted callbacks, raising rather than cleaning up on timeout."""

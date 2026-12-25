@@ -35,9 +35,9 @@ def _serialize_lifecycle_transition(method):
     """Serialize lifecycle methods without holding a lock through user work."""
     @wraps(method)
     def serialized(self, *args, **kwargs):
-        gate = getattr(self, "_callback_gate", None)
-        if gate is not None:
-            gate.ensure_not_in_callback()
+        ensure_safe = getattr(self, "_ensure_lifecycle_transition_safe", None)
+        if callable(ensure_safe):
+            ensure_safe()
         owner = threading.get_ident()
         with self._lifecycle_condition:
             if self._lifecycle_transition_owner == owner:
@@ -434,6 +434,10 @@ class Node:
 
     def on_shutdown(self):
         pass
+
+    def _ensure_lifecycle_transition_safe(self):
+        """Reject direct lifecycle transitions from this Node's callbacks."""
+        self._callback_gate.ensure_not_in_callback()
 
     def _wait_for_callback_quiescence(self):
         """Wait until every admitted subscription/timer callback has returned."""
