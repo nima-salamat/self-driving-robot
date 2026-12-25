@@ -16,6 +16,8 @@ class SvmDebugOverlayTests(unittest.TestCase):
         detector.model_type = "svm"
         detector.rejection_enabled = False
         detector.rejection_calibration = None
+        detector.temporal_tracking_enabled = True
+        detector._temporal_tracker = None
         detector.feature_version = "hs-hist-hog-clahe-v2"
         detector.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         detector.hide_rejected_debug = False
