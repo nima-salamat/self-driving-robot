@@ -1642,6 +1642,21 @@ class PhysicalPerceptionPipeline:
                 message=f"{detector} has no session matching the current camera frame",
             )
         now_ns = self.context.clock.now_ns()
+        if now_ns >= session.deadline_ns:
+            session.close("frame freshness deadline already expired")
+            with self._async_session_lock:
+                if self._active_async_session is session:
+                    self._active_async_session = None
+            self.context.metrics.try_increment(
+                f"async_perception.{detector}.rejected"
+            )
+            raise PerceptionFrameRejected(
+                "async_detector_deadline_expired",
+                sequence=session.frame_key.sequence,
+                message=(
+                    f"{detector} result was not consumed before its frame deadline"
+                ),
+            )
         remaining_s = max(
             0.0, (session.deadline_ns - now_ns) / 1_000_000_000
         )
