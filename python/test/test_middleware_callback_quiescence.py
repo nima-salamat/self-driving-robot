@@ -121,7 +121,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
         self.assertFalse(timer.enabled)
         context.shutdown()
 
-    def test_callback_timeout_fails_closed_without_running_cleanup(self):
+    def test_callback_timeout_defers_cleanup_until_callback_exits(self):
         entered = threading.Event()
         release = threading.Event()
         cleanup_called = []
@@ -159,7 +159,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
         consumer.shutdown()
         self.assertEqual(consumer.state, LifecycleState.FINALIZED)
         self.assertEqual(shutdown_called, ["shutdown"])
-        self.assertEqual(cleanup_called, [])
+        self.assertEqual(cleanup_called, ["cleanup"])
         context.shutdown()
 
     def test_lifecycle_transition_from_own_callback_is_rejected(self):
