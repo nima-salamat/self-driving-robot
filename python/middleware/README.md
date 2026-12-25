@@ -363,12 +363,16 @@ missing lane, unsupported lane-loss pulse recovery and serial reconnect are
 recorded as adaptive_obstacle_override events, explicitly tagged as safety
 overrides rather than ordinary planner.update() decisions.
 
-The traffic-light client can retain the capture provenance for a result, but
-there is not yet a verified City/Race decision-consumption edge for traffic
-lights in the current mode logic. Firmware-owned pulse-route choices also keep
-their own semantic source and are not yet joined to a full multimodal causal
-record. The trace is metadata-only and does not change planner behavior, the
-emergency STOP path or Arduino serial ownership.
+City crosswalk traffic-light decisions also emit detector_decision_consumed
+against the exact capture FrameKey. The event differentiates red hold,
+unknown hold, green pending confirmation, green confirmed while the dwell
+timer is still running, and crossing permission; it includes the rolling
+green count/window and dwell completion state. Thus a detector classification
+is distinguishable from the policy decision that allowed (or withheld)
+crossing. Firmware-owned pulse-route choices still keep their own semantic
+source and are not yet joined to a full multimodal causal record. The trace is
+metadata-only and does not change planner behavior, the emergency STOP path or
+Arduino serial ownership.
 
 
 Emergency STOP remains on its existing controller/firmware safety path and

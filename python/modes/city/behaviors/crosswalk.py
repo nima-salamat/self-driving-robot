@@ -276,6 +276,37 @@ class CrosswalkBehaviorMixin:
             if self._traffic_light_status != self._traffic_light_last_state:
                 logger.info("City traffic-light gate: %s", self._traffic_light_status)
                 self._traffic_light_last_state = self._traffic_light_status
+
+            dwell_complete = elapsed >= duration
+            if color == "RED":
+                light_decision = "red_hold"
+            elif color == "GREEN" and permitted:
+                light_decision = (
+                    "crossing_permitted"
+                    if dwell_complete else "green_confirmed_waiting_dwell"
+                )
+            elif color == "GREEN":
+                light_decision = "green_pending"
+            else:
+                light_decision = "unknown_hold"
+
+            window = self.traffic_light_window
+            self._trace_auxiliary_decision_consumed(
+                "traffic_light",
+                getattr(self, "_last_traffic_light_provenance", None),
+                decision=light_decision,
+                details={
+                    "color": color if color in {"RED", "GREEN"} else None,
+                    "green_count": int(getattr(window, "green_count", 0)),
+                    "green_required": int(getattr(window, "required_green", 0)),
+                    "window_size": int(getattr(window, "window_size", 0)),
+                    "dwell_elapsed_s": round(max(0.0, elapsed), 3),
+                    "dwell_required_s": round(max(0.0, duration), 3),
+                    "dwell_complete": bool(dwell_complete),
+                    "accepted_for_crossing": bool(permitted and dwell_complete),
+                },
+            )
+
             if (
                 permitted
                 and self._traffic_light_status == "GREEN confirmed; crossing permitted"

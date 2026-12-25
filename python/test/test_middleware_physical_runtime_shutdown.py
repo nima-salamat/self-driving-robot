@@ -1,7 +1,9 @@
 """Physical-mode middleware teardown diagnostics."""
+import time
 from types import SimpleNamespace
 import unittest
 
+from modes.city.behaviors.crosswalk import CrosswalkBehaviorMixin
 from modes.physical_runtime import PhysicalModeRuntimeMixin
 from middleware import FrameKey, MiddlewareContext, WorkerRegistry
 from middleware.pipeline import PerceptionRequestTimeout
@@ -345,6 +347,77 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertEqual(
             runtime._last_object_provenance["detector_request_sequence"], 19
         )
+
+    def test_city_traffic_light_decision_is_linked_to_camera_frame_and_dwell(self):
+        context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(context.shutdown)
+        frame_key = FrameKey("run-traffic", "camera-epoch", 73).as_dict()
+        observed_calls = []
+
+        class GreenWindow:
+            window_size = 3
+            required_green = 2
+            green_count = 1
+
+            def observe(self, color, token):
+                observed_calls.append((color, token))
+                return False
+
+        probe_type = type(
+            "CrosswalkProbe",
+            (PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin),
+            {},
+        )
+        runtime = probe_type()
+        runtime.config = SimpleNamespace(
+            middleware_context=context,
+            CROSSWALK_SLEEP=3.0,
+            TRAFFIC_LIGHTS_ENABLED=True,
+            TRAFFIC_LIGHT_WAIT_BEFORE_CHECK=False,
+        )
+        runtime._perception_middleware = SimpleNamespace(
+            closed=False, context=context, trace=context.trace
+        )
+        runtime._last_traffic_light_provenance = {
+            "frame_key": frame_key,
+            "detector": "traffic_light",
+            "detector_request_sequence": 29,
+            "result_age_ns": 18_000_000,
+        }
+        runtime.traffic_light_window = GreenWindow()
+        runtime._traffic_light_status = ""
+        runtime._traffic_light_last_state = None
+        runtime.crosswalk_time_start = time.monotonic() - 0.25
+        runtime.last_tag = None
+        runtime.camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=987.654,
+        )
+        runtime.control = SimpleNamespace(
+            record_event=lambda *_args, **_kwargs: None
+        )
+        runtime.metrics = None
+        runtime._shutdown_requested = lambda: False
+        runtime._detect_traffic_light = lambda _frame: ("GREEN", None)
+
+        # A first green result is only a candidate, not permission to move.
+        self.assertFalse(runtime.check_crosswalk(object()))
+
+        self.assertEqual(observed_calls, [("GREEN", 987.654)])
+        event = next(
+            item for item in context.trace.snapshot()["events"]
+            if item["event"] == "detector_decision_consumed"
+            and item["details"].get("detector") == "traffic_light"
+        )
+        self.assertEqual(event["frame"], frame_key)
+        self.assertEqual(event["stage"], "traffic_light_decision")
+        self.assertEqual(event["outcome"], "green_pending")
+        self.assertEqual(event["details"]["detector_request_sequence"], 29)
+        self.assertEqual(event["details"]["green_count"], 1)
+        self.assertEqual(event["details"]["green_required"], 2)
+        self.assertEqual(event["details"]["window_size"], 3)
+        self.assertFalse(event["details"]["accepted_for_crossing"])
+        self.assertFalse(event["details"]["dwell_complete"])
 
     def test_sign_decision_consumption_records_exact_detector_capture(self):
         context = MiddlewareContext(trace_mode="detailed")
