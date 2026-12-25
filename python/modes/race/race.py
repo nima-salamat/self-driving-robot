@@ -1076,6 +1076,8 @@ class Robot(
                 submit_options["frame_captured_at"] = getattr(
                     getattr(self, "camera", None), "last_capture_at", None
                 )
+                if getattr(self, "_perception_middleware", None) is not None:
+                    submit_options["source_frame_key"] = self._current_camera_frame_key()
                 self.sign_detector.submit(
                     submit_frame, submit_debug, **submit_options,
                 )

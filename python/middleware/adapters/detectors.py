@@ -1103,9 +1103,31 @@ class SignDetectionClient:
             self._receive, qos=STATE_BOUNDED,
         )
         self._closed = False
+        self._pending_command_frame_keys = {}
+        self._source_frame_keys = OrderedDict()
+        self._traced_source_request_ids = OrderedDict()
         detector_node.set_command_completion_handler(self._command_completed)
 
-    def _send(self, operation, **kwargs):
+    @staticmethod
+    def _normalize_source_frame_key(value):
+        if value is None:
+            return None
+        try:
+            if isinstance(value, FrameKey):
+                frame_key = value
+            elif isinstance(value, dict):
+                frame_key = FrameKey(
+                    run_id=value.get("run_id"),
+                    source_epoch=value.get("source_epoch"),
+                    sequence=value.get("sequence"),
+                )
+            else:
+                raise TypeError("source_frame_key must be a FrameKey or mapping")
+        except (TypeError, ValueError):
+            raise ValueError("source_frame_key is invalid") from None
+        return frame_key.as_dict()
+
+    def _send(self, operation, *, source_frame_key=None, **kwargs):
         with self._condition:
             if self._closed:
                 raise RuntimeError("sign detection client is closed")
@@ -1114,6 +1136,9 @@ class SignDetectionClient:
             self._sequence += 1
             sequence = self._sequence
             self._pending_commands[sequence] = operation
+            frame_key = self._normalize_source_frame_key(source_frame_key)
+            if frame_key is not None:
+                self._pending_command_frame_keys[sequence] = frame_key
         try:
             command = SignDetectionCommand(
                 header=_header(self.mode_node, sequence, self._epoch),
@@ -1124,10 +1149,12 @@ class SignDetectionClient:
         except Exception:
             with self._condition:
                 self._pending_commands.pop(sequence, None)
+                self._pending_command_frame_keys.pop(sequence, None)
             raise
         if accepted < 1:
             with self._condition:
                 self._pending_commands.pop(sequence, None)
+                self._pending_command_frame_keys.pop(sequence, None)
             raise RuntimeError("sign detector command was not accepted")
         runner = getattr(getattr(self.mode_node, "context", None), "runner", None)
         if runner is not None:
@@ -1146,6 +1173,7 @@ class SignDetectionClient:
                 self._condition.wait(remaining)
             outcome = self._command_outcomes.pop(sequence, None)
             self._pending_commands.pop(sequence, None)
+            self._pending_command_frame_keys.pop(sequence, None)
             closed = self._closed
         if outcome is None:
             self.detector_node.cancel_command(sequence)
@@ -1169,6 +1197,16 @@ class SignDetectionClient:
         with self._condition:
             if sequence not in self._pending_commands:
                 return
+            frame_key = self._pending_command_frame_keys.pop(sequence, None)
+            if (
+                operation == "submit"
+                and error is None
+                and frame_key is not None
+                and self.detector_node._valid_request_id(value)
+            ):
+                self._source_frame_keys[value] = frame_key
+                while len(self._source_frame_keys) > 64:
+                    self._source_frame_keys.popitem(last=False)
             self._command_outcomes[sequence] = (operation, value, error)
             while len(self._command_outcomes) > 8:
                 self._command_outcomes.popitem(last=False)
@@ -1180,6 +1218,9 @@ class SignDetectionClient:
             commands = tuple(self._pending_commands)
             self._pending_commands.clear()
             self._command_outcomes.clear()
+            self._pending_command_frame_keys.clear()
+            self._source_frame_keys.clear()
+            self._traced_source_request_ids.clear()
             self._latest = None
             self._condition.notify_all()
         self.detector_node.set_command_completion_handler(None)
@@ -1192,6 +1233,9 @@ class SignDetectionClient:
             self._closed = False
             self._pending_commands.clear()
             self._command_outcomes.clear()
+            self._pending_command_frame_keys.clear()
+            self._source_frame_keys.clear()
+            self._traced_source_request_ids.clear()
             self._latest = None
         self.detector_node.reopen()
         self.detector_node.set_command_completion_handler(self._command_completed)
@@ -1215,6 +1259,49 @@ class SignDetectionClient:
                     return
             self._latest = item
             self._condition.notify_all()
+        self._record_sign_frame_provenance(observation)
+
+    def _record_sign_frame_provenance(self, observation):
+        request_id = observation.request_id
+        with self._condition:
+            frame_key = self._source_frame_keys.get(request_id)
+            if (
+                frame_key is None
+                or request_id in self._traced_source_request_ids
+            ):
+                return False
+            self._traced_source_request_ids[request_id] = True
+            while len(self._traced_source_request_ids) > 64:
+                self._traced_source_request_ids.popitem(last=False)
+
+        runtime_context = getattr(self.mode_node, "context", None)
+        trace = getattr(runtime_context, "trace", None)
+        record = getattr(trace, "record", None)
+        if not callable(record):
+            return False
+        try:
+            return bool(record(
+                "auxiliary_detector_result",
+                frame_key=frame_key,
+                stage="sign",
+                timestamp_ns=self.mode_node.bus.clock.now_ns(),
+                outcome="accepted",
+                details={
+                    "frame_role": "auxiliary_detector_input",
+                    "detector": "sign",
+                    "detector_request_id": request_id,
+                    "source_capture_at_s": float(observation.frame_captured_at),
+                    "result_age_s": max(
+                        0.0, time.monotonic() - float(observation.frame_captured_at)
+                    ),
+                },
+            ))
+        except Exception:
+            logger.debug(
+                "Could not record sign detector frame provenance",
+                exc_info=True,
+            )
+            return False
 
     def _receive(self, observation):
         debug_frame = self.detector_node.take_debug_result(observation.request_id)
@@ -1232,12 +1319,13 @@ class SignDetectionClient:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        target_sign_types=None, frame_captured_at=None,
+        target_sign_types=None, frame_captured_at=None, source_frame_key=None,
     ):
         if frame is None:
             return None
         return self._send(
             "submit",
+            source_frame_key=source_frame_key,
             frame=frame,
             debug_frame=debug_frame,
             confidence_threshold=confidence_threshold,

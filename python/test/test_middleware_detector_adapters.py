@@ -505,6 +505,37 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertIsNotNone(observation)
         self.assertEqual(observation.request_id, new_id)
 
+    def test_sign_worker_result_is_linked_to_submitted_camera_frame_key(self):
+        worker = FakeSignWorker()
+        pipeline = self.make_pipeline(
+            sign_worker=worker, april=False, traffic=False, objects=False
+        )
+        pipeline.trace.mode = "detailed"
+        frame = np.zeros((10, 12, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        frame_key = pipeline.frame_key_for_receipt(receipt)
+
+        request_id = pipeline.sign_client.submit(
+            frame,
+            frame_captured_at=time.monotonic(),
+            source_frame_key=frame_key,
+        )
+        result = pipeline.sign_client.latest()
+
+        self.assertEqual(request_id, 1)
+        self.assertIsNotNone(result)
+        event = next(
+            item for item in pipeline.trace.snapshot()["events"]
+            if item["event"] == "auxiliary_detector_result"
+            and item["stage"] == "sign"
+        )
+        self.assertEqual(event["frame"], frame_key.as_dict())
+        self.assertEqual(event["details"]["detector"], "sign")
+        self.assertEqual(event["details"]["detector_request_id"], request_id)
+        self.assertEqual(
+            event["details"]["frame_role"], "auxiliary_detector_input"
+        )
+
     def test_sign_worker_is_kept_behind_request_result_topics(self):
         worker = FakeSignWorker()
         pipeline = self.make_pipeline(sign_worker=worker, april=False, traffic=False, objects=False)
