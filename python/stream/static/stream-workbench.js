@@ -16,6 +16,7 @@ function hydrateVisionSettings(d,captureBaseline){
  $('wb_lane_method').value=s.OLD_METHOD?'legacy':'sobel';
  $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;
  $('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
+ $('wb_svm_temporal_tracking_enabled').checked=!!s.SVM_TEMPORAL_TRACKING_ENABLED;
  $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
  $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED==null?4:s.HALL_LINE_TRACKING_MAX_MISSED);
  $('wb_hall_tracking_reacquire_frames').value=String(s.HALL_LINE_TRACKING_REACQUIRE_FRAMES==null?1:s.HALL_LINE_TRACKING_REACQUIRE_FRAMES);
@@ -183,6 +184,7 @@ function readVision(){
  const s={};hough.forEach(([k,id])=>s[k]=Number($(id).value));
  s.OLD_METHOD=$('wb_lane_method').value==='legacy';
  s.HOUGH_MORPH_CLOSE=$('wb_hough_morph').checked;s.SIGN_AREA_FILTER_ENABLED=$('wb_sign_area_enabled').checked;
+ s.SVM_TEMPORAL_TRACKING_ENABLED=$('wb_svm_temporal_tracking_enabled').checked;
  s.HALL_LINE_TRACKING_ENABLED=$('wb_hall_tracking_enabled').checked;
  s.HALL_LINE_TRACKING_MAX_MISSED=Number($('wb_hall_tracking_max_missed').value);
  s.HALL_LINE_TRACKING_REACQUIRE_FRAMES=Number($('wb_hall_tracking_reacquire_frames').value);
