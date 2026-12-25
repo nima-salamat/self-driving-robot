@@ -16,6 +16,7 @@ from ..core.node import Node
 from ..messages import MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from ..pipeline import FrameKey, FreshnessGuard, PerceptionFrameRejected
+from ..runtime.process_pool import ProcessPoolTaskTimeout, ProcessPoolUnavailable
 from ..messages.detectors import (
     AprilTagObservation,
     ImageDetectionRequest,
@@ -53,7 +54,8 @@ class _SynchronousDetectorNode(Node):
 
     def __init__(
         self, name, bus, *, detector, request_topic, result_topic=None,
-        max_frame_age_ns=250_000_000, namespace="/", remappings=None,
+        max_frame_age_ns=250_000_000, process_pool=None,
+        namespace="/", remappings=None,
     ):
         super().__init__(name, bus, namespace=namespace, remappings=remappings)
         if detector is None or not callable(getattr(detector, "detect", None)):
@@ -64,7 +66,12 @@ class _SynchronousDetectorNode(Node):
             or max_frame_age_ns < 1
         ):
             raise ValueError("max_frame_age_ns must be a positive integer")
+        if process_pool is not None and not callable(getattr(process_pool, "run", None)):
+            raise TypeError("process_pool must provide run() or be None")
         self.detector = detector
+        self.process_pool = process_pool
+        self._process_pool_fallback = False
+        self._process_pool_fallback_reason = None
         self.max_frame_age_ns = max_frame_age_ns
         self.request_topic = request_topic
         self.result_topic = result_topic or self.result_topic_default
@@ -230,6 +237,31 @@ class _SynchronousDetectorNode(Node):
                         self._processing_sequence = None
                     self._request_condition.notify_all()
 
+    def _run_detector(self, request, local_inference):
+        """Use the optional pool, degrading to the existing thread on pool loss."""
+        if self.process_pool is None or self._process_pool_fallback:
+            return local_inference()
+        try:
+            return self.process_pool.run(
+                self.detector_kind, request.frame, request.debug_frame
+            )
+        except ProcessPoolTaskTimeout:
+            # Do not silently repeat a timed-out native inference in the parent.
+            raise
+        except ProcessPoolUnavailable as exc:
+            if self._is_cancelled(request.header.sequence):
+                raise
+            self._process_pool_fallback = True
+            self._process_pool_fallback_reason = (
+                f"{type(exc).__name__}: {exc}"
+            )[:300]
+            logger.warning(
+                "%s process-pool unavailable; this detector is falling back "
+                "to its existing worker thread: %s",
+                self.detector_kind, self._process_pool_fallback_reason,
+            )
+            return local_inference()
+
     def _process_request(self, request):
         sequence = request.header.sequence
         if self._is_cancelled(sequence):
@@ -364,6 +396,15 @@ class _SynchronousDetectorNode(Node):
                 "queue_capacity": self.REQUEST_QUEUE_DEPTH,
                 "in_flight": self._processing_sequence is not None,
                 "last_error": last_error,
+                "inference_backend": (
+                    "thread-fallback"
+                    if self._process_pool_fallback
+                    else "process-pool"
+                    if self.process_pool is not None
+                    and bool(self.process_pool.snapshot().get("available"))
+                    else "thread"
+                ),
+                "process_pool_fallback_reason": self._process_pool_fallback_reason,
             }
 
     def take_debug_result(self, sequence):
@@ -415,17 +456,24 @@ class AprilTagDetectionNode(_SynchronousDetectorNode):
     result_topic_default = "/perception/apriltag/observations"
 
     def process(self, request):
-        tags, debug_frame, largest_tag, coordinate = self.detector.detect(
-            request.frame, request.debug_frame
-        )
+        def local_inference():
+            tags, debug_frame, largest_tag, coordinate = self.detector.detect(
+                request.frame, request.debug_frame
+            )
+            return {
+                "tags": tags, "debug_frame": debug_frame,
+                "largest_tag": largest_tag, "coordinate": coordinate,
+            }
+
+        result = self._run_detector(request, local_inference)
         observation = AprilTagObservation(
             header=request.header,
-            tag_count=len(tags or ()),
-            tags=tuple(tags or ()),
-            largest_tag=largest_tag,
-            coordinate=coordinate,
+            tag_count=len(result.get("tags") or ()),
+            tags=tuple(result.get("tags") or ()),
+            largest_tag=result.get("largest_tag"),
+            coordinate=result.get("coordinate"),
         )
-        return observation, debug_frame
+        return observation, result.get("debug_frame")
 
 
 class TrafficLightDetectionNode(_SynchronousDetectorNode):
@@ -434,18 +482,27 @@ class TrafficLightDetectionNode(_SynchronousDetectorNode):
     result_topic_default = "/perception/traffic_light/observations"
 
     def process(self, request):
-        color, debug_frame = self.detector.detect(request.frame)
+        def local_inference():
+            color, debug_frame = self.detector.detect(request.frame)
+            return {
+                "color": color,
+                "debug_frame": debug_frame,
+                "detections": tuple(getattr(self.detector, "last_detections", ()) or ()),
+                "roi": (
+                    tuple(self.detector.last_roi)
+                    if getattr(self.detector, "last_roi", None) is not None
+                    else None
+                ),
+            }
+
+        result = self._run_detector(request, local_inference)
         observation = TrafficLightObservation(
             header=request.header,
-            color=color,
-            detections=tuple(getattr(self.detector, "last_detections", ()) or ()),
-            roi=(
-                tuple(self.detector.last_roi)
-                if getattr(self.detector, "last_roi", None) is not None
-                else None
-            ),
+            color=result.get("color"),
+            detections=tuple(result.get("detections") or ()),
+            roi=tuple(result["roi"]) if result.get("roi") is not None else None,
         )
-        return observation, debug_frame
+        return observation, result.get("debug_frame")
 
 
 class ObjectDetectionNode(_SynchronousDetectorNode):
@@ -454,13 +511,20 @@ class ObjectDetectionNode(_SynchronousDetectorNode):
     result_topic_default = "/perception/object/observations"
 
     def process(self, request):
-        detected, orange_percent, mask = self.detector.detect(request.frame)
-        component = self.detector.localize(request.frame, mask)
+        def local_inference():
+            detected, orange_percent, mask = self.detector.detect(request.frame)
+            return {
+                "detected": bool(detected),
+                "percent": orange_percent,
+                "component": self.detector.localize(request.frame, mask),
+            }
+
+        result = self._run_detector(request, local_inference)
         observation = ObjectDetectionObservation(
             header=request.header,
-            detected=bool(detected),
-            orange_percent=orange_percent,
-            component=component,
+            detected=bool(result["detected"]),
+            orange_percent=result["percent"],
+            component=result.get("component"),
         )
         return observation, None
 
