@@ -1501,6 +1501,8 @@ class SignCandidateNmsTests(unittest.TestCase):
         detector.clahe = cv2.createCLAHE(
             clipLimit=2.0, tileGridSize=(8, 8)
         )
+        detector.temporal_tracking_enabled = True
+        detector._temporal_tracker = None
         detector.count = 0
 
         def make_candidate_crop(height, width, colour):
