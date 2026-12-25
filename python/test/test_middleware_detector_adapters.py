@@ -296,6 +296,7 @@ class DetectorAdapterTests(unittest.TestCase):
 
     def test_auxiliary_detector_result_is_linked_to_camera_capture_frame_key(self):
         pipeline = self.make_pipeline(traffic=False, objects=False)
+        pipeline.trace.mode = "detailed"
         frame = np.zeros((12, 16, 3), dtype=np.uint8)
         receipt = pipeline.publish_capture(frame, frame.copy())
         frame_key = pipeline.frame_key_for_receipt(receipt)
