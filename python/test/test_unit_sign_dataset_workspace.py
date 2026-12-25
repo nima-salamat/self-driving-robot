@@ -26,6 +26,7 @@ from train_sign_detector.classification import (
     extract_features,
     load_dataset,
     train_and_evaluate,
+    V3_COLOR_FEATURE_COUNT,
 )
 from calibration.asset_store import DEFAULT_CALIBRATION_REFERENCE
 
@@ -487,6 +488,8 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             normalize_bbox({"x1": 10, "y1": 12, "x2": 90, "y2": 42}, shape)
         with self.assertRaisesRegex(ValueError, "too small"):
             normalize_bbox({"x1": 10, "y1": 12, "x2": 14, "y2": 16}, shape)
+        with self.assertRaisesRegex(ValueError, "too small"):
+            normalize_bbox({"x1": 10, "y1": 12, "x2": 25, "y2": 35}, shape)
 
     def test_api_saves_exact_selected_frame_crop_and_context(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1208,7 +1211,12 @@ class SignCandidateNmsTests(unittest.TestCase):
         detector.count = 0
 
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
-        cv2.rectangle(frame, (30, 30), (65, 65), (0, 0, 230), -1)
+        stop_points = np.asarray(
+            [[47, 30], [58, 30], [65, 37], [65, 58],
+             [58, 65], [37, 65], [30, 58], [30, 37]],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(frame, [stop_points], (0, 0, 230))
         pending = detector.process_frame(frame)
         self.assertEqual(pending["pending_count"], 1)
         self.assertEqual(pending["detections"], [])
@@ -1314,15 +1322,30 @@ class SignCandidateNmsTests(unittest.TestCase):
         )
         detector.count = 0
 
+        def make_candidate_crop(height, width, colour):
+            crop = np.full((height, width, 3), colour, dtype=np.uint8)
+            if colour[2] > 150 and colour[0] < 50 and height >= 20 and width >= 20:
+                points = np.asarray([
+                    [width // 2, 1],
+                    [width - 5, 1],
+                    [width - 1, height // 2],
+                    [width - 1, height - 5],
+                    [width // 2, height - 1],
+                    [4, height - 1],
+                    [1, height // 2],
+                    [4, 1],
+                ], dtype=np.int32)
+                crop[:] = (0, 0, 0)
+                cv2.fillPoly(crop, [points], colour)
+            return crop
+
         def candidate(bounds, label_colour, area):
             x1, y1, x2, y2 = bounds
             return {
                 "bounds": bounds,
                 "coordinate": [(x1, y1), (x2, y2)],
-                "crop": np.full(
-                    (max(1, y2-y1), max(1, x2-x1), 3),
-                    label_colour,
-                    dtype=np.uint8,
+                "crop": make_candidate_crop(
+                    max(1, y2-y1), max(1, x2-x1), label_colour
                 ),
                 "area": float(area),
                 "aspect_ratio": 1.0,
@@ -1537,6 +1560,24 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
     def test_shared_feature_extractor_returns_fixed_vector(self):
         image = np.zeros((37, 30, 3), dtype=np.uint8)
         self.assertEqual(extract_features(image).shape, (FEATURE_COUNT,))
+
+    def test_v3_features_preserve_spatial_colour_layout(self):
+        first = np.zeros((24, 48, 3), dtype=np.uint8)
+        first[:, :24] = (0, 0, 230)
+        first[:, 24:] = (230, 40, 0)
+        second = np.zeros_like(first)
+        second[:, :24] = (230, 40, 0)
+        second[:, 24:] = (0, 0, 230)
+
+        first_features = extract_features(first)
+        second_features = extract_features(second)
+
+        self.assertEqual(first_features.shape, (FEATURE_COUNT,))
+        self.assertEqual(V3_COLOR_FEATURE_COUNT, 320)
+        self.assertFalse(np.allclose(
+            first_features[:V3_COLOR_FEATURE_COUNT],
+            second_features[:V3_COLOR_FEATURE_COUNT],
+        ))
 
     def test_legacy_feature_contract_keeps_l2_hsv_histogram(self):
         image = np.full((29, 34, 3), (30, 120, 210), dtype=np.uint8)
