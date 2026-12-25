@@ -239,7 +239,7 @@ class TrafficSignDetector:
         extent = contour_area / float(box_width * box_height)
         perimeter = float(cv2.arcLength(contour, True))
         approximation = cv2.approxPolyDP(
-            contour, max(1.0, 0.04 * perimeter), True
+            contour, max(1.0, 0.02 * perimeter), True
         )
         vertices = int(len(approximation))
 
