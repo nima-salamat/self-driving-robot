@@ -843,6 +843,10 @@ class StopHoldModeTests(unittest.TestCase):
             def configure_front_sensor_guard(self, enabled):
                 return True
 
+            def configure_reverse_braking(self, enabled):
+                self.reverse_braking_enabled = bool(enabled)
+                return True
+
             def send_command(self, command):
                 self.commands.append(command)
                 return True
@@ -869,6 +873,7 @@ class StopHoldModeTests(unittest.TestCase):
         self.assertFalse(control.motor(100))
         self.assertTrue(control.release_motion())
         self.assertTrue(control.motor(100))
+        self.assertFalse(control.connection.reverse_braking_enabled)
         self.assertEqual(
             control.connection.commands,
             ["stop\n", "motion enable\n", "motor 100\n"],
