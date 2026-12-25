@@ -544,8 +544,9 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 const $ = (id) => document.getElementById(id);
 let frameSequence = null, frameWidth = 0, frameHeight = 0, frameBusy = false, frameTimer = null;
 let frameObjectUrl = null, drawing = false, dragStart = null, selection = null, selectionSequence = null;
+let framePollIntervalMs = 125, gallerySearchTimer = null, galleryRequestId = 0;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
-let pageIndex = 0, pageSize = 48, selectedSample = null, galleryLoading = false;
+let pageIndex = 0, pageSize = 48, sampleTotal = 0, selectedSample = null, galleryLoading = false;
 let selectedSamples = new Map(), selectionAnchorKey = null, bulkDeleteBusy = false, bulkMoveBusy = false;
 let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
@@ -640,8 +641,12 @@ function updateCameraState(status){
  $("camera_fps").textContent=Number(c.measured_fps||c.requested_fps||0).toFixed(1);
  $("total_count").textContent=(status.sample_count||0)+" samples";
 }
+function releaseFramePin(sequence){
+ if(!Number.isInteger(Number(sequence))||Number(sequence)<=0)return;
+ fetch("/api/frame/"+Number(sequence)+"/pin",{method:"DELETE",cache:"no-store"}).catch(()=>{});
+}
 async function pollFrame(){
- if(frameBusy||document.hidden||drawing||selection){frameTimer=setTimeout(pollFrame,110);return;}
+ if(frameBusy||document.hidden||drawing||selection){frameTimer=setTimeout(pollFrame,framePollIntervalMs);return;}
  frameBusy=true;
  const requestingTestFrame=testMode;
  try{
@@ -664,6 +669,11 @@ async function pollFrame(){
   const rejectedCount=Number(response.headers.get("X-Rejected-Count")||0);
   const rejectionEnabled=response.headers.get("X-Rejection-Enabled")==="1";
   const testFps=Number(response.headers.get("X-Test-FPS")||0);
+  const previewFps=Number(response.headers.get("X-Preview-FPS")||8);
+  const safePreviewFps=Number.isFinite(previewFps)?Math.max(1,Math.min(30,previewFps)):8;
+  const effectiveFps=requestingTestFrame&&testFps>0
+   ?Math.min(safePreviewFps,testFps):safePreviewFps;
+  framePollIntervalMs=Math.max(50,Math.round(1000/Math.max(1,effectiveFps)));
   const nextUrl=URL.createObjectURL(blob);
   const image=$("camera_frame");
   image.onload=()=>{
@@ -672,9 +682,14 @@ async function pollFrame(){
    if(requestingTestFrame!==testMode||drawing||selection&&!requestingTestFrame){
     URL.revokeObjectURL(nextUrl);return;
    }
-   const oldUrl=frameObjectUrl;frameObjectUrl=nextUrl;
+   const oldUrl=frameObjectUrl;
+   const previousSequence=frameSequence;
+   frameObjectUrl=nextUrl;
    $("frame_placeholder").style.display="none";
    frameSequence=sequence;
+   if(previousSequence&&previousSequence!==sequence&&!selection){
+    releaseFramePin(previousSequence);
+   }
    if(width&&height){frameWidth=width;frameHeight=height;}
    const canvas=$("selection_canvas");
    if(canvas.width!==frameWidth||canvas.height!==frameHeight){canvas.width=frameWidth;canvas.height=frameHeight;}
@@ -699,7 +714,7 @@ async function pollFrame(){
  }catch(error){
   if(!requestingTestFrame&&!$("camera_frame").naturalWidth)$("frame_placeholder").style.display="grid";
  }finally{
-  frameBusy=false;frameTimer=setTimeout(pollFrame,requestingTestFrame?130:110);
+  frameBusy=false;frameTimer=setTimeout(pollFrame,framePollIntervalMs);
  }
 }
 function syncCanvasRect(){
@@ -783,7 +798,9 @@ function resumeLiveStream(){
  pollFrame();
 }
 function clearSelection(){
+ const sequenceToRelease=selectionSequence;
  drawing=false;dragStart=null;selection=null;selectionSequence=null;
+ if(sequenceToRelease)releaseFramePin(sequenceToRelease);
  drawSelection();
 }
 $("clear_selection").onclick=()=>{
@@ -876,8 +893,7 @@ function sampleDate(item){
 function sampleKey(item){return String(item.class_id)+"/"+item.filename;}
 function filteredSamplesForSelection(){
  if(activeView==="folders"&&activeFolder===null)return [];
- const query=$("gallery_search").value.trim().toLowerCase();
- return samples.filter(item=>!query||sampleSearchText(item).includes(query));
+ return samples;
 }
 function updateFileSelectionToolbar(){
  const count=selectedSamples.size;
@@ -936,12 +952,27 @@ function activateSample(item,event){
  }
  openSample(item);
 }
-function selectAllFilteredSamples(){
- const filtered=filteredSamplesForSelection();
- filtered.forEach(item=>selectedSamples.set(sampleKey(item),item));
- if(filtered.length)selectionAnchorKey=sampleKey(filtered[filtered.length-1]);
- updateFileSelectionToolbar();
- renderCurrentGalleryView();
+async function selectAllFilteredSamples(){
+ if(activeView==="folders"&&activeFolder===null)return;
+ const button=$("select_all_filtered");
+ button.disabled=true;
+ try{
+  const params=new URLSearchParams();
+  if(activeFolder!==null)params.set("class_id",String(activeFolder));
+  const query=$("gallery_search").value.trim();
+  if(query)params.set("q",query);
+  const result=await api("/api/sample-refs?"+params.toString());
+  const references=result.samples||[];
+  references.forEach(item=>selectedSamples.set(sampleKey(item),item));
+  if(references.length)selectionAnchorKey=sampleKey(references[references.length-1]);
+  banner("Selected "+references.length+" matching sample(s).","success");
+  updateFileSelectionToolbar();
+  renderCurrentGalleryView();
+ }catch(error){
+  banner("Could not select matching samples: "+error.message,"error");
+ }finally{
+  updateFileSelectionToolbar();
+ } 
 }
 function clearFileSelection(){
  selectedSamples.clear();selectionAnchorKey=null;
@@ -1130,33 +1161,51 @@ function renderPagination(total){
 }
 function renderSamples(){
  const content=$("gallery_content");content.innerHTML="";
- const query=$("gallery_search").value.trim().toLowerCase();
- const filtered=samples.filter(item=>!query||sampleSearchText(item).includes(query));
- const start=pageIndex*pageSize,visible=filtered.slice(start,start+pageSize);
+ const visible=samples;
  updateFileSelectionToolbar();
- $("gallery_summary").textContent=filtered.length+" items";
+ $("gallery_summary").textContent=sampleTotal+" items";
  $("gallery_path").innerHTML="<b>Dataset</b> / "+(activeFolder===null?"All samples":(activeFolder+" · "+(folders.find(f=>f.class_id===activeFolder)?.label||"Class")));
- if(!filtered.length){content.appendChild(makeEmpty("No samples in this view","Draw and save a crop, or choose another folder."));renderPagination(0);return;}
+ if(!visible.length){content.appendChild(makeEmpty("No samples in this view","Draw and save a crop, or choose another folder."));renderPagination(sampleTotal);return;}
  if(activeView==="large")content.appendChild(renderLarge(visible));
  else if(activeView==="details")content.appendChild(renderDetails(visible));
  else content.appendChild(renderList(visible));
- renderPagination(filtered.length);
+ renderPagination(sampleTotal);
 }
 async function refreshGallery(){
- if(galleryLoading)return;galleryLoading=true;
+ const requestId=++galleryRequestId;
+ galleryLoading=true;
+ const query=$("gallery_search").value.trim();
+ const params=new URLSearchParams({
+  offset:String(pageIndex*pageSize),
+  limit:String(pageSize)
+ });
+ if(activeFolder!==null)params.set("class_id",String(activeFolder));
+ if(query)params.set("q",query);
  try{
   const [folderData,sampleData]=await Promise.all([
    api("/api/folders"),
-   api("/api/samples"+(activeFolder===null?"":"?class_id="+activeFolder))
+   activeView==="folders"&&activeFolder===null
+    ?Promise.resolve({samples:[],total:0})
+    :api("/api/samples?"+params.toString())
   ]);
-  folders=folderData.folders||[];samples=sampleData.samples||[];
+  if(requestId!==galleryRequestId)return;
+  folders=folderData.folders||[];
+  samples=sampleData.samples||[];
+  sampleTotal=Number(sampleData.total||0);
   renderFolders();
-  if(activeView==="folders"&&activeFolder===null){$("gallery_path").innerHTML="<b>Dataset</b> / Folders";$("gallery_summary").textContent=folders.length+" folders";renderFolderCards();renderPagination(folders.length);}
-  else renderSamples();
+  if(activeView==="folders"&&activeFolder===null){
+   $("gallery_path").innerHTML="<b>Dataset</b> / Folders";
+   $("gallery_summary").textContent=folders.length+" folders";
+   renderFolderCards();
+   renderPagination(folders.length);
+  }else renderSamples();
   updateFileSelectionToolbar();
   $("total_count").textContent=folders.reduce((sum,item)=>sum+item.count,0)+" samples";
- }catch(error){banner(error.message,"error");}
- finally{galleryLoading=false;}
+ }catch(error){
+  if(requestId===galleryRequestId)banner(error.message,"error");
+ }finally{
+  if(requestId===galleryRequestId)galleryLoading=false;
+ } 
 }
 $("refresh_gallery").onclick=refreshGallery;
 function goDatasetHome(){
@@ -1172,9 +1221,17 @@ document.querySelectorAll(".view-btn").forEach(button=>button.addEventListener("
  pageIndex=0;document.querySelectorAll(".view-btn").forEach(b=>b.classList.toggle("active",b===button));
  refreshGallery();
 }));
-$("gallery_search").addEventListener("input",()=>{pageIndex=0;if(activeView==="folders"&&activeFolder===null){activeView="large";document.querySelectorAll(".view-btn").forEach(b=>b.classList.toggle("active",b.dataset.view===activeView));}renderSamples();});
-$("page_prev").onclick=()=>{pageIndex=Math.max(0,pageIndex-1);renderSamples();};
-$("page_next").onclick=()=>{pageIndex++;renderSamples();};
+$("gallery_search").addEventListener("input",()=>{
+ clearTimeout(gallerySearchTimer);
+ pageIndex=0;
+ if(activeView==="folders"&&activeFolder===null){
+  activeView="large";
+  document.querySelectorAll(".view-btn").forEach(b=>b.classList.toggle("active",b.dataset.view===activeView));
+ }
+ gallerySearchTimer=setTimeout(refreshGallery,220);
+});
+$("page_prev").onclick=()=>{pageIndex=Math.max(0,pageIndex-1);refreshGallery();};
+$("page_next").onclick=()=>{pageIndex++;refreshGallery();};
 
 function addMetaCell(parent,label,value,wide=false){
  const cell=document.createElement("div");cell.className="meta-cell"+(wide?" modal-note":"");
