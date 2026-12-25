@@ -1,8 +1,8 @@
 # Async Perception Runtime: Technical Design
 
 **Status:** Proposed design; implementation not started  
-**Reviewed branch:** \`feat/robot-middleware-foundation\`  
-**Reviewed HEAD:** \`c59479e7ba6e74d8dfce9cf743dbdccd018c4dc2\`  
+**Reviewed branch:** **feat/robot-middleware-foundation**  
+**Reviewed HEAD:** **c59479e7ba6e74d8dfce9cf743dbdccd018c4dc2**  
 **Design date:** 2026-12-26  
 **Companion research:** [ASYNC_PERCEPTION_RESEARCH.md](ASYNC_PERCEPTION_RESEARCH.md)
 
