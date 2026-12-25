@@ -18,6 +18,9 @@ from .messages import ArduinoTelemetry, FrameLease, FrameLeaseHandle, ImageFrame
 from .runtime import (
     CallbackQuiescenceTimeout, Executor, ExecutorRunner, LatestFrameMailbox, MailboxPutResult,
     Timer, TimerEvent, WorkerManager, WorkerRegistry,
+    ProcessPerceptionPool, ProcessPoolPlan, ProcessPoolTaskTimeout,
+    ProcessPoolUnavailable, available_cpu_count, build_detector_specs,
+    resolve_process_pool_plan,
 )
 from .schema import MessageSchema, SchemaRegistry
 from .state import StateConflict, StateStore
@@ -34,6 +37,9 @@ __all__ = [
     "ActionRegistry", "ActionStatus", "ArduinoTelemetry", "BackpressureError", "Clock", "DurabilityPolicy", "EventJournal",
     "CallbackQuiescenceTimeout", "Executor", "ExecutorRunner", "ImageFrame", "JournalEvent", "LifecycleEvent", "LifecycleState", "ManualClock",
     "LatestFrameMailbox", "MailboxPutResult", "WorkerManager", "WorkerRegistry",
+    "ProcessPerceptionPool", "ProcessPoolPlan", "ProcessPoolTaskTimeout",
+    "ProcessPoolUnavailable", "available_cpu_count", "build_detector_specs",
+    "resolve_process_pool_plan",
     "MessageHeader", "MessageSchema", "Metrics", "MiddlewareContext", "MotionCommand",
     "FrameLease", "FrameLeaseHandle",
     "LivelinessPolicy", "Node", "NodePolicy", "NodeRegistry", "OverflowPolicy", "PERCEPTION_LATEST",

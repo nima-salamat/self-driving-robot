@@ -31,7 +31,9 @@ def _cpu_quota_count():
         if quota != "max":
             quota_value, period_value = float(quota), float(period)
             if quota_value > 0 and period_value > 0:
-                return max(1, math.ceil(quota_value / period_value))
+                # A fractional cgroup quota is not a full extra CPU slot.
+                # Round down so the optional pool cannot oversubscribe it.
+                return max(1, math.floor(quota_value / period_value))
     except (OSError, ValueError, IndexError):
         pass
     try:
@@ -42,7 +44,7 @@ def _cpu_quota_count():
             "/sys/fs/cgroup/cpu/cpu.cfs_period_us"
         ).read_text(encoding="ascii").strip())
         if quota_value > 0 and period_value > 0:
-            return max(1, math.ceil(quota_value / period_value))
+            return max(1, math.floor(quota_value / period_value))
     except (OSError, ValueError, OverflowError):
         pass
     return None
