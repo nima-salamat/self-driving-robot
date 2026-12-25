@@ -137,6 +137,9 @@ class ConfigTuningTests(unittest.TestCase):
 
     def test_city_pedestrian_routing_and_crosswalk_line_counts_use_config(self):
         city_source = (PYTHON_ROOT / "modes" / "city" / "city.py").read_text(encoding="utf-8")
+        crosswalk_source = (
+            PYTHON_ROOT / "modes" / "city" / "behaviors" / "crosswalk.py"
+        ).read_text(encoding="utf-8")
         vision_source = (PYTHON_ROOT / "vision" / "city_vision_processing.py").read_text(encoding="utf-8")
         race_source = (PYTHON_ROOT / "modes" / "race" / "race.py").read_text(encoding="utf-8")
         template_root = PYTHON_ROOT / "stream" / "templates" / "stream"
@@ -148,9 +151,9 @@ class ConfigTuningTests(unittest.TestCase):
                 "_workspace_canvas.html", "_workspace_dock.html", "_workspace_overlays.html",
             )
         )
-        self.assertIn("config_city.CITY_CROSSWALK_TURN_RIGHT_SEQUENCE", city_source)
-        self.assertIn("config_city.CITY_CROSSWALK_TURN_LEFT_SEQUENCE", city_source)
-        self.assertIn("config_city.CITY_CROSSWALK_STRAIGHT_SEQUENCE", city_source)
+        self.assertIn("config_city.CITY_CROSSWALK_TURN_RIGHT_SEQUENCE", crosswalk_source)
+        self.assertIn("config_city.CITY_CROSSWALK_TURN_LEFT_SEQUENCE", crosswalk_source)
+        self.assertIn("config_city.CITY_CROSSWALK_STRAIGHT_SEQUENCE", crosswalk_source)
         self.assertIn("conf.CROSSWALK_VERTICAL_MIN_LINES", vision_source)
         self.assertIn("conf.CROSSWALK_HORIZONTAL_MIN_LINES", vision_source)
         self.assertIn("config_race.OBSTACLE_LANE_LEFT_SEQUENCE", race_source)
