@@ -1576,6 +1576,15 @@ class PhysicalPerceptionPipeline:
                     f"async request {detector!r} must be a (frame, debug_frame) tuple"
                 )
             frame, debug_frame = payload
+            # ImageDetectionRequest deliberately keeps image payloads process-local
+            # and does not copy them. Give every async request its own owned buffers
+            # because its native inference may outlive the camera's next capture.
+            frame_copy = getattr(frame, "copy", None)
+            if callable(frame_copy):
+                frame = frame_copy()
+            debug_copy = getattr(debug_frame, "copy", None)
+            if callable(debug_copy):
+                debug_frame = debug_copy()
             submit = getattr(client, "detect_async", None)
             if not callable(submit):
                 continue
