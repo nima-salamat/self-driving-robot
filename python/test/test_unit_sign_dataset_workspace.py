@@ -111,6 +111,50 @@ class SignDatasetStoreTests(unittest.TestCase):
             self.assertEqual(store.folders()[1]["count"], 1)
             self.assertEqual(store.folders()[1]["label"], "STOP")
 
+    def test_server_pagination_search_and_lightweight_refs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+            store.save(image, 1, {"note": "brown wooden eye frame"})
+            second = image.copy()
+            second[0, 0] = (1, 2, 3)
+            store.save(second, 1, {"note": "red stop sign close-up"})
+            store.save(np.full_like(image, 80), 0, {"note": "unknown background"})
+
+            page, total = store.sample_page(1, offset=0, limit=1)
+            self.assertEqual(total, 2)
+            self.assertEqual(len(page), 1)
+            self.assertIn("metadata", page[0])
+
+            second_page, second_total = store.sample_page(1, offset=1, limit=1)
+            self.assertEqual(second_total, 2)
+            self.assertEqual(len(second_page), 1)
+            self.assertNotEqual(page[0]["filename"], second_page[0]["filename"])
+
+            matching, matching_total = store.sample_page(
+                1, offset=0, limit=48, query="wooden eye"
+            )
+            self.assertEqual(matching_total, 1)
+            self.assertIn("brown wooden eye", matching[0]["metadata"]["note"])
+
+            refs = store.sample_refs(1, query="stop sign")
+            self.assertEqual(len(refs), 1)
+            self.assertNotIn("metadata", refs[0])
+            self.assertTrue(refs[0]["url"].startswith("/api/samples/1/"))
+
+    def test_folders_counts_files_without_loading_each_metadata_sidecar(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+            store.save(image, 1, {"note": "stop sign"})
+            with mock.patch.object(
+                store, "load_metadata", side_effect=AssertionError("metadata should not be loaded")
+            ):
+                folders = store.folders()
+            stop = next(item for item in folders if item["class_id"] == 1)
+            self.assertEqual(stop["count"], 1)
+            self.assertIsNotNone(stop["preview_url"])
+
     def test_resolve_rejects_traversal_and_unknown_class(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = SignDatasetStore(temporary)
@@ -1004,12 +1048,19 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             original[8:34, 8:34] = (20, 100, 220)
             original[8:34, 42:68] = (220, 100, 20)
             workspace._publish(original)
+            with workspace._condition:
+                workspace._preview_jpeg = workspace._encode_stream_jpeg(original)
+                workspace._preview_sequence = 1
+                workspace._preview_source_frame = original
+                workspace._preview_width = int(original.shape[1])
+                workspace._preview_height = int(original.shape[0])
             client = workspace.create_app().test_client()
 
             frame_response = client.get(
                 "/api/frame.jpg", base_url="http://localhost"
             )
             self.assertEqual(frame_response.status_code, 200)
+            self.assertEqual(frame_response.headers["X-Preview-FPS"], "8.00")
             sequence = int(frame_response.headers["X-Frame-Sequence"])
             displayed = cv2.imdecode(
                 np.frombuffer(frame_response.data, dtype=np.uint8),
