@@ -1313,7 +1313,8 @@ class SignCandidateNmsTests(unittest.TestCase):
         detector.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         detector.count = 0
         detector.temporal_tracking_enabled = True
-        detector._temporal_tracker = mock.Mock()
+        tracker = mock.Mock()
+        detector._temporal_tracker = tracker
 
         stop_crop = np.full((48, 48, 3), 245, dtype=np.uint8)
         stop_points = np.asarray(
@@ -1337,7 +1338,8 @@ class SignCandidateNmsTests(unittest.TestCase):
         }
 
         detector.set_temporal_tracking_enabled(False)
-        detector._temporal_tracker.reset.reset_mock()
+        tracker.reset.assert_called_once()
+        self.assertIsNone(detector._temporal_tracker)
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         with mock.patch.object(
             detector, "find_sign_candidates", return_value=[candidate]
@@ -1356,7 +1358,23 @@ class SignCandidateNmsTests(unittest.TestCase):
         diagnostic = result["candidate_diagnostics"][0]
         self.assertEqual(diagnostic["temporal_status"], "disabled")
         self.assertFalse(diagnostic["temporal_confirmed"])
-        detector._temporal_tracker.update.assert_not_called()
+        tracker.update.assert_not_called()
+
+    def test_svm_detector_temporal_tracking_is_opt_in_and_releases_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            detector = TrafficSignDetector(
+                model_path=Path(temporary) / "missing-model.xml"
+            )
+            self.assertFalse(detector.temporal_tracking_enabled)
+            self.assertIsNone(detector._temporal_tracker)
+
+            detector.set_temporal_tracking_enabled(True)
+            self.assertTrue(detector.temporal_tracking_enabled)
+            self.assertIsNotNone(detector._temporal_tracker)
+
+            detector.set_temporal_tracking_enabled(False)
+            self.assertFalse(detector.temporal_tracking_enabled)
+            self.assertIsNone(detector._temporal_tracker)
 
     def test_workspace_cli_defaults_tracking_off_and_forwards_stream_limits(self):
         base_args = [
