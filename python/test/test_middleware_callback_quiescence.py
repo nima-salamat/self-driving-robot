@@ -367,6 +367,32 @@ class CallbackQuiescenceTests(unittest.TestCase):
             context.actions.submit("/quiescence/action", 18)
         context.shutdown()
 
+    def test_action_submission_is_rejected_after_node_gate_closes(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node("action_admission")
+        
+        def action(goal, action_context):
+            yield goal
+            return goal
+
+        node.create_action("/quiescence/admission", int, int, int, action)
+        node.configure()
+        node.activate()
+        node._callback_gate.close()
+
+        with self.assertRaisesRegex(LookupError, "Action inactive"):
+            context.actions.submit("/quiescence/admission", 1)
+        self.assertEqual(context.actions.active_goals(), ())
+
+        node._callback_gate.open()
+        handle = context.actions.submit("/quiescence/admission", 2)
+        self.assertEqual(context.executor.spin_once(), 1)
+        self.assertEqual(handle.take_feedback(), (2,))
+        self.assertEqual(context.executor.spin_once(), 1)
+        self.assertEqual(handle.status.value, "succeeded")
+        node.shutdown()
+        context.shutdown()
+
     def test_action_timeout_fails_closed_until_generator_finally_completes(self):
         context = MiddlewareContext(clock=ManualClock(0))
         node = context.create_node(

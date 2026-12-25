@@ -199,21 +199,28 @@ class ActionRegistry:
                 isinstance(timeout_ns, bool) or not isinstance(timeout_ns, int) or timeout_ns < 1
             ):
                 raise ValueError("timeout_ns must be a positive integer")
-            active_count = sum(
-                self._is_active(handle) for handle in self._goals.values()
-            )
-            if active_count >= self.max_active_goals:
-                raise RuntimeError("Maximum number of active action goals reached")
-            self._prune_history_locked()
-            goal_id = self._next_goal_id
-            self._next_goal_id += 1
-            deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
-            context = ActionContext(goal_id, self.clock, deadline, feedback_type=feedback_type)
-            handle = ActionHandle(goal_id, ActionStatus.PENDING, context, action_name=name)
-            handle._callback_gate = self._server_callback_gates.get(name)
-            handle._runner = (handler, goal, feedback_type, result_type)
-            self._goals[goal_id] = handle
-            active_count += 1
+            callback_gate = self._server_callback_gates.get(name)
+            if callback_gate is not None and not callback_gate.enter():
+                raise LookupError(f"Action inactive: {name}")
+            try:
+                active_count = sum(
+                    self._is_active(handle) for handle in self._goals.values()
+                )
+                if active_count >= self.max_active_goals:
+                    raise RuntimeError("Maximum number of active action goals reached")
+                self._prune_history_locked()
+                goal_id = self._next_goal_id
+                self._next_goal_id += 1
+                deadline = None if timeout_ns is None else self.clock.now_ns() + timeout_ns
+                context = ActionContext(goal_id, self.clock, deadline, feedback_type=feedback_type)
+                handle = ActionHandle(goal_id, ActionStatus.PENDING, context, action_name=name)
+                handle._callback_gate = callback_gate
+                handle._runner = (handler, goal, feedback_type, result_type)
+                self._goals[goal_id] = handle
+                active_count += 1
+            finally:
+                if callback_gate is not None:
+                    callback_gate.leave()
         if self.metrics is not None:
             self.metrics.try_increment("action.goals_submitted")
             self.metrics.try_set_gauge("action.active_goals", active_count)
