@@ -3,6 +3,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
+from middleware import FrameKey, MiddlewareContext
+from middleware.adapters import PhysicalPerceptionPipeline
+
 
 class FakeConnection:
     def __init__(self, *args, **kwargs):
@@ -96,6 +101,63 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
             self.assertTrue(controller.last_motion_validation.accepted)
         finally:
             controller.connection.close()
+
+    def test_lane_frame_key_is_carried_to_acknowledged_actuator_trace(self):
+        processor = type("Processor", (), {
+            "detect": lambda self, frame, debug_frame=None: {
+                "steering_angle": 96,
+                "error": 1.0,
+                "lane_type": "both",
+                "perception_valid": True,
+                "crosswalk": False,
+                "kp": 0.7,
+            }
+        })()
+        config = SimpleNamespace(
+            DEBUG=False, STREAM=False, MIDDLEWARE_TRACE="detailed"
+        )
+        pipeline = PhysicalPerceptionPipeline(
+            processor, mode="city", config=config
+        )
+        self.addCleanup(pipeline.shutdown)
+        controller = self.make_controller()
+        self.addCleanup(controller.connection.close)
+        controller.config.middleware_context = pipeline.context
+
+        frame = np.zeros((8, 10, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        result = pipeline.detect(receipt)
+        safety_context = result.pop("_middleware_safety_context")
+        expected_key = {
+            "run_id": pipeline.run_id,
+            "source_epoch": pipeline.camera_frames.source_epoch,
+            "sequence": receipt.sequence,
+        }
+        self.assertEqual(safety_context["frame_key"], expected_key)
+        self.assertTrue(controller.set_motion_safety_context(safety_context))
+        self.assertTrue(controller.set_pwm(120))
+        self.assertEqual(controller.connection.commands, ["pwm 120\\n"])
+
+        events = pipeline.trace.snapshot(limit=64)["events"]
+        lane_event = next(
+            event for event in events
+            if event["event"] == "lane_result_delivered"
+        )
+        actuator_event = next(
+            event for event in events
+            if event["event"] == "actuator_command"
+        )
+        self.assertEqual(lane_event["frame"], expected_key)
+        self.assertEqual(actuator_event["frame"], expected_key)
+        self.assertEqual(actuator_event["outcome"], "acknowledged")
+        self.assertEqual(actuator_event["stage"], "speed")
+        self.assertEqual(actuator_event["details"]["kind"], "speed")
+        self.assertEqual(actuator_event["details"]["target"], 120)
+        self.assertTrue(actuator_event["details"]["firmware_acknowledged"])
+        self.assertEqual(
+            actuator_event["details"]["source_sequence"], receipt.sequence
+        )
+        self.assertNotIn("command", actuator_event["details"])
 
     def test_stale_camera_observation_is_rejected_without_serial_write(self):
         controller = self.make_controller()

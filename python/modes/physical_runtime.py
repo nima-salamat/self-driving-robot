@@ -394,6 +394,12 @@ class PhysicalModeRuntimeMixin:
 
     def _capture_camera_frame(self, with_resize=True):
         """Keep the legacy camera as sole capture owner and publish its frame."""
+        control = getattr(self, "control", None)
+        clear_safety_context = getattr(control, "set_motion_safety_context", None)
+        if callable(clear_safety_context):
+            # A previous frame must never authorize a later cycle which does
+            # not produce a new, accepted lane observation.
+            clear_safety_context(None)
         frame, resized = self.camera.capture_frame(with_resize=with_resize)
         self._last_camera_publish_receipt = None
         self._last_captured_frame = frame
@@ -581,6 +587,31 @@ class PhysicalModeRuntimeMixin:
                     )
                     self._maintain_perception_safety_stop()
                     return None
+                if isinstance(safety_context, dict) and isinstance(
+                    safety_context.get("frame_key"), dict
+                ):
+                    pipeline = getattr(self, "_perception_middleware", None)
+                    trace = getattr(pipeline, "trace", None)
+                    recorder = getattr(trace, "record", None)
+                    if callable(recorder):
+                        try:
+                            recorder(
+                                "control_input_accepted",
+                                frame_key=safety_context["frame_key"],
+                                stage="control_input",
+                                outcome="accepted",
+                                details={
+                                    "lane_type": str(result.get("lane_type", "")),
+                                    "perception_valid": bool(result.get("perception_valid", False)),
+                                    "source_sequence": safety_context.get("sequence"),
+                                    "source_timestamp_ns": safety_context.get("timestamp_ns"),
+                                },
+                            )
+                        except Exception:
+                            self.runtime_logger.debug(
+                                "Could not record lane-to-control provenance",
+                                exc_info=True,
+                            )
             elif safety_context is not None:
                 self._set_mode_runtime_fault(
                     "motion_source_context",

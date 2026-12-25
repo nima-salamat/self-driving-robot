@@ -432,6 +432,14 @@ class RobotController(
                 "transmitted_at": None,
                 "latency_ms": 0.0,
             }
+            if expected_ack in {"PWM_APPLIED", "SERVO_APPLIED", "PULSE_ACCEPTED"}:
+                self._record_middleware_actuator_trace(
+                    expected_ack,
+                    outcome="rejected",
+                    validation="blocked",
+                    reason=self.motion_inhibit_reason or "motion_inhibited",
+                    command=command,
+                )
             return False
 
         if expected_ack in {"PWM_APPLIED", "SERVO_APPLIED", "PULSE_ACCEPTED"}:
@@ -454,6 +462,13 @@ class RobotController(
                     "transmitted_at": None,
                     "latency_ms": 0.0,
                 }
+                self._record_middleware_actuator_trace(
+                    expected_ack,
+                    outcome="rejected",
+                    validation="rejected",
+                    reason=reason,
+                    command=command,
+                )
                 return False
 
         started = time.monotonic()
@@ -478,6 +493,31 @@ class RobotController(
             "transmitted_at": finished if success else None,
             "latency_ms": (finished - started) * 1000.0,
         }
+        if expected_ack in {"PWM_APPLIED", "SERVO_APPLIED", "PULSE_ACCEPTED"}:
+            acknowledgement = getattr(
+                self.connection, "last_confirmed_acknowledgement", None
+            )
+            acknowledgement_status = (
+                acknowledgement.get("status")
+                if isinstance(acknowledgement, dict) else None
+            )
+            validation = getattr(self, "last_motion_validation", None)
+            validation_reason = getattr(validation, "reason", None)
+            if validation_reason is None and isinstance(validation, dict):
+                validation_reason = validation.get("reason")
+            self._record_middleware_actuator_trace(
+                expected_ack,
+                outcome="acknowledged" if success else "unacknowledged",
+                validation=(
+                    "accepted"
+                    if validation is None or getattr(validation, "accepted", True) is True
+                    else "rejected"
+                ),
+                reason=validation_reason,
+                duration_ns=int((finished - started) * 1_000_000_000),
+                acknowledgement_status=acknowledgement_status,
+                command=command,
+            )
 
         if success and event is not None:
             self.motion_history.record_event(

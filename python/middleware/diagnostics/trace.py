@@ -22,6 +22,9 @@ class TraceRecorder:
         "frame_superseded",
         "runtime_fault",
         "stage_completed",
+        "lane_result_delivered",
+        "control_input_accepted",
+        "actuator_command",
     }
 
     def __init__(self, mode="off", *, capacity=2048, clock=None):

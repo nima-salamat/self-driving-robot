@@ -1280,14 +1280,32 @@ class PhysicalPerceptionPipeline:
             )
         self._last_lane_result_at_ns = clock.now_ns()
         result = observation.to_dict()
-        # Carry the original camera-frame provenance to the final actuator
-        # validator. A fresh control timestamp must not disguise stale vision.
-        result["_middleware_safety_context"] = {
+        # Carry both the lane-result safety header and the original camera
+        # FrameKey to the final actuator boundary. The lane node has its own
+        # source epoch; the FrameKey deliberately retains the camera epoch.
+        safety_context = {
             "timestamp_ns": observation.header.timestamp_ns,
             "sequence": observation.header.sequence,
             "source_node": observation.header.source_node,
             "source_epoch": observation.header.source_epoch,
         }
+        if frame_key is not None:
+            safety_context["frame_key"] = frame_key.as_dict()
+            self.trace.record(
+                "lane_result_delivered",
+                frame_key=frame_key,
+                stage="mode_wait",
+                timestamp_ns=clock.now_ns(),
+                outcome="accepted",
+                details={
+                    "lane_type": str(result.get("lane_type", "")),
+                    "perception_valid": bool(result.get("perception_valid", False)),
+                    "source_node": observation.header.source_node,
+                    "source_sequence": observation.header.sequence,
+                    "result_age_ns": freshness.age_ns,
+                },
+            )
+        result["_middleware_safety_context"] = safety_context
         result["debug"] = self.perception_node.take_debug_result(sequence)
         self._release_frame_tracking(sequence)
         return result

@@ -40,6 +40,28 @@ class ControllerSafetyMixin:
             and bool(source_epoch)
             and len(source_epoch) <= 128
         )
+        frame_key = None
+        raw_frame_key = context.get("frame_key")
+        if raw_frame_key is not None:
+            try:
+                from middleware import FrameKey
+                if isinstance(raw_frame_key, FrameKey):
+                    frame_key = raw_frame_key
+                elif isinstance(raw_frame_key, dict):
+                    frame_key = FrameKey(
+                        run_id=raw_frame_key.get("run_id"),
+                        source_epoch=raw_frame_key.get("source_epoch"),
+                        sequence=raw_frame_key.get("sequence"),
+                    )
+                else:
+                    raise TypeError("frame_key must be a FrameKey or mapping")
+            except (TypeError, ValueError):
+                self._motion_safety_context = {"invalid": True}
+                return False
+            if frame_key.sequence != sequence:
+                self._motion_safety_context = {"invalid": True}
+                return False
+
         if not valid:
             self._motion_safety_context = {"invalid": True}
             return False
@@ -49,8 +71,83 @@ class ControllerSafetyMixin:
             "sequence": sequence,
             "source_node": source_node,
             "source_epoch": source_epoch,
+            "frame_key": frame_key.as_dict() if frame_key is not None else None,
         }
         return True
+
+    def _record_middleware_actuator_trace(
+        self,
+        expected_ack,
+        *,
+        outcome,
+        validation=None,
+        reason=None,
+        duration_ns=None,
+        acknowledgement_status=None,
+        command=None,
+    ):
+        """Record the result of an actuator boundary without altering it.
+
+        Only frame-associated commands are linked to a camera FrameKey. Raw
+        serial command text is never added to diagnostics; only command kind,
+        bounded numeric targets, validation and ACK outcome are retained.
+        """
+        safety_context = getattr(self, "_motion_safety_context", None)
+        frame_key = (
+            safety_context.get("frame_key")
+            if isinstance(safety_context, dict) else None
+        )
+        if not isinstance(frame_key, dict):
+            return False
+        runtime_context = getattr(self.config, "middleware_context", None)
+        trace = getattr(runtime_context, "trace", None)
+        record = getattr(trace, "record", None)
+        if not callable(record):
+            return False
+
+        kind_by_ack = {
+            "SERVO_APPLIED": "steering",
+            "PWM_APPLIED": "speed",
+            "PULSE_ACCEPTED": "pulse",
+        }
+        kind = kind_by_ack.get(expected_ack)
+        if kind is None:
+            return False
+        details = {
+            "kind": kind,
+            "controller_sequence": getattr(self, "command_sequence", None),
+            "source_sequence": safety_context.get("sequence"),
+            "source_timestamp_ns": safety_context.get("timestamp_ns"),
+            "validation": validation,
+            "firmware_acknowledged": outcome == "acknowledged",
+        }
+        if reason:
+            details["reason"] = str(reason)[:120]
+        if acknowledgement_status:
+            details["ack_status"] = str(acknowledgement_status)[:64]
+        if isinstance(command, str):
+            fields = command.split()
+            if kind in {"steering", "speed"} and len(fields) == 2:
+                try:
+                    details["target"] = int(fields[1])
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            elif kind == "pulse" and fields and len(fields) % 4 == 0:
+                details["segment_count"] = len(fields) // 4
+        try:
+            return bool(record(
+                "actuator_command",
+                frame_key=frame_key,
+                stage=kind,
+                timestamp_ns=time.monotonic_ns(),
+                duration_ns=duration_ns,
+                outcome=outcome,
+                details=details,
+            ))
+        except Exception:
+            # Diagnostics must not become a dependency of motor/steering I/O.
+            logger.debug("Could not record frame-associated actuator trace", exc_info=True)
+            return False
 
     def _authorize_actuator_command(self, command, expected_ack):
         """Apply the middleware safety validator at the final host actuation boundary.

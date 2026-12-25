@@ -88,6 +88,14 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         safety_context = result["_middleware_safety_context"]
         self.assertEqual(safety_context["sequence"], receipt.sequence)
         self.assertEqual(
+            safety_context["frame_key"],
+            {
+                "run_id": pipeline.run_id,
+                "source_epoch": pipeline.camera_frames.source_epoch,
+                "sequence": receipt.sequence,
+            },
+        )
+        self.assertEqual(
             safety_context["source_node"],
             "/perception/city/lane_detector",
         )
