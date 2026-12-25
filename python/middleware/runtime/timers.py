@@ -14,6 +14,7 @@ class Timer:
     def __init__(
         self, period_ns, callback, clock, *,
         start_immediately=False, max_consecutive_failures=None, metrics=None,
+        initially_enabled=True, _callback_gate=None,
     ):
         if isinstance(period_ns, bool) or not isinstance(period_ns, int) or period_ns < 1:
             raise ValueError("period_ns must be a positive integer")
@@ -21,6 +22,8 @@ class Timer:
             raise TypeError("timer callback must be callable")
         if not isinstance(start_immediately, bool):
             raise TypeError("start_immediately must be bool")
+        if not isinstance(initially_enabled, bool):
+            raise TypeError("initially_enabled must be bool")
         if not callable(getattr(clock, "now_ns", None)):
             raise TypeError("clock must provide now_ns()")
         if max_consecutive_failures is not None and (
@@ -37,7 +40,7 @@ class Timer:
         now = clock.now_ns()
         self._start_immediately = bool(start_immediately)
         self.next_due_ns = now if self._start_immediately else now + period_ns
-        self._enabled = True
+        self._enabled = initially_enabled
         self.closed = False
         self.fired = 0
         self.missed_periods = 0
@@ -45,7 +48,7 @@ class Timer:
         self.consecutive_failures = 0
         self.last_error = None
         self.last_duration_ns = 0
-        self._callback_gate = None
+        self._callback_gate = _callback_gate
 
     @property
     def enabled(self):

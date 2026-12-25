@@ -25,11 +25,12 @@ class CallbackQuiescenceTests(unittest.TestCase):
             int,
             callback if callback is not None else lambda _value: None,
         )
+        output_publisher = consumer.create_publisher("/quiescence/output", int)
         producer.configure()
         consumer.configure()
         producer.activate()
         consumer.activate()
-        return context, producer, consumer, publisher, subscription
+        return context, producer, consumer, publisher, subscription, output_publisher
 
     def test_deactivate_waits_for_in_flight_subscription_callback(self):
         entered = threading.Event()
@@ -44,7 +45,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
             order.append("callback")
             callback_finished.set()
 
-        context, _producer, consumer, publisher, _subscription = (
+        context, _producer, consumer, publisher, _subscription, _output = (
             self._make_topic_nodes(callback=callback)
         )
         consumer.on_deactivate = lambda: order.append("on_deactivate")
@@ -60,7 +61,10 @@ class CallbackQuiescenceTests(unittest.TestCase):
 
         lifecycle_thread = threading.Thread(target=deactivate)
         lifecycle_thread.start()
-        time.sleep(0.05)
+        deadline = time.monotonic() + 1.0
+        while consumer._callback_gate.accepting and time.monotonic() < deadline:
+            time.sleep(0.001)
+        self.assertFalse(consumer._callback_gate.accepting)
         self.assertFalse(deactivated.is_set())
 
         release.set()
@@ -101,7 +105,10 @@ class CallbackQuiescenceTests(unittest.TestCase):
             target=lambda: (node.deactivate(), deactivated.set())
         )
         lifecycle_thread.start()
-        time.sleep(0.05)
+        deadline = time.monotonic() + 1.0
+        while node._callback_gate.accepting and time.monotonic() < deadline:
+            time.sleep(0.001)
+        self.assertFalse(node._callback_gate.accepting)
         self.assertFalse(deactivated.is_set())
 
         release.set()
@@ -124,7 +131,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
             entered.set()
             release.wait(2.0)
 
-        context, _producer, consumer, publisher, _subscription = (
+        context, _producer, consumer, publisher, _subscription, output_publisher = (
             self._make_topic_nodes(timeout_s=0.02, callback=callback)
         )
         consumer.on_deactivate = lambda: cleanup_called.append("deactivate")
@@ -142,7 +149,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
         self.assertEqual(consumer.state, LifecycleState.ERROR)
         self.assertFalse(consumer._error_recovery_safe)
         self.assertEqual(cleanup_called, [])
-        self.assertTrue(all(not item.enabled for item in consumer.publishers))
+        self.assertFalse(output_publisher.enabled)
         self.assertFalse(consumer._callback_gate.accepting)
 
         release.set()
@@ -181,7 +188,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
         context.shutdown()
 
     def test_reactivation_reopens_gate_only_after_prior_callbacks_finish(self):
-        context, _producer, consumer, publisher, subscription = (
+        context, _producer, consumer, publisher, subscription, _output = (
             self._make_topic_nodes()
         )
         received = []
@@ -199,7 +206,7 @@ class CallbackQuiescenceTests(unittest.TestCase):
 
     def test_callback_timeout_configuration_is_validated(self):
         context = MiddlewareContext(clock=ManualClock(0))
-        for value in (True, -1, float("nan"), float("inf"), "1"):
+        for value in (True, -1, float("nan"), float("inf"), "1", 10 ** 1000):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     context.create_node(

@@ -59,14 +59,18 @@ class Node:
         self, name, bus, *, namespace="/", remappings=None,
         callback_quiescence_timeout_s=5.0,
     ):
+        try:
+            timeout_s = float(callback_quiescence_timeout_s)
+        except (OverflowError, TypeError, ValueError):
+            timeout_s = math.nan
         if (
             isinstance(callback_quiescence_timeout_s, bool)
             or not isinstance(callback_quiescence_timeout_s, (int, float))
-            or not math.isfinite(callback_quiescence_timeout_s)
-            or callback_quiescence_timeout_s < 0
+            or not math.isfinite(timeout_s)
+            or timeout_s < 0
         ):
             raise ValueError("callback_quiescence_timeout_s must be a finite non-negative number")
-        self.callback_quiescence_timeout_s = float(callback_quiescence_timeout_s)
+        self.callback_quiescence_timeout_s = timeout_s
         self._callback_gate = CallbackGate()
         self._lifecycle_condition = threading.Condition(threading.RLock())
         self._lifecycle_transition_owner = None
@@ -214,9 +218,9 @@ class Node:
             callback,
             start_immediately=start_immediately,
             max_consecutive_failures=max_consecutive_failures,
+            initially_enabled=False,
+            _callback_gate=self._callback_gate,
         )
-        timer._set_enabled(False)
-        timer._callback_gate = self._callback_gate
         self._timers.append(timer)
         return timer
 

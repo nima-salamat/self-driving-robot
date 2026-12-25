@@ -105,10 +105,13 @@ class Executor:
 
     def add_timer(
         self, period_ns, callback, *, start_immediately=False,
-        max_consecutive_failures=None,
+        max_consecutive_failures=None, initially_enabled=True,
+        _callback_gate=None,
     ):
         if self.closed:
             raise RuntimeError("Executor is closed")
+        if not isinstance(initially_enabled, bool):
+            raise TypeError("initially_enabled must be bool")
         self._timers = [item for item in self._timers if not item.closed]
         if len(self._timers) >= self.max_timers:
             raise RuntimeError("Maximum number of executor timers reached")
@@ -117,6 +120,8 @@ class Executor:
             start_immediately=start_immediately,
             max_consecutive_failures=max_consecutive_failures,
             metrics=self.metrics,
+            initially_enabled=initially_enabled,
+            _callback_gate=_callback_gate,
         )
         self._timers.append(timer)
         return timer

@@ -1,4 +1,5 @@
 """Admission gate and quiescence barrier for lifecycle-owned callbacks."""
+import math
 import threading
 import time
 
@@ -96,13 +97,18 @@ class CallbackGate:
 
     def wait_for_idle(self, timeout_s):
         """Wait for admitted callbacks, raising rather than cleaning up on timeout."""
+        try:
+            timeout = float(timeout_s)
+        except (OverflowError, TypeError, ValueError):
+            timeout = math.nan
         if (
             isinstance(timeout_s, bool)
             or not isinstance(timeout_s, (int, float))
-            or timeout_s < 0
+            or not math.isfinite(timeout)
+            or timeout < 0
         ):
-            raise ValueError("timeout_s must be a non-negative number")
-        deadline = time.monotonic() + float(timeout_s)
+            raise ValueError("timeout_s must be a finite non-negative number")
+        deadline = time.monotonic() + timeout
         with self._condition:
             while self._in_flight:
                 remaining = deadline - time.monotonic()
