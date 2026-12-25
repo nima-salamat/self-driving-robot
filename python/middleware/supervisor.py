@@ -380,6 +380,15 @@ class RuntimeSupervisor:
                         candidates.append((name, "callback_gate_closed", None))
                         continue
 
+                    dependency_nodes = [
+                        self._policies[dependency][0]
+                        for dependency in policy.dependencies
+                    ]
+                    if any(self._node_transitioning(dependency) for dependency in dependency_nodes):
+                        # A dependency may be in the middle of a serialized
+                        # activation/deactivation. Re-check on the next health
+                        # cycle instead of faulting its consumer on a transient state.
+                        continue
                     unavailable_dependencies = [
                         dependency for dependency in policy.dependencies
                         if not self._node_operational(self._policies[dependency][0])
