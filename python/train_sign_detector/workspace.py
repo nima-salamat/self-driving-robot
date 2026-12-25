@@ -810,17 +810,14 @@ class SignDatasetWorkspaceServer:
                                      max(0, x1):min(frame.shape[1], x2)]
                         if crop.size == 0:
                             continue
-                        crop_ok, crop_encoded = cv2.imencode(
-                            ".jpg",
-                            crop,
-                            [cv2.IMWRITE_JPEG_QUALITY, 82],
-                        )
-                        if crop_ok:
-                            cached_candidates.append({
-                                "diagnostic": dict(item),
-                                "jpeg": crop_encoded.tobytes(),
-                                "saved": False,
-                            })
+                        # Keep a view into this processed source frame. Its
+                        # backing frame remains alive through the view, while JPEG
+                        # compression is deferred until a user opens/saves the crop.
+                        cached_candidates.append({
+                            "diagnostic": dict(item),
+                            "crop": crop,
+                            "saved": False,
+                        })
                     except (KeyError, TypeError, ValueError, IndexError):
                         logger.debug("Skipping malformed test candidate diagnostic")
                 public_diagnostics = [
@@ -830,7 +827,7 @@ class SignDatasetWorkspaceServer:
                 with self._test_lock:
                     self._test_candidate_frames[sequence] = cached_candidates
                     self._test_candidate_frames.move_to_end(sequence)
-                    while len(self._test_candidate_frames) > 8:
+                    while len(self._test_candidate_frames) > 4:
                         self._test_candidate_frames.popitem(last=False)
                     self._test_jpeg = encoded
                     self._test_sequence = sequence
@@ -1193,9 +1190,28 @@ class SignDatasetWorkspaceServer:
                         success=False,
                         message="That candidate crop has expired.",
                     ), 404
-                jpeg = bytes(candidate["jpeg"])
+                crop = candidate.get("crop")
+                jpeg = candidate.get("jpeg")
 
-            response = Response(jpeg, mimetype="image/jpeg")
+            if crop is not None:
+                crop_ok, crop_encoded = cv2.imencode(
+                    ".jpg",
+                    crop,
+                    [cv2.IMWRITE_JPEG_QUALITY, 82],
+                )
+                if not crop_ok:
+                    return jsonify(
+                        success=False,
+                        message="Could not encode the requested candidate crop.",
+                    ), 500
+                jpeg = crop_encoded.tobytes()
+            if jpeg is None:
+                return jsonify(
+                    success=False,
+                    message="That candidate crop has expired.",
+                ), 404
+
+            response = Response(bytes(jpeg), mimetype="image/jpeg")
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["X-Frame-Sequence"] = str(sequence)
             response.headers["X-Candidate-Index"] = str(candidate_index)
@@ -1280,14 +1296,20 @@ class SignDatasetWorkspaceServer:
                     if candidate["saved"]:
                         return jsonify(success=False, message="This candidate was already saved."), 409
                     candidate["saved"] = True
-                    crop_jpeg = bytes(candidate["jpeg"])
+                    cached_crop = candidate.get("crop")
+                    crop_jpeg = candidate.get("jpeg")
                     diagnostic = dict(candidate["diagnostic"])
 
                 try:
-                    crop = cv2.imdecode(
-                        np.frombuffer(crop_jpeg, dtype=np.uint8),
-                        cv2.IMREAD_COLOR,
-                    )
+                    if cached_crop is not None:
+                        crop = np.asarray(cached_crop).copy()
+                    elif crop_jpeg is not None:
+                        crop = cv2.imdecode(
+                            np.frombuffer(bytes(crop_jpeg), dtype=np.uint8),
+                            cv2.IMREAD_COLOR,
+                        )
+                    else:
+                        crop = None
                     if crop is None or crop.size == 0:
                         raise ValueError("Could not decode the candidate crop.")
 
