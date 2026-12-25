@@ -153,7 +153,11 @@ class SignDatasetWorkspaceServer:
         port=5052,
         target_fps=20.0,
         camera_factory=Camera,
+        temporal_tracking_enabled=True,
     ):
+        if not isinstance(temporal_tracking_enabled, bool):
+            raise ValueError("temporal_tracking_enabled must be a boolean")
+        self.temporal_tracking_enabled = temporal_tracking_enabled
         self.host = str(host).strip()
         if not _is_loopback_bind_host(self.host):
             logger.warning(
@@ -273,6 +277,7 @@ class SignDatasetWorkspaceServer:
         width=None,
         height=None,
         fps=20.0,
+        temporal_tracking_enabled=True,
         **kwargs,
     ):
         config = create_camera_config(
@@ -282,7 +287,12 @@ class SignDatasetWorkspaceServer:
             height=height,
             target_fps=fps,
         )
-        return cls(config, target_fps=fps, **kwargs)
+        return cls(
+            config,
+            target_fps=fps,
+            temporal_tracking_enabled=temporal_tracking_enabled,
+            **kwargs,
+        )
 
     def _publish(self, frame):
         if (
@@ -447,6 +457,7 @@ class SignDatasetWorkspaceServer:
             from traffic_sign_detector.svm_detector import TrafficSignDetector
 
             detector = TrafficSignDetector()
+            self._configure_test_detector(detector)
             if detector.model is None or detector.model_type != "svm":
                 raise RuntimeError(
                     "The trained SVM was saved, but the runtime detector could not load it."
@@ -499,6 +510,12 @@ class SignDatasetWorkspaceServer:
                 error=str(exc),
             )
 
+    def _configure_test_detector(self, detector):
+        """Apply workspace-only Test Mode switches to a detector instance."""
+        setter = getattr(detector, "set_temporal_tracking_enabled", None)
+        if callable(setter):
+            setter(self.temporal_tracking_enabled)
+
     def _get_test_detector(self):
         with self._test_lock:
             if self._test_detector_checked:
@@ -512,6 +529,7 @@ class SignDatasetWorkspaceServer:
                 from traffic_sign_detector.svm_detector import TrafficSignDetector
 
                 detector = TrafficSignDetector()
+                self._configure_test_detector(detector)
             except Exception:
                 logger.exception("Could not initialize traffic-sign test detector")
                 self._test_detector_checked = True
@@ -531,6 +549,12 @@ class SignDatasetWorkspaceServer:
                 "available": detector is not None,
                 "enabled": self._test_enabled,
                 "hide_reject_error": self._test_hide_reject_error,
+                "temporal_tracking_enabled": self.temporal_tracking_enabled,
+                "temporal_tracking_status": (
+                    "enabled" if self.temporal_tracking_enabled else "disabled"
+                ),
+                "pending_count": result.get("pending_count", 0),
+                "active_track_count": result.get("active_track_count", 0),
                 "model_type": detector.model_type if detector is not None else None,
                 "feature_version": detector.feature_version if detector is not None else None,
                 "frame_sequence": self._test_sequence,
@@ -592,6 +616,9 @@ class SignDatasetWorkspaceServer:
                 "rejected_count": 0,
                 "candidate_diagnostics": [],
                 "rejection_enabled": False,
+                "temporal_tracking_enabled": self.temporal_tracking_enabled,
+                "pending_count": 0,
+                "active_track_count": 0,
                 "width": 0,
                 "height": 0,
             }
@@ -742,6 +769,11 @@ class SignDatasetWorkspaceServer:
                         "rejected_count": int(result.get("rejected_count", 0)),
                         "candidate_diagnostics": public_diagnostics,
                         "rejection_enabled": bool(result.get("rejection_enabled", False)),
+                        "temporal_tracking_enabled": bool(
+                            result.get("temporal_tracking_enabled", self.temporal_tracking_enabled)
+                        ),
+                        "pending_count": int(result.get("pending_count", 0)),
+                        "active_track_count": int(result.get("active_track_count", 0)),
                         "width": int(annotated.shape[1]),
                         "height": int(annotated.shape[0]),
                     }
@@ -1370,6 +1402,14 @@ def main(argv=None):
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     parser.add_argument("--fps", type=float, default=20.0)
+    parser.add_argument(
+        "--disable-temporal-tracking",
+        action="store_true",
+        help=(
+            "Disable multi-frame object tracking/confirmation in Live Test Mode. "
+            "Detections are reported immediately from each frame."
+        ),
+    )
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_DIR)
     args = parser.parse_args(argv)
 
@@ -1386,6 +1426,7 @@ def main(argv=None):
         width=args.width,
         height=args.height,
         fps=args.fps,
+        temporal_tracking_enabled=not args.disable_temporal_tracking,
         dataset_dir=args.dataset,
         host=args.host,
         port=args.port,
