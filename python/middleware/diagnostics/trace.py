@@ -24,6 +24,7 @@ class TraceRecorder:
         "stage_completed",
         "lane_result_delivered",
         "control_input_accepted",
+        "auxiliary_detector_result",
         "actuator_command",
     }
 

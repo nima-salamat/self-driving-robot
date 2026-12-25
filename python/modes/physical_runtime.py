@@ -438,12 +438,32 @@ class PhysicalModeRuntimeMixin:
 
 
 
+    def _current_camera_frame_key(self):
+        """Return the last published camera key, or None outside that capture."""
+        pipeline = getattr(self, "_perception_middleware", None)
+        receipt = getattr(self, "_last_camera_publish_receipt", None)
+        key_factory = getattr(pipeline, "frame_key_for_receipt", None)
+        if pipeline is None or getattr(pipeline, "closed", True) or receipt is None:
+            return None
+        if not callable(key_factory):
+            return None
+        try:
+            key = key_factory(receipt)
+            return key.as_dict() if key is not None else None
+        except Exception:
+            self.runtime_logger.debug(
+                "Could not resolve current camera FrameKey for auxiliary detector",
+                exc_info=True,
+            )
+            return None
+
     def _detect_apriltag(self, frame, debug_frame=None):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
             return pipeline.detect_apriltag(
                 frame, debug_frame,
                 timestamp_ns=self._camera_capture_timestamp_ns(),
+                source_frame_key=self._current_camera_frame_key(),
             )
         return self.apriltag_detector.detect(frame, debug_frame)
 
@@ -451,7 +471,9 @@ class PhysicalModeRuntimeMixin:
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.traffic_light_client is not None:
             return pipeline.detect_traffic_light(
-                frame, timestamp_ns=self._camera_capture_timestamp_ns()
+                frame,
+                timestamp_ns=self._camera_capture_timestamp_ns(),
+                source_frame_key=self._current_camera_frame_key(),
             )
         detector = getattr(self, "traffic_light_detector", None)
         return detector.detect(frame) if detector is not None else (None, None)
@@ -460,7 +482,9 @@ class PhysicalModeRuntimeMixin:
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.object_client is not None:
             return pipeline.detect_object(
-                frame, timestamp_ns=self._camera_capture_timestamp_ns()
+                frame,
+                timestamp_ns=self._camera_capture_timestamp_ns(),
+                source_frame_key=self._current_camera_frame_key(),
             )
         detector = self.object_detector
         detected, percent, mask = detector.detect(frame)

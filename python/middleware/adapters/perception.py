@@ -1315,22 +1315,52 @@ class PhysicalPerceptionPipeline:
         self._release_frame_tracking(sequence)
         return result
 
-    def detect_apriltag(self, frame, debug_frame=None, *, timestamp_ns=None):
+    def frame_key_for_receipt(self, receipt):
+        """Return the camera FrameKey for a receipt produced by this pipeline."""
+        if receipt is None:
+            return None
+        sequence = getattr(receipt, "sequence", None)
+        if (
+            isinstance(sequence, bool)
+            or not isinstance(sequence, int)
+            or sequence < 1
+            or sequence > self.camera_frames._sequence
+        ):
+            raise ValueError("receipt does not identify a published camera frame")
+        return FrameKey(
+            self.run_id,
+            self.camera_frames.source_epoch,
+            sequence,
+        )
+
+    def detect_apriltag(
+        self, frame, debug_frame=None, *,
+        timestamp_ns=None, source_frame_key=None,
+    ):
         if self.apriltag_client is None:
             raise RuntimeError("AprilTag detector is not configured in this pipeline")
         return self.apriltag_client.detect(
-            frame, debug_frame, timestamp_ns=timestamp_ns
+            frame, debug_frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
         )
 
-    def detect_traffic_light(self, frame, *, timestamp_ns=None):
+    def detect_traffic_light(
+        self, frame, *, timestamp_ns=None, source_frame_key=None
+    ):
         if self.traffic_light_client is None:
             raise RuntimeError("traffic-light detector is not configured in this pipeline")
-        return self.traffic_light_client.detect(frame, timestamp_ns=timestamp_ns)
+        return self.traffic_light_client.detect(
+            frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
+        )
 
-    def detect_object(self, frame, *, timestamp_ns=None):
+    def detect_object(self, frame, *, timestamp_ns=None, source_frame_key=None):
         if self.object_client is None:
             raise RuntimeError("object detector is not configured in this pipeline")
-        return self.object_client.detect(frame, timestamp_ns=timestamp_ns)
+        return self.object_client.detect(
+            frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
+        )
 
     def _receive_observation(self, observation):
         with self._condition:

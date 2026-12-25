@@ -294,6 +294,45 @@ class DetectorAdapterTests(unittest.TestCase):
 
         self.assertEqual(observed_timestamps, [timestamp_ns])
 
+    def test_auxiliary_detector_result_is_linked_to_camera_capture_frame_key(self):
+        pipeline = self.make_pipeline(traffic=False, objects=False)
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        frame_key = pipeline.frame_key_for_receipt(receipt)
+
+        pipeline.detect_apriltag(
+            frame,
+            timestamp_ns=receipt.timestamp_ns,
+            source_frame_key=frame_key,
+        )
+
+        event = next(
+            item for item in pipeline.trace.snapshot()["events"]
+            if item["event"] == "auxiliary_detector_result"
+        )
+        self.assertEqual(event["frame"], frame_key.as_dict())
+        self.assertEqual(event["stage"], "apriltag")
+        self.assertEqual(event["outcome"], "accepted")
+        self.assertEqual(event["details"]["detector"], "apriltag")
+        self.assertEqual(
+            event["details"]["frame_role"], "auxiliary_detector_input"
+        )
+        self.assertEqual(
+            event["details"]["source_timestamp_ns"], receipt.timestamp_ns
+        )
+
+    def test_auxiliary_detector_without_frame_key_keeps_legacy_response_shape(self):
+        pipeline = self.make_pipeline(traffic=False, objects=False)
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+
+        result = pipeline.detect_apriltag(frame)
+
+        self.assertEqual(len(result), 4)
+        self.assertFalse(any(
+            item["event"] == "auxiliary_detector_result"
+            for item in pipeline.trace.snapshot()["events"]
+        ))
+
     def test_auxiliary_detector_rejects_stale_capture_before_inference(self):
         pipeline = self.make_pipeline(traffic=False, objects=False)
         frame = np.zeros((12, 16, 3), dtype=np.uint8)

@@ -15,7 +15,7 @@ from ..communication import PERCEPTION_LATEST, SENSOR_LATEST, STATE_BOUNDED
 from ..core.node import Node
 from ..messages import MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
-from ..pipeline import FreshnessGuard, PerceptionFrameRejected
+from ..pipeline import FrameKey, FreshnessGuard, PerceptionFrameRejected
 from ..messages.detectors import (
     AprilTagObservation,
     ImageDetectionRequest,
@@ -527,7 +527,25 @@ class _SynchronousDetectorClient:
                 self._errors[sequence] = error
                 self._condition.notify_all()
 
-    def _request(self, frame, debug_frame=None, *, timestamp_ns=None):
+    def _request(
+        self, frame, debug_frame=None, *,
+        timestamp_ns=None, source_frame_key=None,
+    ):
+        frame_key = None
+        if source_frame_key is not None:
+            try:
+                if isinstance(source_frame_key, FrameKey):
+                    frame_key = source_frame_key
+                elif isinstance(source_frame_key, dict):
+                    frame_key = FrameKey(
+                        run_id=source_frame_key.get("run_id"),
+                        source_epoch=source_frame_key.get("source_epoch"),
+                        sequence=source_frame_key.get("sequence"),
+                    )
+                else:
+                    raise TypeError("source_frame_key must be a FrameKey or mapping")
+            except (TypeError, ValueError):
+                raise ValueError("source_frame_key is invalid") from None
         if frame is None:
             raise ValueError(f"{self.detector_kind} frame cannot be None")
         clock = self.mode_node.bus.clock
@@ -620,6 +638,32 @@ class _SynchronousDetectorClient:
             raise PerceptionFrameRejected(
                 result_freshness.reason, sequence=sequence
             )
+        if frame_key is not None:
+            runtime_context = getattr(self.mode_node, "context", None)
+            trace = getattr(runtime_context, "trace", None)
+            record = getattr(trace, "record", None)
+            if callable(record):
+                try:
+                    record(
+                        "auxiliary_detector_result",
+                        frame_key=frame_key,
+                        stage=self.detector_kind,
+                        timestamp_ns=clock.now_ns(),
+                        outcome="accepted",
+                        details={
+                            "frame_role": "auxiliary_detector_input",
+                            "detector": self.detector_kind,
+                            "detector_request_sequence": sequence,
+                            "detector_source_epoch": self._epoch,
+                            "source_timestamp_ns": timestamp_ns,
+                            "result_age_ns": result_freshness.age_ns,
+                        },
+                    )
+                except Exception:
+                    logger.debug(
+                        "Could not record auxiliary detector frame provenance",
+                        exc_info=True,
+                    )
         return sequence, result
 
     def cancel_pending(self, reason="detector client is shutting down"):
@@ -654,9 +698,13 @@ class AprilTagDetectionClient(_SynchronousDetectorClient):
     result_message_type = AprilTagObservation
     result_topic = "/perception/apriltag/observations"
 
-    def detect(self, frame, debug_frame=None, *, timestamp_ns=None):
+    def detect(
+        self, frame, debug_frame=None, *,
+        timestamp_ns=None, source_frame_key=None,
+    ):
         sequence, observation = self._request(
-            frame, debug_frame, timestamp_ns=timestamp_ns
+            frame, debug_frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
         )
         tags, largest, coordinate = observation.to_legacy()
         return (
@@ -682,9 +730,10 @@ class TrafficLightDetectionClient(_SynchronousDetectorClient):
         )
         self.last_observation = None
 
-    def detect(self, frame, *, timestamp_ns=None):
+    def detect(self, frame, *, timestamp_ns=None, source_frame_key=None):
         sequence, observation = self._request(
-            frame, timestamp_ns=timestamp_ns
+            frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
         )
         self.last_observation = observation
         return observation.color, self._debug(self.detector_node, sequence)
@@ -695,9 +744,10 @@ class ObjectDetectionClient(_SynchronousDetectorClient):
     result_message_type = ObjectDetectionObservation
     result_topic = "/perception/object/observations"
 
-    def detect(self, frame, *, timestamp_ns=None):
+    def detect(self, frame, *, timestamp_ns=None, source_frame_key=None):
         _sequence, observation = self._request(
-            frame, timestamp_ns=timestamp_ns
+            frame, timestamp_ns=timestamp_ns,
+            source_frame_key=source_frame_key,
         )
         return (
             observation.detected,
