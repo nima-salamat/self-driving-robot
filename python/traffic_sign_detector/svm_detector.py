@@ -644,10 +644,11 @@ class TrafficSignDetector:
         confidence_threshold=None,
         target_sign_types=None,
     ):
-        """Classify proposals, reject novelties, then confirm persistent tracks.
+        """Classify proposals, reject novelties, and optionally confirm tracks.
 
-        SVM decision values are not calibrated probabilities. Temporal tracking
-        uses only accepted boxes and a bounded 2-of-3 observation window.
+        SVM decision values are not calibrated probabilities. When enabled,
+        temporal tracking uses accepted boxes and a bounded 2-of-3 observation
+        window. Disabling it returns accepted detections immediately per frame.
         """
         self.count += 1
         tracking_enabled = bool(
