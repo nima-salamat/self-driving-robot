@@ -142,7 +142,10 @@ class PhysicalModeRuntimeMixin:
         return False
 
     def _release_perception_safety_stop(self):
-        """Release the perception latch only after a fresh lane result is accepted."""
+        """Release motion only when lane and required auxiliary inputs are healthy."""
+        if bool(getattr(self, "_mode_runtime_fault_auxiliary_perception_frame", False)):
+            self._maintain_perception_safety_stop()
+            return False
         if not bool(getattr(self, "_perception_safety_stop_active", False)):
             return True
 
