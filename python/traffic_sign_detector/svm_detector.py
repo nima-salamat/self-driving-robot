@@ -14,6 +14,7 @@ except ImportError:
 
 from train_sign_detector.classification import (
     LEGACY_FEATURE_VERSION,
+    SUPPORTED_FEATURE_VERSIONS,
     extract_features,
     load_model_metadata,
     model_feature_version,
@@ -96,10 +97,7 @@ class TrafficSignDetector:
                     expected_type == self.model_type
                     and mapping == SIGN_LABELS
                     and metadata.get("feature_version", LEGACY_FEATURE_VERSION)
-                    in {
-                        LEGACY_FEATURE_VERSION,
-                        "hs-hist-hog-clahe-v2",
-                    }
+                    in SUPPORTED_FEATURE_VERSIONS
                 )
                 if not valid:
                     logger.error(
@@ -168,6 +166,98 @@ class TrafficSignDetector:
         """Return the raw closed-set prediction for backwards compatibility."""
         label, _features = self._predict_features(image)
         return label
+
+    @staticmethod
+    def _stop_visual_evidence(crop):
+        """Require a genuinely red, approximately octagonal sign face for STOP."""
+        rejected = {
+            "accepted": False,
+            "reason": "invalid_crop",
+            "red_fraction": 0.0,
+            "vertices": 0,
+            "aspect_ratio": None,
+            "solidity": 0.0,
+            "extent": 0.0,
+        }
+        if (
+            crop is None
+            or getattr(crop, "size", 0) == 0
+            or getattr(crop, "ndim", 0) != 3
+            or crop.shape[2] != 3
+        ):
+            return rejected
+
+        height, width = crop.shape[:2]
+        if min(height, width) < 14:
+            return {**rejected, "reason": "crop_too_small"}
+
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        hue = hsv[:, :, 0]
+        saturation = hsv[:, :, 1]
+        value = hsv[:, :, 2]
+        red_mask = (
+            (((hue <= 9) | (hue >= 171)) & (saturation >= 65) & (value >= 35))
+            .astype(np.uint8) * 255
+        )
+        red_fraction = float(cv2.countNonZero(red_mask) / float(width * height))
+        if red_fraction < 0.18:
+            return {
+                **rejected,
+                "reason": "insufficient_red_evidence",
+                "red_fraction": red_fraction,
+            }
+
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        red_mask = cv2.morphologyEx(
+            red_mask, cv2.MORPH_CLOSE, kernel, iterations=1
+        )
+        contours, _ = cv2.findContours(
+            red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        if not contours:
+            return {
+                **rejected,
+                "reason": "no_red_shape",
+                "red_fraction": red_fraction,
+            }
+
+        contour = max(contours, key=cv2.contourArea)
+        contour_area = float(cv2.contourArea(contour))
+        x, y, box_width, box_height = cv2.boundingRect(contour)
+        if box_width < 14 or box_height < 14 or contour_area <= 0.0:
+            return {
+                **rejected,
+                "reason": "red_shape_too_small",
+                "red_fraction": red_fraction,
+            }
+
+        aspect_ratio = box_width / float(box_height)
+        hull_area = float(cv2.contourArea(cv2.convexHull(contour)))
+        solidity = (
+            min(1.0, contour_area / hull_area) if hull_area > 0.0 else 0.0
+        )
+        extent = contour_area / float(box_width * box_height)
+        perimeter = float(cv2.arcLength(contour, True))
+        approximation = cv2.approxPolyDP(
+            contour, max(1.0, 0.04 * perimeter), True
+        )
+        vertices = int(len(approximation))
+
+        accepted = (
+            0.70 <= aspect_ratio <= 1.40
+            and 6 <= vertices <= 10
+            and solidity >= 0.78
+            and extent >= 0.58
+        )
+        return {
+            "accepted": bool(accepted),
+            "reason": "octagonal_red_face" if accepted else "non_octagonal_red_shape",
+            "red_fraction": red_fraction,
+            "vertices": vertices,
+            "aspect_ratio": float(aspect_ratio),
+            "solidity": float(solidity),
+            "extent": float(extent),
+        }
 
     def get_roi(self, frame):
         """Keep almost the full vertical field so near signs are not clipped."""
@@ -270,9 +360,12 @@ class TrafficSignDetector:
 
         image_height, image_width = image.shape[:2]
         image_area = max(1, image_height * image_width)
-        minimum_area = max(55, int(image_area * 0.00005))
+        # Tiny proposals are mostly texture fragments. They cannot carry enough
+        # shape information for a safe sign decision and become misleading when
+        # enlarged by the feature extractor.
+        minimum_area = max(120, int(image_area * 0.00010))
         minimum_dimension = max(
-            9, int(min(image_height, image_width) * 0.012)
+            18, int(min(image_height, image_width) * 0.025)
         )
         maximum_box_area = int(image_area * 0.98)
 
@@ -610,6 +703,11 @@ class TrafficSignDetector:
             else:
                 dominant_color = "other"
 
+            stop_evidence = (
+                self._stop_visual_evidence(candidate["crop"])
+                if raw_label == 1 else None
+            )
+
             if getattr(self, "rejection_enabled", False) and features is not None:
                 decision = classify_with_envelope(features, raw_label, self.rejection_calibration)
             else:
@@ -625,6 +723,10 @@ class TrafficSignDetector:
                 accepted, reason = False, "background_class"
             elif allowed is not None and raw_label not in allowed:
                 accepted, reason = False, "filtered_by_target_sign_types"
+            elif raw_label == 1 and not stop_evidence["accepted"]:
+                # A closed-set SVM label alone must never turn a brown/white
+                # object or a texture fragment into a STOP event.
+                accepted, reason = False, "stop_visual_evidence_failed"
 
             diagnostic = {
                 "index": int(index), "coordinate": candidate["coordinate"],
@@ -651,6 +753,7 @@ class TrafficSignDetector:
                 "blue_fraction": blue_fraction,
                 "mean_saturation": float(np.mean(saturation)),
                 "mean_value": float(np.mean(value)),
+                "stop_visual_evidence": stop_evidence,
             }
             candidate_diagnostics.append(diagnostic)
             if accepted:
