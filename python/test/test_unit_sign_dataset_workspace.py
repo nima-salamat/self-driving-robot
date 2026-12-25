@@ -42,6 +42,7 @@ from train_sign_detector.workspace import (
     SignDatasetWorkspaceServer,
     _workspace_access_urls,
     normalize_bbox,
+    main as workspace_main,
 )
 
 
@@ -1238,6 +1239,90 @@ class SignCandidateNmsTests(unittest.TestCase):
             "within_class_envelope",
         })
 
+
+    def test_temporal_tracking_can_be_disabled_for_immediate_per_frame_detections(self):
+        class LabelOneModel:
+            def predict(self, _features):
+                return None, np.asarray([[1.0]], dtype=np.float32)
+
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        detector.model = LabelOneModel()
+        detector.model_type = "svm"
+        detector.feature_version = "hs-spatial-hist-hog-letterbox-v3"
+        detector.rejection_enabled = False
+        detector.rejection_calibration = None
+        detector.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        detector.count = 0
+        detector.temporal_tracking_enabled = True
+        detector._temporal_tracker = mock.Mock()
+
+        stop_crop = np.full((48, 48, 3), 245, dtype=np.uint8)
+        stop_points = np.asarray(
+            [[24, 5], [36, 5], [43, 12], [43, 36],
+             [36, 43], [12, 43], [5, 36], [5, 12]],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(stop_crop, [stop_points], (0, 0, 220))
+        candidate = {
+            "bounds": (20, 20, 68, 68),
+            "coordinate": [(20, 20), (68, 68)],
+            "crop": stop_crop,
+            "area": 1500.0,
+            "aspect_ratio": 1.0,
+            "solidity": 0.95,
+            "fill_ratio": 0.80,
+            "proposal_source": "test",
+            "proposal_score": 0.9,
+            "color_fraction": 0.7,
+            "edge_density": 0.2,
+        }
+
+        detector.set_temporal_tracking_enabled(False)
+        detector._temporal_tracker.reset.reset_mock()
+        frame = np.zeros((100, 100, 3), dtype=np.uint8)
+        with mock.patch.object(
+            detector, "find_sign_candidates", return_value=[candidate]
+        ), mock.patch.object(
+            detector,
+            "_predict_features",
+            return_value=(1, np.zeros(FEATURE_COUNT, dtype=np.float32)),
+        ):
+            result = detector.process_frame(frame)
+
+        self.assertFalse(result["temporal_tracking_enabled"])
+        self.assertEqual(result["pending_count"], 0)
+        self.assertEqual(result["active_track_count"], 0)
+        self.assertEqual(len(result["detections"]), 1)
+        self.assertEqual(result["detections"][0]["text"], "STOP")
+        diagnostic = result["candidate_diagnostics"][0]
+        self.assertEqual(diagnostic["temporal_status"], "disabled")
+        self.assertFalse(diagnostic["temporal_confirmed"])
+        detector._temporal_tracker.update.assert_not_called()
+
+    def test_workspace_cli_forwards_temporal_tracking_option(self):
+        base_args = [
+            "--host", "127.0.0.1",
+            "--port", "5052",
+            "--camera-mode", "webcam",
+            "--fps", "30",
+        ]
+        for disabled in (False, True):
+            with self.subTest(disabled=disabled):
+                server = mock.Mock()
+                arguments = list(base_args)
+                if disabled:
+                    arguments.append("--disable-temporal-tracking")
+                with mock.patch(
+                    "train_sign_detector.workspace.SignDatasetWorkspaceServer.from_options",
+                    return_value=server,
+                ) as from_options:
+                    self.assertEqual(workspace_main(arguments), 0)
+                self.assertEqual(
+                    from_options.call_args.kwargs["temporal_tracking_enabled"],
+                    not disabled,
+                )
+                server.serve_forever.assert_called_once()
+                server.stop.assert_called_once()
 
     def test_stop_visual_gate_rejects_brown_objects_and_accepts_red_octagons(self):
         brown_object = np.full((48, 48, 3), 245, dtype=np.uint8)
