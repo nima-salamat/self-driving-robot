@@ -352,11 +352,18 @@ class Robot(
                     intra_op_num_threads=getattr(
                         config_race, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
                     ),
+                    svm_temporal_tracking_enabled=bool(
+                        getattr(config_race, "SVM_TEMPORAL_TRACKING_ENABLED", False)
+                    ),
                     max_frame_bytes=max(1, frame_width * frame_height * 3),
                 )
             else:
                 detector = (
-                    SVMTrafficSignDetector()
+                    SVMTrafficSignDetector(
+                        temporal_tracking_enabled=bool(
+                            getattr(config_race, "SVM_TEMPORAL_TRACKING_ENABLED", False)
+                        )
+                    )
                     if config_race.SIGN_DETECTOR_METHOD == "svm"
                     else YOLOTrafficSignDetector()
                 )
