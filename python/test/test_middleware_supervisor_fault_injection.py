@@ -13,6 +13,102 @@ class SupervisorCallbackFaultInjectionTests(unittest.TestCase):
             time.sleep(0.001)
         self.assertTrue(predicate(), "condition was not reached before timeout")
 
+    def test_health_faults_active_dependents_when_dependency_is_deactivated_out_of_band(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor")
+        planner = context.create_node("planner", dependencies=("sensor",))
+        context.start()
+
+        # Direct lifecycle use is supported by Node, so Supervisor health must
+        # detect when that bypass leaves an ACTIVE consumer without its input.
+        sensor.deactivate()
+        snapshot = context.supervisor.snapshot()
+        self.assertFalse(snapshot["started"])
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+
+        faults = context.supervisor.check_health()
+        self.assertEqual(faults, ("/planner",))
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+        self.assertTrue(any(
+            item[1] == "/planner"
+            and item[2].startswith("dependency_inactive:/sensor")
+            for item in context.supervisor.snapshot()["faults"]
+        ))
+
+        recovered = context.supervisor.recover_subtree("sensor")
+        self.assertEqual(recovered, ("/sensor", "/planner"))
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
+    def test_start_all_reconciles_stale_started_flag_after_manual_node_deactivation(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor")
+        planner = context.create_node("planner", dependencies=("sensor",))
+        context.start()
+
+        sensor.deactivate()
+        self.assertFalse(context.supervisor.snapshot()["started"])
+
+        restarted = context.start()
+        self.assertEqual(restarted, ("/sensor", "/planner"))
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
+    def test_health_check_defers_dependency_fault_while_node_transition_is_active(self):
+        activation_entered = threading.Event()
+        release_activation = threading.Event()
+
+        class PausableNode(Node):
+            def __init__(self, name, bus, **kwargs):
+                super().__init__(name, bus, **kwargs)
+                self.pause_next_activation = False
+
+            def on_activate(self):
+                if self.pause_next_activation:
+                    activation_entered.set()
+                    if not release_activation.wait(2.0):
+                        raise AssertionError("activation test did not release node")
+
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor", node_class=PausableNode)
+        planner = context.create_node("planner", dependencies=("sensor",))
+        context.start()
+        sensor.deactivate()
+        sensor.pause_next_activation = True
+
+        activation_errors = []
+
+        def activate_sensor():
+            try:
+                sensor.activate()
+            except Exception as exc:
+                activation_errors.append(exc)
+
+        thread = threading.Thread(target=activate_sensor)
+        thread.start()
+        self.assertTrue(activation_entered.wait(1.0))
+
+        self.assertEqual(context.supervisor.check_health(), ())
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        snapshot = context.supervisor.snapshot()
+        self.assertFalse(snapshot["started"])
+        self.assertTrue(snapshot["nodes"]["/sensor"]["lifecycle_transition_in_progress"])
+
+        release_activation.set()
+        thread.join(1.0)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(activation_errors)
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(context.supervisor.check_health(), ())
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
     def test_closed_callback_gate_is_a_supervisor_health_fault_and_subtree_recovers(self):
         context = MiddlewareContext(clock=ManualClock(0))
         sensor = context.create_node("sensor")
