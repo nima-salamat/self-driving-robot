@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -22,6 +23,9 @@ class SignDatasetStore:
     def __init__(self, dataset_dir):
         self.dataset_dir = Path(dataset_dir)
         self.dataset_dir.mkdir(parents=True, exist_ok=True)
+        self._path_index_lock = threading.RLock()
+        self._path_index_cache = {}
+        self._path_index_ttl_s = 1.0
         for class_id in SIGN_LABELS:
             (self.dataset_dir / str(class_id)).mkdir(parents=True, exist_ok=True)
 
@@ -38,22 +42,45 @@ class SignDatasetStore:
         directory.mkdir(parents=True, exist_ok=True)
         return class_id, directory
 
+    def _invalidate_path_index(self, class_ids=None):
+        with self._path_index_lock:
+            if class_ids is None:
+                self._path_index_cache.clear()
+                return
+            for class_id in class_ids:
+                try:
+                    normalized = int(class_id)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                self._path_index_cache.pop(normalized, None)
+
     def _image_paths(self, class_id):
-        _, directory = self._class_dir(class_id)
-        root = directory.resolve()
-        return sorted(
-            (
-                path for path in directory.iterdir()
-                if path.is_file()
-                and path.suffix.lower() in _IMAGE_SUFFIXES
-                and path.resolve().parent == root
-            ),
-            key=lambda path: (
-                int(_SAMPLE_PREFIX.match(path.stem).group(1))
-                if _SAMPLE_PREFIX.match(path.stem) else 0,
-                path.name.lower(),
-            ),
-        )
+        class_id, directory = self._class_dir(class_id)
+        now = time.monotonic()
+        with self._path_index_lock:
+            cached = self._path_index_cache.get(class_id)
+            if (
+                cached is not None
+                and now - cached[0] <= self._path_index_ttl_s
+            ):
+                return list(cached[1])
+
+            root = directory.resolve()
+            paths = tuple(sorted(
+                (
+                    path for path in directory.iterdir()
+                    if path.is_file()
+                    and path.suffix.lower() in _IMAGE_SUFFIXES
+                    and path.resolve().parent == root
+                ),
+                key=lambda path: (
+                    int(_SAMPLE_PREFIX.match(path.stem).group(1))
+                    if _SAMPLE_PREFIX.match(path.stem) else 0,
+                    path.name.lower(),
+                ),
+            ))
+            self._path_index_cache[class_id] = (time.monotonic(), paths)
+            return list(paths)
 
     def count(self, class_id=None):
         if class_id is not None:
@@ -81,7 +108,11 @@ class SignDatasetStore:
             if match:
                 indices.append(int(match.group(1)))
         index = max(indices, default=0) + 1
-        return directory / f"{index:06d}_{label_name(class_id).replace(' ', '_')}.png"
+        while True:
+            path = directory / f"{index:06d}_{label_name(class_id).replace(' ', '_')}.png"
+            if not path.exists() and not self._metadata_path(path).exists():
+                return path
+            index += 1
 
     def save(self, image, class_id, metadata):
         class_id, _ = self._class_dir(class_id)
@@ -124,6 +155,7 @@ class SignDatasetStore:
                     pass
             raise
 
+        self._invalidate_path_index((class_id,))
         return self.describe(path, class_id)
 
     def resolve(self, class_id, filename):
@@ -189,6 +221,26 @@ class SignDatasetStore:
         if len(str(query or "")) > 120:
             raise ValueError("Search query must be 120 characters or fewer.")
 
+        if not str(query or "").strip():
+            class_ids = [class_id] if class_id is not None else sorted(SIGN_LABELS)
+            total = 0
+            selected_paths = []
+            page_end = offset + limit
+            for current_id in class_ids:
+                paths = self._image_paths(current_id)
+                local_start = max(0, offset - total)
+                local_end = min(len(paths), page_end - total)
+                if local_start < local_end:
+                    selected_paths.extend(
+                        (current_id, path)
+                        for path in paths[local_start:local_end]
+                    )
+                total += len(paths)
+            return [
+                self.describe(path, current_id)
+                for current_id, path in selected_paths
+            ], total
+
         total = 0
         page = []
         page_end = offset + limit
@@ -249,6 +301,7 @@ class SignDatasetStore:
             self._metadata_path(path).unlink()
         except FileNotFoundError:
             pass
+        self._invalidate_path_index((class_id,))
         return True
 
     def delete_many(self, samples):
@@ -315,6 +368,9 @@ class SignDatasetStore:
         # is never considered a dataset sample. Cleanup failure must not make
         # already-completed user deletion look like a failed/partial operation.
         shutil.rmtree(staging, ignore_errors=True)
+        self._invalidate_path_index(
+            {class_id for class_id, _path in targets}
+        )
         return [
             {"class_id": class_id, "filename": path.name}
             for class_id, path in targets
@@ -499,6 +555,9 @@ class SignDatasetStore:
             raise
 
         shutil.rmtree(staging, ignore_errors=True)
+        self._invalidate_path_index(
+            {target_class_id, *(item["source_class_id"] for item in staged)}
+        )
         moved = []
         for item in staged:
             sample = self.describe(item["destination"], target_class_id)
