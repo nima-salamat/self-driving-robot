@@ -18,6 +18,11 @@ from ..pipeline import (
     PipelineCoordinator,
 )
 from ..runtime import LatestFrameMailbox, WorkerManager, WorkerRegistry
+from ..runtime.process_pool import (
+    ProcessPerceptionPool,
+    build_detector_specs,
+    resolve_process_pool_plan,
+)
 from ..runtime_options import MiddlewareRuntimeOptions
 from .camera import CameraFramePublisher
 
@@ -599,6 +604,9 @@ class PhysicalPerceptionPipeline:
         self.controller = controller
         self.options = options
         self.request_timeout_s = options.request_timeout_s
+        self.process_pool = None
+        self.process_pool_startup_error = None
+        self.process_pool_plan = None
         self.context = MiddlewareContext(
             trace_mode=options.trace_mode,
             trace_capacity=options.trace_capacity,
@@ -637,6 +645,11 @@ class PhysicalPerceptionPipeline:
             max_age_ns=options.max_frame_age_ns,
             max_queue_age_ns=options.max_queue_age_ns,
         )
+        self._configure_auxiliary_process_pool({
+            "apriltag": apriltag_detector,
+            "traffic_light": traffic_light_detector,
+            "object": object_detector,
+        })
 
         try:
             self.camera_node = self.context.create_node(
@@ -690,6 +703,7 @@ class PhysicalPerceptionPipeline:
                         "detector": apriltag_detector,
                         "request_topic": "/perception/apriltag/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
+                        "process_pool": self.process_pool,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -705,6 +719,7 @@ class PhysicalPerceptionPipeline:
                         "detector": traffic_light_detector,
                         "request_topic": "/perception/traffic_light/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
+                        "process_pool": self.process_pool,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -720,6 +735,7 @@ class PhysicalPerceptionPipeline:
                         "detector": object_detector,
                         "request_topic": "/perception/object/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
+                        "process_pool": self.process_pool,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -820,11 +836,129 @@ class PhysicalPerceptionPipeline:
             )
             self._register_worker_diagnostics()
         except Exception:
+            if self.process_pool is not None:
+                for error in self.process_pool.shutdown():
+                    logger.error("Auxiliary process-pool startup cleanup: %s", error)
             cleanup_errors = self.context.shutdown()
             for error in cleanup_errors or ():
                 logger.error("Middleware startup cleanup reported: %s", error)
             self.closed = True
             raise
+
+    def _configure_auxiliary_process_pool(self, detectors):
+        """Resolve the opt-in pool from CPU availability and existing backends."""
+        requested = bool(getattr(
+            self.config, "AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED", False
+        ))
+        active_detectors = tuple(
+            kind for kind, detector in detectors.items() if detector is not None
+        )
+        execution = getattr(self.config, "RUNTIME_EXECUTION_CONFIG", None)
+        camera_backend = getattr(
+            execution,
+            "camera_backend",
+            "process" if bool(getattr(self.config, "MULTIPROCESS_CAMERA", False))
+            else "in-process",
+        )
+        sign_backend = getattr(
+            execution,
+            "sign_backend",
+            "process" if bool(getattr(self.config, "MULTIPROCESS_SIGN_DETECTOR", False))
+            else "thread",
+        )
+        sign_threads = getattr(execution, "sign_intra_op_threads", None)
+        if sign_threads is None:
+            sign_threads = getattr(
+                self.config, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", None
+            )
+        if not sign_threads:
+            sign_threads = 2 if sign_backend == "process" else 1
+        max_workers = (
+            getattr(
+                self.config, "AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS", None
+            )
+            if requested else None
+        )
+        self.process_pool_plan = resolve_process_pool_plan(
+            requested=requested,
+            active_detectors=active_detectors,
+            camera_backend=camera_backend,
+            sign_backend=sign_backend,
+            sign_intra_op_threads=sign_threads,
+            max_workers=max_workers,
+        )
+        if not self.process_pool_plan.enabled:
+            if requested:
+                logger.warning(
+                    "Auxiliary process pool requested but disabled (%s): "
+                    "cpu_count=%d reserved=%d active_detectors=%s; using existing threads.",
+                    self.process_pool_plan.reason,
+                    self.process_pool_plan.cpu_count,
+                    self.process_pool_plan.reserved_cpu_slots,
+                    ",".join(active_detectors) or "none",
+                )
+            return
+
+        try:
+            specs = build_detector_specs(detectors)
+            if not specs:
+                return
+            startup_timeout_s = getattr(
+                self.config,
+                "AUXILIARY_DETECTOR_PROCESS_POOL_STARTUP_TIMEOUT_S",
+                15.0,
+            )
+            self.process_pool = ProcessPerceptionPool(
+                specs,
+                max_workers=self.process_pool_plan.worker_count,
+                task_timeout_s=self.request_timeout_s,
+                startup_timeout_s=startup_timeout_s,
+            )
+            logger.warning(
+                "Experimental auxiliary process pool enabled: workers=%d/%d "
+                "available CPUs (reserved=%d), detectors=%s. Lane tracking, "
+                "control, STOP and Arduino serial remain in the main runtime.",
+                self.process_pool_plan.worker_count,
+                self.process_pool_plan.cpu_count,
+                self.process_pool_plan.reserved_cpu_slots,
+                ",".join(specs),
+            )
+        except Exception as exc:
+            self.process_pool_startup_error = (
+                f"{type(exc).__name__}: {exc}"
+            )[:512]
+            self.process_pool_plan = replace(
+                self.process_pool_plan,
+                enabled=False,
+                worker_count=0,
+                reason="startup_failed",
+            )
+            self.process_pool = None
+            logger.warning(
+                "Auxiliary process pool could not start; retaining the existing "
+                "per-detector threads: %s",
+                self.process_pool_startup_error,
+                exc_info=True,
+            )
+
+    def _auxiliary_process_pool_diagnostics(self):
+        plan = (
+            self.process_pool_plan.snapshot()
+            if self.process_pool_plan is not None else {}
+        )
+        if self.process_pool is None:
+            return {
+                **plan,
+                "state": "thread_fallback",
+                "available": False,
+                "last_error": self.process_pool_startup_error,
+            }
+        return {
+            **plan,
+            **self.process_pool.snapshot(),
+            "plan": plan,
+            "startup_error": self.process_pool_startup_error,
+        }
 
     def _safety_parameter_change_allowed(self, name, value, descriptor):
         """Permit protected parameter updates only after a confirmed safe hold."""
@@ -919,11 +1053,25 @@ class PhysicalPerceptionPipeline:
                     f"{name}_detector",
                     provider,
                     component=labels.get(name, name.replace("_", " ").title()),
-                    backend="thread",
+                    backend=(
+                        "process-pool"
+                        if self.process_pool is not None else "thread"
+                    ),
                     owner=type(node).__name__,
                     queue_policy="bounded-fifo",
                     critical=False,
                 )
+        self.worker_registry.register(
+            "auxiliary_detector_process_pool",
+            self._auxiliary_process_pool_diagnostics,
+            component="Auxiliary detector process pool",
+            backend=(
+                "process-pool" if self.process_pool is not None else "thread-fallback"
+            ),
+            owner="PhysicalPerceptionPipeline",
+            queue_policy="bounded-submissions",
+            critical=False,
+        )
         self.worker_registry.register(
             "middleware_executor",
             self._executor_worker_diagnostics,
@@ -1477,6 +1625,7 @@ class PhysicalPerceptionPipeline:
                 "sequence": telemetry.header.sequence if telemetry is not None else None,
             },
             "optional_detectors": optional_workers,
+            "auxiliary_process_pool": self._auxiliary_process_pool_diagnostics(),
             "worker_registry": self.worker_registry.snapshot(),
         }
 
@@ -1545,7 +1694,12 @@ class PhysicalPerceptionPipeline:
             self._staged_debug_sequences.clear()
             self._condition.notify_all()
         self._cancel_pending_requests("middleware pipeline is shutting down")
-        errors = list(self.context.shutdown())
+        errors = []
+        if self.process_pool is not None:
+            # Unblock detector-node worker threads waiting on process results
+            # before Context attempts its bounded thread shutdown.
+            errors.extend(self.process_pool.shutdown())
+        errors.extend(self.context.shutdown())
         if self.options.trace_path and self.trace.mode != "off":
             try:
                 self.trace.export_jsonl(self.options.trace_path)
