@@ -152,7 +152,70 @@ class SignDatasetStore:
             "metadata": metadata,
         }
 
+    @staticmethod
+    def _searchable_sample_text(path, metadata):
+        """Build a bounded text view for server-side dataset search."""
+        fields = (
+            path.name,
+            metadata.get("note", ""),
+            metadata.get("technique_label", ""),
+            metadata.get("lighting_label", ""),
+            metadata.get("view_angle_label", ""),
+            metadata.get("predicted_label", ""),
+            metadata.get("rejection_reason", ""),
+        )
+        return " ".join(str(value) for value in fields).casefold()
+
+    def _matching_paths(self, class_id=None, query=""):
+        class_ids = [int(class_id)] if class_id is not None else sorted(SIGN_LABELS)
+        normalized_query = str(query or "").strip().casefold()
+        for current_id in class_ids:
+            for path in self._image_paths(current_id):
+                if not normalized_query:
+                    yield current_id, path
+                    continue
+                metadata = self.load_metadata(path)
+                if normalized_query in self._searchable_sample_text(path, metadata):
+                    yield current_id, path
+
+    def sample_page(self, class_id=None, *, offset=0, limit=48, query=""):
+        """Return metadata only for one bounded gallery page."""
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 96:
+            raise ValueError("limit must be an integer between 1 and 96")
+        if class_id is not None:
+            class_id, _directory = self._class_dir(class_id)
+        if len(str(query or "")) > 120:
+            raise ValueError("Search query must be 120 characters or fewer.")
+
+        total = 0
+        page = []
+        page_end = offset + limit
+        for current_id, path in self._matching_paths(class_id, query):
+            if offset <= total < page_end:
+                page.append(self.describe(path, current_id))
+            total += 1
+        return page, total
+
+    def sample_refs(self, class_id=None, *, query=""):
+        """Return small references for bulk-selection actions, not image metadata."""
+        if class_id is not None:
+            class_id, _directory = self._class_dir(class_id)
+        if len(str(query or "")) > 120:
+            raise ValueError("Search query must be 120 characters or fewer.")
+        return [
+            {
+                "class_id": current_id,
+                "label": label_name(current_id),
+                "filename": path.name,
+                "url": f"/api/samples/{current_id}/{path.name}",
+            }
+            for current_id, path in self._matching_paths(class_id, query)
+        ]
+
     def samples(self, class_id=None):
+        """Compatibility helper for callers that explicitly need the full dataset."""
         class_ids = [int(class_id)] if class_id is not None else sorted(SIGN_LABELS)
         result = []
         for current_id in class_ids:
@@ -161,14 +224,19 @@ class SignDatasetStore:
         return result
 
     def folders(self):
+        """Count filenames only; do not load every image's JSON metadata."""
         result = []
         for class_id in sorted(SIGN_LABELS):
-            samples = self.samples(class_id)
+            paths = self._image_paths(class_id)
+            preview = paths[-1] if paths else None
             result.append({
                 "class_id": class_id,
                 "label": label_name(class_id),
-                "count": len(samples),
-                "preview_url": samples[-1]["url"] if samples else None,
+                "count": len(paths),
+                "preview_url": (
+                    f"/api/samples/{class_id}/{preview.name}"
+                    if preview is not None else None
+                ),
             })
         return result
 
