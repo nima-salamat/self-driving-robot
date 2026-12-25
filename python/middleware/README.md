@@ -333,9 +333,19 @@ is the lane frame used by the final motion freshness gate. It does not claim
 that every decision input came from that frame: sign/AprilTag observations,
 traffic-light/object results, obstacle-planner decisions and firmware-owned
 pulse-route choices retain separate semantic sources and are not yet fully
-joined into one multimodal causal record. Emergency STOP remains on its
-existing controller/firmware safety path and is not converted into an
-ordinary motion trace event.
+joined into one multimodal causal record. AprilTag, traffic-light and object
+detector clients can also attach the original capture FrameKey to their
+locally correlated request. After the matching detector response passes
+source-age validation, the trace records an auxiliary_detector_result event
+with detector identity and request sequence. CameraPublishReceipt carries
+its source epoch so a receipt from another camera publisher cannot be mistaken
+for this pipeline's frame. Detector request IDs/epochs remain separate from
+the camera FrameKey; the client attaches the camera key only after the response
+matches the pending request and passes freshness checks. These events establish
+which capture a detector processed; they do not prove that every result was
+used in a final decision. Emergency STOP remains on its existing
+controller/firmware safety path and is not converted into an ordinary motion
+trace event.
 
 Example:
 

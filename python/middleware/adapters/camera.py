@@ -21,6 +21,7 @@ class CameraPublishReceipt:
     timestamp_ns: int
     raw_subscribers: int
     resized_subscribers: int
+    source_epoch: str | None = None
 
 
 class CameraFramePublisher:
@@ -280,7 +281,8 @@ class CameraFramePublisher:
                 if self.copy_payload:
                     metrics.try_increment("camera.copy_bytes", raw_bytes + resized_bytes)
             return CameraPublishReceipt(
-                sequence, timestamp_ns, raw_count, resized_count
+                sequence, timestamp_ns, raw_count, resized_count,
+                source_epoch=self.source_epoch,
             )
         finally:
             if resized_lease is not None and resized_lease is not raw_lease:

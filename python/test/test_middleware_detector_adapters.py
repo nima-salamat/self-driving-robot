@@ -321,6 +321,15 @@ class DetectorAdapterTests(unittest.TestCase):
             event["details"]["source_timestamp_ns"], receipt.timestamp_ns
         )
 
+    def test_frame_key_factory_rejects_receipt_from_another_pipeline(self):
+        pipeline = self.make_pipeline(traffic=False, objects=False)
+        other = self.make_pipeline(traffic=False, objects=False)
+        frame = np.zeros((12, 16, 3), dtype=np.uint8)
+        foreign_receipt = other.publish_capture(frame, frame.copy())
+
+        with self.assertRaisesRegex(ValueError, "published by this camera"):
+            pipeline.frame_key_for_receipt(foreign_receipt)
+
     def test_auxiliary_detector_without_frame_key_keeps_legacy_response_shape(self):
         pipeline = self.make_pipeline(traffic=False, objects=False)
         frame = np.zeros((12, 16, 3), dtype=np.uint8)

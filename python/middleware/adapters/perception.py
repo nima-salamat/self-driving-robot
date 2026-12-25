@@ -1325,8 +1325,9 @@ class PhysicalPerceptionPipeline:
             or not isinstance(sequence, int)
             or sequence < 1
             or sequence > self.camera_frames._sequence
+            or getattr(receipt, "source_epoch", None) != self.camera_frames.source_epoch
         ):
-            raise ValueError("receipt does not identify a published camera frame")
+            raise ValueError("receipt does not identify a frame published by this camera")
         return FrameKey(
             self.run_id,
             self.camera_frames.source_epoch,

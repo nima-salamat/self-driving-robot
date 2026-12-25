@@ -46,6 +46,7 @@ class CameraFramePublisherTests(unittest.TestCase):
 
         self.assertEqual(receipt.sequence, 1)
         self.assertEqual(receipt.timestamp_ns, 500)
+        self.assertEqual(receipt.source_epoch, adapter.source_epoch)
         self.assertEqual((receipt.raw_subscribers, receipt.resized_subscribers), (1, 1))
         self.assertEqual(context.executor.spin_once(max_callbacks=8), 2)
 
