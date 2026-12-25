@@ -22,6 +22,7 @@ from traffic_sign_detector.area_filter import (
     normalize_sign_name,
 )
 from traffic_sign_detector.stop_hold import StopSignHold
+from middleware.pipeline import PerceptionFrameRejected
 from traffic_sign_detector.race_start_gate import RaceStartGate, RaceFinishState
 from train_sign_detector.labels import SIGN_LABELS
 from controller import RobotController
@@ -411,6 +412,10 @@ class Robot(
             debug_frame,
             force_check=True,
         )
+        if self._consume_auxiliary_perception_error():
+            self._keep_stop_hold()
+            self._pace_control_loop()
+            return
         if self.stop_hold.active:
             self._release_stop_hold_if_ready()
         still_holding = self.stop_hold.active
@@ -465,6 +470,9 @@ class Robot(
             force_check=True,
             phase_only="monitor",
         )
+        if self._consume_auxiliary_perception_error():
+            self._maintain_perception_safety_stop()
+            return "", debug_frame
         return sign_text, debug_frame
 
     def _hold_last_steering_if_lane_missing(self, result):
@@ -1010,10 +1018,16 @@ class Robot(
 
         if use_apriltag:
             apriltag_started = time.monotonic()
-            _, debug_frame, largest_tag, coordinate = self._detect_apriltag(
-                sign_tag_frame,
-                debug_frame,
-            )
+            try:
+                _, debug_frame, largest_tag, coordinate = self._detect_apriltag(
+                    sign_tag_frame,
+                    debug_frame,
+                )
+            except PerceptionFrameRejected as exc:
+                self._last_auxiliary_perception_error = exc
+                self._last_apriltag_provenance = None
+                return None, False, debug_frame, None
+            self._clear_auxiliary_perception_fault()
             if getattr(self, "metrics", None) is not None:
                 self.metrics.record_stage(
                     "apriltag",
