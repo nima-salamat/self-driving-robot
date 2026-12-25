@@ -340,7 +340,7 @@ class SignDatasetWorkspaceServer:
                 self._pinned_frames.pop(sequence, None)
 
     def _expire_served_frames_locked(self):
-        cutoff = time.monotonic() - 300.0
+        cutoff = time.monotonic() - 120.0
         for sequence, (served_at, _frame) in list(self._served_frames.items()):
             if served_at < cutoff:
                 self._served_frames.pop(sequence, None)
@@ -351,7 +351,7 @@ class SignDatasetWorkspaceServer:
             self._expire_served_frames_locked()
             self._served_frames[sequence] = (time.monotonic(), bytes(jpeg_bytes))
             self._served_frames.move_to_end(sequence)
-            while len(self._served_frames) > 24:
+            while len(self._served_frames) > 8:
                 self._served_frames.popitem(last=False)
 
     def pin_frame(self, sequence):
@@ -368,6 +368,12 @@ class SignDatasetWorkspaceServer:
                 )
                 if served is not None else None
             )
+            if (
+                frame is None
+                and self._preview_sequence == sequence
+                and self._preview_source_frame is not None
+            ):
+                frame = self._preview_source_frame.copy()
             if frame is None:
                 frame = next(
                     (frame for current, frame in self._frames if current == sequence),
@@ -411,6 +417,11 @@ class SignDatasetWorkspaceServer:
                 )
                 if decoded is not None and decoded.size:
                     return sequence, decoded
+            if (
+                self._preview_sequence == sequence
+                and self._preview_source_frame is not None
+            ):
+                return sequence, self._preview_source_frame.copy()
             found = next(
                 ((seq, frame) for seq, frame in self._frames if seq == sequence),
                 None,
