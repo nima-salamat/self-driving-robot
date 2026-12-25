@@ -547,7 +547,8 @@ let frameObjectUrl = null, drawing = false, dragStart = null, selection = null, 
 let framePollIntervalMs = 125, gallerySearchTimer = null, galleryRequestId = 0;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
 let pageIndex = 0, pageSize = 48, sampleTotal = 0, selectedSample = null, galleryLoading = false;
-let selectedSamples = new Map(), selectionAnchorKey = null, bulkDeleteBusy = false, bulkMoveBusy = false;
+let selectedSamples = new Map(), selectionAnchorKey = null, selectedAllMatchingKey = null;
+let bulkDeleteBusy = false, bulkMoveBusy = false;
 let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
 function banner(message, kind="info"){
@@ -680,7 +681,9 @@ async function pollFrame(){
    // A JPEG request may finish after the user starts drawing. Never replace
    // the visible source frame while a crop is being made.
    if(requestingTestFrame!==testMode||drawing||selection&&!requestingTestFrame){
-    URL.revokeObjectURL(nextUrl);return;
+    URL.revokeObjectURL(nextUrl);
+    releaseFramePin(sequence);
+    return;
    }
    const oldUrl=frameObjectUrl;
    const previousSequence=frameSequence;
@@ -760,12 +763,12 @@ function drawSelection(){
  ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);
  const handles=[[x,y],[x+w,y],[x,y+h],[x+w,y+h]];
  ctx.fillStyle="#f5fbff";handles.forEach(([px,py])=>{ctx.beginPath();ctx.arc(px,py,Math.max(3,canvas.width/240),0,Math.PI*2);ctx.fill();});
- const valid=w>=8&&h>=8&&Number.isInteger(selectionSequence)&&selectionSequence>0;
+ const valid=w>=20&&h>=20&&Number.isInteger(selectionSequence)&&selectionSequence>0;
  $("save_sample").disabled=!valid;
  cancelButton.classList.add("visible");
  cancelButton.disabled=false;
  if(!valid){
-  $("selection_info").textContent="Selection is too small. Drag a larger rectangle (at least 8 × 8 source pixels).";
+  $("selection_info").textContent="Selection is too small. Drag a larger rectangle (at least 20 × 20 source pixels).";
  }else{
   $("selection_info").textContent=Math.round(w)+" × "+Math.round(h)+
    " px selected · "+(selectedLabel===0?"ERROR / hard negative":("Class "+selectedLabel))+
@@ -798,7 +801,7 @@ function resumeLiveStream(){
  pollFrame();
 }
 function clearSelection(){
- const sequenceToRelease=selectionSequence;
+ const sequenceToRelease=selectionSequence||frameSequence;
  drawing=false;dragStart=null;selection=null;selectionSequence=null;
  if(sequenceToRelease)releaseFramePin(sequenceToRelease);
  drawSelection();
@@ -902,7 +905,8 @@ function updateFileSelectionToolbar(){
  $("clear_file_selection").disabled=count===0;
  $("review_bulk_delete").disabled=count===0||bulkDeleteBusy;
  $("review_bulk_move").disabled=count===0||bulkMoveBusy||bulkDeleteBusy;
- $("select_all_filtered").disabled=filtered.length===0||filtered.every(item=>selectedSamples.has(sampleKey(item)));
+ const selectionQueryKey=String(activeFolder===null?"all":activeFolder)+"|"+$("gallery_search").value.trim().toLowerCase();
+ $("select_all_filtered").disabled=sampleTotal===0||selectedAllMatchingKey===selectionQueryKey;
 }
 function renderCurrentGalleryView(){
  if(activeView==="folders"&&activeFolder===null){
@@ -913,6 +917,7 @@ function renderCurrentGalleryView(){
  }
 }
 function changeSampleSelection(item,checked,event){
+ selectedAllMatchingKey=null;
  const key=sampleKey(item),filtered=filteredSamplesForSelection();
  const anchorIndex=selectionAnchorKey?filtered.findIndex(candidate=>sampleKey(candidate)===selectionAnchorKey):-1;
  const itemIndex=filtered.findIndex(candidate=>sampleKey(candidate)===key);
@@ -964,6 +969,7 @@ async function selectAllFilteredSamples(){
   const result=await api("/api/sample-refs?"+params.toString());
   const references=result.samples||[];
   references.forEach(item=>selectedSamples.set(sampleKey(item),item));
+  selectedAllMatchingKey=String(activeFolder===null?"all":activeFolder)+"|"+query.toLowerCase();
   if(references.length)selectionAnchorKey=sampleKey(references[references.length-1]);
   banner("Selected "+references.length+" matching sample(s).","success");
   updateFileSelectionToolbar();
@@ -975,7 +981,7 @@ async function selectAllFilteredSamples(){
  } 
 }
 function clearFileSelection(){
- selectedSamples.clear();selectionAnchorKey=null;
+ selectedSamples.clear();selectionAnchorKey=null;selectedAllMatchingKey=null;
  updateFileSelectionToolbar();
  renderCurrentGalleryView();
 }
