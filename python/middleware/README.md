@@ -217,9 +217,14 @@ approval before it can safely be reactivated.
   runtime.create_node("worker", node_options={"callback_quiescence_timeout_s": 2.0}).
   If admitted work does not finish before the deadline, the Node fails closed
   into ERROR, raises CallbackQuiescenceTimeout, and does not run cleanup hooks
-  or claim recovery is safe. Python callbacks are never forcibly preempted;
-  after the work eventually returns, an explicit shutdown can finish releasing
-  the resources.
+  or claim recovery is safe. Python callbacks are never forcibly preempted.
+  If MiddlewareContext.shutdown() is called while a timed-out callback is still
+  executing, it returns with the affected Node still registered and keeps the
+  Executor and shared registries open; it does not pretend shutdown completed.
+  Once the callback exits, call shutdown() again. The Node then runs its
+  deferred on_cleanup() hook, followed by on_shutdown(), and the Context can
+  close the shared runtime. This is intentionally a retryable, fail-closed
+  shutdown sequence rather than forced resource release under live user code.
 - Synchronous lifecycle transitions and Supervisor operations from inside a
   Node-owned callback are rejected before mutating lifecycle/fault state.
   Request those transitions through an external coordinator instead.
