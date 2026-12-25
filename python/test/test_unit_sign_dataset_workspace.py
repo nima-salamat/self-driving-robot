@@ -1212,8 +1212,8 @@ class SignCandidateNmsTests(unittest.TestCase):
 
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
         stop_points = np.asarray(
-            [[47, 30], [58, 30], [65, 37], [65, 58],
-             [58, 65], [37, 65], [30, 58], [30, 37]],
+            [[40, 30], [55, 30], [65, 40], [65, 55],
+             [55, 65], [40, 65], [30, 55], [30, 40]],
             dtype=np.int32,
         )
         cv2.fillPoly(frame, [stop_points], (0, 0, 230))
@@ -1353,15 +1353,17 @@ class SignCandidateNmsTests(unittest.TestCase):
         def make_candidate_crop(height, width, colour):
             crop = np.full((height, width, 3), colour, dtype=np.uint8)
             if colour[2] > 150 and colour[0] < 50 and height >= 20 and width >= 20:
+                cut_x = max(3, int(round(width * 0.30)))
+                cut_y = max(3, int(round(height * 0.30)))
                 points = np.asarray([
-                    [width // 2, 1],
-                    [width - 5, 1],
-                    [width - 1, height // 2],
-                    [width - 1, height - 5],
-                    [width // 2, height - 1],
-                    [4, height - 1],
-                    [1, height // 2],
-                    [4, 1],
+                    [cut_x, 1],
+                    [width - cut_x - 1, 1],
+                    [width - 1, cut_y],
+                    [width - 1, height - cut_y - 1],
+                    [width - cut_x - 1, height - 1],
+                    [cut_x, height - 1],
+                    [1, height - cut_y - 1],
+                    [1, cut_y],
                 ], dtype=np.int32)
                 crop[:] = (0, 0, 0)
                 cv2.fillPoly(crop, [points], colour)
