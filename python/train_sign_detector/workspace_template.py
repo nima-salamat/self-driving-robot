@@ -1145,7 +1145,7 @@ async function confirmBulkMove(){
    samples:requested,target_class_id:targetClassId
   });
   const moved=result.moved||[];
-  selectedSamples.clear();selectionAnchorKey=null;
+  selectedSamples.clear();selectionAnchorKey=null;selectedAllMatchingKey=null;
   closeMoveReview(true);
   activeFolder=targetClassId;activeView="large";pageIndex=0;
   document.querySelectorAll(".view-btn").forEach(button=>button.classList.toggle("active",button.dataset.view===activeView));
@@ -1279,7 +1279,7 @@ $("review_bulk_delete").onclick=openDeleteReview;
 $("modal_delete").onclick=async()=>{
  if(!selectedSample)return;
  if(!confirm("Delete "+selectedSample.filename+"?"))return;
- try{await api(selectedSample.url,{method:"DELETE"});selectedSamples.delete(sampleKey(selectedSample));updateFileSelectionToolbar();banner("Sample deleted.","success");closeModal();await refreshGallery();}
+ try{await api(selectedSample.url,{method:"DELETE"});selectedSamples.delete(sampleKey(selectedSample));selectedAllMatchingKey=null;updateFileSelectionToolbar();banner("Sample deleted.","success");closeModal();await refreshGallery();}
  catch(error){banner(error.message,"error");}
 };
 function setTrainingButtonState(running){
