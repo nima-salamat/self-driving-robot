@@ -948,7 +948,10 @@ class PhysicalPerceptionPipeline:
             self.process_pool = ProcessPerceptionPool(
                 specs,
                 max_workers=self.process_pool_plan.worker_count,
-                task_timeout_s=self.request_timeout_s,
+                task_timeout_s=min(
+                    self.request_timeout_s,
+                    self.options.max_frame_age_ns / 1_000_000_000,
+                ),
                 startup_timeout_s=startup_timeout_s,
             )
             logger.warning(

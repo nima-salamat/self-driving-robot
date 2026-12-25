@@ -400,6 +400,9 @@ class PhysicalModeRuntimeMixin:
             # A previous frame must never authorize a later cycle which does
             # not produce a new, accepted lane observation.
             clear_safety_context(None)
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed:
+            pipeline.close_async_frame("new camera capture supersedes previous frame")
         frame, resized = self.camera.capture_frame(with_resize=with_resize)
         self._last_camera_publish_receipt = None
         self._last_captured_frame = frame
@@ -474,10 +477,29 @@ class PhysicalModeRuntimeMixin:
         crossing_active = bool(getattr(self, "crosswalk_time_start", 0))
         if (
             crossing_active
+            and not bool(getattr(self, "_crosswalk_hardcode_sent", False))
             and bool(getattr(config, "TRAFFIC_LIGHTS_ENABLED", False))
             and pipeline.traffic_light_client is not None
         ):
-            requests["traffic_light"] = (raw_frame, None)
+            wait_before_check = bool(
+                getattr(config, "TRAFFIC_LIGHT_WAIT_BEFORE_CHECK", False)
+            )
+            elapsed = max(
+                0.0, time.monotonic() - float(self.crosswalk_time_start)
+            )
+            dwell = max(0.0, float(getattr(config, "CROSSWALK_SLEEP", 0.0)))
+            if not (wait_before_check and elapsed < dwell):
+                requests["traffic_light"] = (raw_frame, None)
+
+        if bool(getattr(config, "DETECT_OBJECT", False)) and pipeline.object_client is not None:
+            object_frame = crop_image(
+                raw_frame,
+                getattr(config, "OBJ_TOP_ROI", 0.0),
+                getattr(config, "OBJ_BOTTOM_ROI", 1.0),
+                getattr(config, "OBJ_LEFT_ROI", 0.0),
+                getattr(config, "OBJ_RIGHT_ROI", 1.0),
+            )
+            requests["object"] = (object_frame, None)
 
         if not requests:
             return None
@@ -703,11 +725,15 @@ class PhysicalModeRuntimeMixin:
         self._last_object_provenance = None
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.object_client is not None:
-            result = pipeline.detect_object(
-                frame,
-                timestamp_ns=self._camera_capture_timestamp_ns(),
-                source_frame_key=self._current_camera_frame_key(),
-            )
+            frame_key = self._current_camera_frame_key()
+            if pipeline.has_async_request("object", frame_key):
+                result = pipeline.take_async_result("object", frame_key)
+            else:
+                result = pipeline.detect_object(
+                    frame,
+                    timestamp_ns=self._camera_capture_timestamp_ns(),
+                    source_frame_key=frame_key,
+                )
             self._last_object_provenance = (
                 pipeline.object_client.last_result_provenance
             )

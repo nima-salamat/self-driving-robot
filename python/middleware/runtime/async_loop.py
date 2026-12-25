@@ -226,7 +226,7 @@ class AsyncLoopRuntime:
                     self._state = "stopping"
                 return False
         with self._lock:
-            return self._state in {"stopped", "failed"}
+            return self._state == "stopped"
 
     def snapshot(self):
         with self._lock:

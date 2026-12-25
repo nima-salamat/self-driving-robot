@@ -1071,7 +1071,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                                     config_city.OBJ_LEFT_ROI, 
                                     config_city.OBJ_RIGHT_ROI
         )
-        detected = self._detect_object(object_frame)[1]
+        try:
+            detected = self._detect_object(object_frame)[1]
+        except PerceptionFrameRejected as exc:
+            logger.warning(
+                "Object observation was discarded for this frame: %s", exc
+            )
+            return
         logger.debug("Object detector result: %s", detected)
 
     @staticmethod
