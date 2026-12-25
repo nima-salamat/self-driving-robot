@@ -26,8 +26,12 @@ class ServiceRegistry:
         self._lifecycle_lock = threading.RLock()
         self._handlers = {}
         self._active_calls = {}
+        self._callback_gates = {}
 
-    def register(self, name, request_type, response_type, handler, *, enabled=True):
+    def register(
+        self, name, request_type, response_type, handler, *,
+        enabled=True, callback_gate=None,
+    ):
         validate_endpoint_name(name, kind="service")
         if not isinstance(request_type, type) or not isinstance(response_type, type):
             raise TypeError("Service request and response contracts must be types")
@@ -35,27 +39,37 @@ class ServiceRegistry:
             raise TypeError("Service handler must be callable")
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
+        if callback_gate is not None and not all(
+            callable(getattr(callback_gate, method, None))
+            for method in ("enter", "leave", "ensure_not_in_callback")
+        ):
+            raise TypeError("callback_gate must provide enter(), leave() and ensure_not_in_callback()")
         with self._lifecycle_lock:
             with self._condition:
                 if name in self._handlers:
                     raise ValueError(f"Service already registered: {name}")
                 self._handlers[name] = (request_type, response_type, handler, enabled)
                 self._active_calls[name] = 0
+                if callback_gate is not None:
+                    self._callback_gates[name] = callback_gate
 
     def _set_enabled(self, name, enabled):
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be bool")
-        # Serialize lifecycle transitions across the drain wait. The
-        # condition lock is released while handlers finish, but a concurrent
-        # activate/unregister cannot overtake the in-progress deactivation.
         with self._lifecycle_lock:
             with self._condition:
                 try:
                     request_type, response_type, handler, _ = self._handlers[name]
                 except KeyError:
                     raise LookupError(f"Service unavailable: {name}") from None
+                callback_gate = self._callback_gates.get(name)
+                if callback_gate is not None:
+                    callback_gate.ensure_not_in_callback()
                 self._handlers[name] = (request_type, response_type, handler, enabled)
-                if not enabled:
+                # Node-owned handlers are drained by the Node's common
+                # quiescence gate after every endpoint has stopped admission.
+                # Standalone ServiceRegistry users retain synchronous draining.
+                if not enabled and callback_gate is None:
                     while self._active_calls.get(name, 0) > 0:
                         self._condition.wait()
 
@@ -64,12 +78,16 @@ class ServiceRegistry:
             with self._condition:
                 if name not in self._handlers:
                     return
+                callback_gate = self._callback_gates.get(name)
+                if callback_gate is not None:
+                    callback_gate.ensure_not_in_callback()
                 request_type, response_type, handler, _ = self._handlers[name]
                 self._handlers[name] = (request_type, response_type, handler, False)
                 while self._active_calls.get(name, 0) > 0:
                     self._condition.wait()
                 self._handlers.pop(name, None)
                 self._active_calls.pop(name, None)
+                self._callback_gates.pop(name, None)
 
     def list_services(self):
         with self._lock:
@@ -89,6 +107,7 @@ class ServiceRegistry:
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("timeout_s must be a finite positive number")
         timeout_ns = max(1, int(timeout_s * 1_000_000_000))
+        callback_gate = None
         with self._condition:
             try:
                 request_type, response_type, handler, enabled = self._handlers[name]
@@ -101,8 +120,11 @@ class ServiceRegistry:
             deadline_ns = self.clock.now_ns() + timeout_ns
             if self.clock.now_ns() >= deadline_ns:
                 raise ServiceTimeout(f"Deadline expired before calling {name}")
-            # Claim the handler before releasing the registry lock. Deactivation
-            # disables admission and waits for this count to return to zero.
+            callback_gate = self._callback_gates.get(name)
+            if callback_gate is not None and not callback_gate.enter():
+                raise LookupError(f"Service inactive: {name}")
+            # The gate admission and active-call count are claimed while the
+            # registry lock is held, so deactivation cannot miss this handler.
             self._active_calls[name] = self._active_calls.get(name, 0) + 1
 
         started_ns = time.monotonic_ns()
@@ -138,3 +160,5 @@ class ServiceRegistry:
                     0, self._active_calls.get(name, 1) - 1
                 )
                 self._condition.notify_all()
+            if callback_gate is not None:
+                callback_gate.leave()

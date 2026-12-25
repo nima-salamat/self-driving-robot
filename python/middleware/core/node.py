@@ -282,7 +282,10 @@ class Node:
             raise RuntimeError("No ServiceRegistry is attached to this node")
         name = self._resolve_endpoint_name(name)
         resolved = name
-        self.services.register(resolved, request_type, response_type, handler, enabled=False)
+        self.services.register(
+            resolved, request_type, response_type, handler,
+            enabled=False, callback_gate=self._callback_gate,
+        )
         self._service_names.append(resolved)
         return resolved
 
@@ -294,7 +297,8 @@ class Node:
         name = self._resolve_endpoint_name(name)
         resolved = name
         self.actions.register(
-            resolved, goal_type, feedback_type, result_type, handler, enabled=False
+            resolved, goal_type, feedback_type, result_type, handler,
+            enabled=False, callback_gate=self._callback_gate,
         )
         self._action_names.append(resolved)
         return resolved

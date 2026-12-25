@@ -204,6 +204,216 @@ class CallbackQuiescenceTests(unittest.TestCase):
         self.assertEqual(received, [9])
         context.shutdown()
 
+    def test_deactivate_waits_for_in_flight_service_handler(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node("service_owner")
+        handler_entered = threading.Event()
+        release_handler = threading.Event()
+        handler_finished = threading.Event()
+        deactivated = threading.Event()
+        order = []
+
+        def handler(value):
+            handler_entered.set()
+            if not release_handler.wait(2.0):
+                raise AssertionError("service test did not release handler")
+            order.append("handler")
+            handler_finished.set()
+            return value + 1
+
+        node.create_service("/quiescence/service", int, int, handler)
+        node.on_deactivate = lambda: order.append("on_deactivate")
+        context.start()
+        results = []
+        errors = []
+
+        def call_service():
+            try:
+                results.append(context.services.call("/quiescence/service", 4, timeout_s=2.0))
+            except Exception as exc:
+                errors.append(exc)
+
+        caller = threading.Thread(target=call_service)
+        caller.start()
+        self.assertTrue(handler_entered.wait(1.0))
+
+        lifecycle = threading.Thread(
+            target=lambda: (node.deactivate(), deactivated.set())
+        )
+        lifecycle.start()
+        deadline = time.monotonic() + 1.0
+        while node._callback_gate.accepting and time.monotonic() < deadline:
+            time.sleep(0.001)
+        self.assertFalse(node._callback_gate.accepting)
+        self.assertFalse(deactivated.is_set())
+        self.assertEqual(
+            context.services.describe()["/quiescence/service"]["active_calls"], 1
+        )
+
+        release_handler.set()
+        caller.join(1.0)
+        lifecycle.join(1.0)
+        self.assertFalse(caller.is_alive())
+        self.assertFalse(lifecycle.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [5])
+        self.assertTrue(handler_finished.is_set())
+        self.assertEqual(order, ["handler", "on_deactivate"])
+        self.assertEqual(node.state, LifecycleState.INACTIVE)
+        with self.assertRaises(LookupError):
+            context.services.call("/quiescence/service", 5)
+        context.shutdown()
+
+    def test_service_timeout_fails_closed_without_releasing_handler_resources(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node(
+            "service_timeout",
+            node_options={"callback_quiescence_timeout_s": 0.02},
+        )
+        handler_entered = threading.Event()
+        release_handler = threading.Event()
+        hook_calls = []
+
+        def handler(value):
+            handler_entered.set()
+            release_handler.wait(2.0)
+            return value
+
+        node.create_service("/quiescence/slow_service", int, int, handler)
+        node.on_deactivate = lambda: hook_calls.append("deactivate")
+        node.on_cleanup = lambda: hook_calls.append("cleanup")
+        context.start()
+        errors = []
+        caller = threading.Thread(
+            target=lambda: self._capture_service_call(
+                context, "/quiescence/slow_service", errors
+            )
+        )
+        caller.start()
+        self.assertTrue(handler_entered.wait(1.0))
+
+        with self.assertRaises(CallbackQuiescenceTimeout):
+            node.deactivate()
+
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertFalse(node._error_recovery_safe)
+        self.assertEqual(hook_calls, [])
+        self.assertFalse(node._callback_gate.accepting)
+        with self.assertRaises(LookupError):
+            context.services.call("/quiescence/slow_service", 9)
+
+        release_handler.set()
+        caller.join(1.0)
+        self.assertFalse(caller.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(context.services.describe()["/quiescence/slow_service"]["active_calls"], 0)
+        node.shutdown()
+        self.assertEqual(node.state, LifecycleState.FINALIZED)
+        context.shutdown()
+
+    @staticmethod
+    def _capture_service_call(context, name, errors):
+        try:
+            context.services.call(name, 7, timeout_s=2.0)
+        except Exception as exc:
+            errors.append(exc)
+
+    def test_deactivate_waits_for_action_generator_finally(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node("action_owner")
+        generator_entered = threading.Event()
+        release_generator = threading.Event()
+        deactivated = threading.Event()
+        order = []
+
+        def action(goal, action_context):
+            try:
+                generator_entered.set()
+                if not release_generator.wait(2.0):
+                    raise AssertionError("action test did not release generator")
+                yield goal
+                yield "must-not-run"
+            finally:
+                order.append("generator_finally")
+
+        node.create_action("/quiescence/action", int, str, int, action)
+        node.on_deactivate = lambda: order.append("on_deactivate")
+        context.start()
+        handle = context.actions.submit("/quiescence/action", 17)
+        dispatcher = threading.Thread(target=context.executor.spin_once)
+        dispatcher.start()
+        self.assertTrue(generator_entered.wait(1.0))
+
+        lifecycle = threading.Thread(
+            target=lambda: (node.deactivate(), deactivated.set())
+        )
+        lifecycle.start()
+        deadline = time.monotonic() + 1.0
+        while node._callback_gate.accepting and time.monotonic() < deadline:
+            time.sleep(0.001)
+        self.assertFalse(node._callback_gate.accepting)
+        self.assertFalse(deactivated.is_set())
+        self.assertTrue(handle.context.cancel_requested)
+
+        release_generator.set()
+        dispatcher.join(1.0)
+        lifecycle.join(1.0)
+        self.assertFalse(dispatcher.is_alive())
+        self.assertFalse(lifecycle.is_alive())
+        self.assertTrue(deactivated.is_set())
+        self.assertEqual(order, ["generator_finally", "on_deactivate"])
+        self.assertEqual(handle.status.value, "canceled")
+        with self.assertRaises(LookupError):
+            context.actions.submit("/quiescence/action", 18)
+        context.shutdown()
+
+    def test_action_timeout_fails_closed_until_generator_finally_completes(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        node = context.create_node(
+            "action_timeout",
+            node_options={"callback_quiescence_timeout_s": 0.02},
+        )
+        generator_entered = threading.Event()
+        release_generator = threading.Event()
+        hook_calls = []
+
+        def action(goal, action_context):
+            try:
+                generator_entered.set()
+                release_generator.wait(2.0)
+                yield "step"
+                return goal
+            finally:
+                hook_calls.append("generator_finally")
+
+        node.create_action("/quiescence/slow_action", int, str, int, action)
+        node.on_deactivate = lambda: hook_calls.append("deactivate")
+        context.start()
+        handle = context.actions.submit("/quiescence/slow_action", 3)
+        dispatcher = threading.Thread(target=context.executor.spin_once)
+        dispatcher.start()
+        self.assertTrue(generator_entered.wait(1.0))
+
+        with self.assertRaises(CallbackQuiescenceTimeout):
+            node.deactivate()
+
+        self.assertEqual(node.state, LifecycleState.ERROR)
+        self.assertFalse(node._error_recovery_safe)
+        self.assertEqual(hook_calls, [])
+        self.assertTrue(handle.context.cancel_requested)
+        self.assertFalse(node._callback_gate.accepting)
+
+        release_generator.set()
+        dispatcher.join(1.0)
+        self.assertFalse(dispatcher.is_alive())
+        self.assertEqual(hook_calls, ["generator_finally"])
+        self.assertEqual(handle.status.value, "canceled")
+        with self.assertRaisesRegex(RuntimeError, "cleanup was not confirmed"):
+            context.supervisor.recover_subtree("action_timeout")
+        node.shutdown()
+        self.assertEqual(node.state, LifecycleState.FINALIZED)
+        context.shutdown()
+
     def test_callback_timeout_configuration_is_validated(self):
         context = MiddlewareContext(clock=ManualClock(0))
         for value in (True, -1, float("nan"), float("inf"), "1", 10 ** 1000):
