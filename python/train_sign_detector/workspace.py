@@ -754,12 +754,10 @@ class SignDatasetWorkspaceServer:
                     2,
                     cv2.LINE_AA,
                 )
-                ok, encoded = cv2.imencode(
-                    ".jpg", annotated,
-                    [cv2.IMWRITE_JPEG_QUALITY, 86],
+                encoded = self._encode_stream_jpeg(
+                    annotated,
+                    quality=self._preview_jpeg_quality,
                 )
-                if not ok:
-                    raise RuntimeError("Could not encode the live test frame.")
 
                 local_times.append(started)
                 measured_fps = (
@@ -809,7 +807,7 @@ class SignDatasetWorkspaceServer:
                     self._test_candidate_frames.move_to_end(sequence)
                     while len(self._test_candidate_frames) > 8:
                         self._test_candidate_frames.popitem(last=False)
-                    self._test_jpeg = encoded.tobytes()
+                    self._test_jpeg = encoded
                     self._test_sequence = sequence
                     self._test_fps = measured_fps
                     self._test_result = {
@@ -840,13 +838,87 @@ class SignDatasetWorkspaceServer:
                     self._test_error = str(exc)
                 self._test_stop_event.wait(0.15)
 
-            # Bound CPU use on the Pi: test at up to ~8 FPS, independently of
-            # the camera's capture cadence.
-            next_tick = max(next_tick + 0.125, time.monotonic())
+            # Test inference is bounded independently of camera capture FPS.
+            period = 1.0 / self.stream_fps
+            next_tick = max(next_tick + period, time.monotonic())
             self._test_stop_event.wait(max(0.0, next_tick - time.monotonic()))
 
         with self._test_lock:
             self._test_enabled = False
+
+    def _encode_stream_jpeg(self, frame, *, quality=None):
+        """Encode a bounded-width preview while preserving the source aspect ratio."""
+        if frame is None or getattr(frame, "size", 0) == 0:
+            raise ValueError("Cannot encode an empty preview frame.")
+        height, width = frame.shape[:2]
+        preview = frame
+        if width > self.stream_width:
+            scale = self.stream_width / float(width)
+            target = (
+                max(1, int(round(width * scale))),
+                max(1, int(round(height * scale))),
+            )
+            preview = cv2.resize(frame, target, interpolation=cv2.INTER_AREA)
+        selected_quality = (
+            self._preview_jpeg_quality if quality is None else int(quality)
+        )
+        ok, encoded = cv2.imencode(
+            ".jpg",
+            preview,
+            [cv2.IMWRITE_JPEG_QUALITY, selected_quality],
+        )
+        if not ok:
+            raise RuntimeError("Could not encode the stream preview frame.")
+        return encoded.tobytes()
+
+    def _preview_loop(self):
+        """Encode each newest camera frame at the configured preview rate."""
+        last_sequence = None
+        next_tick = time.monotonic()
+        while not self._stop_event.is_set():
+            with self._condition:
+                while (
+                    not self._stop_event.is_set()
+                    and (
+                        not self._frames
+                        or self._frames[-1][0] == last_sequence
+                    )
+                ):
+                    self._condition.wait(timeout=0.5)
+                if self._stop_event.is_set():
+                    break
+                sequence, frame = self._frames[-1]
+
+            now = time.monotonic()
+            if now < next_tick:
+                self._stop_event.wait(next_tick - now)
+                continue
+
+            try:
+                jpeg = self._encode_stream_jpeg(frame)
+                completed_at = time.monotonic()
+                self._preview_times.append(completed_at)
+                measured_fps = (
+                    (len(self._preview_times) - 1)
+                    / (self._preview_times[-1] - self._preview_times[0])
+                    if len(self._preview_times) > 1
+                    and self._preview_times[-1] > self._preview_times[0]
+                    else 0.0
+                )
+                with self._condition:
+                    self._preview_jpeg = jpeg
+                    self._preview_sequence = sequence
+                    self._preview_source_frame = frame
+                    self._preview_width = int(frame.shape[1])
+                    self._preview_height = int(frame.shape[0])
+                    self._preview_encoded_fps = measured_fps
+                    self._condition.notify_all()
+                last_sequence = sequence
+            except Exception:
+                logger.exception("Traffic-sign stream preview encoding failed")
+
+            period = 1.0 / self.stream_fps
+            next_tick = max(next_tick + period, time.monotonic())
 
     def _camera_loop(self):
         next_tick = time.monotonic()
@@ -884,6 +956,12 @@ class SignDatasetWorkspaceServer:
         if self._camera_thread is not None and self._camera_thread.is_alive():
             return
         self._stop_event.clear()
+        self._preview_thread = threading.Thread(
+            target=self._preview_loop,
+            name="sign-dataset-preview-encoder",
+            daemon=True,
+        )
+        self._preview_thread.start()
         self._camera_thread = threading.Thread(
             target=self._camera_loop,
             name="sign-dataset-camera",
