@@ -7,7 +7,6 @@ from unittest.mock import patch
 import numpy as np
 
 from middleware import FrameKey, MiddlewareContext
-import modes.race.config_race as config_race
 import modes.race.behaviors.obstacle_avoidance as obstacle_behavior_module
 from modes.race.behaviors.obstacle_avoidance import RaceObstacleBehaviorMixin
 
@@ -299,12 +298,12 @@ class AdaptiveObstacleTraceTests(unittest.TestCase):
 
         self.assertTrue(recorded)
         details = context.trace.snapshot()["events"][-1]["details"]
-        self.assertNotIn("front_distance_cm", details)
-        self.assertNotIn("front_age_s", details)
-        self.assertNotIn("confidence", details)
-        self.assertNotIn("front_sample_sequence", details)
-        self.assertNotIn("odometry_sample_timestamp_ns", details)
-        self.assertNotIn("odometry_sample_age_s", details)
+        self.assertIsNone(details["front_distance_cm"])
+        self.assertIsNone(details["front_age_s"])
+        self.assertIsNone(details["confidence"])
+        self.assertIsNone(details["front_sample_sequence"])
+        self.assertIsNone(details["odometry_sample_timestamp_ns"])
+        self.assertIsNone(details["odometry_sample_age_s"])
 
 
 if __name__ == "__main__":
