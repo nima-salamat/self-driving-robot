@@ -1490,6 +1490,8 @@ class SignDatasetWorkspaceServer:
                             message="Samples cannot be deleted while SVM training is running.",
                         ), 409
                     deleted = self.store.delete(class_id, filename)
+                    if deleted:
+                        self._invalidate_folder_snapshot()
             except ValueError as exc:
                 return jsonify(success=False, message=str(exc)), 400
             if not deleted:
@@ -1519,6 +1521,7 @@ class SignDatasetWorkspaceServer:
                             message="Samples cannot be deleted while SVM training is running.",
                         ), 409
                     deleted = self.store.delete_many(selected)
+                    self._invalidate_folder_snapshot()
             except FileNotFoundError as exc:
                 return jsonify(success=False, message=str(exc)), 409
             except ValueError as exc:
@@ -1560,6 +1563,7 @@ class SignDatasetWorkspaceServer:
                             message="Samples cannot be moved while SVM training is running.",
                         ), 409
                     result = self.store.move_many(selected, target_class_id)
+                    self._invalidate_folder_snapshot()
             except FileNotFoundError as exc:
                 return jsonify(success=False, message=str(exc)), 409
             except ValueError as exc:
