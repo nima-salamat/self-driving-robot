@@ -691,9 +691,13 @@ class SignDatasetWorkspaceServer:
                         cv2.LINE_AA,
                     )
                 model_text = str(detector.model_type or "MODEL").upper()
+                tracking_text = (
+                    "TRACKING ON"
+                    if self.temporal_tracking_enabled else "TRACKING OFF"
+                )
                 cv2.putText(
                     annotated,
-                    f"TEST MODE | {model_text} | {len(detections)} DETECTION(S)",
+                    f"TEST MODE | {model_text} | {tracking_text} | {len(detections)} DETECTION(S)",
                     (12, annotated.shape[0] - 14),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.52,
