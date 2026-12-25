@@ -114,6 +114,16 @@ def _apply_cli_overrides(config, args):
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"Invalid runtime execution configuration: {exc}") from None
 
+    # Process-pool inference is a strict command-line opt-in. Do not inherit
+    # a stale mode-JSON value that could silently enable a risky backend.
+    config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED = bool(
+        getattr(args, "process_pool", False)
+    )
+    config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS = (
+        getattr(args, "process_pool_max_workers", None)
+        if config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED else None
+    )
+
     if getattr(args, "mode", None) == "race":
         config.RACE_START_ON_STOP_SIGN = bool(
             getattr(args, "race_start_on_stop_sign", False)
@@ -172,6 +182,22 @@ def _apply_cli_overrides(config, args):
 
 
 def _validate_opt_in_features(config, args):
+    process_pool = bool(getattr(args, "process_pool", False))
+    process_pool_workers = getattr(args, "process_pool_max_workers", None)
+    if process_pool and getattr(args, "mode", None) not in {"city", "race"}:
+        raise SystemExit(
+            "--process-pool is currently supported only in physical City/Race modes"
+        )
+    if process_pool_workers is not None:
+        if not process_pool:
+            raise SystemExit("--process-pool-max-workers requires --process-pool")
+        if (
+            isinstance(process_pool_workers, bool)
+            or not isinstance(process_pool_workers, int)
+            or not 1 <= process_pool_workers <= 64
+        ):
+            raise SystemExit("--process-pool-max-workers must be between 1 and 64")
+
     sign_threads = getattr(args, "sign_intra_op_threads", None)
     if sign_threads is not None:
         if not bool(getattr(config, "MULTIPROCESS_SIGN_DETECTOR", False)):

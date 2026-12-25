@@ -70,6 +70,42 @@ class CliConfigPrecedenceTests(unittest.TestCase):
             config, parse_args(["--mode", "race", "--race-start-on-stop-sign"])
         )
 
+    def test_auxiliary_process_pool_is_strictly_opt_in_and_cpu_limit_is_optional(self):
+        default_args = parse_args(["--mode", "city"])
+        self.assertFalse(default_args.process_pool)
+        self.assertIsNone(default_args.process_pool_max_workers)
+
+        config = types.SimpleNamespace(
+            AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=4,
+        )
+        _apply_cli_overrides(config, default_args)
+        self.assertFalse(config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED)
+        self.assertIsNone(config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS)
+
+        args = parse_args([
+            "--mode", "race", "--process-pool",
+            "--process-pool-max-workers", "2",
+        ])
+        self.assertTrue(args.process_pool)
+        self.assertEqual(args.process_pool_max_workers, 2)
+        _apply_cli_overrides(config, args)
+        self.assertTrue(config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED)
+        self.assertEqual(config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS, 2)
+
+    def test_auxiliary_process_pool_rejects_missing_flag_and_simulator_mode(self):
+        with self.assertRaises(SystemExit):
+            parse_args([
+                "--mode", "city", "--process-pool-max-workers", "2"
+            ])
+        with self.assertRaises(SystemExit):
+            parse_args(["--mode", "avis", "--process-pool"])
+        with self.assertRaises(SystemExit):
+            parse_args([
+                "--mode", "city", "--process-pool",
+                "--process-pool-max-workers", "65",
+            ])
+
     def test_multiprocess_camera_is_strictly_opt_in(self):
         config = types.SimpleNamespace(MULTIPROCESS_CAMERA=True)
 

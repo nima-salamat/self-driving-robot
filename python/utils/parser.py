@@ -328,6 +328,26 @@ def parse_args(argv=None):
     )
 
     parser.add_argument(
+        "--process-pool",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable experimental process-pool inference for independent "
+            "AprilTag, traffic-light and object detectors (City/Race only)."
+        ),
+    )
+    parser.add_argument(
+        "--process-pool-max-workers",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help=(
+            "Maximum auxiliary process-pool workers (1..64); auto-sized to "
+            "available CPU capacity by default and requires --process-pool."
+        ),
+    )
+
+    parser.add_argument(
         "--sign-intra-op-threads",
         type=int,
         default=None,
@@ -410,6 +430,13 @@ def parse_args(argv=None):
         parser.error("--multiprocess cannot be combined with individual execution-backend selectors")
     if args.multiprocess_camera and args.camera_execution is not None:
         parser.error("--multiprocess-camera cannot be combined with --camera-execution")
+    if args.process_pool_max_workers is not None:
+        if not args.process_pool:
+            parser.error("--process-pool-max-workers requires --process-pool")
+        if args.process_pool_max_workers > 64:
+            parser.error("--process-pool-max-workers must be between 1 and 64")
+    if args.process_pool and args.mode not in {"city", "race"}:
+        parser.error("--process-pool is currently supported only in physical City/Race modes")
 
     # Preserve the old attribute for callers that used it as an umbrella flag.
     if args.multiprocess:
