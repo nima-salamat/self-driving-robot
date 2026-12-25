@@ -241,6 +241,9 @@ class PipelineProcessPoolIntegrationTests(unittest.TestCase):
             def run(self, *_args, **_kwargs):
                 raise ProcessPoolUnavailable("worker pool became unavailable")
 
+            def snapshot(self):
+                return {"available": False, "state": "broken"}
+
         detector = ObjectDetector(
             lower_hsv=(5, 100, 100),
             upper_hsv=(20, 255, 255),

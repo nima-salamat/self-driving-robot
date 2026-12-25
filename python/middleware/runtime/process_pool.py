@@ -23,7 +23,7 @@ def _positive_count(value):
 
 
 def _cpu_quota_count():
-    """Return a rounded-up CPU quota count from common Linux cgroups."""
+    """Return a conservative whole-CPU budget from common Linux cgroups."""
     try:
         quota, period = Path("/sys/fs/cgroup/cpu.max").read_text(
             encoding="ascii"
