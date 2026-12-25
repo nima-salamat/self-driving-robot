@@ -434,9 +434,85 @@ class PhysicalModeRuntimeMixin:
             raw_frame, frame, timestamp_ns=timestamp_ns, debug_frame=debug_frame
         )
         self._last_camera_publish_receipt = receipt
+        self._begin_async_perception_frame(
+            pipeline, receipt, raw_frame, debug_frame
+        )
         return pipeline.detect(receipt, debug_frame=debug_frame)
 
+    def _begin_async_perception_frame(
+        self, pipeline, receipt, raw_frame, debug_frame
+    ):
+        """Submit independent auxiliary detector requests before waiting for lanes."""
+        if not bool(getattr(pipeline, "async_enabled", False)):
+            return None
 
+        from utils.roi_manager import crop_image
+
+        config = self.runtime_config
+        requests = {}
+        hold_active = bool(
+            getattr(getattr(self, "stop_hold", None), "active", False)
+        )
+        hold_detector = getattr(self, "stop_hold_detector_kind", None)
+        use_apriltag = (
+            hold_detector == "apriltag"
+            if hold_active else bool(getattr(config, "WITH_APRILTAG", False))
+        )
+        if use_apriltag and pipeline.apriltag_client is not None:
+            tag_frame = crop_image(
+                raw_frame,
+                getattr(config, "ST_TOP_ROI", 0.0),
+                getattr(config, "ST_BOTTOM_ROI", 1.0),
+                getattr(config, "ST_LEFT_ROI", 0.0),
+                getattr(config, "ST_RIGHT_ROI", 1.0),
+            )
+            tag_debug = debug_frame.copy() if debug_frame is not None else None
+            requests["apriltag"] = (tag_frame, tag_debug)
+
+        # Traffic-light inference is only relevant while a confirmed crosswalk
+        # hold is active. It is intentionally not run on ordinary road frames.
+        crossing_active = bool(getattr(self, "crosswalk_time_start", 0))
+        if (
+            crossing_active
+            and bool(getattr(config, "TRAFFIC_LIGHTS_ENABLED", False))
+            and pipeline.traffic_light_client is not None
+        ):
+            requests["traffic_light"] = (raw_frame, None)
+
+        if not requests:
+            return None
+        try:
+            return pipeline.begin_async_frame(receipt, requests)
+        except Exception:
+            self.runtime_logger.exception(
+                "Could not admit asynchronous detector work for frame %s",
+                getattr(receipt, "sequence", None),
+            )
+            return None
+
+    def _consume_auxiliary_perception_error(self):
+        error = getattr(self, "_last_auxiliary_perception_error", None)
+        if error is None:
+            return False
+        self._last_auxiliary_perception_error = None
+        self._set_mode_runtime_fault(
+            "auxiliary_perception_frame",
+            True,
+            (
+                "A required auxiliary perception result was missing, stale, or "
+                "failed. The current frame was discarded and motion remains stopped. "
+                f"{type(error).__name__}: {error}"
+            ),
+        )
+        self._maintain_perception_safety_stop()
+        return True
+
+    def _clear_auxiliary_perception_fault(self):
+        self._set_mode_runtime_fault(
+            "auxiliary_perception_frame",
+            False,
+            "A fresh auxiliary perception result was accepted for the current frame.",
+        )
 
     def _current_camera_frame_key(self):
         """Return the last published camera key, or None outside that capture."""
@@ -587,11 +663,15 @@ class PhysicalModeRuntimeMixin:
     def _detect_apriltag(self, frame, debug_frame=None):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
-            result = pipeline.detect_apriltag(
-                frame, debug_frame,
-                timestamp_ns=self._camera_capture_timestamp_ns(),
-                source_frame_key=self._current_camera_frame_key(),
-            )
+            frame_key = self._current_camera_frame_key()
+            if pipeline.has_async_request("apriltag", frame_key):
+                result = pipeline.take_async_result("apriltag", frame_key)
+            else:
+                result = pipeline.detect_apriltag(
+                    frame, debug_frame,
+                    timestamp_ns=self._camera_capture_timestamp_ns(),
+                    source_frame_key=frame_key,
+                )
             self._last_apriltag_provenance = (
                 pipeline.apriltag_client.last_result_provenance
             )
@@ -602,11 +682,15 @@ class PhysicalModeRuntimeMixin:
     def _detect_traffic_light(self, frame):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.traffic_light_client is not None:
-            result = pipeline.detect_traffic_light(
-                frame,
-                timestamp_ns=self._camera_capture_timestamp_ns(),
-                source_frame_key=self._current_camera_frame_key(),
-            )
+            frame_key = self._current_camera_frame_key()
+            if pipeline.has_async_request("traffic_light", frame_key):
+                result = pipeline.take_async_result("traffic_light", frame_key)
+            else:
+                result = pipeline.detect_traffic_light(
+                    frame,
+                    timestamp_ns=self._camera_capture_timestamp_ns(),
+                    source_frame_key=frame_key,
+                )
             self._last_traffic_light_provenance = (
                 pipeline.traffic_light_client.last_result_provenance
             )
