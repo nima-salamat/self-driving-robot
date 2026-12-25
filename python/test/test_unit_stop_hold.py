@@ -282,7 +282,7 @@ class StopHoldModeTests(unittest.TestCase):
                     "render_lane_debug_overlay",
                     side_effect=RuntimeError("simulated overlay failure"),
                 ):
-                    with self.assertLogs(mode_module.__name__, level="ERROR"):
+                    with self.assertLogs(streaming_module.__name__, level="ERROR"):
                         if name == "city":
                             robot.handle_debug_stream(
                                 result, frame, 95, False, "running", ""
