@@ -1572,14 +1572,20 @@ class PhysicalPerceptionPipeline:
             if not callable(submit):
                 continue
             try:
-                futures[detector] = self.async_runtime.submit(
-                    submit(
+                if detector == "apriltag":
+                    awaitable = submit(
                         frame,
                         debug_frame,
                         timestamp_ns=timestamp_ns,
                         source_frame_key=frame_key,
                     )
-                )
+                else:
+                    awaitable = submit(
+                        frame,
+                        timestamp_ns=timestamp_ns,
+                        source_frame_key=frame_key,
+                    )
+                futures[detector] = self.async_runtime.submit(awaitable)
             except (AsyncRuntimeBusy, AsyncRuntimeUnavailable) as exc:
                 logger.warning(
                     "Async perception admission skipped for %s on frame %s: %s",
