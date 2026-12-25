@@ -1,8 +1,8 @@
 # Async Perception Runtime: Technical Design
 
-**Status:** Proposed design; implementation not started  
+**Status:** Initial opt-in implementation integrated; automated and hardware verification pending  
 **Reviewed branch:** **feat/robot-middleware-foundation**  
-**Reviewed HEAD:** **c59479e7ba6e74d8dfce9cf743dbdccd018c4dc2**  
+**Design baseline:** **c59479e7ba6e74d8dfce9cf743dbdccd018c4dc2**  
 **Design date:** 2026-12-26  
 **Companion research:** [ASYNC_PERCEPTION_RESEARCH.md](ASYNC_PERCEPTION_RESEARCH.md)
 
@@ -452,3 +452,41 @@ The first version will use **asyncio for coordination, not computation**.
 The existing Middleware remains the message and lifecycle layer. Existing detector Threads and Processes remain the compute layer. The new AsyncPerceptionRuntime supplies the missing orchestration layer: concurrent request admission, frame-scoped Futures, bounded deadlines, cancellation, and result aggregation.
 
 This gives the project a path toward more advanced scheduling later, while preserving the existing control architecture and allowing every migration step to be disabled independently.
+
+
+## 17. Implementation status and current rollout boundary
+
+The first opt-in implementation is now present on
+`feat/robot-middleware-foundation`:
+
+- `AsyncLoopRuntime` owns one event loop Thread and a bounded task budget.
+- Async AprilTag, traffic-light and object clients await their matching typed
+  observations through Futures completed with `loop.call_soon_threadsafe()`.
+- `AsyncFrameSession` correlates results to the camera `FrameKey`, enforces
+  a single-use result contract and cancels outstanding requests when a newer
+  frame or shutdown supersedes them.
+- Physical City/Race submit configured AprilTag and object requests, plus
+  crosswalk-only traffic-light requests, after publishing the camera frame and
+  before waiting for lane perception.
+- The physical control loop remains synchronous and owns every motion and STOP
+  decision. The asyncio loop does not execute inference or control.
+- AprilTag timeout/failure rejects the current decision frame and keeps
+  motion stopped; traffic-light failure remains UNKNOWN and therefore holds
+  the crosswalk. Object inference is currently diagnostic-only in these
+  handlers, so an unavailable result is skipped.
+- The process-pool timeout audit fixes remain independent of the async flag.
+  Async coordination can use either detector Threads or the existing process
+  pool without creating another inference pool.
+
+The feature is still default-off. The current stop-hold capture path, which
+does not create a lane FrameSession, deliberately keeps its existing
+synchronous AprilTag check. This boundary avoids silently changing the
+semantics of STOP-clear observations during the first rollout.
+
+Automated tests have been added for loop lifecycle, bounded admission,
+FrameSession timeout/correlation and overlap between AprilTag execution and
+lane processing. They have **not** been run in this work session, and no
+Raspberry Pi, camera or Arduino hardware validation has been performed.
+Performance benefit is therefore an architectural expectation, not yet a
+measured result. The next step is controlled test execution and recorded-frame
+profiling before enabling the option on a moving robot.

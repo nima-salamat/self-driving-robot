@@ -25,6 +25,41 @@ middleware/
 The old top-level modules are compatibility shims. New internal code should
 depend on the grouped package APIs, not the shims.
 
+## Optional asyncio perception coordinator
+
+The default execution topology remains unchanged. To enable the frame-scoped
+async coordinator in physical City/Race modes, pass:
+
+```bash
+python main.py --mode city --async-perception
+python main.py --mode race --async-perception --process-pool
+```
+
+The async flag does not enable multiprocessing. It starts one managed asyncio
+event loop in a dedicated Thread and uses it only to coordinate detector
+request Futures, frame deadlines, cancellation and result collection. Actual
+inference remains in the existing detector worker Threads or in the optional
+auxiliary Process Pool. The Middleware Executor remains a separate
+single-owner callback dispatcher; City/Race remain the sole owners of PID,
+STOP and Arduino commands.
+
+For each lane-admitted camera frame, configured AprilTag, object and
+crosswalk-relevant traffic-light requests are submitted before the mode waits
+for the matching lane observation. All requests retain the same camera
+FrameKey and capture timestamp. Result delivery crosses from Middleware
+callbacks into asyncio using thread-safe loop scheduling. The task budget and
+per-detector queues are bounded; stale, late, cancelled or mismatched results
+are discarded.
+
+A missing AprilTag result never becomes a negative tag observation: the
+current decision frame is discarded and the physical mode keeps its safety
+STOP latched. Traffic-light uncertainty continues to hold the crosswalk.
+Object detection is currently diagnostic-only in the physical mode handler;
+a missing object result is skipped rather than fabricated. Stop-hold monitoring
+that does not admit a lane frame continues to use its existing synchronous
+detector path. The feature is experimental and remains opt-in pending test and
+Raspberry Pi performance verification.
+
 ## Optional auxiliary detector process pool
 
 The default execution topology is unchanged. To explicitly enable process-based
