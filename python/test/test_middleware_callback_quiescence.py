@@ -447,6 +447,10 @@ class CallbackQuiescenceTests(unittest.TestCase):
             "shutdown_consumer",
             node_options={"callback_quiescence_timeout_s": 0.02},
         )
+        cleanup_calls = []
+        shutdown_calls = []
+        consumer.on_cleanup = lambda: cleanup_calls.append("cleanup")
+        consumer.on_shutdown = lambda: shutdown_calls.append("shutdown")
         publisher = source.create_publisher("/quiescence/context_shutdown", int)
         callback_entered = threading.Event()
         release_callback = threading.Event()
@@ -477,6 +481,9 @@ class CallbackQuiescenceTests(unittest.TestCase):
         self.assertFalse(context.closed)
         self.assertFalse(context.executor.closed)
         self.assertIn(consumer, context.nodes.nodes())
+        self.assertEqual(cleanup_calls, [])
+        self.assertEqual(shutdown_calls, [])
+        self.assertTrue(consumer._deferred_cleanup_required)
         self.assertGreater(consumer._callback_gate.in_flight, 0)
         self.assertTrue(any(
             "Executor and shared middleware resources remain open" in message
@@ -489,6 +496,9 @@ class CallbackQuiescenceTests(unittest.TestCase):
         self.assertEqual(consumer._callback_gate.in_flight, 0)
 
         context.shutdown()
+        self.assertEqual(cleanup_calls, ["cleanup"])
+        self.assertEqual(shutdown_calls, ["shutdown"])
+        self.assertFalse(consumer._deferred_cleanup_required)
         self.assertTrue(context.closed)
         self.assertTrue(context.executor.closed)
         self.assertNotIn(consumer, context.nodes.nodes())

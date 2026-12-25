@@ -105,6 +105,7 @@ class Node:
         self._action_names = []
         self._shutdown_called = False
         self._error_recovery_safe = False
+        self._deferred_cleanup_required = False
         self.cleanup_errors = []
         self._transition_sequence = 0
         self._transition_history = deque(maxlen=64)
@@ -393,11 +394,25 @@ class Node:
             self._fail_quiescence_transition("shutdown", previous, exc)
         error = None
         try:
+            if self._deferred_cleanup_required:
+                # A previous lifecycle transition could not run cleanup because
+                # a callback was still executing. Once the common barrier is
+                # idle, finish that deferred cleanup before the shutdown hook.
+                self.on_cleanup()
+                self._deferred_cleanup_required = False
+        except Exception as exc:
+            error = exc
+            self.cleanup_errors.append(
+                "deferred on_cleanup during shutdown: "
+                + type(exc).__name__ + ": " + str(exc)
+            )
+        try:
             if not self._shutdown_called:
                 self._shutdown_called = True
                 self.on_shutdown()
         except Exception as exc:
-            error = exc
+            if error is None:
+                error = exc
             self.cleanup_errors.append("on_shutdown: " + type(exc).__name__ + ": " + str(exc))
         finally:
             self._close_entities()
@@ -460,6 +475,7 @@ class Node:
                 )
         self.state = LifecycleState.ERROR
         self._error_recovery_safe = False
+        self._deferred_cleanup_required = True
         self._record_transition(transition, previous_state, False, error)
         raise error
 
@@ -474,6 +490,7 @@ class Node:
                 f"callback quiescence before error cleanup: {type(exc).__name__}: {exc}"
             )
             self._error_recovery_safe = False
+            self._deferred_cleanup_required = True
             return
         try:
             self.on_error(error)
