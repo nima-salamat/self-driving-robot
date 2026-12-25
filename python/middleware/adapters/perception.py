@@ -18,6 +18,10 @@ from ..pipeline import (
     PipelineCoordinator,
 )
 from ..runtime import LatestFrameMailbox, WorkerManager, WorkerRegistry
+from ..runtime.async_loop import (
+    AsyncLoopRuntime, AsyncRuntimeBusy, AsyncRuntimeUnavailable,
+)
+from .async_perception import AsyncFrameSession
 from ..runtime.process_pool import (
     ProcessPerceptionPool,
     build_detector_specs,
@@ -604,6 +608,14 @@ class PhysicalPerceptionPipeline:
         self.controller = controller
         self.options = options
         self.request_timeout_s = options.request_timeout_s
+        self.async_enabled = bool(
+            getattr(config, "ASYNC_PERCEPTION_ENABLED", False)
+        )
+        self.async_runtime = (
+            AsyncLoopRuntime(max_pending=8) if self.async_enabled else None
+        )
+        self._async_session_lock = threading.RLock()
+        self._active_async_session = None
         self.process_pool = None
         self.process_pool_startup_error = None
         self.process_pool_plan = None
@@ -828,6 +840,8 @@ class PhysicalPerceptionPipeline:
                 self._receive_perception_error
             )
             self.context.start()
+            if self.async_runtime is not None:
+                self.async_runtime.start()
             self.runner = self.context.start_runner(
                 wakeup_mode=(
                     "event-wakeup"
@@ -842,6 +856,8 @@ class PhysicalPerceptionPipeline:
             cleanup_errors = self.context.shutdown()
             for error in cleanup_errors or ():
                 logger.error("Middleware startup cleanup reported: %s", error)
+            if self.async_runtime is not None:
+                self.async_runtime.shutdown(timeout_s=2.0)
             self.closed = True
             raise
 
@@ -1103,6 +1119,16 @@ class PhysicalPerceptionPipeline:
             queue_policy="bounded-submissions",
             critical=False,
         )
+        if self.async_runtime is not None:
+            self.worker_registry.register(
+                "async_perception",
+                self.async_runtime.snapshot,
+                component="Async perception coordinator",
+                backend="asyncio",
+                owner="AsyncLoopRuntime",
+                queue_policy="bounded-futures",
+                critical=False,
+            )
         self.worker_registry.register(
             "middleware_executor",
             self._executor_worker_diagnostics,
@@ -1513,6 +1539,138 @@ class PhysicalPerceptionPipeline:
             sequence,
         )
 
+    def begin_async_frame(self, receipt, requests):
+        """Admit bounded detector requests associated with one camera FrameKey."""
+        if self.async_runtime is None or self.closed or not requests:
+            return None
+        frame_key = self.frame_key_for_receipt(receipt)
+        timestamp_ns = receipt.timestamp_ns
+        deadline_ns = timestamp_ns + self.options.max_frame_age_ns
+
+        with self._async_session_lock:
+            previous = self._active_async_session
+            self._active_async_session = None
+        if previous is not None:
+            previous.close("superseded by newer camera frame")
+
+        clients = {
+            "apriltag": self.apriltag_client,
+            "traffic_light": self.traffic_light_client,
+            "object": self.object_client,
+        }
+        futures = {}
+        for detector, payload in requests.items():
+            client = clients.get(detector)
+            if client is None:
+                continue
+            if not isinstance(payload, tuple) or len(payload) != 2:
+                raise TypeError(
+                    f"async request {detector!r} must be a (frame, debug_frame) tuple"
+                )
+            frame, debug_frame = payload
+            submit = getattr(client, "detect_async", None)
+            if not callable(submit):
+                continue
+            try:
+                futures[detector] = self.async_runtime.submit(
+                    submit(
+                        frame,
+                        debug_frame,
+                        timestamp_ns=timestamp_ns,
+                        source_frame_key=frame_key,
+                    )
+                )
+            except (AsyncRuntimeBusy, AsyncRuntimeUnavailable) as exc:
+                logger.warning(
+                    "Async perception admission skipped for %s on frame %s: %s",
+                    detector, frame_key.sequence, exc,
+                )
+                self.context.metrics.try_increment(
+                    f"async_perception.{detector}.admission_rejected"
+                )
+
+        if not futures:
+            return None
+        session = AsyncFrameSession(
+            frame_key, futures, deadline_ns=deadline_ns
+        )
+        with self._async_session_lock:
+            self._active_async_session = session
+        self.context.metrics.try_increment("async_perception.frames_started")
+        self.context.metrics.try_increment("async_perception.requests_started")
+        return session
+
+    def has_async_request(self, detector, source_frame_key):
+        if self.async_runtime is None or source_frame_key is None:
+            return False
+        expected = (
+            source_frame_key.as_dict()
+            if isinstance(source_frame_key, FrameKey)
+            else source_frame_key
+        )
+        with self._async_session_lock:
+            session = self._active_async_session
+        return bool(
+            session is not None
+            and session.frame_key.as_dict() == expected
+            and session.has(detector)
+        )
+
+    def take_async_result(self, detector, source_frame_key):
+        expected = (
+            source_frame_key.as_dict()
+            if isinstance(source_frame_key, FrameKey)
+            else source_frame_key
+        )
+        with self._async_session_lock:
+            session = self._active_async_session
+        if session is None or session.frame_key.as_dict() != expected:
+            raise PerceptionFrameRejected(
+                "async_detector_frame_mismatch",
+                message=f"{detector} has no session matching the current camera frame",
+            )
+        now_ns = self.context.clock.now_ns()
+        remaining_s = max(
+            0.0, (session.deadline_ns - now_ns) / 1_000_000_000
+        )
+        timeout_s = min(self.request_timeout_s, remaining_s)
+        try:
+            result = session.result(detector, timeout_s=timeout_s)
+            self.context.metrics.try_increment(
+                f"async_perception.{detector}.completed"
+            )
+            return result
+        except PerceptionFrameRejected:
+            self.context.metrics.try_increment(
+                f"async_perception.{detector}.rejected"
+            )
+            raise
+        except Exception as exc:
+            self.context.metrics.try_increment(
+                f"async_perception.{detector}.failed"
+            )
+            raise PerceptionFrameRejected(
+                "async_detector_failed",
+                sequence=session.frame_key.sequence,
+                message=f"{detector} asynchronous inference failed: {type(exc).__name__}: {exc}",
+            ) from exc
+        finally:
+            if session.fully_consumed():
+                session.close("all frame detector results consumed")
+                with self._async_session_lock:
+                    if self._active_async_session is session:
+                        self._active_async_session = None
+
+    def close_async_frame(self, reason="control cycle completed"):
+        with self._async_session_lock:
+            session = self._active_async_session
+            self._active_async_session = None
+        if session is None:
+            return None
+        session.close(reason)
+        self.context.metrics.try_increment("async_perception.sessions_closed")
+        return session.snapshot()
+
     def detect_apriltag(
         self, frame, debug_frame=None, *,
         timestamp_ns=None, source_frame_key=None,
@@ -1657,6 +1815,15 @@ class PhysicalPerceptionPipeline:
             },
             "optional_detectors": optional_workers,
             "auxiliary_process_pool": self._auxiliary_process_pool_diagnostics(),
+            "async_perception": (
+                self.async_runtime.snapshot()
+                if self.async_runtime is not None
+                else {"state": "disabled", "available": False}
+            ),
+            "active_async_frame": (
+                self._active_async_session.snapshot()
+                if self._active_async_session is not None else None
+            ),
             "worker_registry": self.worker_registry.snapshot(),
         }
 
@@ -1670,6 +1837,7 @@ class PhysicalPerceptionPipeline:
         return snapshot
 
     def _cancel_pending_requests(self, reason):
+        self.close_async_frame(reason)
         with self._capture_lock:
             with self._condition:
                 self._requests_cancelled = True
@@ -1731,6 +1899,11 @@ class PhysicalPerceptionPipeline:
             # before Context attempts its bounded thread shutdown.
             errors.extend(self.process_pool.shutdown())
         errors.extend(self.context.shutdown())
+        if self.async_runtime is not None:
+            if not self.async_runtime.shutdown(timeout_s=2.0):
+                errors.append(
+                    "async perception runtime did not stop within its shutdown deadline"
+                )
         if self.options.trace_path and self.trace.mode != "off":
             try:
                 self.trace.export_jsonl(self.options.trace_path)

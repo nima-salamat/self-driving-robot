@@ -328,6 +328,15 @@ def parse_args(argv=None):
     )
 
     parser.add_argument(
+        "--async-perception",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable frame-scoped asyncio coordination for independent perception "
+            "requests in physical City/Race modes; does not enable multiprocessing."
+        ),
+    )
+    parser.add_argument(
         "--process-pool",
         action="store_true",
         default=False,

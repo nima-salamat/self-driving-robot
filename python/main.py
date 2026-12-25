@@ -114,8 +114,11 @@ def _apply_cli_overrides(config, args):
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"Invalid runtime execution configuration: {exc}") from None
 
-    # Process-pool inference is a strict command-line opt-in. Do not inherit
-    # a stale mode-JSON value that could silently enable a risky backend.
+    # Async coordination and process-pool inference are independent, strict
+    # command-line opt-ins. Stale mode JSON cannot silently enable either.
+    config.ASYNC_PERCEPTION_ENABLED = bool(
+        getattr(args, "async_perception", False)
+    )
     config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED = bool(
         getattr(args, "process_pool", False)
     )
@@ -183,7 +186,16 @@ def _apply_cli_overrides(config, args):
 
 def _validate_opt_in_features(config, args):
     process_pool = bool(getattr(args, "process_pool", False))
+    async_perception = bool(getattr(args, "async_perception", False))
     process_pool_workers = getattr(args, "process_pool_max_workers", None)
+    if async_perception and getattr(args, "mode", None) not in {"city", "race"}:
+        raise SystemExit(
+            "--async-perception is currently supported only in physical City/Race modes"
+        )
+    if async_perception and not bool(getattr(config, "MIDDLEWARE_ENABLED", True)):
+        raise SystemExit(
+            "--async-perception requires Middleware; remove --no-middleware"
+        )
     if process_pool and getattr(args, "mode", None) not in {"city", "race"}:
         raise SystemExit(
             "--process-pool is currently supported only in physical City/Race modes"
