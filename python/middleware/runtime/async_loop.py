@@ -153,15 +153,17 @@ class AsyncLoopRuntime:
             self._submitted += 1
             self._pending += 1
 
+        tracked = self._track(awaitable)
         try:
-            future = asyncio.run_coroutine_threadsafe(self._track(awaitable), loop)
+            future = asyncio.run_coroutine_threadsafe(tracked, loop)
         except BaseException:
             with self._lock:
                 self._pending = max(0, self._pending - 1)
             self._capacity.release()
-            close = getattr(awaitable, "close", None)
-            if callable(close):
-                close()
+            for coroutine in (tracked, awaitable):
+                close = getattr(coroutine, "close", None)
+                if callable(close):
+                    close()
             raise
 
         def release_capacity(_future):

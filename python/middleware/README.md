@@ -47,9 +47,11 @@ For each lane-admitted camera frame, configured AprilTag, object and
 crosswalk-relevant traffic-light requests are submitted before the mode waits
 for the matching lane observation. All requests retain the same camera
 FrameKey and capture timestamp. Result delivery crosses from Middleware
-callbacks into asyncio using thread-safe loop scheduling. The task budget and
-per-detector queues are bounded; stale, late, cancelled or mismatched results
-are discarded.
+callbacks into asyncio using thread-safe loop scheduling. The task budget
+and per-detector queues are bounded. In async mode each detector retains at
+most one not-yet-started request: newer frames supersede older queued frames,
+while already-running inference is allowed to finish and its late result is
+discarded. Stale, late, cancelled or mismatched results are discarded.
 
 A missing AprilTag result never becomes a negative tag observation: the
 current decision frame is discarded and the physical mode keeps its safety

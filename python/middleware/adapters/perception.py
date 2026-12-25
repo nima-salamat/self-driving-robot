@@ -1111,7 +1111,9 @@ class PhysicalPerceptionPipeline:
                         else "thread"
                     ),
                     owner=type(node).__name__,
-                    queue_policy="bounded-fifo",
+                    queue_policy=(
+                        "latest-only" if self.async_enabled else "bounded-fifo"
+                    ),
                     critical=False,
                 )
         self.worker_registry.register(

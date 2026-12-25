@@ -478,10 +478,15 @@ The first opt-in implementation is now present on
   Async coordination can use either detector Threads or the existing process
   pool without creating another inference pool.
 
-The feature is still default-off. The current stop-hold capture path, which
-does not create a lane FrameSession, deliberately keeps its existing
-synchronous AprilTag check. This boundary avoids silently changing the
-semantics of STOP-clear observations during the first rollout.
+The feature is still default-off. Each asynchronous detector queue uses a
+latest-only pending slot: a newer frame supersedes work that has not started,
+while an already-running native inference is not forcibly interrupted. Its
+late result is discarded through request identity and freshness checks. The
+current stop-hold capture path, which does not create a lane FrameSession,
+deliberately keeps its existing synchronous AprilTag check. A required
+auxiliary-frame fault also blocks _release_perception_safety_stop; a fresh
+lane result alone cannot release a STOP while a required AprilTag observation
+is still missing or stale.
 
 Automated tests have been added for loop lifecycle, bounded admission,
 FrameSession timeout/correlation and overlap between AprilTag execution and
