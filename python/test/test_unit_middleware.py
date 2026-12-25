@@ -238,7 +238,9 @@ class MiddlewareTests(unittest.TestCase):
         handle = context.actions.submit("/owned/action", 1)
         context.executor.spin_once()
         node.shutdown()
-        self.assertEqual(context.executor.spin_once(), 1)
+        # Shutdown cancels an idle suspended goal synchronously; there is no
+        # deferred executor step left to dispatch after Node resources close.
+        self.assertEqual(context.executor.spin_once(), 0)
         self.assertEqual(handle.status, ActionStatus.CANCELED)
         context.shutdown()
 

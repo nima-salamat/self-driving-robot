@@ -140,10 +140,10 @@ class ActionRegistry:
                 goal_type, feedback_type, result_type, handler, _ = self._servers[name]
             except KeyError:
                 raise LookupError(f"Action unavailable: {name}") from None
-            self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
             callback_gate = self._server_callback_gates.get(name)
             if callback_gate is not None:
                 callback_gate.ensure_not_in_callback()
+            self._servers[name] = (goal_type, feedback_type, result_type, handler, enabled)
             affected = (
                 tuple(
                     handle for handle in self._goals.values()
