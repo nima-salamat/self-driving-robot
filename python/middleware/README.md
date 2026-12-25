@@ -334,39 +334,42 @@ same camera key. Actuator events contain the command kind, bounded numeric
 target (or pulse segment count), validation result, duration and firmware
 acknowledgement outcome; raw serial command text and image payloads are not
 stored. The trace's frame_role=lane_freshness_guard explicitly means this
-is the lane frame used by the final motion freshness gate. It does not claim
-that every decision input came from that frame: sign/AprilTag observations,
-traffic-light/object results, obstacle-planner decisions and firmware-owned
-pulse-route choices retain separate semantic sources and are not yet fully
-joined into one multimodal causal record. AprilTag, traffic-light and object
-detector clients can also attach the original capture FrameKey to their
-locally correlated request. After the matching detector response passes
-source-age validation, the trace records an auxiliary_detector_result event
-with detector identity and request sequence. CameraPublishReceipt carries
-its source epoch so a receipt from another camera publisher cannot be mistaken
-for this pipeline's frame. Detector request IDs/epochs remain separate from
-the camera FrameKey; the client attaches the camera key only after the response
-matches the pending request and passes freshness checks. For the asynchronous
-sign worker, the middleware command sequence is mapped to the worker's returned
-request ID, and the matching sign observation receives that capture key.
-These events establish which capture a detector processed; they do not prove that every result was
-used in a final decision. When Race adaptive obstacle avoidance is enabled,
-an obstacle_planner_decision event records the planner's state, reason,
-selected path, target speed/steering and confidence. Its camera FrameKey is
-the image/lane input only; front ultrasonic evidence keeps its own telemetry
-sample sequence, received timestamp and age, while odometry keeps its own
-encoder sample timestamp, age and validity. A missing camera key is recorded
-as missing rather than inferred from the sensor or encoder sequence. Planner
-decisions are recorded before ordinary steering/speed writes, so a later
-actuator_command event distinguishes intended target from firmware-acknowledged
-application. A steering/speed acknowledgement failure emits a second
-SAFE_STOP planner transition. Mode-level overrides for stale/missing lane,
-unsupported lane-loss pulse recovery and serial reconnect are recorded as
-adaptive_obstacle_override events, explicitly tagged as safety overrides
-rather than ordinary planner.update() decisions. These records do not alter
-the existing safe-stop, latch or actuator handling. The trace is metadata-only
-and does not change planner behavior, the emergency STOP path or Arduino
-serial ownership.
+is the lane frame used by the final motion freshness gate.
+
+AprilTag requests retain their source camera key; after the matching result
+passes freshness validation, the trace records auxiliary_detector_result.
+City/Race then emit detector_decision_consumed for the actual tag decision,
+including whether a tag was selected and STOP-related interpretation. The
+asynchronous sign worker maps the middleware command sequence to the
+worker's returned request ID, associates the matching sign observation with
+the camera key, and records the City/Race sign-filtering decision separately.
+These events distinguish inference output from the later decision that
+consumed it.
+
+In Race adaptive obstacle avoidance, the object detector result is now linked
+to its original camera capture and a detector_decision_consumed event records
+whether the localized component was accepted as an in-lane obstacle, classified
+outside the lane, or left unconfirmed. The subsequent obstacle_planner_decision
+records planner state, reason, selected path and target speed/steering. The
+camera FrameKey identifies the image/lane input only; front ultrasonic evidence
+keeps its own telemetry sample sequence, received timestamp and age, while
+odometry keeps its own encoder sample timestamp, age and validity. A missing
+camera key is recorded as missing rather than inferred from the sensor or
+encoder sequence. Planner decisions are recorded before ordinary steering/
+speed writes, so a later actuator_command distinguishes intended target from
+firmware-acknowledged application. A steering/speed acknowledgement failure
+emits a second SAFE_STOP planner transition. Mode-level overrides for stale/
+missing lane, unsupported lane-loss pulse recovery and serial reconnect are
+recorded as adaptive_obstacle_override events, explicitly tagged as safety
+overrides rather than ordinary planner.update() decisions.
+
+The traffic-light client can retain the capture provenance for a result, but
+there is not yet a verified City/Race decision-consumption edge for traffic
+lights in the current mode logic. Firmware-owned pulse-route choices also keep
+their own semantic source and are not yet joined to a full multimodal causal
+record. The trace is metadata-only and does not change planner behavior, the
+emergency STOP path or Arduino serial ownership.
+
 
 Emergency STOP remains on its existing controller/firmware safety path and
 is not converted into an ordinary motion trace event.
