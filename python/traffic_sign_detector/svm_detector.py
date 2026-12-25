@@ -46,6 +46,7 @@ class TrafficSignDetector:
         self.rejection_enabled = False
         self.rejection_status = "legacy model: open-set rejection unavailable"
         self.hide_rejected_debug = False
+        self.temporal_tracking_enabled = True
         self._temporal_tracker = TemporalSignTracker()
 
         if self.model_file.exists():
@@ -626,6 +627,16 @@ class TrafficSignDetector:
         if tracker is not None:
             tracker.reset()
 
+    def set_temporal_tracking_enabled(self, enabled):
+        """Enable or bypass multi-frame confirmation without changing classification."""
+        if not isinstance(enabled, bool):
+            raise ValueError("Temporal tracking setting must be a boolean.")
+        previous = bool(getattr(self, "temporal_tracking_enabled", True))
+        self.temporal_tracking_enabled = enabled
+        if previous != enabled:
+            self.reset_temporal_tracking()
+        return self.temporal_tracking_enabled
+
     def process_frame(
         self,
         original_image,
@@ -639,8 +650,11 @@ class TrafficSignDetector:
         uses only accepted boxes and a bounded 2-of-3 observation window.
         """
         self.count += 1
+        tracking_enabled = bool(
+            getattr(self, "temporal_tracking_enabled", True)
+        )
         tracker = getattr(self, "_temporal_tracker", None)
-        if tracker is None:
+        if tracking_enabled and tracker is None:
             tracker = TemporalSignTracker()
             self._temporal_tracker = tracker
 
@@ -651,7 +665,10 @@ class TrafficSignDetector:
             "pending_count": 0,
             "candidate_diagnostics": [],
             "rejection_enabled": bool(getattr(self, "rejection_enabled", False)),
-            "temporal_tracking_enabled": True, "temporal_pending_stop": False,
+            "temporal_tracking_enabled": tracking_enabled, "temporal_pending_stop": False,
+            "active_track_count": (
+                tracker.active_track_count if tracking_enabled and tracker is not None else 0
+            ),
             "model_type": getattr(self, "model_type", None), "debug_frame": debug_frame,
         }
         if (
@@ -660,13 +677,15 @@ class TrafficSignDetector:
             or getattr(original_image, "ndim", 0) != 3
             or original_image.shape[2] != 3
         ):
-            tracker.update([])
+            if tracking_enabled and tracker is not None:
+                tracker.update([])
             return empty_result
 
         top_y, bottom_y = self.get_roi(original_image)
         roi_frame = original_image[top_y:bottom_y, :]
         if roi_frame.size == 0:
-            tracker.update([])
+            if tracking_enabled and tracker is not None:
+                tracker.update([])
             return empty_result
 
         proposal_masks = self.extract_color_proposal_masks(roi_frame)
@@ -771,31 +790,54 @@ class TrafficSignDetector:
         tracking_inputs = self._deduplicate_accepted_candidates(
             accepted_proposals, candidate_diagnostics
         )
-        track_results = tracker.update(tracking_inputs)
         detections, pending_count = [], 0
         confirmed_stop = False
-        for item, state in zip(tracking_inputs, track_results):
-            diagnostic = candidate_diagnostics[item["diagnostic_index"]]
-            diagnostic.update({
-                "track_id": state["track_id"], "temporal_hits": state["hits"],
-                "temporal_confirmed": bool(state["confirmed"]),
-                "temporal_status": state["status"],
-            })
-            if not state["confirmed"]:
-                pending_count += 1
+        if tracking_enabled:
+            track_results = tracker.update(tracking_inputs)
+            for item, state in zip(tracking_inputs, track_results):
+                diagnostic = candidate_diagnostics[item["diagnostic_index"]]
+                diagnostic.update({
+                    "track_id": state["track_id"], "temporal_hits": state["hits"],
+                    "temporal_confirmed": bool(state["confirmed"]),
+                    "temporal_status": state["status"],
+                })
+                if not state["confirmed"]:
+                    pending_count += 1
+                    if item["sign_type"] == 1:
+                        unconfirmed_stop_candidate = True
+                    continue
+                detections.append({
+                    "coordinate": item["coordinate"], "sign_type": item["sign_type"],
+                    "text": diagnostic["predicted_text"], "area": diagnostic["area"],
+                    "novelty_ratio": diagnostic["distance_ratio"],
+                    "track_id": state["track_id"], "temporal_hits": state["hits"],
+                })
                 if item["sign_type"] == 1:
-                    unconfirmed_stop_candidate = True
-                continue
-            detections.append({
-                "coordinate": item["coordinate"], "sign_type": item["sign_type"],
-                "text": diagnostic["predicted_text"], "area": diagnostic["area"],
-                "novelty_ratio": diagnostic["distance_ratio"],
-                "track_id": state["track_id"], "temporal_hits": state["hits"],
-            })
-            if item["sign_type"] == 1:
-                confirmed_stop = True
+                    confirmed_stop = True
+        else:
+            # Diagnostic suppression is spatial only; no object history, track
+            # matching, hit counting or multi-frame confirmation is performed.
+            for item in tracking_inputs:
+                diagnostic = candidate_diagnostics[item["diagnostic_index"]]
+                diagnostic.update({
+                    "track_id": None,
+                    "temporal_hits": 0,
+                    "temporal_confirmed": False,
+                    "temporal_status": "disabled",
+                })
+                detections.append({
+                    "coordinate": item["coordinate"], "sign_type": item["sign_type"],
+                    "text": diagnostic["predicted_text"], "area": diagnostic["area"],
+                    "novelty_ratio": diagnostic["distance_ratio"],
+                    "track_id": None, "temporal_hits": 0,
+                })
+                if item["sign_type"] == 1:
+                    confirmed_stop = True
 
-        temporal_pending_stop = unconfirmed_stop_candidate and not confirmed_stop
+        temporal_pending_stop = (
+            unconfirmed_stop_candidate and not confirmed_stop
+            if tracking_enabled else False
+        )
 
         if debug_frame is not None:
             for candidate, diagnostic in zip(candidates, candidate_diagnostics):
@@ -806,8 +848,11 @@ class TrafficSignDetector:
                 first, second = candidate["coordinate"]
                 if diagnostic.get("duplicate_suppressed"):
                     color, detail = (180, 180, 180), "DUPLICATE"
-                elif temporal_confirmed:
-                    color, detail = (0, 210, 0), f"ACCEPT {diagnostic['predicted_text']}"
+                elif temporal_confirmed or (
+                    not tracking_enabled and open_set_accepted
+                ):
+                    suffix = "" if temporal_confirmed else " (TRACKING OFF)"
+                    color, detail = (0, 210, 0), f"ACCEPT {diagnostic['predicted_text']}{suffix}"
                 elif open_set_accepted:
                     color, detail = (0, 200, 255), f"PENDING {diagnostic['predicted_text']}"
                 else:
@@ -840,9 +885,11 @@ class TrafficSignDetector:
             "pending_count": pending_count,
             "candidate_diagnostics": candidate_diagnostics,
             "rejection_enabled": bool(getattr(self, "rejection_enabled", False)),
-            "temporal_tracking_enabled": True,
+            "temporal_tracking_enabled": tracking_enabled,
             "temporal_pending_stop": temporal_pending_stop,
-            "active_track_count": tracker.active_track_count,
+            "active_track_count": (
+                tracker.active_track_count if tracking_enabled and tracker is not None else 0
+            ),
             "model_type": getattr(self, "model_type", None),
             "debug_frame": debug_frame,
         }
