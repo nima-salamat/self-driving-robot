@@ -30,7 +30,10 @@ logger = logging.getLogger(__name__)
 class TrafficSignDetector:
     """Colour-proposal + HOG/HSV classifier for the project's six sign labels."""
 
-    def __init__(self, model_path=None):
+    def __init__(self, model_path=None, *, temporal_tracking_enabled=False):
+        if not isinstance(temporal_tracking_enabled, bool):
+            raise ValueError("temporal_tracking_enabled must be a boolean")
+        self.temporal_tracking_enabled = temporal_tracking_enabled
         self.SIGNS = list(SIGN_NAMES)
         self.count = 0
         self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
@@ -46,8 +49,11 @@ class TrafficSignDetector:
         self.rejection_enabled = False
         self.rejection_status = "legacy model: open-set rejection unavailable"
         self.hide_rejected_debug = False
-        self.temporal_tracking_enabled = True
-        self._temporal_tracker = TemporalSignTracker()
+        # Temporal confirmation is opt-in. The tracker object is not even
+        # allocated on the default SVM path.
+        self._temporal_tracker = (
+            TemporalSignTracker() if temporal_tracking_enabled else None
+        )
 
         if self.model_file.exists():
             try:
@@ -631,10 +637,12 @@ class TrafficSignDetector:
         """Enable or bypass multi-frame confirmation without changing classification."""
         if not isinstance(enabled, bool):
             raise ValueError("Temporal tracking setting must be a boolean.")
-        previous = bool(getattr(self, "temporal_tracking_enabled", True))
+        previous = bool(getattr(self, "temporal_tracking_enabled", False))
         self.temporal_tracking_enabled = enabled
         if previous != enabled:
             self.reset_temporal_tracking()
+            if enabled and getattr(self, "_temporal_tracker", None) is None:
+                self._temporal_tracker = TemporalSignTracker()
         return self.temporal_tracking_enabled
 
     def process_frame(
@@ -652,7 +660,7 @@ class TrafficSignDetector:
         """
         self.count += 1
         tracking_enabled = bool(
-            getattr(self, "temporal_tracking_enabled", True)
+            getattr(self, "temporal_tracking_enabled", False)
         )
         tracker = getattr(self, "_temporal_tracker", None)
         if tracking_enabled and tracker is None:
