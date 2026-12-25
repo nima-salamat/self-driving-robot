@@ -338,13 +338,19 @@ class RaceObstacleBehaviorMixin:
         lane_relation = None
         relation = None
         passage_options = {}
+        object_detection_ran = False
+        object_detected_by_area = False
+        object_percent = None
+        object_provenance = None
 
         if frame is not None and camera_fresh:
             cropped = crop_image(
                 frame, config_race.OBJ_TOP_ROI, config_race.OBJ_BOTTOM_ROI,
                 config_race.OBJ_LEFT_ROI, config_race.OBJ_RIGHT_ROI,
             )
-            _detected_by_global_area, _percent, obstacle = self._detect_object(cropped)
+            object_detected_by_area, object_percent, obstacle = self._detect_object(cropped)
+            object_detection_ran = True
+            object_provenance = getattr(self, "_last_object_provenance", None)
             if obstacle is not None:
                 # localize() returns ROI-local pixels. Translate to raw-frame pixels.
                 obstacle["bbox_px"][0] += int(config_race.OBJ_LEFT_ROI * frame.shape[1])
@@ -414,14 +420,53 @@ class RaceObstacleBehaviorMixin:
         original_lane_reacquired = bool(
             current_fraction is not None and abs(current_fraction - 0.5) <= 0.10
         )
+        obstacle_area_ratio = (
+            float(obstacle.get("area_px", 0.0)) / max(
+                1.0, float(frame.shape[0] * frame.shape[1])
+            )
+            if obstacle and frame is not None else 0.0
+        )
         obstacle_detected_in_lane = bool(
             obstacle and obstacle.get("valid") and frame is not None
-            and float(obstacle.get("area_px", 0.0)) / max(
-                1.0, float(frame.shape[0] * frame.shape[1])
-            ) >= 0.002
+            and obstacle_area_ratio >= 0.002
             and lane_relation and lane_relation.get("valid")
             and lane_relation.get("relation") == "inside_lane"
         )
+        if object_detection_ran:
+            relation_label = (
+                lane_relation.get("relation")
+                if isinstance(lane_relation, dict) else None
+            )
+            object_decision = (
+                "obstacle_in_lane"
+                if obstacle_detected_in_lane
+                else "obstacle_outside_lane"
+                if relation_label == "outside_lane"
+                else "candidate_not_confirmed"
+                if obstacle is not None
+                else "no_obstacle_component"
+            )
+            self._trace_auxiliary_decision_consumed(
+                "object",
+                object_provenance,
+                decision=object_decision,
+                details={
+                    "detector_detected": bool(object_detected_by_area),
+                    "detector_percent": self._trace_scalar_number(object_percent),
+                    "component_available": obstacle is not None,
+                    "component_valid": bool(
+                        obstacle.get("valid", False)
+                    ) if isinstance(obstacle, dict) else False,
+                    "component_quality": self._trace_scalar_number(
+                        obstacle.get("quality")
+                    ) if isinstance(obstacle, dict) else None,
+                    "component_area_ratio": self._trace_scalar_number(
+                        obstacle_area_ratio
+                    ),
+                    "lane_relation": relation_label,
+                    "obstacle_detected_in_lane": obstacle_detected_in_lane,
+                },
+            )
         observation = {
             "front_right_cm": front,
             "front_age_s": front_age,

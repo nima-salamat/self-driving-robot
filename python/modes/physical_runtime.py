@@ -602,22 +602,32 @@ class PhysicalModeRuntimeMixin:
     def _detect_traffic_light(self, frame):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.traffic_light_client is not None:
-            return pipeline.detect_traffic_light(
+            result = pipeline.detect_traffic_light(
                 frame,
                 timestamp_ns=self._camera_capture_timestamp_ns(),
                 source_frame_key=self._current_camera_frame_key(),
             )
+            self._last_traffic_light_provenance = (
+                pipeline.traffic_light_client.last_result_provenance
+            )
+            return result
+        self._last_traffic_light_provenance = None
         detector = getattr(self, "traffic_light_detector", None)
         return detector.detect(frame) if detector is not None else (None, None)
 
     def _detect_object(self, frame):
+        self._last_object_provenance = None
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.object_client is not None:
-            return pipeline.detect_object(
+            result = pipeline.detect_object(
                 frame,
                 timestamp_ns=self._camera_capture_timestamp_ns(),
                 source_frame_key=self._current_camera_frame_key(),
             )
+            self._last_object_provenance = (
+                pipeline.object_client.last_result_provenance
+            )
+            return result
         detector = self.object_detector
         detected, percent, mask = detector.detect(frame)
         component = detector.localize(frame, mask)

@@ -304,6 +304,48 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertEqual(event["details"]["tag_id"], 5)
         self.assertFalse(event["details"]["stop_seen"])
 
+    def test_object_detection_client_keeps_exact_capture_provenance_for_mode_consumer(self):
+        context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(context.shutdown)
+        frame_key = FrameKey("run-object", "camera-epoch", 62).as_dict()
+        observed = []
+
+        class ObjectClient:
+            last_result_provenance = {
+                "frame_key": frame_key,
+                "detector": "object",
+                "detector_request_sequence": 19,
+            }
+
+        class Pipeline:
+            closed = False
+            object_client = ObjectClient()
+
+            def detect_object(self, frame, *, timestamp_ns, source_frame_key):
+                observed.append((frame, timestamp_ns, source_frame_key))
+                return True, 87.5, {"valid": True}
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace()
+        runtime._perception_middleware = Pipeline()
+        runtime._camera_capture_timestamp_ns = lambda: 123_000_000
+        runtime._current_camera_frame_key = lambda: frame_key
+        frame = object()
+
+        result = runtime._detect_object(frame)
+
+        self.assertEqual(result, (True, 87.5, {"valid": True}))
+        self.assertEqual(
+            observed,
+            [(frame, 123_000_000, frame_key)],
+        )
+        self.assertEqual(
+            runtime._last_object_provenance["frame_key"], frame_key
+        )
+        self.assertEqual(
+            runtime._last_object_provenance["detector_request_sequence"], 19
+        )
+
     def test_sign_decision_consumption_records_exact_detector_capture(self):
         context = MiddlewareContext(trace_mode="detailed")
         self.addCleanup(context.shutdown)

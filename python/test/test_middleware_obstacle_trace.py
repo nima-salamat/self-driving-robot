@@ -7,11 +7,12 @@ from unittest.mock import patch
 import numpy as np
 
 from middleware import FrameKey, MiddlewareContext
+from modes.physical_runtime import PhysicalModeRuntimeMixin
 import modes.race.behaviors.obstacle_avoidance as obstacle_behavior_module
 from modes.race.behaviors.obstacle_avoidance import RaceObstacleBehaviorMixin
 
 
-class _ObstacleTraceProbe(RaceObstacleBehaviorMixin):
+class _ObstacleTraceProbe(PhysicalModeRuntimeMixin, RaceObstacleBehaviorMixin):
     def __init__(self, context, frame_key):
         self._perception_middleware = SimpleNamespace(
             closed=False,
@@ -112,6 +113,11 @@ class AdaptiveObstacleTraceTests(unittest.TestCase):
         probe.obstacle_planner = Planner()
         probe._lane_fraction_under_camera = lambda *_args: 0.5
         probe._path_servo_for_fraction = lambda *_args: None
+        probe._last_object_provenance = {
+            "frame_key": camera_key,
+            "detector": "object",
+            "detector_request_sequence": 23,
+        }
         probe._detect_object = lambda _frame: (False, 0.0, None)
         probe._perception_middleware = SimpleNamespace(
             closed=False,
@@ -157,6 +163,20 @@ class AdaptiveObstacleTraceTests(unittest.TestCase):
         )
         self.assertEqual(event["details"]["target_speed"], 72)
         self.assertEqual(event["details"]["target_steering"], 95)
+
+        object_event = next(
+            item for item in context.trace.snapshot()["events"]
+            if item["event"] == "detector_decision_consumed"
+            and item["details"].get("detector") == "object"
+        )
+        self.assertEqual(object_event["frame"], camera_key)
+        self.assertEqual(object_event["stage"], "object_decision")
+        self.assertEqual(object_event["outcome"], "no_obstacle_component")
+        self.assertEqual(
+            object_event["details"]["detector_request_sequence"], 23
+        )
+        self.assertFalse(object_event["details"]["component_available"])
+        self.assertFalse(object_event["details"]["obstacle_detected_in_lane"])
 
     def test_planner_decision_keeps_camera_front_sensor_and_odometry_sources_separate(self):
         context = MiddlewareContext(trace_mode="detailed")
