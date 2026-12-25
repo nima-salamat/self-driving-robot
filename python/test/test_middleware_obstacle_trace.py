@@ -217,6 +217,7 @@ class AdaptiveObstacleTraceTests(unittest.TestCase):
         self.assertEqual(details["camera_frame_token"], 52)
         self.assertEqual(details["front_sensor_source"], "arduino_front_ultrasonic")
         self.assertEqual(details["front_sample_sequence"], 811)
+        self.assertTrue(details["front_valid"])
         self.assertEqual(details["front_distance_cm"], 74.5)
         self.assertEqual(details["odometry_sample_timestamp_ns"], 123_457_000_000)
         self.assertEqual(details["odometry_travel_cm"], 56.8)
@@ -302,6 +303,7 @@ class AdaptiveObstacleTraceTests(unittest.TestCase):
         self.assertIsNone(details["front_age_s"])
         self.assertIsNone(details["confidence"])
         self.assertIsNone(details["front_sample_sequence"])
+        self.assertFalse(details["front_valid"])
         self.assertIsNone(details["odometry_sample_timestamp_ns"])
         self.assertIsNone(details["odometry_sample_age_s"])
 

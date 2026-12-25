@@ -182,6 +182,7 @@ class RaceObstacleBehaviorMixin:
             "camera_geometry_valid": observation.get("camera_geometry_valid") is True,
             "front_sensor_source": "arduino_front_ultrasonic",
             "front_sample_sequence": front_sequence,
+            "front_valid": observation.get("front_right_cm") is not None,
             "front_distance_cm": self._trace_scalar_number(
                 observation.get("front_right_cm")
             ),
