@@ -137,6 +137,24 @@ class RuntimeSupervisor:
         # Always expose canonical fully-qualified names, including the root namespace.
         return key
 
+    @staticmethod
+    def _callbacks_accepting(node):
+        gate = getattr(node, "_callback_gate", None)
+        return bool(getattr(gate, "accepting", True))
+
+    @classmethod
+    def _node_operational(cls, node):
+        return (
+            node.state == LifecycleState.ACTIVE
+            and cls._callbacks_accepting(node)
+        )
+
+    def _graph_operational_locked(self):
+        return all(
+            self._node_operational(node)
+            for node, _policy in self._policies.values()
+        )
+
     def _ordered_names(self):
         names = set(self._policies)
         for name, (_, policy) in self._policies.items():
@@ -177,7 +195,7 @@ class RuntimeSupervisor:
                     with self._lock:
                         inactive_dependencies = [
                             dependency for dependency in policy.dependencies
-                            if policies[dependency][0].state != LifecycleState.ACTIVE
+                            if not self._node_operational(policies[dependency][0])
                         ]
                     if inactive_dependencies:
                         raise RuntimeError(
@@ -189,6 +207,10 @@ class RuntimeSupervisor:
                         node.activate()
                     if node.state != LifecycleState.ACTIVE:
                         raise RuntimeError(f"node {name} did not become active")
+                    if not self._callbacks_accepting(node):
+                        raise RuntimeError(
+                            f"node {name} is ACTIVE but its callback gate is closed"
+                        )
                     with self._lock:
                         self._heartbeats[name] = self.clock.now_ns()
                     started.append(name)
@@ -199,19 +221,35 @@ class RuntimeSupervisor:
                 self._record("supervisor_started", details_count=len(started))
                 return tuple(self._display_name(name) for name in started)
             except Exception as exc:
+                rollback_failures = []
                 for name in reversed(started):
                     node = policies[name][0]
                     try:
                         if node.state == LifecycleState.ACTIVE:
                             node.deactivate()
-                    except Exception:
-                        pass
+                    except Exception as rollback_exc:
+                        detail = (
+                            f"{name}: {type(rollback_exc).__name__}: {rollback_exc}"
+                        )
+                        rollback_failures.append(detail)
+                        with self._lock:
+                            self._append_fault_locked(
+                                (
+                                    self.clock.now_ns(),
+                                    "startup_rollback_failed",
+                                    detail,
+                                )
+                            )
                 with self._lock:
                     self._started = False
                     self._append_fault_locked(
                         (self.clock.now_ns(), "startup_failed", str(exc))
                     )
-                self._record("supervisor_startup_failed", reason=str(exc))
+                self._record(
+                    "supervisor_startup_failed",
+                    reason=str(exc),
+                    rollback_failures=len(rollback_failures),
+                )
                 raise
 
     def _resolve_key(self, node_name):
@@ -293,10 +331,7 @@ class RuntimeSupervisor:
                 # merely that a critical node has avoided failing. A non-critical
                 # node can still deactivate a dependent subtree (including the
                 # mode bridge), so recompute from lifecycle truth after every fault.
-                self._started = all(
-                    candidate.state == LifecycleState.ACTIVE
-                    for candidate, _ in self._policies.values()
-                )
+                self._started = self._graph_operational_locked()
                 self._faulting.difference_update(affected)
             self._record(
                 "supervisor_fault",
@@ -320,21 +355,29 @@ class RuntimeSupervisor:
         with self._transition_lock:
             now = self.clock.now_ns()
             with self._lock:
-                candidates = tuple(
-                    (name, policy.heartbeat_timeout_ns)
-                    for name, (node, policy) in self._policies.items()
-                    if policy.heartbeat_timeout_ns is not None
-                    and node.state == LifecycleState.ACTIVE
-                    and now - self._heartbeats[name] >= policy.heartbeat_timeout_ns
-                )
+                candidates = []
+                for name, (node, policy) in self._policies.items():
+                    if node.state != LifecycleState.ACTIVE:
+                        continue
+                    if not self._callbacks_accepting(node):
+                        candidates.append((name, "callback_gate_closed", None))
+                    elif (
+                        policy.heartbeat_timeout_ns is not None
+                        and now - self._heartbeats[name] >= policy.heartbeat_timeout_ns
+                    ):
+                        candidates.append((
+                            name,
+                            "heartbeat_timeout",
+                            now - policy.heartbeat_timeout_ns,
+                        ))
 
             results = []
-            for name, timeout_ns in candidates:
+            for name, reason, heartbeat_cutoff_ns in candidates:
                 with self._lock:
                     plan = self._prepare_fault_locked(
                         name,
-                        "heartbeat_timeout",
-                        heartbeat_cutoff_ns=now - timeout_ns,
+                        reason,
+                        heartbeat_cutoff_ns=heartbeat_cutoff_ns,
                     )
                 if plan is not None:
                     self._apply_fault_plan(plan)
@@ -386,10 +429,7 @@ class RuntimeSupervisor:
                 node.activate()
                 with self._lock:
                     self._heartbeats[node_key] = self.clock.now_ns()
-                    self._started = all(
-                        candidate.state == LifecycleState.ACTIVE
-                        for candidate, _ in self._policies.values()
-                    )
+                    self._started = self._graph_operational_locked()
             except Exception as exc:
                 # A failed lifecycle transition must remain visible as a fault.
                 # If activation completed before a later bookkeeping failure,
@@ -435,8 +475,18 @@ class RuntimeSupervisor:
                 }
                 inactive_dependencies = [
                     name for name in external_dependencies
-                    if policies[name][0].state != LifecycleState.ACTIVE
+                    if not self._node_operational(policies[name][0])
                 ]
+                blocked_active_nodes = [
+                    name for name in affected
+                    if policies[name][0].state == LifecycleState.ACTIVE
+                    and not self._callbacks_accepting(policies[name][0])
+                ]
+                if blocked_active_nodes:
+                    raise RuntimeError(
+                        "active nodes have closed callback gates and must be "
+                        f"faulted before recovery: {sorted(blocked_active_nodes)}"
+                    )
                 if inactive_dependencies:
                     raise RuntimeError(
                         f"dependencies outside the recovery subtree are inactive: "
@@ -470,10 +520,7 @@ class RuntimeSupervisor:
 
                 with self._lock:
                     self._faulting.difference_update(affected)
-                    self._started = all(
-                        candidate.state == LifecycleState.ACTIVE
-                        for candidate, _ in self._policies.values()
-                    )
+                    self._started = self._graph_operational_locked()
                 self._record(
                     "supervisor_subtree_recovered",
                     root,
@@ -531,10 +578,14 @@ class RuntimeSupervisor:
     def snapshot(self):
         with self._lock:
             return {
-                "started": self._started,
+                "started": self._started and self._graph_operational_locked(),
                 "nodes": {
                     name: {
                         "state": node.state.value,
+                        "callbacks_accepting": self._callbacks_accepting(node),
+                        "callbacks_in_flight": getattr(
+                            getattr(node, "_callback_gate", None), "in_flight", 0
+                        ),
                         "dependencies": policy.dependencies,
                         "heartbeat_ns": self._heartbeats[name],
                         "heartbeat_timeout_ns": policy.heartbeat_timeout_ns,
