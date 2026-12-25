@@ -151,8 +151,13 @@ class ArduinoPwmRpmTests(unittest.TestCase):
         self.assertIn("bool reverseBrakingEnabled = false;", firmware)
         self.assertIn('else if (work == "set reverse braking")', firmware)
         self.assertIn('else if (work == "unset reverse braking")', firmware)
-        self.assertIn('beginReverseBrake(commandId, false)', firmware)
-        self.assertIn('beginReverseBrake(commandId, true)', firmware)
+        # The command API now passes an ACK-kind discriminator rather than
+        # a boolean; PWM and legacy MOTOR preserve their own correlated ACKs.
+        self.assertIn(
+            "const bool brakeStarted = beginReverseBrake(commandId, legacyMotorCommand ? 3 : 2);",
+            firmware,
+        )
+        self.assertIn("reverseBrakePendingAckKind = acknowledgementKind;", firmware)
         self.assertIn("previousSpeed > 0 ? -brakePWM : brakePWM", firmware)
         self.assertIn("reverseBrakeOriginalDirection", firmware)
         self.assertIn("reverseBrakeQuietTimeoutMs", firmware)
