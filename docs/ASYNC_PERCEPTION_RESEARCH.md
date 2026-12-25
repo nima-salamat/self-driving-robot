@@ -1,8 +1,8 @@
 # Async Perception Runtime: Research and Architecture Comparison
 
 **Status:** Research complete; implementation not started  
-**Reviewed branch:** \`feat/robot-middleware-foundation\`  
-**Reviewed HEAD:** \`c59479e7ba6e74d8dfce9cf743dbdccd018c4dc2\`  
+**Reviewed branch:** **feat/robot-middleware-foundation**  
+**Reviewed HEAD:** **c59479e7ba6e74d8dfce9cf743dbdccd018c4dc2**  
 **Review date:** 2026-12-26
 
 This document compares established autonomous-driving and robotics runtimes to identify patterns that can improve this project's existing Thread + Middleware + Process Pool architecture. It is not a proposal to copy another project's runtime wholesale.
