@@ -354,8 +354,14 @@ encoder sample timestamp, age and validity. A missing camera key is recorded
 as missing rather than inferred from the sensor or encoder sequence. Planner
 decisions are recorded before ordinary steering/speed writes, so a later
 actuator_command event distinguishes intended target from firmware-acknowledged
-application. This trace is metadata-only and does not change planner behavior,
-the emergency STOP path or Arduino serial ownership.
+application. A steering/speed acknowledgement failure emits a second
+SAFE_STOP planner transition. Mode-level overrides for stale/missing lane,
+unsupported lane-loss pulse recovery and serial reconnect are recorded as
+adaptive_obstacle_override events, explicitly tagged as safety overrides
+rather than ordinary planner.update() decisions. These records do not alter
+the existing safe-stop, latch or actuator handling. The trace is metadata-only
+and does not change planner behavior, the emergency STOP path or Arduino
+serial ownership.
 
 Emergency STOP remains on its existing controller/firmware safety path and
 is not converted into an ordinary motion trace event.

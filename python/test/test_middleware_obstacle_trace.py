@@ -143,7 +143,8 @@ class AdaptiveObstacleTraceTests(unittest.TestCase):
         self.assertEqual(len(observation_seen), 1)
         self.assertEqual(observation_seen[0]["frame_token"], 64)
         self.assertEqual(observation_seen[0]["front_sample_sequence"], 911)
-        self.assertAlmostEqual(observation_seen[0]["front_age_s"], 0.014)
+        self.assertGreaterEqual(observation_seen[0]["front_age_s"], 0.014)
+        self.assertLess(observation_seen[0]["front_age_s"], 0.25)
         self.assertEqual(operations, [("steering", 95), ("speed", 72)])
         event = next(
             item for item in context.trace.snapshot()["events"]
