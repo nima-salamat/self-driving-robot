@@ -235,7 +235,10 @@ class SignDatasetWorkspaceServer:
         self.requested_fps = max(1.0, float(target_fps))
 
         self._condition = threading.Condition()
-        self._frames = collections.deque(maxlen=8)
+        self._frames = collections.deque(maxlen=4)
+        self._dataset_stats_lock = threading.Lock()
+        self._dataset_stats_cache = None
+        self._dataset_stats_cached_at = 0.0
         # The browser only receives a downscaled, pre-encoded preview. Keep the
         # source frame reference for its sequence so drawn crops remain full-res.
         self._preview_jpeg = None
@@ -359,6 +362,10 @@ class SignDatasetWorkspaceServer:
         with self._condition:
             self._expire_pinned_frames_locked()
             self._expire_served_frames_locked()
+            existing = self._pinned_frames.get(sequence)
+            if existing is not None:
+                self._pinned_frames[sequence] = (time.monotonic(), existing[1])
+                return True
             # Prefer the JPEG-backed snapshot actually delivered to the browser.
             served = self._served_frames.get(sequence)
             frame = (
@@ -430,6 +437,24 @@ class SignDatasetWorkspaceServer:
                 seq, frame = found
                 return seq, frame.copy()
             return None, None
+
+    def _folder_snapshot(self):
+        now = time.monotonic()
+        with self._dataset_stats_lock:
+            if (
+                self._dataset_stats_cache is not None
+                and now - self._dataset_stats_cached_at < 2.0
+            ):
+                return [dict(item) for item in self._dataset_stats_cache]
+            snapshot = self.store.folders()
+            self._dataset_stats_cache = [dict(item) for item in snapshot]
+            self._dataset_stats_cached_at = now
+            return [dict(item) for item in snapshot]
+
+    def _invalidate_folder_snapshot(self):
+        with self._dataset_stats_lock:
+            self._dataset_stats_cache = None
+            self._dataset_stats_cached_at = 0.0
 
     def _set_training_state(self, **updates):
         with self._training_state_lock:
@@ -997,6 +1022,7 @@ class SignDatasetWorkspaceServer:
 
     def status(self):
         measured_fps = getattr(self.camera, "measured_frame_rate", None)
+        folders = self._folder_snapshot()
         with self._condition:
             latest = self._frames[-1] if self._frames else None
         resolution = (
@@ -1005,8 +1031,8 @@ class SignDatasetWorkspaceServer:
         )
         return {
             "dataset_directory": str(self.dataset_dir),
-            "sample_count": self.store.count(),
-            "folders": self.store.folders(),
+            "sample_count": sum(int(item.get("count", 0)) for item in folders),
+            "folders": folders,
             "camera": {
                 "initialized": bool(getattr(self.camera, "camera_initialized", False)),
                 "requested_fps": self.requested_fps,
@@ -1280,6 +1306,7 @@ class SignDatasetWorkspaceServer:
                         "novelty_ratio": diagnostic.get("distance_ratio"),
                     }
                     sample = self.store.save(crop, 0, metadata)
+                    self._invalidate_folder_snapshot()
                 except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError) as exc:
                     with self._test_lock:
                         candidate["saved"] = False
@@ -1294,7 +1321,7 @@ class SignDatasetWorkspaceServer:
 
         @app.get("/api/folders")
         def api_folders():
-            return jsonify(folders=self.store.folders())
+            return jsonify(folders=self._folder_snapshot())
 
         @app.get("/api/samples")
         def api_samples():
@@ -1424,6 +1451,7 @@ class SignDatasetWorkspaceServer:
                             message="Samples cannot be added while SVM training is running.",
                         ), 409
                     sample = self.store.save(crop, class_id, metadata)
+                self._invalidate_folder_snapshot()
             except (OSError, ValueError) as exc:
                 logger.exception("Could not store labelled traffic-sign crop")
                 return jsonify(success=False, message=f"Could not save sample: {exc}"), 500
