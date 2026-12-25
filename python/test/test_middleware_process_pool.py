@@ -1,0 +1,234 @@
+"""Hardware-free tests for opt-in adaptive auxiliary detector processes."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from middleware.runtime.process_pool import (
+    ProcessPerceptionPool,
+    available_cpu_count,
+    build_detector_specs,
+    resolve_process_pool_plan,
+)
+from vision.object_detector import ObjectDetector
+from vision.traffic_light import TrafficLightDetector
+
+
+class ProcessPoolPlanningTests(unittest.TestCase):
+    def test_cpu_count_uses_the_most_restrictive_visible_limit(self):
+        with patch(
+            "middleware.runtime.process_pool._cpu_quota_count",
+            return_value=2,
+        ), patch(
+            "middleware.runtime.process_pool.os.cpu_count",
+            return_value=32,
+        ), patch(
+            "middleware.runtime.process_pool.os.sched_getaffinity",
+            return_value={0, 1, 2, 3},
+            create=True,
+        ), patch(
+            "middleware.runtime.process_pool.os.process_cpu_count",
+            return_value=8,
+            create=True,
+        ):
+            self.assertEqual(available_cpu_count(), 2)
+
+    def test_worker_count_reserves_main_camera_and_sign_cpu_budgets(self):
+        plan = resolve_process_pool_plan(
+            requested=True,
+            active_detectors=("apriltag", "traffic_light", "object"),
+            camera_backend="process",
+            sign_backend="process",
+            sign_intra_op_threads=2,
+            cpu_count=8,
+        )
+
+        self.assertTrue(plan.enabled)
+        self.assertEqual(plan.reserved_cpu_slots, 4)
+        self.assertEqual(plan.worker_budget, 4)
+        self.assertEqual(plan.worker_count, 3)
+        self.assertEqual(
+            plan.active_detectors,
+            ("apriltag", "object", "traffic_light"),
+        )
+
+    def test_pool_is_disabled_when_there_is_no_cpu_capacity_after_reservation(self):
+        plan = resolve_process_pool_plan(
+            requested=True,
+            active_detectors=("object", "apriltag"),
+            camera_backend="process",
+            sign_backend="process",
+            sign_intra_op_threads=2,
+            cpu_count=4,
+        )
+
+        self.assertFalse(plan.enabled)
+        self.assertEqual(plan.worker_count, 0)
+        self.assertEqual(plan.worker_budget, 0)
+        self.assertEqual(plan.reason, "insufficient_cpu_budget")
+
+    def test_worker_override_only_reduces_the_adaptive_limit(self):
+        plan = resolve_process_pool_plan(
+            requested=True,
+            active_detectors=("apriltag", "traffic_light", "object"),
+            max_workers=1,
+            cpu_count=16,
+        )
+        self.assertTrue(plan.enabled)
+        self.assertEqual(plan.worker_budget, 15)
+        self.assertEqual(plan.worker_count, 1)
+
+    def test_pool_remains_disabled_without_an_explicit_request(self):
+        plan = resolve_process_pool_plan(
+            requested=False,
+            active_detectors=("object", "apriltag"),
+            cpu_count=32,
+        )
+        self.assertFalse(plan.enabled)
+        self.assertEqual(plan.worker_count, 0)
+        self.assertEqual(plan.reason, "not_requested")
+
+    def test_no_detector_nodes_does_not_create_an_empty_pool(self):
+        plan = resolve_process_pool_plan(
+            requested=True,
+            active_detectors=(),
+            cpu_count=8,
+        )
+        self.assertFalse(plan.enabled)
+        self.assertEqual(plan.reason, "no_auxiliary_detectors_configured")
+
+    def test_traffic_light_specs_preserve_legacy_hsv_ranges_without_hue_overrides(self):
+        custom_red = (((2, 90, 100), (12, 255, 255)),)
+        custom_green = (((42, 60, 70), (82, 255, 255)),)
+        detector = TrafficLightDetector(SimpleNamespace(
+            TL_RED_HSV_RANGES=custom_red,
+            TL_GREEN_HSV_RANGES=custom_green,
+            DEBUG=False,
+        ))
+
+        specs = build_detector_specs({"traffic_light": detector})
+        config = specs["traffic_light"]["config"]
+
+        self.assertEqual(config["TL_RED_HSV_RANGES"], custom_red)
+        self.assertEqual(config["TL_GREEN_HSV_RANGES"], custom_green)
+        self.assertNotIn("TL_RED_HUE_MIN", config)
+        self.assertNotIn("TL_GREEN_HUE_MAX", config)
+
+    def test_object_specs_snapshot_only_numeric_configuration(self):
+        detector = ObjectDetector(
+            lower_hsv=(6, 110, 120),
+            upper_hsv=(18, 250, 245),
+            min_area_percent=2.5,
+        )
+        specs = build_detector_specs({"object": detector})
+        self.assertEqual(specs["object"], {
+            "lower_hsv": [6, 110, 120],
+            "upper_hsv": [18, 250, 245],
+            "min_area_percent": 2.5,
+        })
+
+
+class ProcessPerceptionPoolTests(unittest.TestCase):
+    def test_spawn_pool_runs_real_object_inference_and_shuts_down(self):
+        detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        specs = build_detector_specs({"object": detector})
+        pool = ProcessPerceptionPool(
+            specs,
+            max_workers=1,
+            task_timeout_s=5.0,
+            startup_timeout_s=20.0,
+        )
+        self.addCleanup(pool.shutdown)
+
+        hsv = np.zeros((96, 96, 3), dtype=np.uint8)
+        hsv[20:76, 20:76] = (15, 255, 255)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+        result = pool.run("object", frame)
+
+        self.assertTrue(result["detected"])
+        self.assertGreater(result["percent"], 1.0)
+        self.assertIsNotNone(result["component"])
+        self.assertTrue(result["component"]["valid"])
+        snapshot = pool.snapshot()
+        self.assertEqual(snapshot["state"], "running")
+        self.assertEqual(snapshot["worker_count"], 1)
+        self.assertEqual(snapshot["submitted"], 1)
+        self.assertEqual(snapshot["completed"], 1)
+        self.assertEqual(len(snapshot["worker_pids"]), 1)
+
+        self.assertEqual(pool.shutdown(), ())
+        self.assertEqual(pool.snapshot()["state"], "stopped")
+
+
+class PipelineProcessPoolIntegrationTests(unittest.TestCase):
+    def test_physical_pipeline_uses_pool_for_auxiliary_detector_only(self):
+        from middleware.adapters import PhysicalPerceptionPipeline
+
+        class LaneProcessor:
+            def detect(self, frame, debug_frame=None):
+                return {
+                    "steering_angle": 90.0,
+                    "error": 0.0,
+                    "lane_type": "both",
+                    "perception_valid": True,
+                    "debug": {"combined": debug_frame},
+                }
+
+        detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        config = SimpleNamespace(
+            DEBUG=False,
+            STREAM=False,
+            AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=1,
+        )
+        with patch(
+            "middleware.runtime.process_pool.available_cpu_count",
+            return_value=4,
+        ):
+            pipeline = PhysicalPerceptionPipeline(
+                LaneProcessor(),
+                mode="city",
+                config=config,
+                object_detector=detector,
+            )
+        self.addCleanup(pipeline.shutdown)
+
+        self.assertIsNotNone(pipeline.process_pool)
+        self.assertTrue(pipeline.process_pool_plan.enabled)
+        self.assertEqual(pipeline.process_pool_plan.worker_count, 1)
+
+        hsv = np.zeros((96, 96, 3), dtype=np.uint8)
+        hsv[20:76, 20:76] = (15, 255, 255)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        detected, percent, component = pipeline.detect_object(frame)
+
+        self.assertTrue(detected)
+        self.assertGreater(percent, 1.0)
+        self.assertTrue(component["valid"])
+        health = pipeline.input_health()["auxiliary_process_pool"]
+        self.assertEqual(health["state"], "running")
+        self.assertEqual(health["worker_count"], 1)
+        workers = {
+            item["name"]: item
+            for item in pipeline.worker_registry.snapshot()["workers"]
+        }
+        self.assertEqual(
+            workers["object_detector"]["backend"], "process-pool"
+        )
+        self.assertIn("lane_perception", workers)
+        self.assertEqual(workers["lane_perception"]["backend"], "thread")
+
+
+if __name__ == "__main__":
+    unittest.main()
