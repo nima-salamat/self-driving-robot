@@ -18,3 +18,5 @@ python/assets/dataset_connector/
 !python/carla.sim.json
 !python/avis.sim.json
 !python/avis-race.sim.json
+
+collected_dataset
