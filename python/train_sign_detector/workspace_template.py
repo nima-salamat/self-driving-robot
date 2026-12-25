@@ -440,7 +440,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
   <div class="gallery-head">
    <div class="gallery-heading"><span class="folder-glyph">▤</span><div><strong>Dataset file explorer</strong><small>Browse class folders, previews and sample metadata</small></div></div>
    <div class="gallery-toolbar">
-    <input id="gallery_search" type="search" placeholder="Search filenames or notes…">
+    <input id="gallery_search" type="search" maxlength="120" placeholder="Search filenames or notes…">
     <button class="view-btn active" data-view="folders" title="Folder previews">Folders</button>
     <button class="view-btn" data-view="large" title="Large thumbnails">Large</button>
     <button class="view-btn" data-view="details" title="Detailed table">Details</button>
@@ -682,7 +682,7 @@ async function pollFrame(){
    // the visible source frame while a crop is being made.
    if(requestingTestFrame!==testMode||drawing||selection&&!requestingTestFrame){
     URL.revokeObjectURL(nextUrl);
-    releaseFramePin(sequence);
+    if(Number(sequence)!==Number(selectionSequence))releaseFramePin(sequence);
     return;
    }
    const oldUrl=frameObjectUrl;
@@ -778,7 +778,7 @@ function drawSelection(){
 $("selection_canvas").addEventListener("pointerdown",(event)=>{
  if(!frameWidth||!frameHeight||!Number.isInteger(frameSequence)||frameSequence<=0)return;
  event.preventDefault();$("selection_canvas").setPointerCapture(event.pointerId);
- if(selection)clearSelection();
+ if(selection)clearSelection(false);
  drawing=true;dragStart=canvasPoint(event);selectionSequence=frameSequence;
  // No asynchronous pin request is needed. The server keeps a small JPEG
  // snapshot cache keyed by the exact frame sequence sent to this browser.
@@ -800,10 +800,10 @@ function resumeLiveStream(){
  clearTimeout(frameTimer);
  pollFrame();
 }
-function clearSelection(){
+function clearSelection(releasePin=true){
  const sequenceToRelease=selectionSequence||frameSequence;
  drawing=false;dragStart=null;selection=null;selectionSequence=null;
- if(sequenceToRelease)releaseFramePin(sequenceToRelease);
+ if(releasePin&&sequenceToRelease)releaseFramePin(sequenceToRelease);
  drawSelection();
 }
 $("clear_selection").onclick=()=>{
