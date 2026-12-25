@@ -344,6 +344,57 @@ class PipelineProcessPoolIntegrationTests(unittest.TestCase):
             "thread-fallback",
         )
 
+    def test_interrupted_in_flight_pool_request_is_not_replayed(self):
+        from middleware.adapters.detectors import ObjectDetectionNode
+        from middleware.pipeline import PerceptionFrameRejected
+        from middleware.runtime.process_pool import ProcessPoolTaskInterrupted
+        from middleware import TopicBus
+        from types import SimpleNamespace
+
+        class Detector:
+            def detect(self, frame):
+                return False, 0.0, None
+
+        class InterruptedPool:
+            def run(self, *_args, **_kwargs):
+                raise ProcessPoolTaskInterrupted(
+                    "another detector timed out and terminated the shared pool"
+                )
+
+        node = ObjectDetectionNode(
+            "object", TopicBus(), detector=Detector(),
+            request_topic="/object/requests", process_pool=InterruptedPool(),
+        )
+        request = SimpleNamespace(
+            header=SimpleNamespace(sequence=77),
+            frame=np.zeros((4, 4, 3), dtype=np.uint8),
+            debug_frame=None,
+        )
+        local_calls = []
+
+        with self.assertRaises(PerceptionFrameRejected) as raised:
+            node._run_detector(
+                request, lambda: local_calls.append("same-frame") or "local"
+            )
+        self.assertEqual(
+            raised.exception.reason, "detector_process_pool_interrupted"
+        )
+        self.assertEqual(local_calls, [])
+        self.assertTrue(node._process_pool_fallback)
+
+        # Only a later frame is sent to the local worker after the shared pool
+        # has been marked unavailable.
+        next_request = SimpleNamespace(
+            header=SimpleNamespace(sequence=78),
+            frame=np.zeros((4, 4, 3), dtype=np.uint8),
+            debug_frame=None,
+        )
+        result = node._run_detector(
+            next_request, lambda: local_calls.append("next-frame") or "local"
+        )
+        self.assertEqual(result, "local")
+        self.assertEqual(local_calls, ["next-frame"])
+
     def test_actual_process_pool_timeout_rejects_current_frame_and_falls_back_next_frame(self):
         from middleware.adapters import PhysicalPerceptionPipeline
         from middleware.pipeline import PerceptionFrameRejected

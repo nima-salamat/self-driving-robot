@@ -8,6 +8,7 @@ from .workers import LatestFrameMailbox, MailboxPutResult, WorkerManager, Worker
 from .process_pool import (
     ProcessPerceptionPool,
     ProcessPoolPlan,
+    ProcessPoolTaskInterrupted,
     ProcessPoolTaskTimeout,
     ProcessPoolUnavailable,
     available_cpu_count,
@@ -19,7 +20,8 @@ __all__ = [
     "CallbackQuiescenceTimeout", "Executor", "ExecutorRunner",
     "AsyncLoopRuntime", "AsyncRuntimeBusy", "AsyncRuntimeUnavailable", "LatestFrameMailbox", "MailboxPutResult",
     "Timer", "TimerEvent", "WorkerManager", "WorkerRegistry",
-    "ProcessPerceptionPool", "ProcessPoolPlan", "ProcessPoolTaskTimeout",
+    "ProcessPerceptionPool", "ProcessPoolPlan", "ProcessPoolTaskInterrupted",
+    "ProcessPoolTaskTimeout",
     "ProcessPoolUnavailable", "available_cpu_count", "build_detector_specs",
     "resolve_process_pool_plan",
 ]

@@ -345,6 +345,10 @@ class ProcessPoolTaskTimeout(TimeoutError):
     """An auxiliary detector task exceeded its process-pool deadline."""
 
 
+class ProcessPoolTaskInterrupted(ProcessPoolUnavailable):
+    """A submitted detector task lost its process pool before returning."""
+
+
 class ProcessPerceptionPool:
     """Shared spawn-based pool with bounded submissions and explicit teardown."""
 
@@ -457,7 +461,7 @@ class ProcessPerceptionPool:
             while True:
                 with self._lock:
                     if self._closed or self._broken or self._pool is not pool:
-                        raise ProcessPoolUnavailable(
+                        raise ProcessPoolTaskInterrupted(
                             self._last_error or "process pool stopped during inference"
                         )
                 remaining = deadline - time.monotonic()

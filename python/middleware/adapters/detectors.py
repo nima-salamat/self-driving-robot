@@ -17,7 +17,9 @@ from ..core.node import Node
 from ..messages import MessageHeader
 from ..messages.schemas import create_schema_publisher, create_schema_subscription
 from ..pipeline import FrameKey, FreshnessGuard, PerceptionFrameRejected
-from ..runtime.process_pool import ProcessPoolTaskTimeout, ProcessPoolUnavailable
+from ..runtime.process_pool import (
+    ProcessPoolTaskInterrupted, ProcessPoolTaskTimeout, ProcessPoolUnavailable,
+  )
 from ..messages.detectors import (
     AprilTagObservation,
     ImageDetectionRequest,
@@ -289,6 +291,27 @@ class _SynchronousDetectorNode(Node):
             return self.process_pool.run(
                 self.detector_kind, request.frame, request.debug_frame
             )
+        except ProcessPoolTaskInterrupted as exc:
+            # The task was already submitted to a pool that was terminated by
+            # another detector's failure. Its completion state is unknown, so
+            # this frame must not be replayed in the parent worker.
+            self._process_pool_fallback = True
+            self._process_pool_fallback_reason = (
+                f"{type(exc).__name__}: {exc}"
+            )[:300]
+            logger.warning(
+                "%s process-pool task was interrupted; rejecting this frame "
+                "and using the local worker thread for subsequent frames: %s",
+                self.detector_kind, self._process_pool_fallback_reason,
+            )
+            raise PerceptionFrameRejected(
+                "detector_process_pool_interrupted",
+                sequence=request.header.sequence,
+                message=(
+                    f"{self.detector_kind} inference was interrupted when the "
+                    "shared process pool stopped; this frame was discarded"
+                ),
+            ) from exc
         except ProcessPoolTaskTimeout as exc:
             # The timed-out native task is discarded for this frame. Keep the
             # failed shared pool disabled so only later, fresh requests use the
