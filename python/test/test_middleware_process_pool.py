@@ -344,6 +344,125 @@ class PipelineProcessPoolIntegrationTests(unittest.TestCase):
             "thread-fallback",
         )
 
+    def test_actual_process_pool_timeout_rejects_current_frame_and_falls_back_next_frame(self):
+        from middleware.adapters import PhysicalPerceptionPipeline
+        from middleware.pipeline import PerceptionFrameRejected
+        from middleware.runtime.process_pool import ProcessPoolTaskTimeout
+
+        class LaneProcessor:
+            def detect(self, frame, debug_frame=None):
+                return {
+                    "steering_angle": 90.0,
+                    "error": 0.0,
+                    "lane_type": "both",
+                    "perception_valid": True,
+                }
+
+        class TimedOutPool:
+            def __init__(self):
+                self.calls = 0
+
+            def run(self, *_args, **_kwargs):
+                self.calls += 1
+                raise ProcessPoolTaskTimeout("synthetic process inference deadline")
+
+            def snapshot(self):
+                return {"available": False, "state": "broken"}
+
+        detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        pipeline = PhysicalPerceptionPipeline(
+            LaneProcessor(),
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            object_detector=detector,
+        )
+        self.addCleanup(pipeline.shutdown)
+        pool = TimedOutPool()
+        pipeline.object_node.process_pool = pool
+
+        hsv = np.zeros((96, 96, 3), dtype=np.uint8)
+        hsv[20:76, 20:76] = (15, 255, 255)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+        with self.assertRaises(PerceptionFrameRejected) as raised:
+            pipeline.detect_object(frame)
+        self.assertEqual(raised.exception.reason, "detector_process_pool_timeout")
+        self.assertEqual(pool.calls, 1)
+        self.assertTrue(pipeline.object_node._process_pool_fallback)
+
+        # A later, fresh request uses local inference. The timed-out frame was
+        # not retried in the parent process.
+        detected, percent, component = pipeline.detect_object(frame)
+        self.assertTrue(detected)
+        self.assertGreater(percent, 1.0)
+        self.assertTrue(component["valid"])
+        self.assertEqual(pool.calls, 1)
+
+    def test_process_pool_specs_exclude_disabled_detectors(self):
+        from middleware.adapters import PhysicalPerceptionPipeline
+
+        class LaneProcessor:
+            def detect(self, frame, debug_frame=None):
+                return {
+                    "steering_angle": 90.0,
+                    "error": 0.0,
+                    "lane_type": "both",
+                    "perception_valid": True,
+                }
+
+        captured = {}
+
+        class FakePool:
+            def __init__(self, specs, **_kwargs):
+                captured.update(specs)
+                self.detector_specs = dict(specs)
+
+            def snapshot(self):
+                return {"available": True, "state": "running"}
+
+            def shutdown(self):
+                return ()
+
+        apriltag = SimpleNamespace(config=SimpleNamespace())
+        object_detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        config = SimpleNamespace(
+            DEBUG=False, STREAM=False,
+            WITH_APRILTAG=False,
+            TRAFFIC_LIGHTS_ENABLED=False,
+            DETECT_OBJECT=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=1,
+        )
+        with patch(
+            "middleware.runtime.process_pool.available_cpu_count",
+            return_value=4,
+        ), patch(
+            "middleware.adapters.perception.ProcessPerceptionPool",
+            FakePool,
+        ):
+            pipeline = PhysicalPerceptionPipeline(
+                LaneProcessor(),
+                mode="city",
+                config=config,
+                apriltag_detector=apriltag,
+                object_detector=object_detector,
+            )
+        self.addCleanup(pipeline.shutdown)
+
+        self.assertEqual(set(captured), {"object"})
+        self.assertEqual(
+            pipeline.process_pool_plan.active_detectors,
+            ("object",),
+        )
+
     def test_physical_pipeline_uses_pool_for_auxiliary_detector_only(self):
         from middleware.adapters import PhysicalPerceptionPipeline
 

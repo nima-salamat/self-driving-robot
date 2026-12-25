@@ -913,7 +913,15 @@ class PhysicalPerceptionPipeline:
             return
 
         try:
-            specs = build_detector_specs(detectors)
+            # The plan is mode/config aware. Do not initialize models for
+            # disabled detectors: an unused detector must not consume RAM or
+            # make an otherwise valid pool startup fail.
+            active_specs = {
+                kind: detectors[kind]
+                for kind in active_detectors
+                if kind in detectors and detectors[kind] is not None
+            }
+            specs = build_detector_specs(active_specs)
             if not specs:
                 return
             startup_timeout_s = getattr(

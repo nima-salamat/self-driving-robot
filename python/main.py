@@ -188,6 +188,10 @@ def _validate_opt_in_features(config, args):
         raise SystemExit(
             "--process-pool is currently supported only in physical City/Race modes"
         )
+    if process_pool and not bool(getattr(config, "MIDDLEWARE_ENABLED", True)):
+        raise SystemExit(
+            "--process-pool requires Middleware; remove --no-middleware"
+        )
     if process_pool_workers is not None:
         if not process_pool:
             raise SystemExit("--process-pool-max-workers requires --process-pool")

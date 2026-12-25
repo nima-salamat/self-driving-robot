@@ -260,9 +260,28 @@ class _SynchronousDetectorNode(Node):
             return self.process_pool.run(
                 self.detector_kind, request.frame, request.debug_frame
             )
-        except ProcessPoolTaskTimeout:
-            # Do not silently repeat a timed-out native inference in the parent.
-            raise
+        except ProcessPoolTaskTimeout as exc:
+            # The timed-out native task is discarded for this frame. Keep the
+            # failed shared pool disabled so only later, fresh requests use the
+            # detector's established local worker thread. Never replay this
+            # frame in the parent process.
+            self._process_pool_fallback = True
+            self._process_pool_fallback_reason = (
+                f"{type(exc).__name__}: {exc}"
+            )[:300]
+            logger.warning(
+                "%s process-pool task timed out; rejecting this frame and "
+                "using the local worker thread for subsequent frames: %s",
+                self.detector_kind, self._process_pool_fallback_reason,
+            )
+            raise PerceptionFrameRejected(
+                "detector_process_pool_timeout",
+                sequence=request.header.sequence,
+                message=(
+                    f"{self.detector_kind} inference exceeded its process-pool "
+                    "deadline; this frame was discarded"
+                ),
+            ) from exc
         except ProcessPoolUnavailable as exc:
             if self._is_cancelled(request.header.sequence):
                 raise
