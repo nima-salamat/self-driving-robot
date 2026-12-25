@@ -850,11 +850,13 @@ def train_and_evaluate(
         "model_type": "svm",
         "feature_version": FEATURE_VERSION,
         "feature_contract": (
-            "H-S 16x16 L1-normalized HSV histogram + 32x32 HOG computed from "
-            "CLAHE-normalized Lab luminance"
+            "48x48 aspect-preserving letterbox; 8x8 global H-S histogram plus "
+            "four 8x8 quadrant histograms (L1); 48x48 HOG on CLAHE-normalized "
+            "Lab luminance"
         ),
         "image_size": list(IMAGE_SIZE),
         "feature_count": FEATURE_COUNT,
+        "minimum_training_crop_side_px": MIN_TRAIN_CROP_SIZE,
         "class_mapping": {str(key): value for key, value in SIGN_LABELS.items()},
         "dataset_path": str(dataset_path),
         "training_samples": int(len(labels)),
