@@ -1,3 +1,4 @@
+import importlib
 import sys
 import time
 import types
@@ -271,10 +272,13 @@ class StopHoldModeTests(unittest.TestCase):
                     },
                 }
 
+                streaming_module = importlib.import_module(
+                    f"modes.{name}.streaming"
+                )
                 with patch.object(config, "STREAM", True), patch.object(
                     config, "DEBUG", False
                 ), patch.object(
-                    mode_module,
+                    streaming_module,
                     "render_lane_debug_overlay",
                     side_effect=RuntimeError("simulated overlay failure"),
                 ):
