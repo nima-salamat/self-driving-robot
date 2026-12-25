@@ -440,6 +440,59 @@ class CallbackQuiescenceTests(unittest.TestCase):
         self.assertEqual(node.state, LifecycleState.FINALIZED)
         context.shutdown()
 
+    def test_context_shutdown_defers_executor_close_until_timed_out_callback_exits(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        source = context.create_node("shutdown_source")
+        consumer = context.create_node(
+            "shutdown_consumer",
+            node_options={"callback_quiescence_timeout_s": 0.02},
+        )
+        publisher = source.create_publisher("/quiescence/context_shutdown", int)
+        callback_entered = threading.Event()
+        release_callback = threading.Event()
+
+        def callback(_value):
+            callback_entered.set()
+            release_callback.wait(2.0)
+
+        consumer.create_subscription(
+            "/quiescence/context_shutdown", int, callback
+        )
+        context.start()
+        publisher.publish(1)
+
+        dispatch_thread = threading.Thread(target=context.executor.spin_once)
+        dispatch_thread.start()
+        self.assertTrue(callback_entered.wait(1.0))
+
+        shutdown_done = threading.Event()
+        shutdown_thread = threading.Thread(
+            target=lambda: (context.shutdown(), shutdown_done.set())
+        )
+        shutdown_thread.start()
+        self.assertTrue(shutdown_done.wait(1.0))
+        shutdown_thread.join(1.0)
+        self.assertFalse(shutdown_thread.is_alive())
+
+        self.assertFalse(context.closed)
+        self.assertFalse(context.executor.closed)
+        self.assertIn(consumer, context.nodes.nodes())
+        self.assertGreater(consumer._callback_gate.in_flight, 0)
+        self.assertTrue(any(
+            "Executor and shared middleware resources remain open" in message
+            for message in context.shutdown_errors
+        ))
+
+        release_callback.set()
+        dispatch_thread.join(1.0)
+        self.assertFalse(dispatch_thread.is_alive())
+        self.assertEqual(consumer._callback_gate.in_flight, 0)
+
+        context.shutdown()
+        self.assertTrue(context.closed)
+        self.assertTrue(context.executor.closed)
+        self.assertNotIn(consumer, context.nodes.nodes())
+
     def test_callback_timeout_configuration_is_validated(self):
         context = MiddlewareContext(clock=ManualClock(0))
         for value in (True, -1, float("nan"), float("inf"), "1", 10 ** 1000):

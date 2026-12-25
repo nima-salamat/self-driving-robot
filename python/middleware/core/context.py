@@ -210,6 +210,7 @@ class MiddlewareContext:
                     f"supervisor: {type(exc).__name__}: {exc}"
                 )
 
+        callbacks_still_active = []
         for node in reversed(self.nodes.nodes()):
             try:
                 node.shutdown()
@@ -217,8 +218,27 @@ class MiddlewareContext:
                 self.shutdown_errors.append(
                     f"node {node.fully_qualified_name}: {type(exc).__name__}: {exc}"
                 )
-            finally:
+
+            # A Node may deliberately time out while user code is still inside
+            # one of its callbacks. Keep that Node registered and do not close
+            # shared registries or the Executor underneath the running code.
+            gate = getattr(node, "_callback_gate", None)
+            active_callbacks = getattr(gate, "in_flight", 0)
+            if isinstance(active_callbacks, int) and active_callbacks > 0:
+                callbacks_still_active.append((node, active_callbacks))
+            else:
                 self.nodes.remove(node)
+
+        if callbacks_still_active:
+            for node, active_callbacks in callbacks_still_active:
+                message = (
+                    f"shutdown deferred: {node.fully_qualified_name} still has "
+                    f"{active_callbacks} callback(s) in flight; Executor and "
+                    "shared middleware resources remain open"
+                )
+                if message not in self.shutdown_errors:
+                    self.shutdown_errors.append(message)
+            return tuple(self.shutdown_errors)
 
         try:
             self.actions.cancel_all()
