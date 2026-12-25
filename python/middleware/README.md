@@ -321,6 +321,22 @@ per-frame stage timings, and separate camera/lane/telemetry input freshness
 alongside Node/worker execution liveness. Arduino telemetry freshness is
 diagnostic only and does not change motor policy.
 
+For a normal lane-following cycle, the camera FrameKey
+(run_id, camera_source_epoch, sequence) is retained alongside the lane
+message's own safety header. The trace links lane_result_delivered,
+control_input_accepted, and ordinary actuator_command events to that
+same camera key. Actuator events contain the command kind, bounded numeric
+target (or pulse segment count), validation result, duration and firmware
+acknowledgement outcome; raw serial command text and image payloads are not
+stored. The trace's frame_role=lane_freshness_guard explicitly means this
+is the lane frame used by the final motion freshness gate. It does not claim
+that every decision input came from that frame: sign/AprilTag observations,
+traffic-light/object results, obstacle-planner decisions and firmware-owned
+pulse-route choices retain separate semantic sources and are not yet fully
+joined into one multimodal causal record. Emergency STOP remains on its
+existing controller/firmware safety path and is not converted into an
+ordinary motion trace event.
+
 Example:
 
 ```bash

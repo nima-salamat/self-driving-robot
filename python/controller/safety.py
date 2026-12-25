@@ -115,6 +115,7 @@ class ControllerSafetyMixin:
             return False
         details = {
             "kind": kind,
+            "frame_role": "lane_freshness_guard",
             "controller_sequence": getattr(self, "command_sequence", None),
             "source_sequence": safety_context.get("sequence"),
             "source_timestamp_ns": safety_context.get("timestamp_ns"),
@@ -134,12 +135,18 @@ class ControllerSafetyMixin:
                     pass
             elif kind == "pulse" and fields and len(fields) % 4 == 0:
                 details["segment_count"] = len(fields) // 4
+        trace_clock = getattr(trace, "clock", None)
+        now_ns = (
+            trace_clock.now_ns()
+            if callable(getattr(trace_clock, "now_ns", None))
+            else time.monotonic_ns()
+        )
         try:
             return bool(record(
                 "actuator_command",
                 frame_key=frame_key,
                 stage=kind,
-                timestamp_ns=time.monotonic_ns(),
+                timestamp_ns=now_ns,
                 duration_ns=duration_ns,
                 outcome=outcome,
                 details=details,

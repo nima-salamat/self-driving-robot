@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 from modes.physical_runtime import PhysicalModeRuntimeMixin
-from middleware import WorkerRegistry
+from middleware import FrameKey, MiddlewareContext, WorkerRegistry
 from middleware.pipeline import PerceptionRequestTimeout
 
 
@@ -226,6 +226,76 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertEqual(camera["details"]["worker"]["pid"], 4321)
         self.assertEqual(camera["details"]["frame_sequence"], 19)
         self.assertEqual(by_name["stream_renderer"]["state"], "not_started")
+
+    def test_lane_input_acceptance_records_the_original_camera_frame_key(self):
+        context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(context.shutdown)
+        frame_key = FrameKey("run-control", "camera-epoch", 23).as_dict()
+        observed_contexts = []
+
+        class Control:
+            def set_motion_safety_context(self, value):
+                observed_contexts.append(value)
+                return True
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace(middleware_context=context)
+        runtime.control = Control()
+        runtime._perception_middleware = SimpleNamespace(trace=context.trace)
+        runtime._consume_middleware_runtime_fault = lambda: False
+        runtime._set_mode_runtime_fault = lambda *args, **kwargs: None
+        runtime._detect_lane = lambda frame, debug_frame=None: {
+            "lane_type": "both",
+            "perception_valid": True,
+            "_middleware_safety_context": {
+                "timestamp_ns": context.clock.now_ns(),
+                "sequence": 23,
+                "source_node": "/perception/city/lane_detector",
+                "source_epoch": "lane-worker-epoch",
+                "frame_key": frame_key,
+            },
+        }
+
+        result = runtime._detect_lane_or_hold(object())
+
+        self.assertTrue(result["perception_valid"])
+        self.assertEqual(len(observed_contexts), 1)
+        self.assertEqual(observed_contexts[0]["frame_key"], frame_key)
+        event = next(
+            item for item in context.trace.snapshot()["events"]
+            if item["event"] == "control_input_accepted"
+        )
+        self.assertEqual(event["frame"], frame_key)
+        self.assertEqual(event["details"]["lane_type"], "both")
+        self.assertEqual(event["details"]["source_sequence"], 23)
+
+    def test_new_camera_capture_clears_previous_motion_safety_context(self):
+        events = []
+        frame = object()
+        resized = object()
+
+        class Control:
+            def set_motion_safety_context(self, value):
+                events.append(value)
+                return True
+
+        class Camera:
+            def capture_frame(self, *, with_resize=True):
+                events.append(("capture", with_resize))
+                return frame, resized
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace()
+        runtime.control = Control()
+        runtime.camera = Camera()
+
+        captured_frame, captured_resized = runtime._capture_camera_frame()
+
+        self.assertIs(captured_frame, frame)
+        self.assertIs(captured_resized, resized)
+        self.assertEqual(events, [None, ("capture", True)])
+        self.assertIs(runtime._last_captured_frame, frame)
+        self.assertIsNone(runtime._last_camera_publish_receipt)
 
     def test_shutdown_without_pipeline_is_a_noop(self):
         runtime = _Runtime()
