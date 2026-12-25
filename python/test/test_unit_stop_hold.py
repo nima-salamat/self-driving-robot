@@ -876,7 +876,7 @@ class StopHoldModeTests(unittest.TestCase):
         self.assertFalse(control.connection.reverse_braking_enabled)
         self.assertEqual(
             control.connection.commands,
-            ["stop\n", "motion enable\n", "motor 100\n"],
+            ["stop\n", "motion enable\n", "pwm 100\n"],
         )
 
 
