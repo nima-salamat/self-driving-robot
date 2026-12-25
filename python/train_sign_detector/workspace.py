@@ -373,10 +373,10 @@ class SignDatasetWorkspaceServer:
             served = self._served_frames.get(sequence) if frame is None else None
             if frame is None:
                 frame = (
-                cv2.imdecode(
-                    np.frombuffer(served[1], dtype=np.uint8),
-                    cv2.IMREAD_COLOR,
-                )
+                    cv2.imdecode(
+                        np.frombuffer(served[1], dtype=np.uint8),
+                        cv2.IMREAD_COLOR,
+                    )
                     if served is not None else None
                 )
             if (
