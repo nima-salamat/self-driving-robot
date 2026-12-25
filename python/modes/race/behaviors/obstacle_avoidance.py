@@ -230,6 +230,52 @@ class RaceObstacleBehaviorMixin:
             )
             return False
 
+    def _trace_adaptive_obstacle_override(self, reason, *, source):
+        """Trace a mode-level fail-closed override outside planner.update()."""
+        pipeline = getattr(self, "_perception_middleware", None)
+        trace = getattr(pipeline, "trace", None)
+        record_event = getattr(trace, "record", None)
+        if pipeline is None or getattr(pipeline, "closed", True) or not callable(record_event):
+            return False
+        frame_key = None
+        key_reader = getattr(self, "_current_camera_frame_key", None)
+        if callable(key_reader):
+            try:
+                frame_key = key_reader()
+            except Exception:
+                logger.debug(
+                    "Could not resolve camera context for obstacle safety override",
+                    exc_info=True,
+                )
+        camera = getattr(self, "camera", None)
+        frame_token = getattr(camera, "frame_sequence", None)
+        if isinstance(frame_token, bool) or not isinstance(frame_token, int):
+            frame_token = None
+        details = {
+            "frame_role": "mode_safety_override",
+            "source": str(source)[:64],
+            "reason": str(reason or "adaptive obstacle safety override")[:120],
+            "camera_key_available": isinstance(frame_key, dict),
+            "camera_frame_token": frame_token,
+            "motion_inhibited": bool(
+                getattr(getattr(self, "control", None), "motion_inhibited", False)
+            ),
+        }
+        try:
+            return bool(record_event(
+                "obstacle_planner_decision",
+                frame_key=frame_key,
+                stage="adaptive_obstacle_override",
+                outcome="SAFE_STOP",
+                details=details,
+            ))
+        except Exception:
+            logger.debug(
+                "Could not record adaptive obstacle safety override",
+                exc_info=True,
+            )
+            return False
+
     def _run_adaptive_obstacle_cycle(self, result, configured_speed, confidence):
         """Collect distinct camera/sensor evidence and apply one planner-owned target."""
         # ACK/status lines can interleave with ODOM1; select the newest parsed
@@ -434,6 +480,13 @@ class RaceObstacleBehaviorMixin:
         )
         if not self.control.set_angle(steering):
             decision = self.obstacle_planner._safe("steering target was not acknowledged")
+            self._trace_adaptive_obstacle_decision(
+                observation,
+                decision,
+                confidence=confidence,
+                telemetry_record=record,
+                odometry_snapshot=snapshot,
+            )
             stop_for_actuator_failure(self, config_race, "Steering")
             config_race.obstacle_diagnostics.update(
                 {"state": decision["state"], "reason": decision["reason"]}
@@ -442,6 +495,13 @@ class RaceObstacleBehaviorMixin:
         if not self.control.set_speed(decision["speed"]):
             stop_for_actuator_failure(self, config_race, "Motor")
             decision = self.obstacle_planner._safe("motor target was not acknowledged")
+            self._trace_adaptive_obstacle_decision(
+                observation,
+                decision,
+                confidence=confidence,
+                telemetry_record=record,
+                odometry_snapshot=snapshot,
+            )
             config_race.obstacle_diagnostics.update(
                 {"state": decision["state"], "reason": decision["reason"]}
             )

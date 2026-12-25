@@ -737,6 +737,9 @@ class Robot(
                     decision = self.obstacle_planner._safe(
                         "lane-loss pulse recovery is incompatible with adaptive obstacle ownership"
                     )
+                    self._trace_adaptive_obstacle_override(
+                        decision["reason"], source="lane_loss_pulse_recovery"
+                    )
                     self._latch_adaptive_obstacle_safe_stop(decision["reason"])
                     if config_race.STREAM or config_race.DEBUG:
                         self.handle_debug_stream(
@@ -766,6 +769,9 @@ class Robot(
                 if lane_state == "SAFE_STOP":
                     if getattr(self, "obstacle_planner", None) is not None:
                         decision = self.obstacle_planner._safe("lane perception unavailable")
+                        self._trace_adaptive_obstacle_override(
+                            decision["reason"], source="lane_perception_unavailable"
+                        )
                         self._latch_adaptive_obstacle_safe_stop(decision["reason"])
                     else:
                         # Keep the host motion gate latched and retry an
@@ -900,6 +906,9 @@ class Robot(
                             getattr(self.control, "_connection_reestablished", False)):
                         self.odometry.mark_discontinuity("serial disconnect/reboot during active planner")
                         decision = self.obstacle_planner._safe("serial reconnect requires fresh initialization and new route decision")
+                        self._trace_adaptive_obstacle_override(
+                            decision["reason"], source="serial_reconnect"
+                        )
                         self._latch_adaptive_obstacle_safe_stop(decision["reason"])
                         config_race.obstacle_diagnostics = {"state": decision["state"], "reason": decision["reason"]}
                         self.control._connection_reestablished = False
