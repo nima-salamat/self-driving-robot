@@ -555,6 +555,8 @@ class SignDatasetWorkspaceServer:
                 ),
                 "pending_count": result.get("pending_count", 0),
                 "active_track_count": result.get("active_track_count", 0),
+                "inference_ms": result.get("inference_ms"),
+                "mean_inference_ms": result.get("mean_inference_ms"),
                 "model_type": detector.model_type if detector is not None else None,
                 "feature_version": detector.feature_version if detector is not None else None,
                 "frame_sequence": self._test_sequence,
@@ -653,6 +655,7 @@ class SignDatasetWorkspaceServer:
         last_sequence = None
         next_tick = time.monotonic()
         local_times = _deque(maxlen=20)
+        local_inference_ms = _deque(maxlen=20)
 
         while not self._test_stop_event.is_set():
             sequence, frame = self._frame_by_sequence()
@@ -678,6 +681,12 @@ class SignDatasetWorkspaceServer:
 
                 annotated = frame.copy()
                 result = detector.process_frame(frame, debug_frame=annotated)
+                inference_ms = (time.monotonic() - started) * 1000.0
+                local_inference_ms.append(inference_ms)
+                mean_inference_ms = (
+                    sum(local_inference_ms) / len(local_inference_ms)
+                    if local_inference_ms else inference_ms
+                )
                 detections = result.get("detections") or []
                 if not detections:
                     cv2.putText(
@@ -697,7 +706,11 @@ class SignDatasetWorkspaceServer:
                 )
                 cv2.putText(
                     annotated,
-                    f"TEST MODE | {model_text} | {tracking_text} | {len(detections)} DETECTION(S)",
+                    (
+                        f"TEST MODE | {model_text} | {tracking_text} | "
+                        f"{inference_ms:.0f}ms ({mean_inference_ms:.0f}ms AVG) | "
+                        f"{len(detections)} DETECTION(S)"
+                    ),
                     (12, annotated.shape[0] - 14),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.52,
@@ -778,6 +791,8 @@ class SignDatasetWorkspaceServer:
                         ),
                         "pending_count": int(result.get("pending_count", 0)),
                         "active_track_count": int(result.get("active_track_count", 0)),
+                        "inference_ms": round(inference_ms, 2),
+                        "mean_inference_ms": round(mean_inference_ms, 2),
                         "width": int(annotated.shape[1]),
                         "height": int(annotated.shape[0]),
                     }
