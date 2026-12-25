@@ -976,7 +976,12 @@ class PhysicalModeRuntimeMixin:
             runner_alive = bool(
                 runner is not None and runner.snapshot()["thread_alive"]
             )
-            if pipeline.context.closed and not runner_alive:
+            async_runtime = getattr(pipeline, "async_runtime", None)
+            async_alive = bool(
+                async_runtime is not None
+                and async_runtime.snapshot().get("thread_alive")
+            )
+            if pipeline.context.closed and not runner_alive and not async_alive:
                 if getattr(config, "middleware_context", None) is pipeline.context:
                     delattr(config, "middleware_context")
                 self._perception_middleware = None
@@ -993,6 +998,15 @@ class PhysicalModeRuntimeMixin:
         if runner is not None and runner.snapshot()["thread_alive"]:
             self.runtime_logger.error(
                 "Sign worker remains open because the middleware runner is still active"
+            )
+            return False
+        async_runtime = getattr(pipeline, "async_runtime", None)
+        if (
+            async_runtime is not None
+            and async_runtime.snapshot().get("thread_alive")
+        ):
+            self.runtime_logger.error(
+                "Sign worker remains open because async perception coordination is still active"
             )
             return False
         return sign_detector.close()

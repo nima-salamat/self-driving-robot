@@ -1921,7 +1921,11 @@ class PhysicalPerceptionPipeline:
                 self._published_sequences.clear()
 
     def shutdown(self):
-        if self.closed and self.context.closed:
+        async_thread_alive = bool(
+            self.async_runtime is not None
+            and self.async_runtime.snapshot().get("thread_alive")
+        )
+        if self.closed and self.context.closed and not async_thread_alive:
             return ()
         self.closed = True
         with self._condition:
