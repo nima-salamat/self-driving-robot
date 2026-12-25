@@ -24,6 +24,7 @@ COMMON_DEFAULTS = {
     "LANE_THRESHOLD": 180, "HOUGH_THRESHOLD": 15, "HOUGH_MIN_LINE_LENGTH": 5,
     "HOUGH_MAX_LINE_GAP": 20, "HOUGH_BLUR_KERNEL": 3, "HOUGH_MORPH_CLOSE": True,
     "SIGN_AREA_FILTER_ENABLED": True, "SIGN_AREA_FILTER_TARGETS": ["STOP"], "SIGN_AREA_MIN_PX2": 900,
+    "SVM_TEMPORAL_TRACKING_ENABLED": False,
     "HALL_LINE_TRACKING_ENABLED": False, "HALL_LINE_TRACKING_MAX_MISSED": 4,
     "HALL_LINE_TRACKING_REACQUIRE_FRAMES": 1,
 }
@@ -53,7 +54,11 @@ INTEGER_RANGES = {
     "HALL_LINE_TRACKING_MAX_MISSED": (1, 12),
     "HALL_LINE_TRACKING_REACQUIRE_FRAMES": (1, 10),
 }
-RESTART_ONLY = {"CITY_LANE_DETECTOR", "USE_ML_LANE_DETECTOR"}
+RESTART_ONLY = {
+    "CITY_LANE_DETECTOR",
+    "USE_ML_LANE_DETECTOR",
+    "SVM_TEMPORAL_TRACKING_ENABLED",
+}
 
 
 class StreamVisionMixin:
@@ -72,7 +77,13 @@ class StreamVisionMixin:
         module, result = self._vision_mode_module(), {}
         for name, default in COMMON_DEFAULTS.items():
             value = getattr(module, name, getattr(self.config, name, default))
-            if name in {"OLD_METHOD", "HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "HALL_LINE_TRACKING_ENABLED"}:
+            if name in {
+                "OLD_METHOD",
+                "HOUGH_MORPH_CLOSE",
+                "SIGN_AREA_FILTER_ENABLED",
+                "SVM_TEMPORAL_TRACKING_ENABLED",
+                "HALL_LINE_TRACKING_ENABLED",
+            }:
                 result[name] = bool(value)
             elif name == "HALL_LINE_TRACKING_MAX_MISSED":
                 try:
@@ -126,7 +137,14 @@ class StreamVisionMixin:
                 if name == "HOUGH_BLUR_KERNEL" and number != 1 and number % 2 == 0:
                     raise ValueError("HOUGH_BLUR_KERNEL must be 1 or an odd integer")
                 clean[name] = int(number)
-            elif name in {"OLD_METHOD", "HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "USE_ML_LANE_DETECTOR", "HALL_LINE_TRACKING_ENABLED"}:
+            elif name in {
+                "OLD_METHOD",
+                "HOUGH_MORPH_CLOSE",
+                "SIGN_AREA_FILTER_ENABLED",
+                "SVM_TEMPORAL_TRACKING_ENABLED",
+                "USE_ML_LANE_DETECTOR",
+                "HALL_LINE_TRACKING_ENABLED",
+            }:
                 if not isinstance(value, bool):
                     raise ValueError(name + " must be boolean")
                 clean[name] = value
@@ -229,6 +247,7 @@ class StreamVisionMixin:
                     "detector":"Detector selection is saved for startup; active motion pipeline is never hot-swapped.",
                     "LANE_METHOD":"OLD_METHOD=false uses Sobel gradient magnitude + Hough; true uses legacy grayscale threshold + Canny + Hough. This setting is read on every frame when Classical/Hough is active.",
                     "HOUGH":"Classical Hough reads these settings while processing frames.",
+                    "SVM_TEMPORAL_TRACKING":"Applied only when SIGN_DETECTOR_METHOD is svm. It is passed to the SVM worker at startup; YOLO does not use this option and a restart is required after changes.",
                     "HALL_LINE_TRACKING":"Hall matching, the missed-frame limit and the reacquisition-frame count are read live by the City/Race Hough processor."})
         if not self._control_allowed():
             return self._control_denied()
