@@ -41,18 +41,38 @@ def _replace_queue_item(target, item):
             return False
 
 
-def _make_detector(method, detector_factory=None, intra_op_num_threads=2):
+def _make_detector(
+    method,
+    detector_factory=None,
+    intra_op_num_threads=2,
+    svm_temporal_tracking_enabled=False,
+):
+    method = str(method).lower()
+    if not isinstance(svm_temporal_tracking_enabled, bool):
+        raise ValueError("svm_temporal_tracking_enabled must be a boolean")
     if detector_factory is not None:
-        return detector_factory()
-    if str(method).lower() == "svm":
+        detector = detector_factory()
+    elif method == "svm":
         from traffic_sign_detector.svm_detector import TrafficSignDetector
-        return TrafficSignDetector()
-    from traffic_sign_detector.yolo_detector import TrafficSignDetector
-    return TrafficSignDetector(intra_op_num_threads=intra_op_num_threads)
+        detector = TrafficSignDetector(
+            temporal_tracking_enabled=svm_temporal_tracking_enabled
+        )
+    else:
+        from traffic_sign_detector.yolo_detector import TrafficSignDetector
+        detector = TrafficSignDetector(intra_op_num_threads=intra_op_num_threads)
+
+    # Custom factories are used by tests/integrators; apply the SVM-only option
+    # when the returned detector exposes the same opt-in interface.
+    if method == "svm":
+        setter = getattr(detector, "set_temporal_tracking_enabled", None)
+        if callable(setter):
+            setter(svm_temporal_tracking_enabled)
+    return detector
 
 
-def _sign_worker(method, detector_factory, intra_op_num_threads, requests, results,
-                 ready, ready_payload, stop_event, paused_event, requests_enabled,
+def _sign_worker(method, detector_factory, intra_op_num_threads,
+                 svm_temporal_tracking_enabled, requests, results, ready,
+                 ready_payload, stop_event, paused_event, requests_enabled,
                  idle_event, active_event, shared_memory_name, frame_lock,
                  frame_sequence, generation, request_event, log_queue=None,
                  log_level="INFO"):
@@ -71,7 +91,12 @@ def _sign_worker(method, detector_factory, intra_op_num_threads, requests, resul
             cv2.setNumThreads(1)
         except Exception:
             logger.debug("Could not bound OpenCV threads in sign worker", exc_info=True)
-        detector = _make_detector(method, detector_factory, intra_op_num_threads)
+        detector = _make_detector(
+            method,
+            detector_factory,
+            intra_op_num_threads,
+            svm_temporal_tracking_enabled,
+        )
         ready_payload.put((True, None), timeout=2.0)
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
@@ -221,9 +246,13 @@ class ProcessSignDetector:
 
     def __init__(
         self, method="yolo", *, detector_factory=None, intra_op_num_threads=2,
+        svm_temporal_tracking_enabled=False,
         max_frame_bytes=4 * 1024 * 1024,
     ):
         self.method = str(method).lower()
+        if not isinstance(svm_temporal_tracking_enabled, bool):
+            raise ValueError("svm_temporal_tracking_enabled must be a boolean")
+        self.svm_temporal_tracking_enabled = svm_temporal_tracking_enabled
         self.intra_op_num_threads = int(intra_op_num_threads)
         if self.intra_op_num_threads < 1:
             raise ValueError("intra_op_num_threads must be a positive integer")
@@ -271,6 +300,7 @@ class ProcessSignDetector:
             name="robot-sign-detector",
             args=(
                 self.method, detector_factory, self.intra_op_num_threads,
+                self.svm_temporal_tracking_enabled,
                 self._requests, self._results,
                 self._ready, self._ready_payload, self._stop, self._paused,
                 self._requests_enabled, self._idle, self._active,
