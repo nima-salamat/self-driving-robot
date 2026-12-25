@@ -48,8 +48,9 @@ crosswalk-relevant traffic-light requests are submitted before the mode waits
 for a matching lane observation when that crosswalk branch has admitted a
 lane-backed FrameSession. Crosswalk diagnostic paths that deliberately skip
 lane admission retain their existing synchronous traffic-light path. All async
-requests retain the same camera FrameKey and capture timestamp. Result delivery crosses from Middleware
-callbacks into asyncio using thread-safe loop scheduling. The task budget
+requests retain the same camera FrameKey and capture timestamp. Result
+delivery crosses from Middleware callbacks into asyncio using thread-safe
+loop scheduling. The task budget
 and per-detector queues are bounded. In async mode each detector retains at
 most one not-yet-started request: newer frames supersede older queued frames,
 while already-running inference is allowed to finish and its late result is

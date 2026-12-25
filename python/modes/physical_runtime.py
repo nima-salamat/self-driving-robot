@@ -472,8 +472,7 @@ class PhysicalModeRuntimeMixin:
                 getattr(config, "ST_LEFT_ROI", 0.0),
                 getattr(config, "ST_RIGHT_ROI", 1.0),
             )
-            tag_debug = debug_frame.copy() if debug_frame is not None else None
-            requests["apriltag"] = (tag_frame, tag_debug)
+            requests["apriltag"] = (tag_frame, debug_frame)
 
         # Traffic-light inference is only relevant while a confirmed crosswalk
         # hold is active. It is intentionally not run on ordinary road frames.
@@ -690,6 +689,7 @@ class PhysicalModeRuntimeMixin:
             return False
 
     def _detect_apriltag(self, frame, debug_frame=None):
+        self._last_apriltag_provenance = None
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
             frame_key = self._current_camera_frame_key()
@@ -709,6 +709,7 @@ class PhysicalModeRuntimeMixin:
         return self.apriltag_detector.detect(frame, debug_frame)
 
     def _detect_traffic_light(self, frame):
+        self._last_traffic_light_provenance = None
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.traffic_light_client is not None:
             frame_key = self._current_camera_frame_key()
