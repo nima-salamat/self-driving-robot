@@ -703,7 +703,7 @@ class PhysicalPerceptionPipeline:
                         "detector": apriltag_detector,
                         "request_topic": "/perception/apriltag/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
-                        "process_pool": self.process_pool,
+                        "process_pool": self._process_pool_for("apriltag"),
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -719,7 +719,7 @@ class PhysicalPerceptionPipeline:
                         "detector": traffic_light_detector,
                         "request_topic": "/perception/traffic_light/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
-                        "process_pool": self.process_pool,
+                        "process_pool": self._process_pool_for("traffic_light"),
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -735,7 +735,7 @@ class PhysicalPerceptionPipeline:
                         "detector": object_detector,
                         "request_topic": "/perception/object/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
-                        "process_pool": self.process_pool,
+                        "process_pool": self._process_pool_for("object"),
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -850,8 +850,21 @@ class PhysicalPerceptionPipeline:
         requested = bool(getattr(
             self.config, "AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED", False
         ))
+        detector_enabled = {
+            "apriltag": bool(getattr(self.config, "WITH_APRILTAG", True)),
+            "traffic_light": bool(getattr(
+                self.config, "TRAFFIC_LIGHTS_ENABLED", True
+            )),
+            "object": bool(
+                getattr(self.config, "DETECT_OBJECT", True)
+                or getattr(
+                    self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False
+                )
+            ),
+        }
         active_detectors = tuple(
-            kind for kind, detector in detectors.items() if detector is not None
+            kind for kind, detector in detectors.items()
+            if detector is not None and detector_enabled.get(kind, False)
         )
         execution = getattr(self.config, "RUNTIME_EXECUTION_CONFIG", None)
         camera_backend = getattr(
@@ -940,6 +953,15 @@ class PhysicalPerceptionPipeline:
                 self.process_pool_startup_error,
                 exc_info=True,
             )
+
+    def _process_pool_for(self, detector_kind):
+        """Return the pool only when this detector was included in its plan."""
+        if self.process_pool is None:
+            return None
+        return (
+            self.process_pool
+            if detector_kind in self.process_pool.detector_specs else None
+        )
 
     def _auxiliary_process_pool_diagnostics(self):
         plan = (
@@ -1055,7 +1077,8 @@ class PhysicalPerceptionPipeline:
                     component=labels.get(name, name.replace("_", " ").title()),
                     backend=(
                         "process-pool"
-                        if self.process_pool is not None else "thread"
+                        if getattr(node, "process_pool", None) is not None
+                        else "thread"
                     ),
                     owner=type(node).__name__,
                     queue_policy="bounded-fifo",
