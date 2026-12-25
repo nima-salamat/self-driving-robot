@@ -391,3 +391,21 @@ samples, never motor commands or reliable events.
 A shared `WorkerManager` owns the lane worker thread lifecycle. Shutdown wakes
 an idle mailbox wait, records worker errors, and reports blocked callbacks.
 A timed-out worker is not overlapped by a second worker during reactivation.
+\n## Performance benchmarking
+
+The process-local middleware microbenchmark is intentionally hardware-free:
+
+~~~bash
+python python/tools/benchmark_middleware.py --iterations 20000 --warmup 2000 --trace-mode off --json /tmp/middleware-off.json
+python python/tools/benchmark_middleware.py --iterations 20000 --warmup 2000 --trace-mode detailed --json /tmp/middleware-detailed.json
+~~~
+
+Run it on the target Raspberry Pi to compare its Python/CPU/thermal environment
+and the Subscription, Timer, Service and Action dispatch paths. The report
+includes throughput, median/p95/p99/max round-trip latency, available thermal
+zones and peak RSS where the platform exposes it. It does not access the
+camera, Arduino, sensors or motors and is not a substitute for a physical
+camera-to-actuator benchmark. Use the middleware trace from a real robot run
+for end-to-end camera/lane/planner/actuator latency; do not infer those costs
+from this synthetic microbenchmark.
+
