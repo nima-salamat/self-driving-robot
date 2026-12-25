@@ -296,6 +296,8 @@ DETECT_OBJECT = False
 
 # Traffic sign detector method
 SIGN_DETECTOR_METHOD = "yolo"  # "yolo" or "svm"
+# SVM-only confirmation across multiple frames. Disabled by default; YOLO ignores it.
+SVM_TEMPORAL_TRACKING_ENABLED = False  # [JSON] opt-in 2-of-3 temporal sign confirmation
 
 OUTPUT_DIR = "output"
 MIN_FREE_DISK_MB = 256
