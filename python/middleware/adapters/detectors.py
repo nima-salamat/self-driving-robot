@@ -1128,6 +1128,8 @@ class SignDetectionClient:
         return frame_key.as_dict()
 
     def _send(self, operation, *, source_frame_key=None, **kwargs):
+        # Validate before reserving a sequence or changing pending state.
+        frame_key = self._normalize_source_frame_key(source_frame_key)
         with self._condition:
             if self._closed:
                 raise RuntimeError("sign detection client is closed")
@@ -1136,7 +1138,6 @@ class SignDetectionClient:
             self._sequence += 1
             sequence = self._sequence
             self._pending_commands[sequence] = operation
-            frame_key = self._normalize_source_frame_key(source_frame_key)
             if frame_key is not None:
                 self._pending_command_frame_keys[sequence] = frame_key
         try:

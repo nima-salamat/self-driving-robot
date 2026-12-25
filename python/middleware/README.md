@@ -341,8 +341,10 @@ with detector identity and request sequence. CameraPublishReceipt carries
 its source epoch so a receipt from another camera publisher cannot be mistaken
 for this pipeline's frame. Detector request IDs/epochs remain separate from
 the camera FrameKey; the client attaches the camera key only after the response
-matches the pending request and passes freshness checks. These events establish
-which capture a detector processed; they do not prove that every result was
+matches the pending request and passes freshness checks. For the asynchronous
+sign worker, the middleware command sequence is mapped to the worker's returned
+request ID, and the matching sign observation receives that capture key.
+These events establish which capture a detector processed; they do not prove that every result was
 used in a final decision. Emergency STOP remains on its existing
 controller/firmware safety path and is not converted into an ordinary motion
 trace event.

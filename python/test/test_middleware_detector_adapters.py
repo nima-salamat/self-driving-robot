@@ -505,6 +505,25 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertIsNotNone(observation)
         self.assertEqual(observation.request_id, new_id)
 
+    def test_invalid_sign_source_frame_key_does_not_reserve_or_publish_command(self):
+        worker = FakeSignWorker()
+        pipeline = self.make_pipeline(
+            sign_worker=worker, april=False, traffic=False, objects=False
+        )
+        frame = np.zeros((10, 12, 3), dtype=np.uint8)
+
+        with self.assertRaisesRegex(ValueError, "source_frame_key is invalid"):
+            pipeline.sign_client.submit(
+                frame,
+                frame_captured_at=time.monotonic(),
+                source_frame_key={"run_id": "wrong", "source_epoch": "", "sequence": -1},
+            )
+
+        self.assertEqual(pipeline.sign_client._pending_commands, {})
+        self.assertEqual(pipeline.sign_client._pending_command_frame_keys, {})
+        self.assertEqual(worker.request_id, 0)
+        self.assertEqual(pipeline.sign_node.last_submitted_id, None)
+
     def test_sign_worker_result_is_linked_to_submitted_camera_frame_key(self):
         worker = FakeSignWorker()
         pipeline = self.make_pipeline(
