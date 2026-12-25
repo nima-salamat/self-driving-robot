@@ -62,14 +62,18 @@ class MiddlewareBenchmarkTests(unittest.TestCase):
 
     def test_trace_report_distinguishes_retained_from_dropped_events(self):
         report = run_benchmark(
-            iterations=5,
-            warmup=2,
+            iterations=513,
+            warmup=0,
             trace_mode="detailed",
         )
+        trace = report["trace"]
+        self.assertEqual(trace["total_events"], 4 * 513)
+        self.assertEqual(trace["retained_events"], trace["capacity"])
         self.assertEqual(
-            report["trace"]["retained_events"] + report["trace"]["dropped_events"],
-            report["trace"]["total_events"],
+            trace["retained_events"] + trace["dropped_events"],
+            trace["total_events"],
         )
+        self.assertEqual(trace["dropped_events"], trace["total_events"] - trace["capacity"])
 
     def test_microbenchmark_rejects_unbounded_or_invalid_options(self):
         for kwargs in (

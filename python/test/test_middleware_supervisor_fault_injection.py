@@ -13,6 +13,33 @@ class SupervisorCallbackFaultInjectionTests(unittest.TestCase):
             time.sleep(0.001)
         self.assertTrue(predicate(), "condition was not reached before timeout")
 
+    def test_dependency_fault_deactivates_multilevel_subtree_once(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor")
+        planner = context.create_node("planner", dependencies=("sensor",))
+        follower = context.create_node("follower", dependencies=("planner",))
+        context.start()
+
+        sensor.deactivate()
+        faults = context.supervisor.check_health()
+
+        self.assertEqual(faults, ("/planner",))
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+        self.assertEqual(follower.state, LifecycleState.INACTIVE)
+        recorded_planner_faults = [
+            item for item in context.supervisor.snapshot()["faults"]
+            if item[1] == "/planner"
+            and item[2].startswith("dependency_inactive:")
+        ]
+        self.assertEqual(len(recorded_planner_faults), 1)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+
+        recovered = context.supervisor.recover_subtree("sensor")
+        self.assertEqual(recovered, ("/sensor", "/planner", "/follower"))
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
     def test_health_faults_active_dependents_when_dependency_is_deactivated_out_of_band(self):
         context = MiddlewareContext(clock=ManualClock(0))
         sensor = context.create_node("sensor")
