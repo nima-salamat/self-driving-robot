@@ -1157,7 +1157,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             workspace._test_sequence = 44
             workspace._test_candidate_frames[44] = [{
                 "diagnostic": diagnostic,
-                "jpeg": encoded.tobytes(),
+                "crop": image.copy(),
                 "saved": False,
             }]
             client = workspace.create_app().test_client()
