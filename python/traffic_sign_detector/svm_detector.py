@@ -641,8 +641,11 @@ class TrafficSignDetector:
         self.temporal_tracking_enabled = enabled
         if previous != enabled:
             self.reset_temporal_tracking()
-            if enabled and getattr(self, "_temporal_tracker", None) is None:
-                self._temporal_tracker = TemporalSignTracker()
+            if enabled:
+                if getattr(self, "_temporal_tracker", None) is None:
+                    self._temporal_tracker = TemporalSignTracker()
+            else:
+                self._temporal_tracker = None
         return self.temporal_tracking_enabled
 
     def process_frame(
