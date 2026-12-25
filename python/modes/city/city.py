@@ -23,6 +23,7 @@ from traffic_sign_detector.area_filter import (
     normalize_sign_name,
 )
 from traffic_sign_detector.stop_hold import StopSignHold
+from middleware.pipeline import PerceptionFrameRejected
 from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
@@ -371,6 +372,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             debug_frame,
             force_check=True,
         )
+        if self._consume_auxiliary_perception_error():
+            self._keep_stop_hold()
+            self._pace_control_loop()
+            return
         if self.stop_hold.active:
             self._release_stop_hold_if_ready()
         still_holding = self.stop_hold.active
@@ -655,6 +660,9 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                             frame,
                             debug_frame,
                         )
+                        if self._consume_auxiliary_perception_error():
+                            self._pace_control_loop()
+                            continue
                     if self.stop_hold.active:
                         self.handle_debug_stream(
                             result,
@@ -837,6 +845,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         frame,
                         debug_frame,
                     )
+                    if self._consume_auxiliary_perception_error():
+                        if hardcode_in_progress:
+                            self._fail_crosswalk_hardcode(
+                                "Required asynchronous marker observation was unavailable."
+                            )
+                        self._pace_control_loop()
+                        continue
                     if self.stop_hold.active:
                         if hardcode_in_progress:
                             self._fail_crosswalk_hardcode(
@@ -1118,10 +1133,16 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
         if use_apriltag:
             apriltag_started = time.monotonic()
-            _, debug_frame, largest_tag, coordinate = self._detect_apriltag(
-                sign_tag_frame,
-                debug_frame,
-            )
+            try:
+                _, debug_frame, largest_tag, coordinate = self._detect_apriltag(
+                    sign_tag_frame,
+                    debug_frame,
+                )
+            except PerceptionFrameRejected as exc:
+                self._last_auxiliary_perception_error = exc
+                self._last_apriltag_provenance = None
+                return "", False, debug_frame, None
+            self._clear_auxiliary_perception_fault()
             if getattr(self, "metrics", None) is not None:
                 self.metrics.record_stage(
                     "apriltag",
