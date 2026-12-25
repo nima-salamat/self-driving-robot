@@ -168,6 +168,74 @@ class ProcessPerceptionPoolTests(unittest.TestCase):
 
 
 class PipelineProcessPoolIntegrationTests(unittest.TestCase):
+    def test_deactivation_terminates_an_in_flight_pool_request(self):
+        from middleware.adapters import PhysicalPerceptionPipeline
+        from middleware.runtime.process_pool import ProcessPoolUnavailable
+        import threading
+        import time
+
+        class LaneProcessor:
+            def detect(self, frame, debug_frame=None):
+                return {
+                    "steering_angle": 90.0,
+                    "error": 0.0,
+                    "lane_type": "both",
+                    "perception_valid": True,
+                }
+
+        class BlockingPool:
+            def __init__(self):
+                self.started = threading.Event()
+                self.stopped = threading.Event()
+
+            def run(self, *_args, **_kwargs):
+                self.started.set()
+                if not self.stopped.wait(1.0):
+                    raise TimeoutError("test pool was not terminated")
+                raise ProcessPoolUnavailable("pool terminated for detector deactivation")
+
+            def shutdown(self):
+                self.stopped.set()
+                return ()
+
+            def snapshot(self):
+                return {"available": not self.stopped.is_set(), "state": "running"}
+
+        detector = ObjectDetector(
+            lower_hsv=(5, 100, 100),
+            upper_hsv=(20, 255, 255),
+            min_area_percent=1.0,
+        )
+        pipeline = PhysicalPerceptionPipeline(
+            LaneProcessor(),
+            mode="city",
+            config=SimpleNamespace(DEBUG=False, STREAM=False),
+            object_detector=detector,
+        )
+        self.addCleanup(pipeline.shutdown)
+        pool = BlockingPool()
+        pipeline.object_node.process_pool = pool
+        frame = np.zeros((48, 48, 3), dtype=np.uint8)
+        errors = []
+
+        def request_detection():
+            try:
+                pipeline.detect_object(frame)
+            except Exception as exc:
+                errors.append(exc)
+
+        caller = threading.Thread(target=request_detection, daemon=True)
+        caller.start()
+        self.assertTrue(pool.started.wait(1.0))
+
+        pipeline.object_node.deactivate()
+
+        caller.join(1.0)
+        self.assertFalse(caller.is_alive())
+        self.assertTrue(pool.stopped.is_set())
+        self.assertTrue(errors)
+        self.assertTrue(pipeline.object_node._process_pool_fallback)
+
     def test_pool_startup_failure_falls_back_to_existing_detector_thread(self):
         from middleware.adapters import PhysicalPerceptionPipeline
 

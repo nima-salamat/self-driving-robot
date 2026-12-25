@@ -104,7 +104,22 @@ class _SynchronousDetectorNode(Node):
         self._start_worker()
 
     def on_deactivate(self):
+        with self._request_condition:
+            pool_request_in_flight = self._processing_sequence is not None
         self._cancel_pending_requests("detector node deactivated")
+        if pool_request_in_flight and self.process_pool is not None:
+            # One request thread per detector may be blocked in a shared pool
+            # call. Terminating the image-only pool wakes it immediately; all
+            # participating detector nodes then fall back to their own threads.
+            self._process_pool_fallback = True
+            self._process_pool_fallback_reason = (
+                "shared process pool stopped during detector deactivation"
+            )
+            for error in self.process_pool.shutdown():
+                logger.warning(
+                    "%s process-pool shutdown during deactivation: %s",
+                    self.detector_kind, error,
+                )
 
     def on_cleanup(self):
         self._stop_worker()
