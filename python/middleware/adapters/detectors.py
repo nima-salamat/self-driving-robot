@@ -1304,6 +1304,14 @@ class SignDetectionClient:
             )
             return False
 
+    def source_frame_key_for_request(self, request_id):
+        """Return the camera FrameKey associated with one sign-worker request."""
+        if not self.detector_node._valid_request_id(request_id):
+            return None
+        with self._condition:
+            frame_key = self._source_frame_keys.get(request_id)
+            return dict(frame_key) if isinstance(frame_key, dict) else None
+
     def _receive(self, observation):
         debug_frame = self.detector_node.take_debug_result(observation.request_id)
         with self._condition:

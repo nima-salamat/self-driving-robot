@@ -1195,6 +1195,17 @@ class Robot(
                     if tag_id is not None:
                         self.last_tag = tag_id
 
+                self._trace_sign_decision_consumed(
+                    latest_sign[0],
+                    sign_result,
+                    accepted=detection_accepted,
+                    uncertain_stop_candidate=filtered_stop_candidate,
+                    stop_seen=stop_seen,
+                    tag_id=tag_id,
+                    phase=phase_only,
+                    confidence_ok=confidence_ok,
+                )
+
         if phase_only in {None, "monitor"}:
             self._observe_stop_result(stop_seen, detector_kind=detector_kind)
         return tag_id, stop_seen, debug_frame, coordinate

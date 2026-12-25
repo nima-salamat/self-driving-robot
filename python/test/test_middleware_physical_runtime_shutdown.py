@@ -269,6 +269,50 @@ class PhysicalRuntimeShutdownTests(unittest.TestCase):
         self.assertEqual(event["details"]["lane_type"], "both")
         self.assertEqual(event["details"]["source_sequence"], 23)
 
+    def test_sign_decision_consumption_records_exact_detector_capture(self):
+        context = MiddlewareContext(trace_mode="detailed")
+        self.addCleanup(context.shutdown)
+        frame_key = FrameKey("run-sign", "camera-epoch", 31).as_dict()
+
+        class SignClient:
+            def source_frame_key_for_request(self, request_id):
+                return dict(frame_key) if request_id == 77 else None
+
+        runtime = _Runtime()
+        runtime.config = SimpleNamespace()
+        runtime._perception_middleware = SimpleNamespace(
+            closed=False,
+            context=context,
+            trace=context.trace,
+        )
+        runtime.sign_detector = SignClient()
+
+        recorded = runtime._trace_sign_decision_consumed(
+            77,
+            {"text": "STOP", "confidence": 0.91},
+            accepted=False,
+            uncertain_stop_candidate=True,
+            stop_seen=False,
+            tag_id=None,
+            phase="monitor",
+            confidence_ok=False,
+        )
+
+        self.assertTrue(recorded)
+        event = next(
+            item for item in context.trace.snapshot()["events"]
+            if item["event"] == "detector_decision_consumed"
+        )
+        self.assertEqual(event["frame"], frame_key)
+        self.assertEqual(event["stage"], "sign_decision")
+        self.assertEqual(event["outcome"], "uncertain_stop_candidate")
+        self.assertEqual(event["details"]["detector_request_id"], 77)
+        self.assertEqual(event["details"]["label"], "STOP")
+        self.assertFalse(event["details"]["accepted"])
+        self.assertTrue(event["details"]["uncertain_stop_candidate"])
+        self.assertEqual(event["details"]["phase"], "monitor")
+        self.assertFalse(event["details"]["confidence_ok"])
+
     def test_new_camera_capture_clears_previous_motion_safety_context(self):
         events = []
         frame = object()

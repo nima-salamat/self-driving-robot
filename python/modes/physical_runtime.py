@@ -457,6 +457,87 @@ class PhysicalModeRuntimeMixin:
             )
             return None
 
+    def _trace_sign_decision_consumed(
+        self,
+        request_id,
+        sign_result,
+        *,
+        accepted,
+        uncertain_stop_candidate=False,
+        stop_seen=False,
+        tag_id=None,
+        phase=None,
+        confidence_ok=None,
+    ):
+        """Link a mode's sign-filtering decision to the exact async worker input."""
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is None or getattr(pipeline, "closed", True):
+            return False
+        sign_client = getattr(self, "sign_detector", None)
+        key_reader = getattr(sign_client, "source_frame_key_for_request", None)
+        if not callable(key_reader):
+            return False
+        try:
+            frame_key = key_reader(request_id)
+        except Exception:
+            self.runtime_logger.debug(
+                "Could not resolve sign decision FrameKey", exc_info=True
+            )
+            return False
+        if not isinstance(frame_key, dict):
+            return False
+
+        trace = getattr(pipeline, "trace", None)
+        record = getattr(trace, "record", None)
+        if not callable(record):
+            return False
+        label = (
+            sign_result.get("text", "")
+            if isinstance(sign_result, dict) else ""
+        )
+        decision = (
+            "accepted" if accepted
+            else "uncertain_stop_candidate" if uncertain_stop_candidate
+            else "rejected"
+        )
+        details = {
+            "frame_role": "decision_input_consumed",
+            "detector": "sign",
+            "detector_request_id": request_id,
+            "decision": decision,
+            "accepted": bool(accepted),
+            "uncertain_stop_candidate": bool(uncertain_stop_candidate),
+            "stop_seen": bool(stop_seen),
+            "label": str(label)[:64],
+        }
+        if isinstance(tag_id, int) and not isinstance(tag_id, bool):
+            details["tag_id"] = tag_id
+        if isinstance(phase, str):
+            details["phase"] = phase[:32]
+        if isinstance(confidence_ok, bool):
+            details["confidence_ok"] = confidence_ok
+        try:
+            runtime_context = getattr(pipeline, "context", None)
+            clock = getattr(runtime_context, "clock", None)
+            timestamp_ns = (
+                clock.now_ns()
+                if callable(getattr(clock, "now_ns", None))
+                else time.monotonic_ns()
+            )
+            return bool(record(
+                "detector_decision_consumed",
+                frame_key=frame_key,
+                stage="sign_decision",
+                timestamp_ns=timestamp_ns,
+                outcome=decision,
+                details=details,
+            ))
+        except Exception:
+            self.runtime_logger.debug(
+                "Could not record sign decision consumption", exc_info=True
+            )
+            return False
+
     def _detect_apriltag(self, frame, debug_frame=None):
         pipeline = getattr(self, "_perception_middleware", None)
         if pipeline is not None and not pipeline.closed and pipeline.apriltag_client is not None:
