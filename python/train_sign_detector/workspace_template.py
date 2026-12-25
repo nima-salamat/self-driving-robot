@@ -682,7 +682,12 @@ async function pollFrame(){
   image.onload=()=>{
    // A JPEG request may finish after the user starts drawing. Never replace
    // the visible source frame while a crop is being made.
-   if(requestingTestFrame!==testMode||drawing||selection&&!requestingTestFrame){
+   if(
+    requestingTestFrame!==testMode
+    || drawing
+    || selection&&!requestingTestFrame
+    || (frameSequence&&sequence<frameSequence)
+   ){
     URL.revokeObjectURL(nextUrl);
     if(Number(sequence)!==Number(selectionSequence))releaseFramePin(sequence);
     return;
@@ -714,7 +719,10 @@ async function pollFrame(){
    drawSelection();
    if(oldUrl)URL.revokeObjectURL(oldUrl);
   };
-  image.onerror=()=>URL.revokeObjectURL(nextUrl);
+  image.onerror=()=>{
+   URL.revokeObjectURL(nextUrl);
+   if(Number(sequence)!==Number(selectionSequence))releaseFramePin(sequence);
+  };
   image.src=nextUrl;
  }catch(error){
   if(!requestingTestFrame&&!$("camera_frame").naturalWidth)$("frame_placeholder").style.display="grid";
