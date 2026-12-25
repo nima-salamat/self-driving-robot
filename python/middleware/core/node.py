@@ -3,10 +3,12 @@ from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
+import math
 import threading
 import re
 import time
 
+from ..runtime.callback_gate import CallbackGate, CallbackQuiescenceTimeout
 from .names import normalize_namespace, resolve_name
 
 
@@ -33,6 +35,9 @@ def _serialize_lifecycle_transition(method):
     """Serialize lifecycle methods without holding a lock through user work."""
     @wraps(method)
     def serialized(self, *args, **kwargs):
+        gate = getattr(self, "_callback_gate", None)
+        if gate is not None:
+            gate.ensure_not_in_callback()
         owner = threading.get_ident()
         with self._lifecycle_condition:
             if self._lifecycle_transition_owner == owner:
@@ -50,7 +55,19 @@ def _serialize_lifecycle_transition(method):
 
 
 class Node:
-    def __init__(self, name, bus, *, namespace="/", remappings=None):
+    def __init__(
+        self, name, bus, *, namespace="/", remappings=None,
+        callback_quiescence_timeout_s=5.0,
+    ):
+        if (
+            isinstance(callback_quiescence_timeout_s, bool)
+            or not isinstance(callback_quiescence_timeout_s, (int, float))
+            or not math.isfinite(callback_quiescence_timeout_s)
+            or callback_quiescence_timeout_s < 0
+        ):
+            raise ValueError("callback_quiescence_timeout_s must be a finite non-negative number")
+        self.callback_quiescence_timeout_s = float(callback_quiescence_timeout_s)
+        self._callback_gate = CallbackGate()
         self._lifecycle_condition = threading.Condition(threading.RLock())
         self._lifecycle_transition_owner = None
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
@@ -180,6 +197,7 @@ class Node:
             topic, message_type, callback, qos,
             schema_name=schema_name, schema_version=schema_version,
         )
+        subscription._callback_gate = self._callback_gate
         self._subscriptions.append(subscription)
         return subscription
 
@@ -198,6 +216,7 @@ class Node:
             max_consecutive_failures=max_consecutive_failures,
         )
         timer._set_enabled(False)
+        timer._callback_gate = self._callback_gate
         self._timers.append(timer)
         return timer
 
@@ -305,6 +324,7 @@ class Node:
                 self.actions._set_enabled(name, True)
             self._set_timers_enabled(True)
             self.state = LifecycleState.ACTIVE
+            self._callback_gate.open()
         except Exception as exc:
             self._fail_and_cleanup(exc)
             self._record_transition("activate", previous, False, exc)
@@ -315,13 +335,17 @@ class Node:
     def deactivate(self):
         previous = self.state
         self._require(LifecycleState.ACTIVE)
+        self._callback_gate.close()
         self._set_timers_enabled(False)
         for subscription in self._subscriptions:
             subscription._set_enabled(False)
             subscription.clear()
         self._set_communication_enabled(False)
         try:
+            self._wait_for_callback_quiescence()
             self.on_deactivate()
+        except CallbackQuiescenceTimeout as exc:
+            self._fail_quiescence_transition("deactivate", previous, exc)
         except Exception as exc:
             self._fail_and_cleanup(exc)
             self._record_transition("deactivate", previous, False, exc)
@@ -337,7 +361,10 @@ class Node:
         self._require(LifecycleState.INACTIVE)
         self._disable_entities(clear=True)
         try:
+            self._wait_for_callback_quiescence()
             self.on_cleanup()
+        except CallbackQuiescenceTimeout as exc:
+            self._fail_quiescence_transition("cleanup", previous, exc)
         except Exception as exc:
             self._fail_and_cleanup(exc)
             self._record_transition("cleanup", previous, False, exc)
@@ -352,6 +379,10 @@ class Node:
             return
         previous = self.state
         self._disable_entities(clear=True)
+        try:
+            self._wait_for_callback_quiescence()
+        except CallbackQuiescenceTimeout as exc:
+            self._fail_quiescence_transition("shutdown", previous, exc)
         error = None
         try:
             if not self._shutdown_called:
@@ -400,10 +431,38 @@ class Node:
     def on_shutdown(self):
         pass
 
+    def _wait_for_callback_quiescence(self):
+        """Wait until every admitted subscription/timer callback has returned."""
+        return self._callback_gate.wait_for_idle(
+            self.callback_quiescence_timeout_s
+        )
+
+    def _fail_quiescence_transition(self, transition, previous_state, error):
+        """Fail closed without releasing resources still reachable by a callback."""
+        for publisher in self._publishers:
+            try:
+                publisher._set_enabled(False)
+            except Exception as exc:
+                self.cleanup_errors.append(
+                    f"disable publisher {publisher.topic}: {type(exc).__name__}: {exc}"
+                )
+        self.state = LifecycleState.ERROR
+        self._error_recovery_safe = False
+        self._record_transition(transition, previous_state, False, error)
+        raise error
+
     def _fail_and_cleanup(self, error):
         self.state = LifecycleState.ERROR
         cleanup_error_count = len(self.cleanup_errors)
         self._disable_entities(clear=True)
+        try:
+            self._wait_for_callback_quiescence()
+        except CallbackQuiescenceTimeout as exc:
+            self.cleanup_errors.append(
+                f"callback quiescence before error cleanup: {type(exc).__name__}: {exc}"
+            )
+            self._error_recovery_safe = False
+            return
         try:
             self.on_error(error)
         except Exception as exc:
@@ -478,6 +537,7 @@ class Node:
         self._action_names.clear()
 
     def _disable_entities(self, *, clear):
+        self._callback_gate.close()
         self._set_timers_enabled(False)
         for publisher in self._publishers:
             try:

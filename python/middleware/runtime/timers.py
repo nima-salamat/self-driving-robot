@@ -45,6 +45,7 @@ class Timer:
         self.consecutive_failures = 0
         self.last_error = None
         self.last_duration_ns = 0
+        self._callback_gate = None
 
     @property
     def enabled(self):
@@ -63,6 +64,16 @@ class Timer:
         self._enabled = enabled
 
     def dispatch_if_due(self):
+        gate = self._callback_gate
+        if gate is not None and not gate.enter():
+            return False
+        try:
+            return self._dispatch_if_due_admitted()
+        finally:
+            if gate is not None:
+                gate.leave()
+
+    def _dispatch_if_due_admitted(self):
         if not self._enabled or self.closed:
             return False
         now = self.clock.now_ns()

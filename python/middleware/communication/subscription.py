@@ -18,6 +18,7 @@ class Subscription:
     schema_version: str | None = None
     clock: object = field(default_factory=SystemClock, repr=False)
     _bus: object = field(default=None, repr=False)
+    _callback_gate: object = field(default=None, init=False, repr=False)
     _enabled: bool = field(default=False, init=False, repr=False)
     _queue: object = field(default_factory=deque, init=False, repr=False)
     _lock: object = field(default_factory=threading.RLock, init=False, repr=False)
@@ -255,6 +256,16 @@ class Subscription:
         return None
 
     def dispatch_one(self):
+        gate = self._callback_gate
+        if gate is not None and not gate.enter():
+            return False
+        try:
+            return self._dispatch_one_admitted()
+        finally:
+            if gate is not None:
+                gate.leave()
+
+    def _dispatch_one_admitted(self):
         message = self.take()
         if message is None:
             return False
