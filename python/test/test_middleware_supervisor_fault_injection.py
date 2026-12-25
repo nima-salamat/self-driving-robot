@@ -13,6 +13,124 @@ class SupervisorCallbackFaultInjectionTests(unittest.TestCase):
             time.sleep(0.001)
         self.assertTrue(predicate(), "condition was not reached before timeout")
 
+    def test_closed_callback_gate_is_a_supervisor_health_fault_and_subtree_recovers(self):
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor")
+        planner = context.create_node("planner", dependencies=("sensor",))
+        context.start()
+
+        sensor._callback_gate.close()
+        snapshot = context.supervisor.snapshot()
+        self.assertFalse(snapshot["started"])
+        self.assertFalse(snapshot["nodes"]["/sensor"]["callbacks_accepting"])
+        self.assertEqual(snapshot["nodes"]["/sensor"]["callbacks_in_flight"], 0)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+
+        faults = context.supervisor.check_health()
+        self.assertEqual(faults, ("/sensor",))
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+        self.assertTrue(any(
+            item[1] == "/sensor" and item[2] == "callback_gate_closed"
+            for item in context.supervisor.snapshot()["faults"]
+        ))
+
+        recovered = context.supervisor.recover_subtree("sensor")
+        self.assertEqual(recovered, ("/sensor", "/planner"))
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
+    def test_recover_subtree_rolls_back_earlier_nodes_when_later_activation_fails(self):
+        class FailOnceNode(Node):
+            def __init__(self, name, bus, **kwargs):
+                super().__init__(name, bus, **kwargs)
+                self.fail_next_activation = False
+
+            def on_activate(self):
+                if self.fail_next_activation:
+                    self.fail_next_activation = False
+                    raise RuntimeError("injected dependent activation failure")
+
+        context = MiddlewareContext(clock=ManualClock(0))
+        sensor = context.create_node("sensor")
+        planner = context.create_node(
+            "planner",
+            dependencies=("sensor",),
+            node_class=FailOnceNode,
+        )
+        context.start()
+        context.supervisor.report_fault("sensor", "camera stream stopped")
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.INACTIVE)
+
+        planner.fail_next_activation = True
+        with self.assertRaisesRegex(RuntimeError, "injected dependent activation failure"):
+            context.supervisor.recover_subtree("sensor")
+
+        self.assertEqual(sensor.state, LifecycleState.INACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ERROR)
+        self.assertFalse(sensor._callback_gate.accepting)
+        self.assertFalse(planner._callback_gate.accepting)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+        self.assertEqual(
+            context.supervisor._faulting,
+            {"/sensor", "/planner"},
+        )
+        self.assertTrue(any(
+            item[1] == "recovery_failed"
+            for item in context.supervisor.snapshot()["faults"]
+        ))
+
+        recovered = context.supervisor.recover_subtree("sensor")
+        self.assertEqual(recovered, ("/sensor", "/planner"))
+        self.assertEqual(sensor.state, LifecycleState.ACTIVE)
+        self.assertEqual(planner.state, LifecycleState.ACTIVE)
+        self.assertTrue(context.supervisor.snapshot()["started"])
+        self.assertFalse(context.supervisor._faulting)
+        context.shutdown()
+
+    def test_failed_startup_records_rollback_failure_for_started_nodes(self):
+        class RollbackFailureNode(Node):
+            def __init__(self, name, bus, **kwargs):
+                super().__init__(name, bus, **kwargs)
+                self.fail_next_deactivation = True
+
+            def on_deactivate(self):
+                if self.fail_next_deactivation:
+                    self.fail_next_deactivation = False
+                    raise RuntimeError("injected rollback deactivate failure")
+
+        class StartupFailureNode(Node):
+            def on_activate(self):
+                raise RuntimeError("injected startup failure")
+
+        context = MiddlewareContext(clock=ManualClock(0))
+        first = context.create_node("first", node_class=RollbackFailureNode)
+        context.create_node("second", node_class=StartupFailureNode)
+
+        with self.assertRaisesRegex(RuntimeError, "injected startup failure"):
+            context.start()
+
+        self.assertEqual(first.state, LifecycleState.ERROR)
+        self.assertTrue(first._error_recovery_safe)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+        faults = context.supervisor.snapshot()["faults"]
+        self.assertTrue(any(
+            item[1] == "startup_rollback_failed"
+            and "/first" in item[2]
+            and "injected rollback deactivate failure" in item[2]
+            for item in faults
+        ))
+        self.assertTrue(any(item[1] == "startup_failed" for item in faults))
+
+        recovered = context.supervisor.recover("first")
+        self.assertEqual(recovered, LifecycleState.ACTIVE)
+        self.assertFalse(context.supervisor.snapshot()["started"])
+        context.shutdown()
+
     def test_callback_fault_request_fails_fast_without_partial_supervisor_mutation(self):
         context = MiddlewareContext(clock=ManualClock(0))
         source = context.create_node("source")
