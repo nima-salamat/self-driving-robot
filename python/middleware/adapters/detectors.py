@@ -55,7 +55,7 @@ class _SynchronousDetectorNode(Node):
 
     def __init__(
         self, name, bus, *, detector, request_topic, result_topic=None,
-        max_frame_age_ns=250_000_000, process_pool=None,
+        max_frame_age_ns=250_000_000, process_pool=None, latest_only=False,
         namespace="/", remappings=None,
     ):
         super().__init__(name, bus, namespace=namespace, remappings=remappings)
@@ -69,8 +69,11 @@ class _SynchronousDetectorNode(Node):
             raise ValueError("max_frame_age_ns must be a positive integer")
         if process_pool is not None and not callable(getattr(process_pool, "run", None)):
             raise TypeError("process_pool must provide run() or be None")
+        if not isinstance(latest_only, bool):
+            raise TypeError("latest_only must be bool")
         self.detector = detector
         self.process_pool = process_pool
+        self.latest_only = latest_only
         self._process_pool_fallback = False
         self._process_pool_fallback_reason = None
         self.max_frame_age_ns = max_frame_age_ns
@@ -187,6 +190,7 @@ class _SynchronousDetectorNode(Node):
             )
             return
 
+        superseded = []
         with self._request_condition:
             if (
                 not self._worker_active
@@ -196,27 +200,47 @@ class _SynchronousDetectorNode(Node):
                 rejected = RuntimeError(
                     f"{self.detector_kind} detector worker is not active"
                 )
-            elif len(self._pending_requests) >= self.REQUEST_QUEUE_DEPTH:
-                rejected = RuntimeError(
-                    f"{self.detector_kind} detector queue is full "
-                    f"(limit {self.REQUEST_QUEUE_DEPTH})"
-                )
-                if self.metrics is not None:
-                    self.metrics.try_increment(
-                        f"perception.{self.detector_kind}.queue_rejected"
-                    )
             else:
                 rejected = None
-                self._pending_requests.append(request)
-                if self.metrics is not None:
-                    self.metrics.try_set_gauge(
-                        f"perception.{self.detector_kind}.queue_depth",
-                        len(self._pending_requests),
+                if self.latest_only:
+                    while self._pending_requests:
+                        old_request = self._pending_requests.popleft()
+                        old_sequence = old_request.header.sequence
+                        self._mark_cancelled_locked(old_sequence)
+                        superseded.append(old_sequence)
+                elif len(self._pending_requests) >= self.REQUEST_QUEUE_DEPTH:
+                    rejected = RuntimeError(
+                        f"{self.detector_kind} detector queue is full "
+                        f"(limit {self.REQUEST_QUEUE_DEPTH})"
                     )
-                self._request_condition.notify()
+                    if self.metrics is not None:
+                        self.metrics.try_increment(
+                            f"perception.{self.detector_kind}.queue_rejected"
+                        )
+                if rejected is None:
+                    self._pending_requests.append(request)
+                    if self.metrics is not None:
+                        self.metrics.try_set_gauge(
+                            f"perception.{self.detector_kind}.queue_depth",
+                            len(self._pending_requests),
+                        )
+                    self._request_condition.notify()
 
         if rejected is not None:
             self._notify_request_error(sequence, rejected)
+        for old_sequence in superseded:
+            self._notify_request_error(
+                old_sequence,
+                PerceptionFrameRejected(
+                    "superseded",
+                    sequence=old_sequence,
+                    terminal_status="superseded",
+                    message=(
+                        f"{self.detector_kind} request {old_sequence} was replaced "
+                        "before inference started"
+                    ),
+                ),
+            )
 
     def _worker_loop(self):
         while True:
@@ -918,6 +942,15 @@ class _SynchronousDetectorClient:
                     ),
                 ) from exc
 
+            if observation.header.timestamp_ns != timestamp_ns:
+                raise PerceptionFrameRejected(
+                    "detector_source_timestamp_mismatch",
+                    sequence=sequence,
+                    message=(
+                        f"{self.detector_kind} result timestamp does not match "
+                        "the source camera capture"
+                    ),
+                )
             result_freshness = FreshnessGuard.check_header(
                 observation.header,
                 now_ns=clock.now_ns(),

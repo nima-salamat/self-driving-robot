@@ -716,6 +716,7 @@ class PhysicalPerceptionPipeline:
                         "request_topic": "/perception/apriltag/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
                         "process_pool": self._process_pool_for("apriltag"),
+                        "latest_only": self.async_enabled,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -732,6 +733,7 @@ class PhysicalPerceptionPipeline:
                         "request_topic": "/perception/traffic_light/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
                         "process_pool": self._process_pool_for("traffic_light"),
+                        "latest_only": self.async_enabled,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )
@@ -748,6 +750,7 @@ class PhysicalPerceptionPipeline:
                         "request_topic": "/perception/object/requests",
                         "max_frame_age_ns": options.max_frame_age_ns,
                         "process_pool": self._process_pool_for("object"),
+                        "latest_only": self.async_enabled,
                     },
                     dependencies=(self.camera_node.fully_qualified_name,),
                 )

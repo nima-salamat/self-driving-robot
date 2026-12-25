@@ -76,6 +76,55 @@ class AsyncFrameSessionTests(unittest.TestCase):
         self.assertTrue(future.cancelled())
 
 
+    def test_async_detector_node_replaces_queued_requests_with_latest_frame(self):
+        from middleware.adapters.detectors import ObjectDetectionNode
+        from middleware.messages import ImageDetectionRequest, MessageHeader
+        from middleware.pipeline import PerceptionFrameRejected
+        from middleware import TopicBus
+
+        class Detector:
+            def detect(self, frame):
+                return False, 0.0, None
+
+        node = ObjectDetectionNode(
+            "object", TopicBus(), detector=Detector(),
+            request_topic="/object/requests", latest_only=True,
+        )
+        node._worker_active = True
+        node._worker_stop = False
+        received_errors = []
+        node.set_request_error_handler(
+            lambda sequence, error: received_errors.append((sequence, error))
+        )
+
+        def request(sequence):
+            return ImageDetectionRequest(
+                header=MessageHeader(
+                    timestamp_ns=sequence,
+                    sequence=sequence,
+                    frame_id="camera",
+                    source_node="/test/camera",
+                    valid=True,
+                    source_epoch="test-epoch",
+                ),
+                detector="object",
+                frame=np.zeros((4, 4, 3), dtype=np.uint8),
+            )
+
+        try:
+            node._on_request(request(1))
+            node._on_request(request(2))
+            self.assertEqual(
+                [item.header.sequence for item in node._pending_requests], [2]
+            )
+            self.assertEqual(len(received_errors), 1)
+            self.assertEqual(received_errors[0][0], 1)
+            self.assertIsInstance(received_errors[0][1], PerceptionFrameRejected)
+            self.assertEqual(received_errors[0][1].terminal_status, "superseded")
+        finally:
+            node._worker_active = False
+            node._worker_stop = True
+
 class AsyncPipelineIntegrationTests(unittest.TestCase):
     def test_apriltag_starts_before_lane_worker_finishes(self):
         detector_started = threading.Event()
