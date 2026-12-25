@@ -357,7 +357,7 @@ class SignDatasetWorkspaceServer:
             while len(self._served_frames) > 8:
                 self._served_frames.popitem(last=False)
 
-    def pin_frame(self, sequence):
+    def pin_frame(self, sequence, *, source_frame=None):
         """Keep one displayed camera frame stable while the user labels its crop."""
         with self._condition:
             self._expire_pinned_frames_locked()
@@ -366,15 +366,19 @@ class SignDatasetWorkspaceServer:
             if existing is not None:
                 self._pinned_frames[sequence] = (time.monotonic(), existing[1])
                 return True
-            # Prefer the JPEG-backed snapshot actually delivered to the browser.
-            served = self._served_frames.get(sequence)
-            frame = (
+            # The API passes the source reference captured atomically with the
+            # preview bytes. This avoids a race where the encoder advances
+            # between the response snapshot and pin creation.
+            frame = source_frame
+            served = self._served_frames.get(sequence) if frame is None else None
+            if frame is None:
+                frame = (
                 cv2.imdecode(
                     np.frombuffer(served[1], dtype=np.uint8),
                     cv2.IMREAD_COLOR,
                 )
-                if served is not None else None
-            )
+                    if served is not None else None
+                )
             if (
                 frame is None
                 and self._preview_sequence == sequence
@@ -1097,13 +1101,14 @@ class SignDatasetWorkspaceServer:
                 width = self._preview_width
                 height = self._preview_height
                 encoded_fps = self._preview_encoded_fps
+                source_frame = self._preview_source_frame
             if jpeg is None or sequence is None:
                 return jsonify(success=False, message="Waiting for the preview encoder."), 503
 
             # Pin the exact full-resolution source associated with this preview.
             # The next browser poll releases the old sequence, so idle browsing
             # retains only a tiny bounded number of raw frames.
-            if not self.pin_frame(sequence):
+            if not self.pin_frame(sequence, source_frame=source_frame):
                 return jsonify(
                     success=False,
                     message="The source frame expired before it could be pinned.",
