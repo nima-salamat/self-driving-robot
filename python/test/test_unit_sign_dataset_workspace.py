@@ -633,10 +633,11 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 scripts = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
                 self.assertEqual(len(scripts), 1)
                 self.assertNotIn("framePinReady", scripts[0])
-                self.assertNotIn("/pin", scripts[0])
+                self.assertIn('function releaseFramePin(sequence)', scripts[0])
+                self.assertIn('method:"DELETE"', scripts[0])
                 self.assertIn('$("cancel_crop").onclick=', scripts[0])
                 self.assertIn("resumeLiveStream();", scripts[0])
-                self.assertIn('const valid=w>=8&&h>=8&&Number.isInteger(selectionSequence)', scripts[0])
+                self.assertIn('const valid=w>=20&&h>=20&&Number.isInteger(selectionSequence)', scripts[0])
                 self.assertIn('post("/api/train",{})', scripts[0])
                 self.assertIn('post("/api/test/start",{})', scripts[0])
                 self.assertIn('post("/api/test/stop",{})', scripts[0])
@@ -1077,8 +1078,10 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             self.assertFalse(any(seq == sequence for seq, _ in workspace._frames))
 
             selections = (
-                (1, {"x1": 8, "y1": 8, "x2": 34, "y2": 34}, displayed[8:34, 8:34]),
-                (2, {"x1": 42, "y1": 8, "x2": 68, "y2": 34}, displayed[8:34, 42:68]),
+                # Saved crops must come from the pinned full-resolution source,
+                # not the lossy downscaled JPEG used by the browser preview.
+                (1, {"x1": 8, "y1": 8, "x2": 34, "y2": 34}, original[8:34, 8:34]),
+                (2, {"x1": 42, "y1": 8, "x2": 68, "y2": 34}, original[8:34, 42:68]),
             )
             for class_id, bbox, expected_crop in selections:
                 response = client.post(
