@@ -930,6 +930,11 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             ).get_json()["test"]
             self.assertTrue(status["enabled"])
             self.assertTrue(status["hide_reject_error"])
+            self.assertTrue(status["temporal_tracking_enabled"])
+            self.assertEqual(status["temporal_tracking_status"], "enabled")
+            self.assertIsNotNone(status["inference_ms"])
+            self.assertGreaterEqual(status["inference_ms"], 0.0)
+            self.assertIsNotNone(status["mean_inference_ms"])
             self.assertTrue(workspace._test_detector.hide_rejected_debug)
             self.assertEqual(status["model_type"], "svm")
             self.assertEqual(status["detections"][0]["label"], "STOP")
