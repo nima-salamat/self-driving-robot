@@ -95,6 +95,15 @@ The sign process defaults to one ONNX intra-op thread to leave more CPU time for
 
 See [Performance and frame freshness](../docs/PERFORMANCE.md) for the process layout, measurement workflow and current limitations.
 
+## Stream preview performance
+
+City Stream previews default to 4 FPS and are demand-driven. A bounded one-frame
+queue drops old previews, and the renderer pauses after 2.5 seconds without a
+browser frame request. This keeps closing or hiding the dashboard from consuming
+ongoing CPU in the City control runtime. With `--performance`, compare
+`debug_stream` (overlay rendering) and `stream_encode` (JPEG encoding) before
+raising `STREAM_PREVIEW_FPS` above its default.
+
 ## Stream request logging
 
 The stream's HTTP access lines are disabled by default to avoid console-I/O
