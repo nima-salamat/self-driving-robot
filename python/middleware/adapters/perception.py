@@ -130,6 +130,8 @@ class LanePerceptionNode(Node):
         self._last_processing_duration_ns = None
         self._last_processing_outcome = None
         self._last_frame_age_ns = None
+        self._last_frame_rejection_log_at = 0.0
+        self._frame_rejections_since_log = 0
         self._callback_error_handler = None
         self.last_processed_sequence = None
         self.last_error_sequence = None
@@ -363,6 +365,41 @@ class LanePerceptionNode(Node):
                 "Lane perception worker shutdown failed: " + "; ".join(errors)
             )
 
+    def _log_expected_frame_rejection(self, exc, sequence):
+        """Summarize expected freshness rejects instead of writing a traceback per frame."""
+        reason = str(getattr(exc, "reason", None) or exc)
+        if reason != "source_age_exceeded":
+            logger.debug(
+                "Lane frame %s was rejected by the perception pipeline: %s",
+                sequence,
+                reason,
+            )
+            return
+
+        self._frame_rejections_since_log += 1
+        now = time.monotonic()
+        if now - self._last_frame_rejection_log_at < 5.0:
+            return
+
+        count = self._frame_rejections_since_log
+        self._frame_rejections_since_log = 0
+        self._last_frame_rejection_log_at = now
+        age_ns = self._last_frame_age_ns
+        age_ms = (
+            max(0.0, float(age_ns) / 1_000_000.0)
+            if isinstance(age_ns, (int, float))
+            else None
+        )
+        logger.warning(
+            "Lane frames are being rejected as stale (count=%d in the last "
+            "5s, latest_sequence=%s, latest_age_ms=%s, max_age_ms=%.1f). "
+            "Motion remains held until fresh perception recovers.",
+            count,
+            sequence,
+            f"{age_ms:.1f}" if age_ms is not None else "unknown",
+            self.max_frame_age_ns / 1_000_000.0,
+        )
+
     def _worker_loop(self, stop_event):
         while not stop_event.is_set():
             pending = self._worker_mailbox.take(timeout=0.05)
@@ -405,6 +442,13 @@ class LanePerceptionNode(Node):
                     outcome = "failed"
                 elif self.last_processed_sequence != sequence:
                     outcome = "cancelled_or_superseded"
+            except PerceptionFrameRejected as exc:
+                outcome = f"{type(exc).__name__}: {exc}"[:300]
+                if self.metrics is not None:
+                    self.metrics.try_increment(
+                        "perception.worker_rejected_frames"
+                    )
+                self._log_expected_frame_rejection(exc, sequence)
             except Exception as exc:
                 outcome = f"{type(exc).__name__}: {exc}"[:300]
                 logger.exception(
