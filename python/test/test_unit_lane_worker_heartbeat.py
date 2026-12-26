@@ -16,6 +16,7 @@ class LaneWorkerHeartbeatTests(unittest.TestCase):
             MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=timeout_ns,
         )
         node._worker_condition = threading.Condition()
+        node.state = SimpleNamespace(value="active")
         node._worker_active = True
         node._stopping = False
         node._heartbeat_stop_event = threading.Event()
@@ -50,6 +51,19 @@ class LaneWorkerHeartbeatTests(unittest.TestCase):
             node._stop_heartbeat()
             release_inference.set()
             inference_thread.join(timeout=0.5)
+
+    def test_activation_window_does_not_count_as_heartbeat_failure(self):
+        node = self.make_node(interval_s=0.01, timeout_ns=100_000_000)
+        node.state = SimpleNamespace(value="inactive")
+        node._start_heartbeat()
+        try:
+            time.sleep(0.04)
+            node.heartbeat.assert_not_called()
+            node.state.value = "active"
+            time.sleep(0.05)
+            self.assertGreaterEqual(node.heartbeat.call_count, 2)
+        finally:
+            node._stop_heartbeat()
 
     def test_heartbeat_stops_when_the_managed_worker_exits(self):
         node = self.make_node(worker_alive=False, interval_s=0.01)
