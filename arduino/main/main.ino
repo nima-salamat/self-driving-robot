@@ -851,6 +851,7 @@ bool serialOverflow = false;
 bool stringComplete = false;
 
 bool emergencyStopActive = false;
+bool hostAdaptiveModeBeforeForceStop = false;
 uint8_t lastKeyMask = 0;
 
 /* =========================
@@ -1420,7 +1421,13 @@ void enterForceStop() {
   if (emergencyStopActive) return;
   hostStopRequestedBeforeForceStop = hostStopRequested;
   emergencyStopActive = true;
-  if (hostAdaptiveMode) adaptiveWatchdogLatched = true;
+
+  // The hardware E-stop itself blocks all motion while pressed. Do not create
+  // a second watchdog fault merely because adaptive mode was active; that
+  // synthetic latch used to survive the RESUME key and permanently reject
+  // MOTION ENABLE. Preserve the prior mode and restore it only when no
+  // independent safety latch was already present.
+  hostAdaptiveModeBeforeForceStop = hostAdaptiveMode;
   hostAdaptiveMode = false;
   hostStopRequested = true;
   abortHardcodeSequence();
@@ -1449,6 +1456,8 @@ void exitForceStop() {
       !frontSensorFaultLatched &&
       !directMotorStartFaultLatched;
   hostStopRequested = !canResumeHostMotion;
+  hostAdaptiveMode = canResumeHostMotion && hostAdaptiveModeBeforeForceStop;
+  hostAdaptiveModeBeforeForceStop = false;
   hostStopRequestedBeforeForceStop = false;
   clearSerialBuffers();
   panel.clearPanel();
