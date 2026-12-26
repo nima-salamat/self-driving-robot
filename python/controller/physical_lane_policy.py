@@ -252,10 +252,26 @@ class PhysicalLanePolicy:
                 getattr(self.config, "LANE_LOSS_MAX_SECONDS", 0.2),
                 0.2, 0.0, 1.0,
             )
+            city_bounded_continue = (
+                str(getattr(self.config, "MODE", "city")).lower() == "city"
+                and bool(getattr(
+                    self.config, "CITY_CONTINUE_ON_LANE_LOSS", False
+                ))
+            )
+            if city_bounded_continue:
+                # Explicit operator opt-in: tolerate a short dropout at the
+                # configured reduced PWM, using only the last acknowledged
+                # steering angle. This never permits startup without lane
+                # acquisition and never removes camera freshness checks.
+                loss_limit = max(loss_limit, 1.0)
             diagnostics["lane_loss_limit_ms"] = round(loss_limit * 1000.0, 2)
+            last_good_age_limit = max_age + (
+                loss_limit if city_bounded_continue else 0.0
+            )
+            diagnostics["city_bounded_continue_enabled"] = city_bounded_continue
             within_bounded_recovery = (
                 now - self.loss_started_at <= loss_limit
-                and now - self.last_good_at <= max_age
+                and now - self.last_good_at <= last_good_age_limit
             )
             if within_bounded_recovery:
                 state = "SHORT_TEMPORARY_LOSS"
