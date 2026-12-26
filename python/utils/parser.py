@@ -282,6 +282,18 @@ def parse_args(argv=None):
         default=None,
         help="City only: keep the strict bounded lane-loss stop policy.",
     )
+    parser.add_argument(
+        "--city-relaxed-perception-test",
+        dest="city_relaxed_perception_test",
+        action="store_true",
+        default=False,
+        help=(
+            "City bench-test profile: continue with the last acknowledged "
+            "steering angle at a low capped speed when lane geometry is missing "
+            "or a recoverable lane request times out. Fresh camera frames and "
+            "Arduino/firmware emergency interlocks remain mandatory."
+        ),
+    )
 
     parser.add_argument(
         "--upload-arduino",
