@@ -116,7 +116,7 @@ class RuntimeExecutionConfig:
             if sign_backend != "process":
                 raise ValueError(
                     "--sign-intra-op-threads requires sign_backend='process' "
-                    "(select --sign-execution process or use --multiprocess)"
+                    "(select --sign-execution process, --process-pool, or --multiprocess)"
                 )
             if (
                 isinstance(sign_threads, bool)
