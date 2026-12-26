@@ -155,6 +155,31 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertEqual(config.ENCODER_ROAD_ANGLE_MAX_DEG, 20.0)
         _validate_opt_in_features(config, override_args)
 
+    def test_hardware_force_stop_resume_does_not_leave_synthetic_adaptive_watchdog_latch(self):
+        firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(
+            encoding="utf-8"
+        )
+        enter_start = firmware.index("void enterForceStop() {")
+        exit_start = firmware.index("void exitForceStop() {", enter_start)
+        buttons_start = firmware.index("void handleTmButtons() {", exit_start)
+        enter_block = firmware[enter_start:exit_start]
+        exit_block = firmware[exit_start:buttons_start]
+
+        self.assertIn(
+            "hostAdaptiveModeBeforeForceStop = hostAdaptiveMode;",
+            enter_block,
+        )
+        self.assertNotIn(
+            "adaptiveWatchdogLatched = true;",
+            enter_block,
+        )
+        self.assertIn(
+            "hostAdaptiveMode = canResumeHostMotion && hostAdaptiveModeBeforeForceStop;",
+            exit_block,
+        )
+        self.assertIn("!adaptiveWatchdogLatched", exit_block)
+        self.assertIn("!adaptiveEmergencyLatched", exit_block)
+
     def test_selected_fix_firmware_reports_cumulative_pulses_and_hardcode_progress(self):
         firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(encoding="utf-8")
         for required in (
