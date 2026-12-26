@@ -2,5 +2,5 @@
   "schema_version": 1,
   "camera_backend": "in-process",
   "sign_backend": "thread",
-  "sign_intra_op_threads": 2
+  "sign_intra_op_threads": 1
 }
