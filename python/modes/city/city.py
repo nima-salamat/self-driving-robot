@@ -333,7 +333,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             return ProcessSignDetector(
                 method,
                 intra_op_num_threads=getattr(
-                    config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
+                    config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 1
                 ),
                 svm_temporal_tracking_enabled=temporal_tracking,
                 max_frame_bytes=max(1, frame_width * frame_height * 3),
