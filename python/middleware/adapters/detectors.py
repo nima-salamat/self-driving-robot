@@ -1314,6 +1314,63 @@ class SignDetectionNode(Node):
         with self._command_lock:
             return command_id in self._cancelled_commands
 
+    def _require_active_worker_locked(self):
+        if not self._commands_enabled or getattr(self.state, "value", str(self.state)) != "active":
+            raise RuntimeError("sign detector node is not active")
+        worker = self.worker
+        if worker is None:
+            raise RuntimeError("sign detector has not been configured")
+        return worker
+
+    def submit_frame(
+        self, frame, debug_frame=None, confidence_threshold=None,
+        target_sign_types=None, frame_captured_at=None,
+    ):
+        """Submit to the async sign worker without waiting for Executor dispatch.
+
+        The mode loop already owns the captured frame and this adapter is in the
+        same process. Going through a topic and then blocking for a command ACK
+        adds no inference isolation; it only makes the control loop dependent on
+        Executor scheduling. Worker.submit() is the bounded, non-blocking handoff.
+        """
+        with self._command_lock:
+            worker = self._require_active_worker_locked()
+            options = {}
+            if confidence_threshold is not None:
+                options["confidence_threshold"] = confidence_threshold
+            if target_sign_types is not None:
+                options["target_sign_types"] = target_sign_types
+            if frame_captured_at is not None:
+                options["frame_captured_at"] = frame_captured_at
+            request_id = worker.submit(frame, debug_frame, **options)
+            if self._valid_request_id(request_id):
+                self.last_submitted_id = request_id
+            return request_id
+
+    def poll_latest(self, max_age_s=None):
+        """Publish and return the latest worker result without an Executor round-trip."""
+        with self._command_lock:
+            self._require_active_worker_locked()
+            return self._publish_latest(max_age_s)
+
+    def control_worker(self, operation):
+        """Apply a lightweight worker gate change from the owning mode thread."""
+        with self._command_lock:
+            worker = self._require_active_worker_locked()
+            if operation == "pause":
+                worker.pause()
+            elif operation == "resume":
+                worker.resume()
+            elif operation == "pause_requests":
+                pause = getattr(worker, "pause_requests", None)
+                pause() if callable(pause) else worker.pause()
+            elif operation == "resume_requests":
+                resume = getattr(worker, "resume_requests", None)
+                resume() if callable(resume) else worker.resume()
+            else:
+                raise ValueError(f"unsupported sign worker operation: {operation}")
+        return True
+
     def _publish_latest(self, max_age_s=None):
         with self._command_lock:
             latest = self.worker.latest(max_age_s=max_age_s)
@@ -1759,22 +1816,34 @@ class SignDetectionClient:
     ):
         if frame is None:
             return None
-        return self._send(
-            "submit",
-            source_frame_key=source_frame_key,
-            frame=frame,
-            debug_frame=debug_frame,
+        frame_key = self._normalize_source_frame_key(source_frame_key)
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("sign detection client is closed")
+        captured_at = (
+            float(frame_captured_at)
+            if frame_captured_at is not None
+            else time.monotonic()
+        )
+        request_id = self.detector_node.submit_frame(
+            frame,
+            debug_frame,
             confidence_threshold=confidence_threshold,
             target_sign_types=target_sign_types,
-            frame_captured_at=(
-                float(frame_captured_at)
-                if frame_captured_at is not None
-                else time.monotonic()
-            ),
+            frame_captured_at=captured_at,
         )
+        if frame_key is not None and self.detector_node._valid_request_id(request_id):
+            with self._condition:
+                self._source_frame_keys[request_id] = frame_key
+                while len(self._source_frame_keys) > 64:
+                    self._source_frame_keys.popitem(last=False)
+        return request_id
 
     def latest(self, max_age_s=None):
-        observation = self._send("poll", max_age_s=max_age_s)
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("sign detection client is closed")
+        observation = self.detector_node.poll_latest(max_age_s=max_age_s)
         if observation is not None:
             debug_frame = self.detector_node.take_debug_result(observation.request_id)
             self._store_observation(observation, debug_frame)
@@ -1786,16 +1855,16 @@ class SignDetectionClient:
         return latest if age < max(0.0, float(max_age_s)) else None
 
     def pause(self):
-        self._send("pause")
+        return self.detector_node.control_worker("pause")
 
     def resume(self):
-        self._send("resume")
+        return self.detector_node.control_worker("resume")
 
     def pause_requests(self):
-        self._send("pause_requests")
+        return self.detector_node.control_worker("pause_requests")
 
     def resume_requests(self):
-        self._send("resume_requests")
+        return self.detector_node.control_worker("resume_requests")
 
     def wait_until_idle(self, timeout=None):
         worker = self.detector_node.worker
