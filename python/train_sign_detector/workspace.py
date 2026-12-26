@@ -279,6 +279,8 @@ class SignDatasetWorkspaceServer:
         self._test_hide_reject_error = False
         self._test_jpeg = None
         self._test_sequence = None
+        self._test_source_sequence = None
+        self._test_source_frame = None
         self._test_result = None
         # A small bounded history lets the UI save a reviewed hard-negative
         # crop even if a newer test frame has already been processed.
@@ -675,6 +677,8 @@ class SignDatasetWorkspaceServer:
             self._test_enabled = True
             self._test_jpeg = None
             self._test_sequence = None
+            self._test_source_sequence = None
+            self._test_source_frame = None
             self._test_result = {
                 "processed_frames": 0,
                 "detection_count": 0,
@@ -705,6 +709,7 @@ class SignDatasetWorkspaceServer:
         with self._test_lock:
             self._test_enabled = False
             thread = self._test_thread
+            source_sequence = self._test_source_sequence
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=1.5)
         with self._test_lock:
@@ -712,6 +717,10 @@ class SignDatasetWorkspaceServer:
                 self._test_thread = None
             self._test_jpeg = None
             self._test_sequence = None
+            self._test_source_sequence = None
+            self._test_source_frame = None
+        if source_sequence is not None:
+            self.release_pinned_frame(source_sequence)
         return True
 
     def _test_loop(self):
@@ -835,6 +844,8 @@ class SignDatasetWorkspaceServer:
                         self._test_candidate_frames.popitem(last=False)
                     self._test_jpeg = encoded
                     self._test_sequence = sequence
+                    self._test_source_sequence = sequence
+                    self._test_source_frame = frame
                     self._test_fps = measured_fps
                     self._test_result = {
                         "processed_frames": int(
@@ -1227,6 +1238,8 @@ class SignDatasetWorkspaceServer:
             with self._test_lock:
                 jpeg = self._test_jpeg
                 sequence = self._test_sequence
+                source_sequence = self._test_source_sequence
+                source_frame = self._test_source_frame
                 result = dict(self._test_result or {})
                 count = int(result.get("detection_count", 0))
                 candidate_count = int(result.get("candidate_count", 0))
@@ -1243,6 +1256,16 @@ class SignDatasetWorkspaceServer:
                 return jsonify(
                     success=False,
                     message=error or "Waiting for the first analysed frame.",
+                ), 503
+            if (
+                sequence is None
+                or source_sequence != sequence
+                or source_frame is None
+                or not self.pin_frame(sequence, source_frame=source_frame)
+            ):
+                return jsonify(
+                    success=False,
+                    message="The analysed source frame is no longer available.",
                 ), 503
             response = Response(jpeg, mimetype="image/jpeg")
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
