@@ -450,7 +450,7 @@ class ArduinoReconnectTests(unittest.TestCase):
             enabled=False, timeout=0.01, reconnect_timeout=0.01
         )
         connection.serial_connection = serial
-        connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\\n")
+        connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\n")
         try:
             self.assertFalse(connection._establish_safe_state())
             diagnostics = connection.connection_diagnostics()
