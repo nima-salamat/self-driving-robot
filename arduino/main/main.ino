@@ -1839,7 +1839,7 @@ void loop() {
     }
     else if (reverseBrakeActive &&
              work != "heartbeat" && work != "status" && work != "rpm" &&
-             work != "control progress") {
+             work != "control progress" && work != "control lease enable") {
       Serial.println("REVERSE BRAKING ACTIVE");
       sendCommandAck(commandId, "REJECTED");
     }
