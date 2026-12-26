@@ -57,8 +57,12 @@ def valid_lane_result(**overrides):
 
 
 class FakeControl:
-    def __init__(self, *, without_arduino=False, stop_result=True, release_result=True):
+    def __init__(
+        self, *, without_arduino=False, stop_result=True,
+        release_result=True, firmware_faults=None,
+    ):
         self.without_arduino = without_arduino
+        self._firmware_faults = list(firmware_faults or ())
         self.connection = SimpleNamespace(
             connected=not without_arduino,
             connection_generation=1,
@@ -82,6 +86,9 @@ class FakeControl:
     def stop(self, reason=None):
         self.stop_calls.append(reason)
         return self.stop_result
+
+    def firmware_safety_faults(self):
+        return list(self._firmware_faults)
 
 
 class FakePhysicalRuntime(PhysicalModeRuntimeMixin):
@@ -592,6 +599,21 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         self.assertEqual(control.stop_calls, ["perception_safety_stop"])
         self.assertEqual([call[0] for call in control.inhibit_calls], [True, True])
         self.assertTrue(control.motion_inhibited)
+
+    def test_firmware_direct_start_fault_blocks_automatic_perception_resume(self):
+        runtime, control = self.make_runtime(firmware_faults=["direct_motor_start"])
+        self.assertTrue(runtime._maintain_perception_safety_stop())
+
+        self.assertFalse(runtime._release_perception_safety_stop())
+
+        self.assertTrue(control.motion_inhibited)
+        self.assertFalse(any(not inhibited for inhibited, _reason in control.inhibit_calls))
+        self.assertTrue(
+            any(
+                name == "firmware_safety_latch" and active
+                for name, active, _message in runtime.runtime_faults
+            )
+        )
 
     def test_motion_is_released_only_when_lane_policy_recovers(self):
         runtime, control = self.make_runtime()
