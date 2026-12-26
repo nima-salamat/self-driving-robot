@@ -47,7 +47,7 @@ class StopAckSerial(FakeSerial):
 
     def __init__(self, fail_safe_state=False):
         super().__init__(fail_safe_state=fail_safe_state)
-        self._read_buffer.extend(b"FW ROBOT_MCU protocol=2 boot\\n")
+        self._read_buffer.extend(b"FW ROBOT_MCU protocol=2 boot\n")
 
     def write(self, data):
         written = super().write(data)
@@ -83,7 +83,7 @@ class LegacyStopAckSerial(FakeSerial):
                 command_id, body = command.split(maxsplit=1)
                 if body == "stop":
                     self._read_buffer.extend(
-                        f"ACK {command_id[1:]} STOPPED\\n".encode("ascii")
+                        f"ACK {command_id[1:]} STOPPED\n".encode("ascii")
                     )
         return written
 
