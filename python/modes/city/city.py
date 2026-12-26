@@ -384,7 +384,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             sign_enabled = bool(getattr(config_city, "WITH_SIGN", False))
             old_worker = getattr(self, "_sign_worker", None)
             new_worker = None
-            if sign_enabled:
+            # A worker may still own a latched STOP-hold observation even when
+            # ordinary sign vision has been disabled. Replace any existing
+            # worker so its implementation cannot drift from the saved method.
+            if sign_enabled or old_worker is not None:
                 # Model loading is intentionally outside _sign_worker_lock. The
                 # running control loop continues using the old detector until
                 # the new worker is completely ready.
