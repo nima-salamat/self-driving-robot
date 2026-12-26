@@ -302,6 +302,21 @@ class RobotController(
                     "reset": reset,
                     "remaining": self.firmware_safety_faults(),
                 }
+            # The ACK is emitted immediately before the separate
+            # "MOTION ENABLED" telemetry line that clears the host-side fault
+            # snapshot. Wait briefly for that line; do not report a false
+            # recovery just because the command ACK arrived first.
+            deadline = time.monotonic() + 0.5
+            remaining = self.firmware_safety_faults()
+            while "direct_motor_start" in remaining and time.monotonic() < deadline:
+                time.sleep(0.01)
+                remaining = self.firmware_safety_faults()
+            if "direct_motor_start" in remaining:
+                return {
+                    "success": False,
+                    "reset": reset,
+                    "remaining": remaining,
+                }
             reset.append("direct_motor_start")
 
         remaining = self.firmware_safety_faults()
