@@ -10,6 +10,10 @@ from utils.health import HealthMonitor
 from utils.logging_setup import configure_logging, shutdown_logging
 from utils.parser import parse_args
 from utils.preflight import run_preflight
+from utils.arduino_firmware import (
+    ArduinoFirmwareUploadError,
+    upload_arduino_firmware,
+)
 from utils.runtime_metrics import RuntimeMetrics
 from utils.processing_rate import DEFAULT_TARGET_FPS
 from utils.runtime_execution import (
@@ -416,6 +420,12 @@ if __name__ == "__main__":
     _validate_opt_in_features(config, args)
     _validate_selected_config(config)
 
+    if args.upload_arduino:
+        if spec.runtime_kind == "simulation":
+            raise SystemExit("--upload-arduino is supported only in physical City/Race modes")
+        if bool(getattr(config, "WITHOUT_ARDUINO", False)):
+            raise SystemExit("--upload-arduino cannot be used when Arduino is disabled")
+
     if args.traffic_lights and args.mode != "city":
         raise SystemExit("--traffic-lights is supported only in city mode")
     if args.traffic_light_wait_before_check and args.mode != "city":
@@ -514,6 +524,14 @@ if __name__ == "__main__":
         report = run_preflight(config)
         print(report.format())
         raise SystemExit(0 if report.ok else 1)
+
+    if args.upload_arduino:
+        try:
+            # This must happen before start() constructs RobotController and
+            # opens the serial transport; avrdude needs exclusive port access.
+            upload_arduino_firmware(config)
+        except ArduinoFirmwareUploadError as exc:
+            raise SystemExit(f"[Arduino] Firmware upload aborted: {exc}") from None
 
     config.runtime_metrics = RuntimeMetrics()
     config.health_monitor = HealthMonitor()
