@@ -67,10 +67,29 @@ class RobotController(
         self.connection.set_print_telemetry(
             bool(getattr(self.config, "READ_ARDUINO_OUTPUT", False))
         )
+        self._connection_startup_deadline = None
         if not self.without_arduino:
-            startup_wait = max(0.0, float(getattr(self.config, "SERIAL_STARTUP_WAIT", 3.0)))
+            startup_wait = max(
+                0.0, float(getattr(self.config, "SERIAL_STARTUP_WAIT", 8.0))
+            )
+            self._connection_startup_deadline = time.monotonic() + startup_wait
             if startup_wait and not self.connection.wait_until_connected(startup_wait):
-                print("Arduino not connected during startup; recovery continues in background.")
+                diagnostic_reader = getattr(
+                    self.connection, "connection_diagnostics", None
+                )
+                diagnostics = (
+                    diagnostic_reader() if callable(diagnostic_reader) else {
+                        "port": getattr(self.config, "SERIAL_PORT", "/dev/ttyUSB0"),
+                        "baudrate": getattr(self.config, "BAUD_RATE", 115200),
+                        "state": getattr(self.connection, "state", "unknown"),
+                        "last_error": getattr(self.connection, "last_error", None),
+                    }
+                )
+                print(
+                    "[Arduino] Startup connection was not established within "
+                    f"{startup_wait:.1f}s: {diagnostics}",
+                    flush=True,
+                )
         self.current_angle = self.servo_center
         self.current_pwm = 0
         self.current_rpm = None
@@ -337,12 +356,34 @@ class RobotController(
         if self.without_arduino:
             return False
 
-        wait_s = max(
-            0.0,
-            float(getattr(self.config, "SERIAL_STARTUP_WAIT", 3.0)),
-        )
-        if not self.connection.connected and not self.connection.wait_until_connected(wait_s):
-            logger.error("Cannot configure hardcoded lane sequences: Arduino is not connected.")
+        startup_deadline = getattr(self, "_connection_startup_deadline", None)
+        if isinstance(startup_deadline, (int, float)):
+            wait_s = max(0.0, float(startup_deadline) - time.monotonic())
+        else:
+            wait_s = max(
+                0.0,
+                float(getattr(self.config, "SERIAL_STARTUP_WAIT", 8.0)),
+            )
+        if not self.connection.connected and (
+            wait_s <= 0 or not self.connection.wait_until_connected(wait_s)
+        ):
+            diagnostic_reader = getattr(
+                self.connection, "connection_diagnostics", None
+            )
+            diagnostics = (
+                diagnostic_reader() if callable(diagnostic_reader) else {
+                    "state": getattr(self.connection, "state", "unknown"),
+                    "last_error": getattr(self.connection, "last_error", None),
+                    "port": getattr(self.config, "SERIAL_PORT", "/dev/ttyUSB0"),
+                    "baudrate": getattr(self.config, "BAUD_RATE", 115200),
+                }
+            )
+            logger.error(
+                "Cannot configure City lane sequences because the Arduino "
+                "transport is not connected. No lane command was sent. "
+                "Connection diagnostics: %s",
+                diagnostics,
+            )
             return False
 
         if not bool(getattr(self.connection, "automatic_commands_enabled", True)):
