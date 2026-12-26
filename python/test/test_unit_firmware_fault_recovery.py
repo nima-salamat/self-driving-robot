@@ -39,6 +39,26 @@ class FirmwareDirectStartRecoveryTests(unittest.TestCase):
         controller._send_command = send_command
         return controller, connection
 
+    def test_normal_motion_release_cannot_clear_a_direct_start_fault(self):
+        controller, connection = self.make_controller()
+
+        released = controller.set_motion_inhibited(False, reason="perception_recovered")
+
+        self.assertFalse(released)
+        self.assertEqual(connection._faults, ["direct_motor_start"])
+        self.assertTrue(controller.motion_inhibited)
+        self.assertTrue(controller._motion_release_required)
+
+    def test_release_motion_cannot_bypass_a_direct_start_fault(self):
+        controller, connection = self.make_controller()
+        controller.motion_inhibited = False
+        controller._sync_connection_state = lambda: None
+
+        released = controller.release_motion()
+
+        self.assertFalse(released)
+        self.assertEqual(connection._faults, ["direct_motor_start"])
+
     def test_direct_start_fault_needs_explicit_operator_confirmation(self):
         controller, connection = self.make_controller()
 
