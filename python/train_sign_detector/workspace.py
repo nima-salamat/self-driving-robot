@@ -715,12 +715,14 @@ class SignDatasetWorkspaceServer:
         with self._test_lock:
             if thread is not None and not thread.is_alive():
                 self._test_thread = None
+            latest_source_sequence = self._test_source_sequence
             self._test_jpeg = None
             self._test_sequence = None
             self._test_source_sequence = None
             self._test_source_frame = None
-        if source_sequence is not None:
-            self.release_pinned_frame(source_sequence)
+        for sequence in {source_sequence, latest_source_sequence}:
+            if sequence is not None:
+                self.release_pinned_frame(sequence)
         return True
 
     def _test_loop(self):
@@ -882,6 +884,12 @@ class SignDatasetWorkspaceServer:
 
         with self._test_lock:
             self._test_enabled = False
+            source_sequence = self._test_source_sequence
+            self._test_source_sequence = None
+            self._test_source_frame = None
+            self._test_jpeg = None
+        if source_sequence is not None:
+            self.release_pinned_frame(source_sequence)
 
     def _encode_stream_jpeg(self, frame, *, quality=None):
         """Encode a bounded-width preview while preserving the source aspect ratio."""
