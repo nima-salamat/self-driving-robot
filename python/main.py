@@ -72,6 +72,9 @@ def _apply_cli_overrides(config, args):
         "PERFORMANCE": args.performance,
         "WITHOUT_ARDUINO": args.without_arduino,
         "CITY_CONTINUE_ON_LANE_LOSS": getattr(args, "city_continue_on_lane_loss", None),
+        "CITY_RELAXED_PERCEPTION_TEST": bool(
+            getattr(args, "city_relaxed_perception_test", False)
+        ),
         "READ_ARDUINO_OUTPUT": args.read_arduino_output,
         "SEND_TRAFFIC_STOP_COMMAND": getattr(args, "send_traffic_stop_command", None),
         "STREAM_ALLOW_CONTROL": args.stream_control,
@@ -442,6 +445,8 @@ if __name__ == "__main__":
 
     if args.city_continue_on_lane_loss is not None and args.mode != "city":
         raise SystemExit("--city-continue-on-lane-loss and --strict-lane-loss-stop are supported only in city mode")
+    if args.city_relaxed_perception_test and args.mode != "city":
+        raise SystemExit("--city-relaxed-perception-test is supported only in physical City mode")
 
     if spec.runtime_kind != "simulation" and any(
         getattr(args, name, None) is not None
