@@ -236,7 +236,6 @@ class PhysicalLanePolicy:
             self.resume_frames = 0
             self.resume_candidate = None
 
-        resume_confirmed_this_cycle = False
         if valid and self.resume_required:
             full_pair = (
                 observed >= 2
@@ -264,10 +263,7 @@ class PhysicalLanePolicy:
                 "resume_candidate": candidate,
             })
             if self.resume_frames < required_frames:
-                reason = (
-                    "waiting for stable lane reacquisition "
-                    f"({self.resume_frames}/{required_frames} distinct fresh frames)"
-                )
+                reason = "waiting for stable lane reacquisition"
                 self.speed_limit = 0
                 self.state = "REACQUIRING"
                 diagnostics.update({
@@ -281,7 +277,6 @@ class PhysicalLanePolicy:
             self.resume_required = False
             self.resume_frames = 0
             self.resume_candidate = None
-            resume_confirmed_this_cycle = True
             diagnostics["resume_confirmation_complete"] = True
 
         if valid:
