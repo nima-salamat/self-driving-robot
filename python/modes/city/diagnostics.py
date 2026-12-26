@@ -35,9 +35,31 @@ class CityDiagnosticsMixin:
         lane_started = time.monotonic()
         result = self._detect_lane_or_hold(frame_resized, debug_frame)
         if result is None:
-            # The normal lane path already latched/maintained STOP for a
-            # recoverable frame rejection or deadline. Keep diagnostics alive.
-            return False
+            # Keep the camera/dashboard alive while perception is recovering,
+            # but never paint old lane geometry or mark the fallback as valid.
+            # The hardware and host STOP gates remain latched.
+            angle = int(getattr(config_city, "SERVO_CENTER", 95))
+            result = {
+                "steering_angle": angle,
+                "error": 0.0,
+                "lane_type": "none",
+                "perception_valid": False,
+                "crosswalk": False,
+                "debug": {"combined": frame_resized},
+                "diagnostic_status": "lane_perception_unavailable",
+            }
+            publish_vision_debug(config_city, result)
+            self.fps.update()
+            if config_city.STREAM or config_city.DEBUG:
+                self.handle_debug_stream(
+                    result,
+                    frame_resized,
+                    angle,
+                    False,
+                    "LANE PERCEPTION UNAVAILABLE — STOP HELD",
+                    "LANE DATA UNAVAILABLE",
+                )
+            return True
         publish_vision_debug(config_city, result)
         self.fps.update()
         if getattr(self, "metrics", None) is not None:
