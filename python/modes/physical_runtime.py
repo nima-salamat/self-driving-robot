@@ -850,6 +850,44 @@ class PhysicalModeRuntimeMixin:
         return False
 
 
+    def _publish_lane_unavailable_debug(self, frame, debug_frame=None, *, status):
+        """Keep the live camera/debug surface updating without inventing lane data."""
+        config = self.runtime_config
+        angle = int(getattr(config, "SERVO_CENTER", 95))
+        result = {
+            "steering_angle": angle,
+            "error": 0.0,
+            "lane_type": "none",
+            "perception_valid": False,
+            "crosswalk": False,
+            "debug": {"combined": frame},
+            "diagnostic_status": "lane_perception_unavailable",
+        }
+        try:
+            from stream import publish_vision_debug
+            publish_vision_debug(config, result)
+            if bool(getattr(config, "STREAM", False)) or bool(
+                getattr(config, "DEBUG", False)
+            ):
+                canvas = debug_frame if debug_frame is not None else frame
+                is_city = type(self).__module__.startswith("modes.city.")
+                if is_city:
+                    self.handle_debug_stream(
+                        result, canvas, angle, False, status,
+                        "LANE DATA UNAVAILABLE",
+                    )
+                else:
+                    self.handle_debug_stream(
+                        result, canvas, angle, status,
+                        "LANE DATA UNAVAILABLE",
+                    )
+        except Exception:
+            self.runtime_logger.debug(
+                "Could not publish fallback camera diagnostics after lane loss",
+                exc_info=True,
+            )
+        return result
+
     def _detect_lane_or_hold(self, frame, debug_frame=None):
         """Convert typed frame rejection/deadline outcomes into a confirmed safe hold.
 
@@ -956,6 +994,15 @@ class PhysicalModeRuntimeMixin:
                     )
             self._set_mode_runtime_fault(fault_name, True, fault_message)
             self._maintain_perception_safety_stop()
+            self._publish_lane_unavailable_debug(
+                frame,
+                debug_frame,
+                status=(
+                    "LANE PERCEPTION TIMEOUT — STOP HELD"
+                    if request_timed_out
+                    else "LANE FRAME REJECTED — STOP HELD"
+                ),
+            )
             return None
 
         if self._consume_middleware_runtime_fault():
