@@ -160,6 +160,43 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertEqual(record["key"]["sequence"], receipt.sequence)
         self.assertEqual(record["status"], "failed")
 
+    def test_slow_lane_result_is_delivered_and_rejected_as_stale(self):
+        class SlowProcessor(FakeLaneProcessor):
+            def __init__(self):
+                super().__init__()
+                self.started = threading.Event()
+
+            def detect(self, frame, debug_frame=None):
+                self.started.set()
+                time.sleep(0.35)
+                return super().detect(frame, debug_frame)
+
+        processor = SlowProcessor()
+        pipeline = PhysicalPerceptionPipeline(
+            processor,
+            mode="city",
+            config=SimpleNamespace(
+                DEBUG=False,
+                STREAM=False,
+                MIDDLEWARE_MAX_FRAME_AGE_MS=250,
+                MIDDLEWARE_MAX_QUEUE_AGE_MS=100,
+            ),
+            request_timeout_s=1.0,
+        )
+        self.addCleanup(pipeline.shutdown)
+        frame = np.zeros((6, 8, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+
+        started_at = time.monotonic()
+        with self.assertRaises(PerceptionFrameRejected) as raised:
+            pipeline.detect(receipt)
+        elapsed = time.monotonic() - started_at
+
+        self.assertTrue(processor.started.is_set())
+        self.assertEqual(raised.exception.reason, "source_age_exceeded")
+        self.assertLess(elapsed, 0.8)
+        self.assertEqual(processor.calls and len(processor.calls), 1)
+
     def test_detect_cleans_frame_tracking_after_request_timeout(self):
         class BlockingProcessor(FakeLaneProcessor):
             def __init__(self):
