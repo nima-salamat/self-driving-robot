@@ -264,6 +264,16 @@ def parse_args(argv=None):
     )
 
     parser.add_argument(
+        "--upload-arduino",
+        action="store_true",
+        default=False,
+        help=(
+            "Before starting physical City/Race, compile and upload the repository "
+            "Mega2560 firmware, then verify the uploaded binary."
+        ),
+    )
+
+    parser.add_argument(
         "--fps",
         action="store_true",
         default=None,
