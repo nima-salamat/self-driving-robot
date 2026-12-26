@@ -106,6 +106,120 @@ class FakePhysicalRuntime(PhysicalModeRuntimeMixin):
 
 
 class PhysicalLanePolicyTests(unittest.TestCase):
+    def test_full_lane_resume_requires_four_distinct_fresh_frames_and_startup_floor(self):
+        config = make_config(
+            LANE_RESUME_FULL_FRAMES=4,
+            LANE_RESUME_SINGLE_FRAMES=8,
+            LANE_STARTUP_MIN_SPEED=80,
+        )
+        policy = PhysicalLanePolicy(config)
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=100.0,
+            frame_sequence=0,
+        )
+        control = SimpleNamespace(last_angle=95)
+
+        for sequence in range(1, 4):
+            now = 100.0 + sequence * 0.03
+            camera.frame_sequence = sequence
+            camera.last_capture_at = now - 0.005
+            with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+                limit, state, reason = policy.evaluate(
+                    valid_lane_result(), camera, control, 175
+                )
+            self.assertEqual((limit, state), (0, "SAFE_STOP"))
+            self.assertEqual(reason, "waiting for stable lane reacquisition")
+            self.assertEqual(
+                policy.last_diagnostics["resume_confirmation_frames"], sequence
+            )
+
+        now = 100.12
+        camera.frame_sequence = 4
+        camera.last_capture_at = now - 0.005
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+            limit, state, reason = policy.evaluate(
+                valid_lane_result(), camera, control, 175
+            )
+
+        self.assertEqual((limit, state), (80, "FULL_LANE"))
+        self.assertEqual(reason, "two fresh observed lane boundaries")
+        self.assertTrue(policy.last_diagnostics["resume_confirmation_complete"])
+
+        # Once the stable resume is complete, the normal gradual speed recovery
+        # resumes instead of restarting the confirmation window each frame.
+        now = 100.15
+        camera.frame_sequence = 5
+        camera.last_capture_at = now - 0.005
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+            limit, state, _reason = policy.evaluate(
+                valid_lane_result(), camera, control, 175
+            )
+        self.assertEqual((limit, state), (90, "FULL_LANE"))
+
+    def test_single_boundary_resume_needs_eight_consecutive_frames_and_resets_on_dropout(self):
+        config = make_config(
+            LANE_RESUME_FULL_FRAMES=4,
+            LANE_RESUME_SINGLE_FRAMES=8,
+            LANE_STARTUP_MIN_SPEED=80,
+        )
+        policy = PhysicalLanePolicy(config)
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=100.0,
+            frame_sequence=0,
+        )
+        control = SimpleNamespace(last_angle=95)
+        single = valid_lane_result(
+            lane_type="only_left",
+            observed_lane_boundaries=1,
+        )
+
+        for sequence in range(1, 8):
+            now = 100.0 + sequence * 0.03
+            camera.frame_sequence = sequence
+            camera.last_capture_at = now - 0.005
+            with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+                limit, state, _reason = policy.evaluate(
+                    single, camera, control, 175
+                )
+            self.assertEqual((limit, state), (0, "SAFE_STOP"))
+            self.assertEqual(policy.last_diagnostics["resume_confirmation_frames"], sequence)
+
+        now = 100.24
+        camera.frame_sequence = 8
+        camera.last_capture_at = now - 0.005
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+            limit, state, _reason = policy.evaluate(single, camera, control, 175)
+        self.assertEqual((limit, state), (80, "SINGLE_BOUNDARY"))
+
+        # A longer loss returns to SAFE_STOP and starts a fresh confirmation
+        # window; a single returning frame cannot re-arm motion.
+        now = 100.60
+        camera.frame_sequence = 9
+        camera.last_capture_at = now - 0.005
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+            limit, state, _reason = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "perception_quality": 0.0,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                control,
+                175,
+            )
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+
+        now = 100.63
+        camera.frame_sequence = 10
+        camera.last_capture_at = now - 0.005
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=now):
+            limit, state, _reason = policy.evaluate(single, camera, control, 175)
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+        self.assertEqual(policy.last_diagnostics["resume_confirmation_frames"], 1)
+
     def test_fresh_two_boundary_result_is_accepted(self):
         now = time.monotonic()
         camera = SimpleNamespace(
