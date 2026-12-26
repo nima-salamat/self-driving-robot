@@ -213,6 +213,13 @@ LANE_LOSS_MAX_SECONDS = 0.2  # Legacy short-dropout grace when pulse recovery is
 LANE_SINGLE_SPEED_FACTOR = 0.5
 LANE_LOSS_SPEED_FACTOR = 0.25
 LANE_RECOVERY_SPEED_STEP = 10
+# Require independent fresh observations before automatically releasing a
+# perception STOP. A one-sided line requires a longer confirmation window.
+LANE_RESUME_FULL_FRAMES = 4
+LANE_RESUME_SINGLE_FRAMES = 8
+# Give the MCU encoder-based direct-start controller a useful initial PWM floor
+# after a confirmed recovery; firmware still performs its own stall check.
+LANE_STARTUP_MIN_SPEED = 80
 # Opt-in encoder-distance recovery after a previously observed lane is lost.
 # Enabling requires ODOM1-capable Arduino firmware and a mode restart.
 LANE_LOSS_PULSE_RECOVERY_ENABLED = False
