@@ -299,6 +299,41 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertEqual(reason, "lane loss exceeded its bounded recovery interval")
         self.assertFalse(policy.last_diagnostics.get("lane_loss_unbounded", False))
 
+    def test_city_continue_option_extends_dropout_grace_at_reduced_speed(self):
+        config = make_config(CITY_CONTINUE_ON_LANE_LOSS=True)
+        policy = PhysicalLanePolicy(config)
+        control = SimpleNamespace(last_angle=104)
+        first_now = 100.0
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=first_now - 0.005,
+            frame_sequence=1,
+        )
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=first_now):
+            policy.evaluate(valid_lane_result(), camera, control, 175)
+
+        # The frame stream is still fresh, but lane markings have temporarily
+        # disappeared for longer than the strict default 250 ms budget.
+        loss_now = 100.7
+        camera.last_capture_at = loss_now - 0.005
+        camera.frame_sequence = 2
+        with patch("controller.physical_lane_policy.time.monotonic", return_value=loss_now):
+            limit, state, _reason = policy.evaluate(
+                {
+                    "lane_type": "none",
+                    "perception_valid": False,
+                    "observed_lane_boundaries": 0,
+                },
+                camera,
+                control,
+                175,
+            )
+
+        self.assertEqual((limit, state), (20, "SHORT_TEMPORARY_LOSS"))
+        self.assertEqual(policy.last_diagnostics["lane_loss_limit_ms"], 1000.0)
+        self.assertTrue(policy.last_diagnostics["city_bounded_continue_enabled"])
+        self.assertEqual(policy.last_diagnostics["steering_fallback"], "last_acknowledged")
+
     def test_city_legacy_continue_option_cannot_start_without_first_lane(self):
         config = make_config(CITY_CONTINUE_ON_LANE_LOSS=True)
         policy = PhysicalLanePolicy(config)
