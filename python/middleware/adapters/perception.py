@@ -1423,9 +1423,24 @@ class PhysicalPerceptionPipeline:
                 )
             self._release_frame_tracking(sequence)
             if reason == "request timed out":
+                worker_diagnostics = None
+                diagnostics_reader = getattr(
+                    self.perception_node, "worker_diagnostics", None
+                )
+                if callable(diagnostics_reader):
+                    try:
+                        snapshot = diagnostics_reader()
+                        if isinstance(snapshot, dict):
+                            worker_diagnostics = snapshot
+                    except Exception:
+                        logger.debug(
+                            "Could not snapshot the lane worker after timeout",
+                            exc_info=True,
+                        )
                 raise PerceptionRequestTimeout(
                     sequence=sequence,
                     timeout_s=self.request_timeout_s,
+                    worker_diagnostics=worker_diagnostics,
                 )
             raise RuntimeError(
                 f"{self.mode} lane detector {reason} for frame {sequence} "
