@@ -75,6 +75,7 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
             city_module.config_city, "SIGN_DETECTOR_METHOD", "yolo"
         ), patch.object(city_module.config_city, "sign_detector", None, create=True):
             result = robot.set_sign_detector_method("svm")
+            self.assertEqual(city_module.config_city.SIGN_DETECTOR_METHOD, "svm")
 
         self.assertEqual(result, {"method": "svm", "changed": True, "active": True})
         self.assertIs(robot.sign_detector, client)
@@ -85,7 +86,6 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
         self.assertEqual(client.reopen_count, 1)
         self.assertEqual(robot.last_sign_result_id, 0)
         self.assertEqual(robot.read_sign_counter, 0)
-        self.assertEqual(city_module.config_city.SIGN_DETECTOR_METHOD, "svm")
 
     def test_method_change_is_saved_without_loading_a_disabled_detector(self):
         old_worker = None
@@ -95,6 +95,7 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
             city_module.config_city, "SIGN_DETECTOR_METHOD", "yolo"
         ), patch.object(city_module.config_city, "sign_detector", None, create=True):
             result = robot.set_sign_detector_method("svm")
+            self.assertEqual(city_module.config_city.SIGN_DETECTOR_METHOD, "svm")
 
         self.assertEqual(result, {"method": "svm", "changed": True, "active": False})
         robot._build_sign_detector_worker.assert_not_called()
