@@ -1209,12 +1209,16 @@ class SignDetectionNode(Node):
             raise TypeError("sign worker cannot be None")
         if not callable(getattr(worker, "submit", None)) or not callable(getattr(worker, "latest", None)):
             raise TypeError("sign worker must provide submit() and latest()")
-        if self.worker is not worker:
-            self.worker = worker
-            self._last_published_request_id = 0
-            self.last_submitted_id = None
-            self._discard_through_request_id = 0
-            self._debug_results.clear()
+        # Serialize worker replacement with submit/poll callbacks. A runtime
+        # can swap models while the middleware executor is active, but no
+        # callback may keep using the previous worker after set_worker returns.
+        with self._command_lock:
+            if self.worker is not worker:
+                self.worker = worker
+                self._last_published_request_id = 0
+                self.last_submitted_id = None
+                self._discard_through_request_id = 0
+                self._debug_results.clear()
 
     @staticmethod
     def _valid_request_id(value):
