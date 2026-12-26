@@ -111,8 +111,12 @@ class PhysicalLanePolicy:
         if maximum < 0 or maximum > 255:
             return safe_stop("configured speed is outside the actuator range")
 
+        city_mode = str(getattr(self.config, "MODE", "city")).lower() == "city"
+        city_lane_safety_enabled = bool(getattr(
+            self.config, "CITY_LANE_SAFETY_STOP_ENABLED", False
+        ))
         relaxed_test = (
-            str(getattr(self.config, "MODE", "city")).lower() == "city"
+            city_mode
             and bool(getattr(
                 self.config, "CITY_RELAXED_PERCEPTION_TEST", False
             ))
@@ -185,7 +189,9 @@ class PhysicalLanePolicy:
         if tracker is None:
             tracker = {}
         if not isinstance(tracker, dict):
-            if not relaxed_test:
+            if not relaxed_test and not (
+                city_mode and not city_lane_safety_enabled
+            ):
                 return safe_stop("lane tracker metadata is invalid")
             tracker = {}
             diagnostics["tracker_metadata_fallback"] = True
@@ -231,6 +237,55 @@ class PhysicalLanePolicy:
             })
             self.last_diagnostics = dict(diagnostics)
             return target, self.state, reason
+
+        if city_mode and not city_lane_safety_enabled:
+            lane_usable = bool(valid and not reacquiring)
+            if distinct:
+                if lane_usable:
+                    self.last_good_at = now
+                    self.loss_started_at = None
+                elif self.last_good_at is not None:
+                    if self.loss_started_at is None:
+                        self.loss_started_at = now
+
+            if lane_usable and observed >= 2 and lane_type == "both":
+                state = "FULL_LANE"
+                reason = "City lane STOP policy disabled; full-lane perception remains active"
+            elif lane_usable:
+                state = "SINGLE_BOUNDARY"
+                reason = "City lane STOP policy disabled; single-boundary perception remains active"
+            else:
+                state = "LANE_GUARD_DISABLED"
+                reason = (
+                    "City lane-loss STOP/automatic resume is disabled; "
+                    "retaining the last acknowledged steering angle"
+                )
+
+            self.speed_limit = maximum
+            self.state = state
+            diagnostics.update({
+                "state": state,
+                "speed_limit": maximum,
+                "target_speed_limit": maximum,
+                "lane_safety_stop_enabled": False,
+                "lane_policy_valid": lane_usable,
+                "steering_fallback": (
+                    None if lane_usable else "last_acknowledged_or_center"
+                ),
+                "lane_loss_age_ms": (
+                    round((now - self.loss_started_at) * 1000.0, 2)
+                    if self.loss_started_at is not None else None
+                ),
+                "reason": reason,
+                "distinct_frame": bool(distinct),
+            })
+            self.last_diagnostics = dict(diagnostics)
+            return maximum, state, reason
+
+        diagnostics["lane_safety_stop_enabled"] = bool(
+            city_mode and city_lane_safety_enabled
+        )
+        diagnostics["lane_policy_valid"] = bool(valid and not reacquiring)
 
         if not valid:
             self.resume_frames = 0
