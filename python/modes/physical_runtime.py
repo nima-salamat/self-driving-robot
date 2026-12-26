@@ -896,6 +896,9 @@ class PhysicalModeRuntimeMixin:
         than being classified by matching human-readable exception text.
         """
         if self._consume_middleware_runtime_fault():
+            self._publish_lane_unavailable_debug(
+                frame, debug_frame, status="MIDDLEWARE FAULT — STOP HELD"
+            )
             return None
 
         try:
@@ -914,6 +917,10 @@ class PhysicalModeRuntimeMixin:
                         "The lane observation did not contain valid motion-safety provenance; motion remains held.",
                     )
                     self._maintain_perception_safety_stop()
+                    self._publish_lane_unavailable_debug(
+                        frame, debug_frame,
+                        status="LANE PROVENANCE INVALID — STOP HELD",
+                    )
                     return None
                 if isinstance(safety_context, dict) and isinstance(
                     safety_context.get("frame_key"), dict
@@ -947,6 +954,10 @@ class PhysicalModeRuntimeMixin:
                     "Controller cannot accept middleware perception provenance; motion remains held.",
                 )
                 self._maintain_perception_safety_stop()
+                self._publish_lane_unavailable_debug(
+                    frame, debug_frame,
+                    status="LANE PROVENANCE UNAVAILABLE — STOP HELD",
+                )
                 return None
         except (RuntimeError, TimeoutError) as exc:
             control = getattr(self, "control", None)
@@ -954,6 +965,9 @@ class PhysicalModeRuntimeMixin:
             if callable(context_setter):
                 context_setter(None)
             if self._consume_middleware_runtime_fault():
+                self._publish_lane_unavailable_debug(
+                    frame, debug_frame, status="MIDDLEWARE FAULT — STOP HELD"
+                )
                 return None
             frame_rejected = (
                 getattr(exc, "recoverable_perception_frame", False) is True
@@ -1010,6 +1024,9 @@ class PhysicalModeRuntimeMixin:
             context_setter = getattr(control, "set_motion_safety_context", None)
             if callable(context_setter):
                 context_setter(None)
+            self._publish_lane_unavailable_debug(
+                frame, debug_frame, status="MIDDLEWARE FAULT — STOP HELD"
+            )
             return None
 
         self._set_mode_runtime_fault(
