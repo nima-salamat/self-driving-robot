@@ -68,7 +68,12 @@ def _run_cli(cli, arguments, *, project_root, timeout, runner):
 
 
 def _resolve_cli(cli_path=None):
-    configured = cli_path or os.environ.get("ARDUINO_CLI")
+    # An explicit value is also the test/integration injection point; let
+    # subprocess report a missing executable with the normal actionable error.
+    if cli_path is not None:
+        return str(cli_path)
+
+    configured = os.environ.get("ARDUINO_CLI")
     if configured:
         resolved = shutil.which(str(configured))
         if resolved:
