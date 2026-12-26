@@ -125,6 +125,10 @@ class LanePerceptionNode(Node):
         # the robot.
         self._heartbeat_stop_event = threading.Event()
         self._heartbeat_thread = None
+        self._heartbeat_count = 0
+        self._heartbeat_last_at_ns = None
+        self._heartbeat_last_error = None
+        self._heartbeat_exit_reason = None
         self._processing_sequence = None
         self._callback_error_handler = None
         self.last_processed_sequence = None
@@ -149,6 +153,10 @@ class LanePerceptionNode(Node):
             heartbeat_alive = bool(
                 heartbeat_thread is not None and heartbeat_thread.is_alive()
             )
+            heartbeat_count = self._heartbeat_count
+            heartbeat_last_at_ns = self._heartbeat_last_at_ns
+            heartbeat_last_error = self._heartbeat_last_error
+            heartbeat_exit_reason = self._heartbeat_exit_reason
 
         if lifecycle.get("state") == "stopping":
             state = "stopping"
@@ -179,6 +187,10 @@ class LanePerceptionNode(Node):
             "queue_capacity": mailbox.get("capacity", 1),
             "in_flight": in_flight,
             "heartbeat_thread_alive": heartbeat_alive,
+            "heartbeat_count": heartbeat_count,
+            "heartbeat_last_at_ns": heartbeat_last_at_ns,
+            "heartbeat_last_error": heartbeat_last_error,
+            "heartbeat_exit_reason": heartbeat_exit_reason,
             "last_error": (
                 f"{type(last_error).__name__}: {last_error}"[:512]
                 if isinstance(last_error, BaseException)
@@ -348,34 +360,47 @@ class LanePerceptionNode(Node):
         while not self._heartbeat_stop_event.wait(interval):
             with self._worker_condition:
                 if not self._worker_active or self._stopping:
+                    self._heartbeat_exit_reason = "worker_inactive"
                     return
                 # Node.activate() invokes this worker hook just before the
-                # Node's lifecycle state flips from INACTIVE to ACTIVE. Do not
-                # treat that normal activation window as a failed heartbeat.
+                # Node's lifecycle state flips from INACTIVE to ACTIVE. Wait
+                # through that short transition without losing the lease.
                 node_state = getattr(self.state, "value", str(self.state))
                 if node_state != "active":
                     continue
 
             worker = self._worker_manager.thread
             if worker is None or not worker.is_alive():
-                # Stop renewing the lease if the actual worker has exited.
+                self._heartbeat_exit_reason = "worker_thread_not_alive"
                 return
 
             try:
                 self.heartbeat()
-            except RuntimeError:
-                # A supervisor fault/deactivation owns this lifecycle change.
-                # Never turn that expected race into a detector processing error.
+            except RuntimeError as exc:
+                self._heartbeat_last_error = f"RuntimeError: {exc}"[:512]
+                self._heartbeat_exit_reason = "supervisor_rejected_heartbeat"
+                logger.warning(
+                    "Lane-perception heartbeat stopped for %s: %s",
+                    self.fully_qualified_name,
+                    exc,
+                )
                 return
-            except Exception:
+            except Exception as exc:
+                self._heartbeat_last_error = f"{type(exc).__name__}: {exc}"[:512]
+                self._heartbeat_exit_reason = "heartbeat_exception"
                 logger.exception(
                     "Lane-perception liveness heartbeat failed for %s",
                     self.fully_qualified_name,
                 )
                 return
+            else:
+                self._heartbeat_count += 1
+                self._heartbeat_last_at_ns = time.monotonic_ns()
 
     def _start_heartbeat(self):
         self._heartbeat_stop_event.clear()
+        self._heartbeat_exit_reason = None
+        self._heartbeat_last_error = None
         with self._worker_condition:
             current = self._heartbeat_thread
             if current is not None and current.is_alive():
