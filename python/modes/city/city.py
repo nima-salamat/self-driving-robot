@@ -588,6 +588,18 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
             while not self._shutdown_requested():
                 self.fps.loop_update()
+                # Keep the FPS counter visible in every runtime state,
+                # including RUN_LVL=STOP, STOP-sign holds and fault diagnostics.
+                # A safety latch must not hide the fact that perception FPS has
+                # dropped to zero while the control loop is still alive.
+                if config_city.SHOW_FPS:
+                    self.fps.print_every_second(
+                        self.fps.instant_fps,
+                        "|",
+                        self.fps.second_fps,
+                        "|",
+                        self.fps.avg_fps,
+                    )
                 self.fps.maybe_log_performance()
                 if self._consume_middleware_runtime_fault():
                     # Stop before traffic-light, crosswalk, race-gate, or
@@ -626,15 +638,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
                 # The MCU stop latch stays closed until a fresh lane/control
                 # cycle renews the control-progress lease.
-
-                if config_city.SHOW_FPS:
-                    self.fps.print_every_second(
-                        self.fps.instant_fps,
-                        "|",
-                        self.fps.second_fps,
-                        "|",
-                        self.fps.avg_fps,
-                    )
 
                 if config_city.DEBUG:
                     cv2.waitKey(1)
@@ -1129,17 +1132,58 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         )
                         self._pace_control_loop()
                         continue
+                control_started = time.monotonic()
+                if not self.control.release_motion():
+                    # A firmware latch can appear between the perception
+                    # release check and this final controller release boundary.
+                    # Keep the host/MCU gates closed, but leave City diagnostics
+                    # and the FPS loop alive so the operator can inspect/recover
+                    # the latched fault without restarting perception.
+                    firmware_faults = ()
+                    fault_reader = getattr(
+                        self.control, "firmware_safety_faults", None
+                    )
+                    if callable(fault_reader):
+                        try:
+                            firmware_faults = tuple(fault_reader())
+                        except Exception:
+                            logger.exception(
+                                "Could not read firmware safety faults after motion release rejection"
+                            )
+                    if firmware_faults:
+                        fault_message = (
+                            "Motion remains inhibited by latched Arduino safety faults: "
+                            + ", ".join(str(item) for item in firmware_faults[:8])
+                            + ". Inspect the hardware and use operator-confirmed recovery; "
+                            "automatic motion release is disabled."
+                        )
+                        self._set_mode_runtime_fault(
+                            "firmware_safety_latch", True, fault_message
+                        )
+                        self._maintain_perception_safety_stop()
+                        if config_city.STREAM or config_city.DEBUG:
+                            self.handle_debug_stream(
+                                result,
+                                frame,
+                                angle,
+                                crosswalk,
+                                "MOTION INHIBITED — FIRMWARE SAFETY FAULT",
+                                sign_text,
+                            )
+                        self._pace_control_loop()
+                        continue
+
+                    stop_for_actuator_failure(
+                        self, config_city, "Motion release"
+                    )
+                    self._pace_control_loop()
+                    continue
+
                 self._set_mode_runtime_fault(
                     "motion_gate_release",
                     False,
                     "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
                 )
-
-                control_started = time.monotonic()
-                if not self.control.release_motion():
-                    stop_for_actuator_failure(self, config_city, "Motion release")
-                    self._pace_control_loop()
-                    continue
                 if config_city.USE_PID:
                     control_ok = self.control.set_angle_by_error(
                         result["error"],
