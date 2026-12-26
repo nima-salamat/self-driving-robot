@@ -17,8 +17,8 @@ class RuntimeMetrics:
         "lane_preprocess", "lane_crosswalk", "lane_select", "lane_tracking",
         "confidence", "sign_submit", "sign_consume",
         "sign_latency", "sign_input_age",
-        "object", "apriltag", "traffic_light", "debug_stream", "camera_wait",
-        "frame_age", "rate_wait",
+        "object", "apriltag", "traffic_light", "debug_stream", "stream_encode",
+        "camera_wait", "frame_age", "rate_wait",
     )
 
     def __init__(self, window_size=DEFAULT_WINDOW_SIZE):
