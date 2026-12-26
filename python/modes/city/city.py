@@ -298,6 +298,21 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
         config_city.runtime_robot = self
 
+    def _get_sign_worker_lock(self):
+        """Return the detector lock, including for lightweight test/runtime harnesses."""
+        lock = getattr(self, "_sign_worker_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._sign_worker_lock = lock
+        return lock
+
+    def _get_sign_reconfigure_lock(self):
+        lock = getattr(self, "_sign_reconfigure_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._sign_reconfigure_lock = lock
+        return lock
+
     def _build_sign_detector_worker(self, method):
         """Construct an isolated sign worker without disturbing the active one."""
         method = str(method).strip().lower()
@@ -334,7 +349,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
         return AsyncSignDetector(detector)
 
     def _ensure_sign_detector(self):
-        with self._sign_worker_lock:
+        with self._get_sign_worker_lock():
             worker = getattr(self, "_sign_worker", None)
             current = getattr(self, "sign_detector", None)
             is_middleware_client = (
@@ -369,7 +384,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
         # Serialize operator requests, but keep the current detector available
         # while the replacement model/process is being initialized.
-        with self._sign_reconfigure_lock:
+        with self._get_sign_reconfigure_lock():
             current_method = str(
                 getattr(self, "_sign_worker_method", config_city.SIGN_DETECTOR_METHOD)
             ).lower()
@@ -394,7 +409,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 new_worker = self._build_sign_detector_worker(method)
 
             try:
-                with self._sign_worker_lock:
+                with self._get_sign_worker_lock():
                     if new_worker is not None:
                         pipeline = getattr(self, "_perception_middleware", None)
                         if pipeline is not None and not pipeline.closed:
@@ -1302,7 +1317,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             )
 
         elif use_sign:
-            with self._sign_worker_lock:
+            with self._get_sign_worker_lock():
                 if self.sign_detector is None:
                     self._ensure_sign_detector()
 
