@@ -263,6 +263,25 @@ def parse_args(argv=None):
         help="Run without opening the Arduino serial connection; overrides the mode configuration.",
     )
 
+    city_lane_safety_group = parser.add_mutually_exclusive_group()
+    city_lane_safety_group.add_argument(
+        "--city-lane-safety-stop",
+        dest="city_lane_safety_stop",
+        action="store_true",
+        default=None,
+        help=(
+            "City only: opt in to strict lane-loss SAFE_STOP, reduced-speed "
+            "single-boundary operation and confirmed automatic lane reacquisition."
+        ),
+    )
+    city_lane_safety_group.add_argument(
+        "--no-city-lane-safety-stop",
+        dest="city_lane_safety_stop",
+        action="store_false",
+        default=None,
+        help="City only: keep lane-loss STOP/automatic resume disabled (default).",
+    )
+
     lane_loss_group = parser.add_mutually_exclusive_group()
     lane_loss_group.add_argument(
         "--city-continue-on-lane-loss",
