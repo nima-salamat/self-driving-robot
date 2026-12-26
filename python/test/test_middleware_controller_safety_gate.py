@@ -159,6 +159,24 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
         )
         self.assertNotIn("command", actuator_event["details"])
 
+    def test_lane_observation_within_250ms_pipeline_window_can_authorize_motion(self):
+        controller = self.make_controller()
+        try:
+            from middleware import FrameKey
+            now_ns = __import__("time").monotonic_ns()
+            controller.set_motion_safety_context({
+                "timestamp_ns": now_ns - 150_000_000,
+                "sequence": 11,
+                "source_node": "/perception/city/lane_detector",
+                "source_epoch": "lane-epoch-1",
+                "frame_key": FrameKey("run-fresh", "camera-epoch-1", 11).as_dict(),
+            })
+            self.assertTrue(controller.set_pwm(120))
+            self.assertEqual(controller.connection.commands, ["pwm 120\\n"])
+            self.assertTrue(controller.last_motion_validation.accepted)
+        finally:
+            controller.connection.close()
+
     def test_stale_camera_observation_is_rejected_and_traced_without_serial_write(self):
         controller = self.make_controller()
         trace_context = MiddlewareContext(trace_mode="detailed")
@@ -168,7 +186,7 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
             from middleware import FrameKey
             now_ns = __import__("time").monotonic_ns()
             controller.set_motion_safety_context({
-                "timestamp_ns": now_ns - 250_000_000,
+                "timestamp_ns": now_ns - 500_000_000,
                 "sequence": 12,
                 "source_node": "/perception/city/lane_detector",
                 "source_epoch": "lane-epoch-1",
