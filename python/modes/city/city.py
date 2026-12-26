@@ -834,9 +834,22 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         self._pace_control_loop()
                         continue
 
-                    if (
-                        lane_missing or lane_state == "TEST_DEGRADED"
-                    ) and not firmware_pulse_owned:
+                    lane_policy_health = getattr(
+                        config_city, "physical_lane_health", {}
+                    )
+                    lane_policy_valid = (
+                        lane_policy_health.get("lane_policy_valid")
+                        if isinstance(lane_policy_health, dict) else None
+                    )
+                    hold_last_steering = (
+                        lane_missing
+                        or lane_state == "TEST_DEGRADED"
+                        or (
+                            lane_state == "LANE_GUARD_DISABLED"
+                            and lane_policy_valid is not True
+                        )
+                    )
+                    if hold_last_steering and not firmware_pulse_owned:
                         held_angle = self.control.last_angle
                         if held_angle is None:
                             held_angle = self.control.current_angle
