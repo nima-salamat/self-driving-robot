@@ -97,10 +97,12 @@ See [Performance and frame freshness](../docs/PERFORMANCE.md) for the process la
 
 ## Stream preview performance
 
-City Stream previews default to 4 FPS and are demand-driven. A bounded one-frame
-queue drops old previews, and the renderer pauses after 2.5 seconds without a
-browser frame request. This keeps closing or hiding the dashboard from consuming
-ongoing CPU in the City control runtime. With `--performance`, compare
+City Stream previews default to 2 FPS and are demand-driven. Using
+`--stream` without `--debug` disables the inherited local DEBUG renderer and
+uses a low-priority background thread instead. A bounded one-frame queue drops
+old previews, and the renderer pauses after 2.5 seconds without a browser frame
+request. This keeps closing or hiding the dashboard from consuming ongoing CPU
+in the City control runtime. With `--performance`, compare
 `debug_stream` (overlay rendering) and `stream_encode` (JPEG encoding) before
 raising `STREAM_PREVIEW_FPS` above its default.
 
