@@ -826,27 +826,19 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                # Normal lane-following may release a prior perception STOP;
-                # pulse recovery deliberately must not clear a latched STOP.
-                if not self._release_perception_safety_stop():
-                    self._pace_control_loop()
-                    continue
-
-                angle = result.get("steering_angle")
-                
-                status = "running"
-
-                if config_race.DETECT_OBJECT:
-                    self.handle_detect_object(frame)
-
-                if config_race.AUTO_UPDATE_KP:
-                    self.control.update_kp(result["kp"])
-                
-                control_started = time.monotonic()
+                # Renew the MCU lease only after this fresh lane frame and
+                # safety arbitration. Perception-stop release may itself send
+                # motion enable, so the control-progress ACK must come first.
                 if not self._report_control_progress():
                     stop_for_actuator_failure(
                         self, config_race, "Control progress watchdog"
                     )
+                    self._pace_control_loop()
+                    continue
+
+                # Normal lane-following may release a prior perception STOP;
+                # pulse recovery deliberately must not clear a latched STOP.
+                if not self._release_perception_safety_stop():
                     self._pace_control_loop()
                     continue
 
@@ -866,6 +858,17 @@ class Robot(
                     "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
                 )
 
+                angle = result.get("steering_angle")
+                
+                status = "running"
+
+                if config_race.DETECT_OBJECT:
+                    self.handle_detect_object(frame)
+
+                if config_race.AUTO_UPDATE_KP:
+                    self.control.update_kp(result["kp"])
+                
+                control_started = time.monotonic()
                 if not self.control.release_motion():
                     stop_for_actuator_failure(self, config_race, "Motion release")
                     self._pace_control_loop()
