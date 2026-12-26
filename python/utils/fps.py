@@ -125,6 +125,7 @@ class FPS:
             )),
             ("performance runtime stages", (
                 "camera_wait", "frame_age", "rate_wait", "debug_stream",
+                "stream_encode",
             )),
         )
         for label, stage_names in stage_groups:
