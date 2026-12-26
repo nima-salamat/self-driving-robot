@@ -284,6 +284,17 @@ class PhysicalLanePolicy:
                 diagnostics["lane_loss_unbounded"] = False
             else:
                 return safe_stop("lane loss exceeded its bounded recovery interval")
+        elif (
+            lane_type == "none"
+            and self.last_good_at is None
+            and str(getattr(self.config, "MODE", "city")).lower() == "city"
+            and bool(getattr(self.config, "CITY_CONTINUE_ON_LANE_LOSS", False))
+        ):
+            return safe_stop(
+                "no valid lane has been acquired yet; "
+                "City continue-on-lane-loss only permits a brief dropout "
+                "after the first valid lane observation"
+            )
         else:
             return safe_stop("lane geometry is unavailable or untrusted")
 
