@@ -122,7 +122,7 @@ class StreamVisionSettingsTests(unittest.TestCase):
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[1] / "stream"
-        panel = (root / "templates" / "stream" / "partials" / "panels" / "_vision_lab.html").read_text(encoding="utf-8")
+        panel = (root / "templates" / "stream" / "partials" / "panels" / "_settings_tracking.html").read_text(encoding="utf-8")
         script = (root / "static" / "stream-workbench.js").read_text(encoding="utf-8")
         self.assertIn('id="wb_hall_tracking_reacquire_frames"', panel)
         self.assertIn("s.HALL_LINE_TRACKING_REACQUIRE_FRAMES", script)
