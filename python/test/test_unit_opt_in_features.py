@@ -115,6 +115,7 @@ class OptInFeatureTests(unittest.TestCase):
         try:
             fake = Serial()
             connection.serial_connection = fake
+            connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\n")
             self.assertTrue(connection._establish_safe_state())
             self.assertEqual(
                 fake.writes,
