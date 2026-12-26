@@ -151,6 +151,21 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertIsNone(args.camera_mode)
         self.assertIsNone(args.camera_index)
 
+    def test_stream_only_disables_local_debug_rendering_unless_explicitly_requested(self):
+        config = types.SimpleNamespace(DEBUG=True, STREAM=False)
+
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--stream"])
+        )
+        self.assertTrue(config.STREAM)
+        self.assertFalse(config.DEBUG)
+
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--stream", "--debug"])
+        )
+        self.assertTrue(config.STREAM)
+        self.assertTrue(config.DEBUG)
+
     def test_explicit_flags_are_recorded(self):
         with patch.object(
             sys,
