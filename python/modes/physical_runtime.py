@@ -947,9 +947,12 @@ class PhysicalModeRuntimeMixin:
                         )
                     }
                     snapshot["worker"] = worker.get("worker")
+                    executor = worker.get("executor_runner")
+                    if isinstance(executor, dict):
+                        snapshot["executor_runner"] = executor
                     fault_message += (
-                        " Middleware lane-worker snapshot: "
-                        + repr(snapshot)[:1200]
+                        " Middleware lane-worker/executor snapshot: "
+                        + repr(snapshot)[:1800]
                     )
             self._set_mode_runtime_fault(fault_name, True, fault_message)
             self._maintain_perception_safety_stop()
