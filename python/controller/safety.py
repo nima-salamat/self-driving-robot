@@ -253,11 +253,15 @@ class ControllerSafetyMixin:
             validator = getattr(self, "_motion_command_validator", None)
             validator_source = getattr(self, "_motion_validation_source", None)
             if validator is None or validator_source != source:
+                # A lane frame is accepted by the perception pipeline and
+                # physical lane policy for up to 250 ms. Keep actuator freshness
+                # on the same monotonic budget instead of rejecting otherwise
+                # accepted frames after an unrelated 100 ms cutoff.
                 validity_ns = int(getattr(
-                    self.config, "MIDDLEWARE_MOTION_VALIDITY_NS", 100_000_000
+                    self.config, "MIDDLEWARE_MOTION_VALIDITY_NS", 250_000_000
                 ))
                 source_age_ns = int(getattr(
-                    self.config, "MIDDLEWARE_MOTION_SOURCE_MAX_AGE_NS", 100_000_000
+                    self.config, "MIDDLEWARE_MOTION_SOURCE_MAX_AGE_NS", 250_000_000
                 ))
                 limits = MotionCommandLimits(
                     steering_min=float(self.min_servo_angle),
