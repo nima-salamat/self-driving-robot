@@ -859,6 +859,14 @@ class ArduinoConnection:
                         "expected %s, received %s",
                         command, command_id, expected_status, received_status,
                     )
+                    if (
+                        str(command).strip().lower() == "motion enable"
+                        and received_status == "REJECTED"
+                    ):
+                        logger.warning(
+                            "Firmware motion-enable interlock diagnostics: %r",
+                            self.telemetry_snapshot(limit=8),
+                        )
             return received_status == expected_status
         finally:
             with self._ack_lock:
