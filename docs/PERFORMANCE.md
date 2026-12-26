@@ -44,7 +44,7 @@ Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtim
 
 ## Optional multiprocessing pipeline
 
-Camera capture and sign inference use independent opt-in backends. Both Process implementations are experimental; the defaults remain camera `in-process` and sign `thread`.
+Camera capture and sign inference use independent opt-in backends. Both Process implementations are experimental; the defaults remain camera `in-process` and sign `thread`. The City/Race umbrella flag `--process-pool` automatically selects both Process backends and additionally enables the auxiliary detector pool for enabled AprilTag, traffic-light and object detectors.
 
 ```bash
 # Camera process only:
@@ -53,11 +53,14 @@ python python/main.py --mode race --without-arduino --performance --camera-execu
 # Sign process only:
 python python/main.py --mode race --without-arduino --performance --sign-execution process
 
-# Both, using the historical compatibility alias:
+# Full process-perception topology (camera + sign + auxiliary detector pool):
+python python/main.py --mode race --without-arduino --performance --process-pool
+
+# Camera + sign processes without the auxiliary detector pool (legacy alias):
 python python/main.py --mode race --without-arduino --performance --multiprocess
 ```
 
-`--multiprocess-camera` now selects camera isolation only. `--multiprocess` preserves the old combined behavior. The optional `python/runtime-execution.json` file is versioned independently from mode JSON; CLI selections override its values for the current run. See `python/runtime-execution.example.json` for the default v1 schema.
+`--multiprocess-camera` selects camera isolation only. `--multiprocess` preserves the old combined camera+sign behavior. `--process-pool` is the recommended umbrella selector for camera, sign and configured auxiliary detector processes. The optional `python/runtime-execution.json` file is versioned independently from mode JSON; CLI selections override its values for the current run. See `python/runtime-execution.example.json` for the default v1 schema.
 
 When selected, the camera child owns capture/calibration/resize and publishes raw/resized frames through a fixed shared-memory latest-frame slot. Bytes do not travel through a normal multiprocessing queue, and the parent skips obsolete sequence numbers rather than creating an unbounded backlog.
 
