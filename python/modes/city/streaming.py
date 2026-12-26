@@ -33,6 +33,27 @@ def _measure_stage(stage_name):
 
 
 class CityStreamingMixin:
+    @staticmethod
+    def _stream_viewer_is_active(now=None):
+        """Return whether a dashboard client has requested a frame recently."""
+        last_request = getattr(
+            config_city, "stream_last_viewer_request_at", None
+        )
+        if last_request is None:
+            return False
+        try:
+            last_request = float(last_request)
+            idle_timeout = float(
+                getattr(config_city, "STREAM_VIEWER_IDLE_TIMEOUT_S", 2.5)
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not (idle_timeout > 0):
+            idle_timeout = 2.5
+        now = time.monotonic() if now is None else float(now)
+        age = now - last_request
+        return 0.0 <= age <= idle_timeout
+
     def handle_debug_stream(self, result, frame, angle, crosswalk, status, sign_text):
         if not (config_city.DEBUG or config_city.STREAM):
             return
@@ -48,6 +69,18 @@ class CityStreamingMixin:
                 # Fall back to the synchronous path if recording state is unknown.
                 recording_active = True
         capture_requested = bool(getattr(config_city, "TAKE_PICTURE", False))
+        preview_only = bool(
+            config_city.STREAM
+            and not config_city.DEBUG
+            and not recording_active
+            and not capture_requested
+        )
+        # The renderer used to work continuously whenever --stream was enabled,
+        # even with no browser connected. A recent frame request is the demand
+        # signal; a closed/backgrounded dashboard therefore costs no render CPU.
+        if preview_only and not self._stream_viewer_is_active():
+            return
+
         controller = getattr(self, "control", None)
         fps_counter = getattr(self, "fps", None)
         camera = getattr(self, "camera", None)
@@ -67,11 +100,11 @@ class CityStreamingMixin:
             and not capture_requested
         ):
             try:
-                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 12.0))
+                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 4.0))
             except (TypeError, ValueError, OverflowError):
-                preview_fps = 12.0
-            if not 1.0 <= preview_fps <= 30.0:
-                preview_fps = 12.0
+                preview_fps = 4.0
+            if not 1.0 <= preview_fps <= 8.3:
+                preview_fps = 4.0
 
             now = time.monotonic()
             if now < self._stream_render_next_at:
@@ -115,6 +148,18 @@ class CityStreamingMixin:
                     render_queue.put_nowait(payload)
                 except queue.Full:
                     pass
+            return
+
+        if preview_only:
+            # Preview rendering must never fall back into the real-time control
+            # thread. A broken/missing renderer is a dashboard fault, not a
+            # reason to stall camera acquisition or motor control.
+            if not getattr(self, "_stream_renderer_unavailable_logged", False):
+                logger.error(
+                    "Asynchronous City Stream renderer is unavailable; "
+                    "skipping preview rendering to protect the control loop."
+                )
+                self._stream_renderer_unavailable_logged = True
             return
 
         # On the transition to recording or a requested snapshot, finish any
