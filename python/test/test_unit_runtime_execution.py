@@ -18,7 +18,7 @@ class RuntimeExecutionConfigTests(unittest.TestCase):
         options = RuntimeExecutionConfig()
         self.assertEqual(options.camera_backend, "in-process")
         self.assertEqual(options.sign_backend, "thread")
-        self.assertEqual(options.sign_intra_op_threads, 2)
+        self.assertEqual(options.sign_intra_op_threads, 1)
 
     def test_v1_profile_round_trips_atomically(self):
         options = RuntimeExecutionConfig(
