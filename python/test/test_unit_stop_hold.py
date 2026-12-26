@@ -12,6 +12,7 @@ sys.path.insert(0, "python")
 from modes.city import city as city_module
 from modes.race import race as race_module
 from traffic_sign_detector.stop_hold import StopSignHold
+from middleware.pipeline import PerceptionRequestTimeout
 
 
 MODE_CASES = (
@@ -336,6 +337,47 @@ class StopHoldModeTests(unittest.TestCase):
                 self.assertEqual(robot.control.motion_calls, [])
                 self.assertEqual(robot.control.commands, [])
                 robot.fps.update.assert_called_once()
+
+    def test_normal_lane_timeout_keeps_stream_frame_live_without_motion(self):
+        frame = structured_camera_frame((48, 64, 3))
+
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                robot.health = None
+                robot._consume_middleware_runtime_fault = Mock(return_value=False)
+                robot._set_mode_runtime_fault = Mock()
+                robot._maintain_perception_safety_stop = Mock(return_value=True)
+                robot._detect_lane = Mock(
+                    side_effect=PerceptionRequestTimeout(sequence=17, timeout_s=2.0)
+                )
+                robot.handle_debug_stream = Mock()
+
+                with patch.object(config, "STREAM", True), patch.object(
+                    config, "DEBUG", False
+                ), patch(
+                    "stream.publish_vision_debug"
+                ) as publish_debug:
+                    result = robot._detect_lane_or_hold(frame, frame.copy())
+
+                self.assertIsNone(result)
+                robot.handle_debug_stream.assert_called_once()
+                fallback = robot.handle_debug_stream.call_args.args[0]
+                self.assertEqual(fallback["lane_type"], "none")
+                self.assertFalse(fallback["perception_valid"])
+                if name == "city":
+                    self.assertEqual(
+                        robot.handle_debug_stream.call_args.args[4],
+                        "LANE PERCEPTION TIMEOUT — STOP HELD",
+                    )
+                else:
+                    self.assertEqual(
+                        robot.handle_debug_stream.call_args.args[3],
+                        "LANE PERCEPTION TIMEOUT — STOP HELD",
+                    )
+                publish_debug.assert_called_once_with(config, fallback)
+                self.assertEqual(robot.control.motion_calls, [])
+                self.assertEqual(robot.control.commands, [])
 
     def test_inhibited_diagnostic_cycle_survives_recoverable_lane_timeout(self):
         frame = structured_camera_frame((48, 64, 3))
