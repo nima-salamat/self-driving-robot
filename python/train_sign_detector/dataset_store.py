@@ -26,6 +26,8 @@ class SignDatasetStore:
         self._path_index_lock = threading.RLock()
         self._path_index_cache = {}
         self._path_index_ttl_s = 1.0
+        self._search_text_cache = {}
+        self._search_text_ttl_s = 10.0
         for class_id in SIGN_LABELS:
             (self.dataset_dir / str(class_id)).mkdir(parents=True, exist_ok=True)
 
@@ -46,6 +48,7 @@ class SignDatasetStore:
         with self._path_index_lock:
             if class_ids is None:
                 self._path_index_cache.clear()
+                self._search_text_cache.clear()
                 return
             for class_id in class_ids:
                 try:
@@ -53,6 +56,7 @@ class SignDatasetStore:
                 except (TypeError, ValueError, OverflowError):
                     continue
                 self._path_index_cache.pop(normalized, None)
+                self._search_text_cache.pop(normalized, None)
 
     def _image_paths(self, class_id):
         class_id, directory = self._class_dir(class_id)
@@ -198,16 +202,35 @@ class SignDatasetStore:
         )
         return " ".join(str(value) for value in fields).casefold()
 
+    def _search_text_index(self, class_id):
+        """Cache metadata-derived search text so repeated keystrokes avoid disk I/O."""
+        class_id, _directory = self._class_dir(class_id)
+        now = time.monotonic()
+        with self._path_index_lock:
+            cached = self._search_text_cache.get(class_id)
+            if (
+                cached is not None
+                and now - cached[0] <= self._search_text_ttl_s
+            ):
+                return cached[1]
+
+            entries = tuple(
+                (path, self._searchable_sample_text(path, self.load_metadata(path)))
+                for path in self._image_paths(class_id)
+            )
+            self._search_text_cache[class_id] = (time.monotonic(), entries)
+            return entries
+
     def _matching_paths(self, class_id=None, query=""):
         class_ids = [int(class_id)] if class_id is not None else sorted(SIGN_LABELS)
         normalized_query = str(query or "").strip().casefold()
         for current_id in class_ids:
-            for path in self._image_paths(current_id):
-                if not normalized_query:
+            if not normalized_query:
+                for path in self._image_paths(current_id):
                     yield current_id, path
-                    continue
-                metadata = self.load_metadata(path)
-                if normalized_query in self._searchable_sample_text(path, metadata):
+                continue
+            for path, searchable_text in self._search_text_index(current_id):
+                if normalized_query in searchable_text:
                     yield current_id, path
 
     def sample_page(self, class_id=None, *, offset=0, limit=48, query=""):
