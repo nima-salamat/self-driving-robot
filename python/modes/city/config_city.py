@@ -298,6 +298,8 @@ DETECT_OBJECT = False
 SIGN_DETECTOR_METHOD = "yolo"  # "yolo" or "svm"
 # SVM-only confirmation across multiple frames. Disabled by default; YOLO ignores it.
 SVM_TEMPORAL_TRACKING_ENABLED = False  # [JSON] opt-in 2-of-3 temporal sign confirmation
+# Limit in-process ONNX threads so sign inference does not starve lane perception.
+YOLO_INTRA_OP_THREADS = 1  # [JSON] CPU threads used by the threaded YOLO detector (1..16)
 
 OUTPUT_DIR = "output"
 MIN_FREE_DISK_MB = 256
