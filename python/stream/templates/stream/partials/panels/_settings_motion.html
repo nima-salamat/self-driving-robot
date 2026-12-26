@@ -26,7 +26,7 @@
 {% if mode == 'city' %}
 <label class="robot-settings-check"><input type="checkbox" id="ext_city_front_sensor_guard_enabled" {% if advanced.get('CITY_FRONT_SENSOR_GUARD_ENABLED', False) %}checked{% endif %} {% if not stream_control %}disabled{% endif %} data-settings-search-terms="front ultrasonic distance obstacle sensor interlock safety range echo -1 enable disable city">Use the front ultrasonic sensor as a forward-motion safety interlock</label>
 <div class="robot-settings-info">When enabled, a valid front reading at or below the firmware stop distance blocks forward motion. Brief missing Echo samples are tolerated for 300 ms; a persistently unavailable sensor holds forward movement until readings recover. When disabled, this sensor does not block City forward motion, including the dedicated front-range watchdog. A previously latched Adaptive emergency still requires its normal recovery procedure. STOP signs, crosswalk holds, camera safety, host watchdog and actuator/connection faults remain active.</div>
-{% endif}
+{% endif %}
 <p class="robot-settings-status" id="ext_reverse_braking_status" role="status" aria-live="polite">Disabled by default. Change while stopped; the selected method is stored per mode and synchronized with Arduino.</p>
 <p class="robot-settings-status" id="ext_motion_speed_status" role="status" aria-live="polite">Changes are saved to the active mode and consumed by the City/Race control loop.</p>
 <p class="robot-settings-status" id="ext_motion_hardcode_speed_status" role="status" aria-live="polite">HARDCODE_SPEED is the default for newly added hardcode steps; existing steps keep their saved PWM.</p>

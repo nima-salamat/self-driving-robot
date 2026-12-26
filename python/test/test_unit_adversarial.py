@@ -145,7 +145,8 @@ class SerialGenerationAdversarialTests(unittest.TestCase):
 
 class FakeControllerConnection:
     def __init__(self, *args, **kwargs):
-        self.connected = True
+        self.enabled = bool(kwargs.get("enabled", True))
+        self.connected = self.enabled
         self.closed = False
         self.result = True
         self.last_stop_acknowledged = True
@@ -305,6 +306,61 @@ class ControllerAdversarialTests(unittest.TestCase):
                 controller.configure_lane_sequences(oversized, "f 170 10 95", command_delay_s=0)
             )
             self.assertEqual(controller.connection.commands, [])
+
+    def test_without_arduino_uses_virtual_actuators_without_serial_writes(self):
+        from controller import controller as controller_module
+
+        with patch.object(
+            controller_module, "ArduinoConnection", FakeControllerConnection
+        ):
+            config = make_controller_config("city")
+            config.WITHOUT_ARDUINO = True
+            controller = controller_module.RobotController(config=config)
+
+            self.assertTrue(controller.without_arduino)
+            self.assertFalse(controller.connection.enabled)
+            self.assertFalse(controller.connection.connected)
+            self.assertTrue(controller.release_motion())
+
+            self.assertTrue(controller.set_angle(105))
+            self.assertEqual(controller.last_angle, 105)
+            self.assertTrue(controller.set_pwm(80))
+            self.assertEqual(controller.current_pwm, 80)
+
+            self.assertTrue(controller.stop(reason="virtual_test_stop"))
+            self.assertEqual(controller.current_pwm, 0)
+            self.assertTrue(controller.last_command["simulated"])
+            self.assertEqual(controller.last_command["execution_mode"], "virtual")
+            self.assertIsNone(controller.last_command["firmware_acknowledged"])
+
+            # No Servo, PWM, STOP or other command reaches the disabled
+            # ArduinoConnection in --without-arduino mode.
+            self.assertEqual(controller.connection.commands, [])
+            self.assertEqual(controller.connection.confirmed_commands, [])
+
+    def test_without_arduino_does_not_bypass_motion_freshness_validation(self):
+        from controller import controller as controller_module
+
+        with patch.object(
+            controller_module, "ArduinoConnection", FakeControllerConnection
+        ):
+            config = make_controller_config("city")
+            config.WITHOUT_ARDUINO = True
+            controller = controller_module.RobotController(config=config)
+            self.assertTrue(controller.release_motion())
+            controller.set_motion_safety_context({
+                "timestamp_ns": 1,
+                "sequence": 1,
+                "source_node": "/perception/lane",
+                "source_epoch": "stale-frame",
+            })
+
+            self.assertFalse(controller.set_angle(105))
+            self.assertEqual(
+                controller.last_command["blocked_reason"], "source_stale"
+            )
+            self.assertEqual(controller.connection.commands, [])
+            self.assertEqual(controller.connection.confirmed_commands, [])
 
     def test_failed_commands_do_not_poison_actuator_cache(self):
         from controller import controller as controller_module

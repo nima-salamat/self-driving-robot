@@ -471,6 +471,65 @@ class RobotController(
                 )
                 return False
 
+        if self.without_arduino:
+            # --without-arduino is a deliberate virtual-actuator mode. Keep
+            # controller state and safety validation active, but never send
+            # bytes to the disabled serial transport or claim a firmware ACK.
+            started = time.monotonic()
+            virtual_acknowledgements = {
+                "STOPPED",
+                "MOTION_RELEASED",
+                "SERVO_APPLIED",
+                "PWM_APPLIED",
+                "PULSE_ACCEPTED",
+            }
+            success = expected_ack in virtual_acknowledgements
+            finished = time.monotonic()
+            self.command_sequence += 1
+            self.last_command = {
+                "sequence": self.command_sequence,
+                "command": command,
+                "success": bool(success),
+                "firmware_acknowledged": None,
+                "simulated": bool(success),
+                "execution_mode": "virtual",
+                "blocked_reason": (
+                    None if success else "arduino_unavailable"
+                ),
+                "generated_at": started,
+                "transmitted_at": None,
+                "latency_ms": 0.0,
+            }
+            if expected_ack in {"PWM_APPLIED", "SERVO_APPLIED", "PULSE_ACCEPTED"}:
+                validation = getattr(self, "last_motion_validation", None)
+                validation_reason = getattr(validation, "reason", None)
+                if validation_reason is None and isinstance(validation, dict):
+                    validation_reason = validation.get("reason")
+                self._record_middleware_actuator_trace(
+                    expected_ack,
+                    outcome="simulated" if success else "unavailable",
+                    validation="accepted" if success else "rejected",
+                    reason=validation_reason,
+                    duration_ns=0,
+                    command=command,
+                )
+            if success and event is not None:
+                self.motion_history.record_event(
+                    event,
+                    metadata={
+                        "command": command,
+                        "simulated": True,
+                        **dict(metadata or {}),
+                    },
+                )
+            if success and record_motion:
+                self.motion_history.record_pulse_command(
+                    command,
+                    event=event or "pulse_command",
+                    metadata={**dict(metadata or {}), "simulated": True},
+                )
+            return bool(success)
+
         started = time.monotonic()
         if expected_ack is not None:
             sender = getattr(self.connection, "send_confirmed_command", None)
