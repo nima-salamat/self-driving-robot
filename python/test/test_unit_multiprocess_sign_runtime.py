@@ -6,6 +6,8 @@ import numpy as np
 
 from modes.city import city as city_module
 from modes.race import race as race_module
+from utils.parser import parse_args
+from utils.runtime_execution import RuntimeExecutionConfig
 
 
 class MultiprocessSignCadenceTests(unittest.TestCase):
@@ -60,14 +62,8 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
         )
 
     def test_process_pool_cli_selects_city_process_sign_backend(self):
-        from utils.runtime_execution import RuntimeExecutionConfig
-
         options = RuntimeExecutionConfig().with_cli_args(
-            city_module.parse_args(["--mode", "city", "--process-pool"])
-            if hasattr(city_module, "parse_args")
-            else __import__("utils.parser", fromlist=["parse_args"]).parse_args(
-                ["--mode", "city", "--process-pool"]
-            )
+            parse_args(["--mode", "city", "--process-pool"])
         )
         self.assertEqual(options.sign_backend, "process")
         self.assertEqual(options.camera_backend, "process")
