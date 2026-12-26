@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -2611,11 +2612,15 @@ class StreamApiTests(unittest.TestCase):
         config = self.make_config()
         config.debug_frames_list = []
         config.stream_frame_seq = 0
+        request_started = time.monotonic()
         response = WebStreamer(config).app.test_client().get(
             "/video_feed_frame"
         )
 
         self.assertEqual(response.status_code, 204)
+        self.assertGreaterEqual(
+            config.stream_last_viewer_request_at, request_started
+        )
         self.assertIn("no-store", response.headers["Cache-Control"])
 
     def test_camera_fallback_publishes_a_preview_before_debug_overlay_exists(self):
