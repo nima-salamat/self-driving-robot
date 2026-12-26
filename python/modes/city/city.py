@@ -591,6 +591,46 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             fps.avg_fps,
         )
 
+    def _hold_for_latched_firmware_fault(
+        self, result, frame, angle, crosswalk, sign_text
+    ):
+        """Keep motion inhibited but preserve live diagnostics for MCU latches."""
+        reader = getattr(
+            getattr(self, "control", None), "firmware_safety_faults", None
+        )
+        if not callable(reader):
+            return False
+        try:
+            faults = tuple(reader())
+        except Exception:
+            logger.exception(
+                "Could not read firmware safety faults after motion release rejection"
+            )
+            return False
+        if not faults:
+            return False
+
+        fault_message = (
+            "Motion remains inhibited by latched Arduino safety faults: "
+            + ", ".join(str(item) for item in faults[:8])
+            + ". Inspect the hardware and use operator-confirmed recovery; "
+            "automatic motion release is disabled."
+        )
+        self._set_mode_runtime_fault(
+            "firmware_safety_latch", True, fault_message
+        )
+        self._maintain_perception_safety_stop()
+        if config_city.STREAM or config_city.DEBUG:
+            self.handle_debug_stream(
+                result,
+                frame,
+                angle,
+                crosswalk,
+                "MOTION INHIBITED — FIRMWARE SAFETY FAULT",
+                sign_text,
+            )
+        return True
+
     def run(self):
         logger.info("starting")
         self.fps.start()
@@ -1142,42 +1182,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         continue
                 control_started = time.monotonic()
                 if not self.control.release_motion():
-                    # A firmware latch can appear between the perception
-                    # release check and this final controller release boundary.
-                    # Keep the host/MCU gates closed, but leave City diagnostics
-                    # and the FPS loop alive so the operator can inspect/recover
-                    # the latched fault without restarting perception.
-                    firmware_faults = ()
-                    fault_reader = getattr(
-                        self.control, "firmware_safety_faults", None
-                    )
-                    if callable(fault_reader):
-                        try:
-                            firmware_faults = tuple(fault_reader())
-                        except Exception:
-                            logger.exception(
-                                "Could not read firmware safety faults after motion release rejection"
-                            )
-                    if firmware_faults:
-                        fault_message = (
-                            "Motion remains inhibited by latched Arduino safety faults: "
-                            + ", ".join(str(item) for item in firmware_faults[:8])
-                            + ". Inspect the hardware and use operator-confirmed recovery; "
-                            "automatic motion release is disabled."
-                        )
-                        self._set_mode_runtime_fault(
-                            "firmware_safety_latch", True, fault_message
-                        )
-                        self._maintain_perception_safety_stop()
-                        if config_city.STREAM or config_city.DEBUG:
-                            self.handle_debug_stream(
-                                result,
-                                frame,
-                                angle,
-                                crosswalk,
-                                "MOTION INHIBITED — FIRMWARE SAFETY FAULT",
-                                sign_text,
-                            )
+                    # A firmware latch may arrive after the earlier perception
+                    # resume check. Preserve diagnostics/FPS while keeping both
+                    # motion gates inhibited; do not turn a recoverable operator
+                    # inspection state into a global software STOP.
+                    if self._hold_for_latched_firmware_fault(
+                        result, frame, angle, crosswalk, sign_text
+                    ):
                         self._pace_control_loop()
                         continue
 
