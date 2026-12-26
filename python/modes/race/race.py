@@ -832,22 +832,6 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                latch_state = getattr(self, "_mcu_stop_latched", False)
-                if latch_state is True or latch_state is None:
-                    if not self._set_mcu_stop_latched(False):
-                        self._set_mode_runtime_fault(
-                            "motion_gate_release",
-                            True,
-                            "Controller motion-gate release failed after a fresh lane/control cycle; motion remains inhibited.",
-                        )
-                        self._pace_control_loop()
-                        continue
-                self._set_mode_runtime_fault(
-                    "motion_gate_release",
-                    False,
-                    "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
-                )
-
                 angle = result.get("steering_angle")
                 
                 status = "running"
@@ -865,6 +849,22 @@ class Robot(
                     )
                     self._pace_control_loop()
                     continue
+
+                latch_state = getattr(self, "_mcu_stop_latched", False)
+                if latch_state is True or latch_state is None:
+                    if not self._set_mcu_stop_latched(False):
+                        self._set_mode_runtime_fault(
+                            "motion_gate_release",
+                            True,
+                            "Controller motion-gate release failed after a fresh lane/control cycle; motion remains inhibited.",
+                        )
+                        self._pace_control_loop()
+                        continue
+                self._set_mode_runtime_fault(
+                    "motion_gate_release",
+                    False,
+                    "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
+                )
 
                 if not self.control.release_motion():
                     stop_for_actuator_failure(self, config_race, "Motion release")
