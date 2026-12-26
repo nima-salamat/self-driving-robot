@@ -1014,7 +1014,9 @@ class PhysicalPerceptionPipeline:
             if requested:
                 logger.warning(
                     "Auxiliary process pool requested but disabled (%s): "
-                    "cpu_count=%d reserved=%d active_detectors=%s; using existing threads.",
+                    "cpu_count=%d reserved=%d active_detectors=%s; using existing threads. "
+                    "--process-pool does not include lane or sign inference; use "
+                    "--sign-execution process for the YOLO/SVM sign worker.",
                     self.process_pool_plan.reason,
                     self.process_pool_plan.cpu_count,
                     self.process_pool_plan.reserved_cpu_slots,
