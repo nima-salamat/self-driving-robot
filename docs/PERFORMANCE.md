@@ -42,6 +42,8 @@ The lane sub-stage timings describe the classical Hough path. They are not emitt
 
 Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtime details. In camera-multiprocessing mode, undistortion and resize execute in the capture worker and remain included in the aggregate `camera` timing; the two fine-grained camera timers are currently emitted by the non-multiprocess path only.
 
+City Stream is demand-driven and separate from the control cadence. The renderer publishes at 4 FPS by default, keeps a one-frame queue, and stops preparing overlays when the browser has not requested a frame for 2.5 seconds. The Stream settings control the browser refresh rate; the producer cap is `STREAM_PREVIEW_FPS` in `modes/city/config_city.py` (valid runtime range 1..8.3). Compare `debug_stream` (overlay/render work) with `stream_encode` (server-side JPEG encoding) before increasing the preview rate. A closed dashboard should contribute no recurring City preview-render work.
+
 ## Optional multiprocessing pipeline
 
 Camera capture and sign inference use independent opt-in backends. Both Process implementations are experimental; the defaults remain camera `in-process` and sign `thread`. The City/Race umbrella flag `--process-pool` automatically selects both Process backends and additionally enables the auxiliary detector pool for enabled AprilTag, traffic-light and object detectors.
