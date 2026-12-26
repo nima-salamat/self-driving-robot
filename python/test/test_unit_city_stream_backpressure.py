@@ -1,6 +1,7 @@
 import queue
 import time
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -23,20 +24,22 @@ class CityStreamBackpressureTests(unittest.TestCase):
 
     def _config_patches(self, *, viewer_at=None):
         config = city_module.config_city
-        return (
-            patch.object(config, "STREAM", True),
-            patch.object(config, "DEBUG", False),
-            patch.object(config, "RECORD_VIDEO", False),
-            patch.object(config, "TAKE_PICTURE", False),
-            patch.object(config, "STREAM_PREVIEW_FPS", 4.0),
-            patch.object(config, "STREAM_VIEWER_IDLE_TIMEOUT_S", 2.5),
+        stack = ExitStack()
+        stack.enter_context(patch.object(config, "STREAM", True))
+        stack.enter_context(patch.object(config, "DEBUG", False))
+        stack.enter_context(patch.object(config, "RECORD_VIDEO", False))
+        stack.enter_context(patch.object(config, "TAKE_PICTURE", False))
+        stack.enter_context(patch.object(config, "STREAM_PREVIEW_FPS", 4.0))
+        stack.enter_context(patch.object(config, "STREAM_VIEWER_IDLE_TIMEOUT_S", 2.5))
+        stack.enter_context(
             patch.object(
                 config,
                 "stream_last_viewer_request_at",
                 viewer_at,
                 create=True,
-            ),
+            )
         )
+        return stack
 
     def test_preview_is_not_rendered_when_no_browser_is_requesting_frames(self):
         robot = self._robot()
