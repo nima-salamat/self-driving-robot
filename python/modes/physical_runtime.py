@@ -142,16 +142,23 @@ class PhysicalModeRuntimeMixin:
         return False
 
     def _release_perception_safety_stop(self):
-        """Release motion only when lane and required auxiliary inputs are healthy."""
+        """Release a confirmed mode STOP, or perform the one-time startup MCU handshake."""
         if bool(getattr(self, "_mode_runtime_fault_auxiliary_perception_frame", False)):
             self._maintain_perception_safety_stop()
             return False
-        if not bool(getattr(self, "_perception_safety_stop_active", False)):
-            return True
 
         control = getattr(self, "control", None)
         if control is None:
             return False
+
+        stop_active = bool(
+            getattr(self, "_perception_safety_stop_active", False)
+        )
+        startup_release_required = bool(
+            getattr(control, "_motion_release_required", False)
+        )
+        if not stop_active and not startup_release_required:
+            return True
 
         without_arduino = getattr(control, "without_arduino", False) is True
         if not without_arduino:
