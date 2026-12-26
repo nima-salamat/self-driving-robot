@@ -56,8 +56,8 @@ function installExtension(){
     if(typeof window.openStreamCommandTerminal==='function')window.openStreamCommandTerminal();
     else showToast('Command terminal is unavailable.');
   };
-  $('ext_crosswalk_hardcode_open').onclick=function(){openManeuverConfigDialog();};
-  $('ext_apply_hardcode_speed_legacy').onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
+  const maneuverOpener=$('ext_crosswalk_hardcode_open');if(maneuverOpener)maneuverOpener.onclick=function(){openManeuverConfigDialog();};
+  const legacyHardcodeApply=$('ext_apply_hardcode_speed_legacy');if(legacyHardcodeApply)legacyHardcodeApply.onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
   const hardcodeSpeedInput=$('maneuver_hardcode_speed');
   if(hardcodeSpeedInput)hardcodeSpeedInput.addEventListener('input',function(){
     const value=Number(this.value);
