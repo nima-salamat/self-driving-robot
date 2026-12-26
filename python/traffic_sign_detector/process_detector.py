@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import multiprocessing as mp
+import os
 import queue
 import signal
 import threading
@@ -44,7 +45,7 @@ def _replace_queue_item(target, item):
 def _make_detector(
     method,
     detector_factory=None,
-    intra_op_num_threads=2,
+    intra_op_num_threads=1,
     svm_temporal_tracking_enabled=False,
 ):
     method = str(method).lower()
@@ -78,6 +79,12 @@ def _sign_worker(method, detector_factory, intra_op_num_threads,
                  log_level="INFO"):
     """Infer from a shared-memory latest-frame slot; queues carry metadata only."""
     configure_worker_logging(log_queue, level=log_level)
+    # ONNX is an auxiliary task; let the main lane/control and camera workers
+    # run first when all processes compete for the Pi's small CPU budget.
+    try:
+        os.nice(8)
+    except (AttributeError, OSError):
+        pass
     try:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     except (AttributeError, ValueError):
@@ -245,7 +252,7 @@ class ProcessSignDetector:
     STARTUP_TIMEOUT_S = 45.0
 
     def __init__(
-        self, method="yolo", *, detector_factory=None, intra_op_num_threads=2,
+        self, method="yolo", *, detector_factory=None, intra_op_num_threads=1,
         svm_temporal_tracking_enabled=False,
         max_frame_bytes=4 * 1024 * 1024,
     ):
