@@ -158,6 +158,9 @@ class OptInFeatureTests(unittest.TestCase):
     def test_selected_fix_firmware_reports_cumulative_pulses_and_hardcode_progress(self):
         firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(encoding="utf-8")
         for required in (
+            'FW ROBOT_MCU protocol=2',
+            'work == "control lease enable"',
+            'work != "control lease enable"',
             'work == "encoder telemetry on"',
             'if (encoderTelemetryEnabled)',
             'Serial.print(" ODOM2 ")',
