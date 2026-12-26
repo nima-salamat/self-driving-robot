@@ -429,7 +429,10 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             "/perception/city/lane_detector"
         ]
         self.assertTrue(policy["critical"])
-        self.assertEqual(policy["heartbeat_timeout_ns"], 350_000_000)
+        # Lane inference liveness is enforced by bounded frame requests and
+        # capture freshness, not a Supervisor heartbeat that can expire while
+        # OpenCV is legitimately using the worker thread.
+        self.assertIsNone(policy["heartbeat_timeout_ns"])
 
         self.assertTrue(
             pipeline.context.supervisor.report_fault(
