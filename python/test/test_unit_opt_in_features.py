@@ -180,6 +180,22 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertIn("!adaptiveWatchdogLatched", exit_block)
         self.assertIn("!adaptiveEmergencyLatched", exit_block)
 
+    def test_motion_enable_rejection_reports_each_active_firmware_latch(self):
+        firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(
+            encoding="utf-8"
+        )
+        for field in (
+            "adaptive_emergency=",
+            "adaptive_watchdog=",
+            "host_watchdog=",
+            "pulse_fault=",
+            "front_sensor_fault=",
+            "direct_start_fault=",
+            "emergency_stop=",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, firmware)
+
     def test_selected_fix_firmware_reports_cumulative_pulses_and_hardcode_progress(self):
         firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(encoding="utf-8")
         for required in (
