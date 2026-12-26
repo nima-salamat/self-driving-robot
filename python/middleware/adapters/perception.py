@@ -120,6 +120,12 @@ class LanePerceptionNode(Node):
             daemon=True,
         )
         self._processing_sequence = None
+        self._last_processing_sequence = None
+        self._last_processing_started_at_ns = None
+        self._last_processing_completed_at_ns = None
+        self._last_processing_duration_ns = None
+        self._last_processing_outcome = None
+        self._last_frame_age_ns = None
         self._callback_error_handler = None
         self.last_processed_sequence = None
         self.last_error_sequence = None
@@ -139,6 +145,30 @@ class LanePerceptionNode(Node):
             in_flight = self._processing_sequence is not None
             active = self._worker_active
             node_state = getattr(self.state, "value", str(self.state))
+            processing = {
+                "sequence": self._last_processing_sequence,
+                "started_at_ns": self._last_processing_started_at_ns,
+                "completed_at_ns": self._last_processing_completed_at_ns,
+                "duration_ms": (
+                    round(self._last_processing_duration_ns / 1_000_000.0, 3)
+                    if self._last_processing_duration_ns is not None else None
+                ),
+                "outcome": self._last_processing_outcome,
+                "frame_age_ms": (
+                    round(self._last_frame_age_ns / 1_000_000.0, 3)
+                    if self._last_frame_age_ns is not None else None
+                ),
+            }
+
+        subscription = self._frame_subscription
+        subscription_snapshot = None
+        if subscription is not None:
+            snapshot_reader = getattr(subscription, "snapshot", None)
+            if callable(snapshot_reader):
+                try:
+                    subscription_snapshot = snapshot_reader()
+                except Exception:
+                    subscription_snapshot = {"snapshot_error": "subscription state unavailable"}
 
         if lifecycle.get("state") == "stopping":
             state = "stopping"
@@ -168,6 +198,8 @@ class LanePerceptionNode(Node):
             "queue_depth": mailbox.get("pending", 0),
             "queue_capacity": mailbox.get("capacity", 1),
             "in_flight": in_flight,
+            "processing": processing,
+            "subscription": subscription_snapshot,
             "last_error": (
                 f"{type(last_error).__name__}: {last_error}"[:512]
                 if isinstance(last_error, BaseException)
@@ -339,6 +371,13 @@ class LanePerceptionNode(Node):
 
             image, debug_frame = pending
             sequence = image.header.sequence
+            started_ns = time.monotonic_ns()
+            try:
+                frame_age_ns = max(
+                    0, self.bus.clock.now_ns() - image.header.timestamp_ns
+                )
+            except Exception:
+                frame_age_ns = None
             with self._worker_condition:
                 if (
                     not self._worker_active
@@ -348,18 +387,32 @@ class LanePerceptionNode(Node):
                     self._mark_cancelled_locked(sequence)
                     continue
                 self._processing_sequence = sequence
+                self._last_processing_sequence = sequence
+                self._last_processing_started_at_ns = started_ns
+                self._last_processing_outcome = "running"
+                self._last_frame_age_ns = frame_age_ns
 
             if self.metrics is not None:
                 self.metrics.try_increment("perception.worker_frames_dequeued")
+            outcome = "completed"
             try:
                 self._process_frame(image, debug_frame)
-            except Exception:
+                if self.last_error_sequence == sequence:
+                    outcome = "failed"
+                elif self.last_processed_sequence != sequence:
+                    outcome = "cancelled_or_superseded"
+            except Exception as exc:
+                outcome = f"{type(exc).__name__}: {exc}"[:300]
                 logger.exception(
                     "Lane perception worker failed for frame %s", sequence
                 )
             finally:
+                completed_ns = time.monotonic_ns()
                 with self._worker_condition:
                     self._cancelled_sequences.pop(sequence, None)
+                    self._last_processing_completed_at_ns = completed_ns
+                    self._last_processing_duration_ns = max(0, completed_ns - started_ns)
+                    self._last_processing_outcome = outcome
                     if self._processing_sequence == sequence:
                         self._processing_sequence = None
                     self._worker_condition.notify_all()
@@ -668,6 +721,17 @@ class PhysicalPerceptionPipeline:
                 qos=self.frame_qos,
                 copy_payload=True,
             )
+            # The mode waits on a correlated response for this exact frame.
+            # Do not let the generic topic queue silently discard a 100-250 ms
+            # old lane sample before LanePerceptionNode can return a typed
+            # PerceptionFrameRejected to that waiter. The worker performs the
+            # authoritative 250 ms capture-age check immediately after dequeue.
+            # Keep the queue one-deep/latest-only so it remains bounded.
+            lane_input_qos = replace(
+                self.frame_qos,
+                max_age_ns=None,
+                max_queue_age_ns=None,
+            )
             self.perception_node = self.context.create_node(
                 "lane_detector",
                 namespace=f"/perception/{mode}",
@@ -677,7 +741,7 @@ class PhysicalPerceptionPipeline:
                     "config": config,
                     "frame_topic": self.resized_topic,
                     "result_topic": self.result_topic,
-                    "frame_qos": self.frame_qos,
+                    "frame_qos": lane_input_qos,
                     "pipeline_coordinator": self.coordinator,
                     "trace_recorder": self.trace,
                     "run_id": self.run_id,
@@ -1365,9 +1429,47 @@ class PhysicalPerceptionPipeline:
             observation = self._observations.pop(sequence, None)
             error = self._observation_errors.pop(sequence, None)
             was_cancelled = self.closed or self._requests_cancelled
-            if observation is None and error is None:
-                self.perception_node.cancel_frame(sequence)
+            should_cancel_frame = observation is None and error is None
             self._staged_debug_sequences.discard(sequence)
+
+        timeout_worker_diagnostics = None
+        if should_cancel_frame and not was_cancelled:
+            # Snapshot before cancel_frame() changes the worker's in-flight state.
+            diagnostics_reader = getattr(
+                self.perception_node, "worker_diagnostics", None
+            )
+            if callable(diagnostics_reader):
+                try:
+                    snapshot = diagnostics_reader()
+                    if isinstance(snapshot, dict):
+                        timeout_worker_diagnostics = dict(snapshot)
+                        runner = getattr(self, "runner", None)
+                        runner_snapshot = getattr(runner, "snapshot", None)
+                        if callable(runner_snapshot):
+                            try:
+                                runner_state = runner_snapshot()
+                                if isinstance(runner_state, dict):
+                                    timeout_worker_diagnostics["executor_runner"] = {
+                                        key: runner_state.get(key)
+                                        for key in (
+                                            "running", "thread_alive",
+                                            "callback_executing", "dispatch_count",
+                                            "callback_count", "dispatch_errors",
+                                            "last_error", "last_callback_at_ns",
+                                        )
+                                    }
+                            except Exception:
+                                logger.debug(
+                                    "Could not snapshot the executor before lane timeout cancellation",
+                                    exc_info=True,
+                                )
+                except Exception:
+                    logger.debug(
+                        "Could not snapshot the lane worker before timeout cancellation",
+                        exc_info=True,
+                    )
+        if should_cancel_frame:
+            self.perception_node.cancel_frame(sequence)
 
         if error is not None:
             rejected = isinstance(error, PerceptionFrameRejected)
@@ -1422,40 +1524,7 @@ class PhysicalPerceptionPipeline:
                 )
             self._release_frame_tracking(sequence)
             if reason == "request timed out":
-                worker_diagnostics = None
-                diagnostics_reader = getattr(
-                    self.perception_node, "worker_diagnostics", None
-                )
-                if callable(diagnostics_reader):
-                    try:
-                        snapshot = diagnostics_reader()
-                        if isinstance(snapshot, dict):
-                            worker_diagnostics = dict(snapshot)
-                            runner = getattr(self, "runner", None)
-                            runner_snapshot = getattr(runner, "snapshot", None)
-                            if callable(runner_snapshot):
-                                try:
-                                    runner_state = runner_snapshot()
-                                    if isinstance(runner_state, dict):
-                                        worker_diagnostics["executor_runner"] = {
-                                            key: runner_state.get(key)
-                                            for key in (
-                                                "running", "thread_alive",
-                                                "callback_executing", "dispatch_count",
-                                                "callback_count", "dispatch_errors",
-                                                "last_error", "last_callback_at_ns",
-                                            )
-                                        }
-                                except Exception:
-                                    logger.debug(
-                                        "Could not snapshot the executor after lane timeout",
-                                        exc_info=True,
-                                    )
-                    except Exception:
-                        logger.debug(
-                            "Could not snapshot the lane worker after timeout",
-                            exc_info=True,
-                        )
+                worker_diagnostics = timeout_worker_diagnostics
                 raise PerceptionRequestTimeout(
                     sequence=sequence,
                     timeout_s=self.request_timeout_s,
