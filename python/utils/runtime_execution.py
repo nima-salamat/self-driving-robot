@@ -26,7 +26,7 @@ class RuntimeExecutionConfig:
     schema_version: int = RUNTIME_EXECUTION_SCHEMA_VERSION
     camera_backend: str = "in-process"
     sign_backend: str = "thread"
-    sign_intra_op_threads: int = 2
+    sign_intra_op_threads: int = 1
 
     def __post_init__(self):
         if (
@@ -120,7 +120,7 @@ class RuntimeExecutionConfig:
                 )
             threads = sign_threads
         elif sign_backend == "process" and self.sign_backend != "process":
-            threads = 2
+            threads = 1
         else:
             threads = self.sign_intra_op_threads
 
