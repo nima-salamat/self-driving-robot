@@ -73,6 +73,14 @@ class RuntimeExecutionConfigTests(unittest.TestCase):
         self.assertEqual(sign_only.camera_backend, "process")
         self.assertEqual(sign_only.sign_backend, "thread")
 
+    def test_process_pool_selects_all_supported_process_perception_backends(self):
+        options = RuntimeExecutionConfig().with_cli_args(
+            parse_args(["--mode", "city", "--process-pool"])
+        )
+        self.assertEqual(options.camera_backend, "process")
+        self.assertEqual(options.sign_backend, "process")
+        self.assertEqual(options.sign_intra_op_threads, 1)
+
     def test_legacy_multiprocess_still_selects_both_processes(self):
         options = RuntimeExecutionConfig().with_cli_args(
             parse_args(["--multiprocess"])
