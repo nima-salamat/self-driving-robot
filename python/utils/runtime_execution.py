@@ -89,18 +89,27 @@ class RuntimeExecutionConfig:
         camera_backend = self.camera_backend
         sign_backend = self.sign_backend
 
-        if bool(getattr(args, "multiprocess", False)):
+        # --process-pool is the umbrella opt-in for all supported
+        # process-isolated perception workers: camera capture, sign inference,
+        # and (when enabled detectors exist) the auxiliary detector pool.
+        # Lane perception and actuator/control ownership intentionally remain
+        # serial in the main runtime.
+        if (
+            bool(getattr(args, "multiprocess", False))
+            or bool(getattr(args, "process_pool", False))
+        ):
             camera_backend = "process"
             sign_backend = "process"
         else:
             if bool(getattr(args, "multiprocess_camera", False)):
                 camera_backend = "process"
-            selected_camera = getattr(args, "camera_execution", None)
-            selected_sign = getattr(args, "sign_execution", None)
-            if selected_camera is not None:
-                camera_backend = selected_camera
-            if selected_sign is not None:
-                sign_backend = selected_sign
+
+        selected_camera = getattr(args, "camera_execution", None)
+        selected_sign = getattr(args, "sign_execution", None)
+        if selected_camera is not None:
+            camera_backend = selected_camera
+        if selected_sign is not None:
+            sign_backend = selected_sign
 
         sign_threads = getattr(args, "sign_intra_op_threads", None)
         if sign_threads is not None:
@@ -277,6 +286,7 @@ def apply_runtime_execution_cli_overrides(config, args):
         # defaults unless the user explicitly requests an unsupported Process.
         explicit_process = (
             bool(getattr(args, "multiprocess", False))
+            or bool(getattr(args, "process_pool", False))
             or bool(getattr(args, "multiprocess_camera", False))
             or getattr(args, "camera_execution", None) == "process"
             or getattr(args, "sign_execution", None) == "process"
