@@ -291,7 +291,7 @@ def parse_args(argv=None):
         help=(
             "City only: allow up to 1 second of temporary lane loss after a valid "
             "lane has been acquired, using the last acknowledged steering angle "
-            "and reduced speed; camera and firmware safety gates remain active."
+            "and reduced speed; also requires --city-lane-safety-stop."
         ),
     )
     lane_loss_group.add_argument(
@@ -299,7 +299,7 @@ def parse_args(argv=None):
         dest="city_continue_on_lane_loss",
         action="store_false",
         default=None,
-        help="City only: keep the strict bounded lane-loss stop policy.",
+        help="City only: disable bounded continuation while --city-lane-safety-stop remains enabled.",
     )
     parser.add_argument(
         "--city-relaxed-perception-test",
