@@ -26,6 +26,7 @@ def make_config(**overrides):
         "LANE_SINGLE_SPEED_FACTOR": 0.5,
         "LANE_LOSS_SPEED_FACTOR": 0.25,
         "LANE_RECOVERY_SPEED_STEP": 10,
+        "CITY_LANE_SAFETY_STOP_ENABLED": True,
         "CITY_CONTINUE_ON_LANE_LOSS": False,
         "CITY_RELAXED_PERCEPTION_TEST": False,
         "CITY_TEST_SPEED_LIMIT": 80,
@@ -219,6 +220,35 @@ class PhysicalLanePolicyTests(unittest.TestCase):
             limit, state, _reason = policy.evaluate(single, camera, control, 175)
         self.assertEqual((limit, state), (0, "SAFE_STOP"))
         self.assertEqual(policy.last_diagnostics["resume_confirmation_frames"], 1)
+
+    def test_city_lane_loss_stop_disabled_keeps_last_steering_and_speed(self):
+        config = make_config(CITY_LANE_SAFETY_STOP_ENABLED=False)
+        policy = PhysicalLanePolicy(config)
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=time.monotonic() - 0.01,
+            frame_sequence=1,
+        )
+        control = SimpleNamespace(last_angle=108)
+
+        limit, state, reason = policy.evaluate(
+            {
+                "lane_type": "none",
+                "perception_valid": False,
+                "perception_quality": 0.0,
+                "observed_lane_boundaries": 0,
+                "line_tracking": {"state": "DISABLED"},
+            },
+            camera,
+            control,
+            175,
+        )
+
+        self.assertEqual((limit, state), (175, "LANE_GUARD_DISABLED"))
+        self.assertIn("lane-loss STOP/automatic resume is disabled", reason)
+        self.assertFalse(policy.last_diagnostics["lane_safety_stop_enabled"])
+        self.assertFalse(policy.last_diagnostics["lane_policy_valid"])
+        self.assertEqual(policy.last_diagnostics["steering_fallback"], "last_acknowledged_or_center")
 
     def test_fresh_two_boundary_result_is_accepted(self):
         now = time.monotonic()
