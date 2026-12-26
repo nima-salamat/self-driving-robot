@@ -61,7 +61,7 @@ python python/main.py --mode race --without-arduino --performance --multiprocess
 
 When selected, the camera child owns capture/calibration/resize and publishes raw/resized frames through a fixed shared-memory latest-frame slot. Bytes do not travel through a normal multiprocessing queue, and the parent skips obsolete sequence numbers rather than creating an unbounded backlog.
 
-The sign process accepts ROI requests, performs inference and publishes results. There is at most one inference in flight and at most one waiting request; stale waiting work is replaced or skipped. The sign-submission cadence gate may be bypassed to keep inference input fresh. Detector confidence thresholds, area filters and mode safety checks remain separate and in force.
+The sign process accepts ROI requests, performs inference and publishes results. There is at most one inference in flight and at most one waiting request; stale waiting work is replaced or skipped. Process-backed City submissions are rate-limited to one every 0.75 seconds by default (and may be forced for an explicit check), instead of submitting every camera frame. This avoids keeping ONNX continuously busy when its inference time is longer than the lane loop. Detector confidence thresholds, area filters and mode safety checks remain separate and in force. The process backend defaults to one ONNX intra-op thread; raise it with `--sign-intra-op-threads N` only after benchmarking CPU contention on the target board.
 
 Lane perception stays a serial worker; the middleware executor stays a single-dispatch-owner. The main mode thread retains mode decisions, STOP/phase handling, steering, speed decisions and Arduino I/O. These boundaries are deliberately not exposed as execution-backend settings.
 
@@ -80,7 +80,7 @@ python python/tools/benchmark_multiprocessing.py \
   --duration-seconds 30 \
   --cooldown-seconds 5 \
   --rounds 2 \
-  --sign-intra-op-threads 2
+  --sign-intra-op-threads 1
 ```
 
 Every trial explicitly passes `--without-arduino`; the runner never opens the
