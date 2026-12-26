@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from utils.arduino_firmware import (
     ArduinoFirmwareUploadError,
     MEGA2560_FQBN,
+    _resolve_cli,
     upload_arduino_firmware,
 )
 from utils.parser import parse_args
@@ -133,6 +134,11 @@ class ArduinoFirmwareUploadTests(unittest.TestCase):
         args = parse_args(["--mode", "city", "--upload-arduino"])
         self.assertTrue(args.upload_arduino)
         self.assertFalse(parse_args(["--mode", "city"]).upload_arduino)
+
+    @patch("utils.arduino_firmware.shutil.which")
+    def test_explicit_cli_executable_is_used_without_path_lookup(self, which):
+        self.assertEqual(_resolve_cli("arduino-cli-test-double"), "arduino-cli-test-double")
+        which.assert_not_called()
 
 
 if __name__ == "__main__":
