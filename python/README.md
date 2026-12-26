@@ -69,20 +69,23 @@ Do not copy an old help transcript as the authoritative interface: flags and acc
 
 ## Runtime execution topology
 
-Camera capture and traffic-sign inference have independent execution backends. Both process backends are experimental and remain disabled by default:
+Camera capture and traffic-sign inference have independent execution backends. Both process backends are experimental and remain disabled by default. In physical City/Race, `--process-pool` automatically selects both Process backends and enables the auxiliary detector pool; no separate sign-execution flag is required:
 
 ```bash
+# Full process-perception topology: camera + sign + auxiliary detector pool:
+python main.py --mode city --process-pool
+
 # Camera only:
 python main.py --mode race --without-arduino --camera-execution process
 
 # Sign inference only:
 python main.py --mode race --without-arduino --sign-execution process --sign-intra-op-threads 1
 
-# Both (legacy compatibility alias):
+# Camera + sign without the auxiliary detector pool (legacy alias):
 python main.py --mode race --without-arduino --multiprocess
 ```
 
-`--multiprocess-camera` is now a camera-only shortcut. The deprecated `--multiprocess` flag preserves its historical behavior and enables both process backends. Individual selections can also be made with `--camera-execution in-process|process` and `--sign-execution thread|process`.
+`--multiprocess-camera` is a camera-only shortcut. The deprecated `--multiprocess` flag enables camera and sign Process backends without the auxiliary detector pool. `--process-pool` is the recommended umbrella flag: camera and sign inference automatically use Process, while eligible AprilTag/traffic-light/object detectors are assigned to the auxiliary pool. Explicit `--camera-execution` and `--sign-execution` selectors can still override one backend for a mixed topology.
 
 An optional, versioned `runtime-execution.json` in the `python/` directory stores these worker selections separately from `city.json` and `race.json`. Start from `runtime-execution.example.json` if you want a persistent profile. CLI selections override the file for that run. Old mode JSON cannot silently turn on experimental process workers.
 
