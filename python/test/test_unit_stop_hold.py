@@ -354,13 +354,22 @@ class StopHoldModeTests(unittest.TestCase):
 
                 with patch.object(config, "STREAM", True), patch.object(
                     config, "DEBUG", False
-                ), patch.object(mode_module, "publish_camera_frame_fallback"):
-                    self.assertFalse(
+                ), patch.object(mode_module, "publish_camera_frame_fallback"), patch.object(
+                    mode_module, "publish_vision_debug"
+                ):
+                    self.assertTrue(
                         robot._run_inhibited_diagnostic_cycle(update_sign=False)
                     )
 
                 robot._detect_lane_or_hold.assert_called_once()
-                robot.handle_debug_stream.assert_not_called()
+                robot.handle_debug_stream.assert_called_once()
+                fallback = robot.handle_debug_stream.call_args.args[0]
+                self.assertEqual(fallback["lane_type"], "none")
+                self.assertFalse(fallback["perception_valid"])
+                self.assertEqual(
+                    robot.handle_debug_stream.call_args.args[4],
+                    "LANE PERCEPTION UNAVAILABLE — STOP HELD",
+                )
                 robot.camera.capture_frame.assert_called_once_with(with_resize=True)
 
     def test_completed_stop_is_consumed_without_threshold_submission_and_blocks_motion(self):
