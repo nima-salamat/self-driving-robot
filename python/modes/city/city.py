@@ -1395,11 +1395,34 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 multiprocess_signs = bool(
                     getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)
                 )
-                should_submit = bool(force_check or multiprocess_signs)
-                if force_check or multiprocess_signs:
-                    # The process worker has a latest-frame slot of its own. Feed it
-                    # every control-loop frame instead of throttling on READ_SIGN_THRESHOLD.
+                if multiprocess_signs:
+                    # A process inference may take hundreds of milliseconds. Do
+                    # not feed it every control-loop frame: the shared latest-frame
+                    # slot can replace waiting work, but continuous submissions
+                    # keep ONNX busy and compete with camera/lane processing.
                     self.read_sign_counter = 0
+                    try:
+                        minimum_interval = float(getattr(
+                            config_city,
+                            "MULTIPROCESS_SIGN_MIN_INTERVAL_S",
+                            0.75,
+                        ))
+                    except (TypeError, ValueError, OverflowError):
+                        minimum_interval = 0.75
+                    if not np.isfinite(minimum_interval):
+                        minimum_interval = 0.75
+                    minimum_interval = max(0.25, min(minimum_interval, 5.0))
+                    now = time.monotonic()
+                    last_submit = getattr(
+                        self, "_last_process_sign_submit_at", None
+                    )
+                    interval_elapsed = (
+                        last_submit is None
+                        or now - float(last_submit) >= minimum_interval
+                    )
+                    should_submit = bool(force_check or interval_elapsed)
+                elif force_check:
+                    should_submit = True
                 else:
                     self.read_sign_counter += 1
                     should_submit = (
@@ -1414,6 +1437,8 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         else debug_frame.copy() if debug_frame is not None else None
                     )
                     submit_started = time.monotonic()
+                    if multiprocess_signs:
+                        self._last_process_sign_submit_at = submit_started
                     submit_options = {
                         "frame_captured_at": getattr(getattr(self, "camera", None), "last_capture_at", None)
                     }
