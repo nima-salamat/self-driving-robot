@@ -54,10 +54,66 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
         self.assertEqual(submitted_frame.shape, frame.shape)
         self.assertEqual(robot.read_sign_counter, 0)
 
-    def test_city_multiprocess_signs_bypass_read_sign_threshold(self):
+    def test_city_multiprocess_signs_submit_first_frame_without_loop_threshold(self):
         self._assert_every_loop_frame_is_submitted(
             city_module, city_module.config_city
         )
+
+    def test_city_multiprocess_signs_obey_minimum_process_interval(self):
+        robot = self._robot(city_module)
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        patches = [
+            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", True, create=True),
+            patch.object(city_module.config_city, "WITH_SIGN", True),
+            patch.object(city_module.config_city, "WITH_APRILTAG", False),
+            patch.object(city_module.config_city, "READ_SIGN_THRESHOLD", 100),
+            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_MIN_INTERVAL_S", 0.75, create=True),
+            patch.object(city_module.config_city, "ST_TOP_ROI", 0.0),
+            patch.object(city_module.config_city, "ST_BOTTOM_ROI", 1.0),
+            patch.object(city_module.config_city, "ST_LEFT_ROI", 0.0),
+            patch.object(city_module.config_city, "ST_RIGHT_ROI", 1.0),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+        with patch.object(city_module.time, "monotonic", return_value=100.0):
+            robot.handle_read_sign_or_tag(frame, None)
+        robot.sign_detector.submit.assert_called_once()
+
+        # A newer camera frame inside the inference budget is consumed by the
+        # control loop, but it does not start another CPU-heavy ONNX request.
+        with patch.object(city_module.time, "monotonic", return_value=100.4):
+            robot.handle_read_sign_or_tag(frame, None)
+        robot.sign_detector.submit.assert_called_once()
+
+        with patch.object(city_module.time, "monotonic", return_value=100.8):
+            robot.handle_read_sign_or_tag(frame, None)
+        self.assertEqual(robot.sign_detector.submit.call_count, 2)
+
+    def test_city_force_check_can_submit_before_the_process_interval(self):
+        robot = self._robot(city_module)
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        patches = [
+            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", True, create=True),
+            patch.object(city_module.config_city, "WITH_SIGN", True),
+            patch.object(city_module.config_city, "WITH_APRILTAG", False),
+            patch.object(city_module.config_city, "READ_SIGN_THRESHOLD", 100),
+            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_MIN_INTERVAL_S", 0.75, create=True),
+            patch.object(city_module.config_city, "ST_TOP_ROI", 0.0),
+            patch.object(city_module.config_city, "ST_BOTTOM_ROI", 1.0),
+            patch.object(city_module.config_city, "ST_LEFT_ROI", 0.0),
+            patch.object(city_module.config_city, "ST_RIGHT_ROI", 1.0),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+        with patch.object(city_module.time, "monotonic", return_value=101.0):
+            robot.handle_read_sign_or_tag(frame, None)
+        with patch.object(city_module.time, "monotonic", return_value=101.1):
+            robot.handle_read_sign_or_tag(frame, None, force_check=True)
+        self.assertEqual(robot.sign_detector.submit.call_count, 2)
 
     def test_race_multiprocess_signs_bypass_read_sign_threshold(self):
         self._assert_every_loop_frame_is_submitted(
