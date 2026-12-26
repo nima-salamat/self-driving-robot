@@ -996,15 +996,19 @@ class PhysicalPerceptionPipeline:
         )
         if not self.process_pool_plan.enabled:
             if requested:
-                logger.warning(
-                    "Auxiliary process pool requested but disabled (%s): "
-                    "cpu_count=%d reserved=%d active_detectors=%s; using existing threads. "
-                    "--process-pool does not include lane or sign inference; use "
-                    "--sign-execution process for the YOLO/SVM sign worker.",
+                logger.info(
+                    "No auxiliary detector process-pool workers started (%s): "
+                    "cpu_count=%d reserved=%d active_detectors=%s. Selected "
+                    "camera_backend=%s sign_backend=%s run independently; "
+                    "enable AprilTag, traffic-light or object detection to add "
+                    "auxiliary process-pool workers. Lane tracking and control "
+                    "remain in the main runtime.",
                     self.process_pool_plan.reason,
                     self.process_pool_plan.cpu_count,
                     self.process_pool_plan.reserved_cpu_slots,
                     ",".join(active_detectors) or "none",
+                    camera_backend,
+                    sign_backend,
                 )
             return
 
