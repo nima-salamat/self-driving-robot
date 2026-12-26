@@ -17,6 +17,7 @@ function hydrateVisionSettings(d,captureBaseline){
  $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;
  $('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
  $('wb_svm_temporal_tracking_enabled').checked=!!s.SVM_TEMPORAL_TRACKING_ENABLED;
+ if($('wb_sign_detector_method'))$('wb_sign_detector_method').value=s.SIGN_DETECTOR_METHOD||'yolo';
  $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
  $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED==null?4:s.HALL_LINE_TRACKING_MAX_MISSED);
  $('wb_hall_tracking_reacquire_frames').value=String(s.HALL_LINE_TRACKING_REACQUIRE_FRAMES==null?1:s.HALL_LINE_TRACKING_REACQUIRE_FRAMES);
@@ -185,6 +186,7 @@ function readVision(){
  s.OLD_METHOD=$('wb_lane_method').value==='legacy';
  s.HOUGH_MORPH_CLOSE=$('wb_hough_morph').checked;s.SIGN_AREA_FILTER_ENABLED=$('wb_sign_area_enabled').checked;
  s.SVM_TEMPORAL_TRACKING_ENABLED=$('wb_svm_temporal_tracking_enabled').checked;
+ if(mode==='city'&&$('wb_sign_detector_method'))s.SIGN_DETECTOR_METHOD=$('wb_sign_detector_method').value;
  s.HALL_LINE_TRACKING_ENABLED=$('wb_hall_tracking_enabled').checked;
  s.HALL_LINE_TRACKING_MAX_MISSED=Number($('wb_hall_tracking_max_missed').value);
  s.HALL_LINE_TRACKING_REACQUIRE_FRAMES=Number($('wb_hall_tracking_reacquire_frames').value);
@@ -209,13 +211,18 @@ async function applyVision(){
  }
  const restart=d.restart_required||[];
  const laneMethod=settings.OLD_METHOD?'Legacy threshold + Canny + Hough':'Sobel gradient + Hough';
- const message=restart.length
-  ?'Saved. Restart required for: '+restart.join(', ')+'.'
-  :(d.live_hough_settings
-    ?'Saved. '+laneMethod+' and Lane threshold '+settings.LANE_THRESHOLD+' are live in the Classical/Hough pipeline. No restart required.'
-    :(d.live_line_tracking_settings
-      ?'Saved; Hall association settings are read live by the detector.'
-      :'Saved. The selected pipeline does not use the Legacy/Sobel and Hough settings.'));
+ const messages=[];
+ if(restart.length)messages.push('Restart required for: '+restart.join(', ')+'.');
+ if(d.live_sign_detector)messages.push('Traffic sign detector switched live to '+String(settings.SIGN_DETECTOR_METHOD||'yolo').toUpperCase()+'.');
+ else if(d.sign_detector_pending)messages.push('Sign detector method saved; it will be used when sign vision is enabled.');
+ if(!restart.length&&!d.live_hough_settings&&!d.live_line_tracking_settings&&!d.live_sign_detector&&!d.sign_detector_pending){
+  messages.push('Saved. The selected pipeline does not use the Legacy/Sobel and Hough settings.');
+ }else if(d.live_hough_settings){
+  messages.push('Lane detector settings are live in the Classical/Hough pipeline.');
+ }else if(d.live_line_tracking_settings){
+  messages.push('Hall association settings are read live by the detector.');
+ }
+ const message=messages.length?'Saved. '+messages.join(' '):'Saved.';
  if(typeof window.markRobotSettingsSaved==='function'){
   ['perception','tracking','sign-vision'].forEach(function(group){window.markRobotSettingsSaved(group);});
  }
@@ -256,7 +263,14 @@ async function applyAllRobotSettings(){
    if(Number.isFinite(Number(settings.LANE_THRESHOLD))&&$('lane_threshold'))$('lane_threshold').value=String(settings.LANE_THRESHOLD);
    markSaved(visionGroups);
    const restart=result.restart_required||[];
-   msg(statusId,restart.length?'Vision settings saved. Restart required for: '+restart.join(', ')+'.':'Lane detection, line tracking and sign-filter settings saved.');
+   const messages=[];
+   if(restart.length)messages.push('Restart required for: '+restart.join(', ')+'.');
+   if(result.live_sign_detector)messages.push('Traffic sign detector switched live to '+String(settings.SIGN_DETECTOR_METHOD||'yolo').toUpperCase()+'.');
+   else if(result.sign_detector_pending)messages.push('Selected sign detector will be used when sign vision is enabled.');
+   if(result.live_hough_settings)messages.push('Classical/Hough lane settings are live.');
+   if(result.live_line_tracking_settings)messages.push('Hall association settings are live.');
+   if(!messages.length)messages.push('Lane detection, line tracking and sign-filter settings saved.');
+   msg(statusId,'Vision settings saved. '+messages.join(' '));
   }catch(error){failed.push('Vision / tracking: '+error.message);}
  }
  const safeGroups=initialGroups.filter(function(group){return ['crosswalk','signs','motion-hardcode'].indexOf(group)>=0;});
