@@ -962,6 +962,21 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             self.assertEqual(response.mimetype, "image/jpeg")
             self.assertEqual(response.headers["X-Detection-Count"], "1")
             self.assertEqual(response.headers["X-Frame-Sequence"], "1")
+            test_sequence = int(response.headers["X-Frame-Sequence"])
+            self.assertIn(test_sequence, workspace._pinned_frames)
+
+            # The Test Mode preview is annotated/downscaled, but crop selection
+            # must still resolve to its exact full-resolution source frame.
+            original_source = workspace._frame_by_sequence(test_sequence)[1]
+            for value in range(10, 20):
+                workspace._publish(
+                    np.full((60, 80, 3), value, dtype=np.uint8)
+                )
+            retained_sequence, retained_source = workspace._frame_by_sequence(
+                test_sequence
+            )
+            self.assertEqual(retained_sequence, test_sequence)
+            np.testing.assert_array_equal(retained_source, original_source)
             self.assertEqual(response.headers["X-Frame-Width"], "80")
             self.assertEqual(response.headers["X-Frame-Height"], "60")
             annotated = cv2.imdecode(
