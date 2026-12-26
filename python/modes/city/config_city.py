@@ -143,6 +143,7 @@ CROSSWALK_THRESH_SPEND = 8  # [JSON] crosswalk re-detection cooldown window, in 
 
 # Stream (enable/disable) 
 STREAM = False
+STREAM_PREVIEW_FPS = 8.0  # Maximum asynchronous City dashboard preview rate; control FPS is independent.
 ENCODER_MAP_ENABLED = False
 # Physical geometry and initial effective steering model for the encoder map.
 # 25 degrees is a tunable starting estimate, not a measured wheel angle.
@@ -189,7 +190,8 @@ CHANGE_WITH_JSON = True
 WITH_SIGN = True  # [JSON] enable traffic-sign detection; false disables this marker detector
 WITH_APRILTAG = not WITH_SIGN  # [JSON] enable AprilTag detection; do not enable with WITH_SIGN
 
-READ_SIGN_THRESHOLD = 40  # [JSON] loop iterations between sign-inference submissions; higher reduces inference frequency
+READ_SIGN_THRESHOLD = 40  # [JSON] loop iterations between threaded sign-inference submissions; higher reduces inference frequency
+MULTIPROCESS_SIGN_MIN_INTERVAL_S = 0.75  # Minimum seconds between process-backed YOLO/SVM submissions
 
 # Targeted detector-box filter. Area uses detector pixel coordinates (px²);
 # 900 px² is a tunable 30×30 px starting point, not an empirical calibration.
