@@ -17,6 +17,7 @@ class ArduinoConnection:
     CONNECTED = "CONNECTED"
     DISCONNECTED = "DISCONNECTED"
     RECONNECTING = "RECONNECTING"
+    REQUIRED_FIRMWARE_PROTOCOL_VERSION = 2
 
     def __init__(
         self,
@@ -88,6 +89,8 @@ class ArduinoConnection:
         self._print_telemetry = False
         self._last_error = None
         self._last_connection_failure = None
+        self._firmware_banner = None
+        self._firmware_protocol_version = None
         self._consecutive_reconnect_failures = 0
         self._telemetry_started_at = time.monotonic()
         self._telemetry_lines_received = 0
@@ -158,6 +161,9 @@ class ArduinoConnection:
             "state": state,
             "last_error": last_error,
             "last_connection_failure": last_failure,
+            "firmware_banner": self._firmware_banner,
+            "firmware_protocol_version": self._firmware_protocol_version,
+            "required_firmware_protocol_version": self.REQUIRED_FIRMWARE_PROTOCOL_VERSION,
             "reconnect_failures": reconnect_failures,
             "connection_generation": generation,
             "recent_firmware_lines": self.telemetry_snapshot(telemetry_limit),
@@ -437,6 +443,38 @@ class ArduinoConnection:
         # STOP centers steering and establishes the MCU-side motion latch.
         if not send_and_wait("stop", "STOPPED"):
             return False
+
+        # Do not send control-protocol commands to a stale or unrelated board.
+        # Older firmware can route an unknown command into the pulse parser,
+        # where it is rejected for a missing host heartbeat. Require an
+        # explicit versioned startup banner before continuing the handshake.
+        protocol_version = self._firmware_protocol_version
+        required_version = self.REQUIRED_FIRMWARE_PROTOCOL_VERSION
+        if protocol_version is None:
+            self._record_connection_failure(
+                "firmware protocol mismatch: the connected board did not "
+                f"advertise protocol={required_version} in its FW ROBOT_MCU "
+                "startup banner; upload the current arduino/main/main.ino "
+                "firmware before starting the Python runtime"
+            )
+            logger.error(
+                "Arduino firmware compatibility check failed: expected "
+                "protocol >= %s, received no protocol version; banner=%r",
+                required_version, self._firmware_banner,
+            )
+            return False
+        if protocol_version < required_version:
+            self._record_connection_failure(
+                f"firmware protocol mismatch: board protocol={protocol_version}, "
+                f"required protocol>={required_version}; upload the current "
+                "arduino/main/main.ino firmware"
+            )
+            logger.error(
+                "Arduino firmware is too old: protocol=%s, required>=%s",
+                protocol_version, required_version,
+            )
+            return False
+
         if not send_and_wait("control lease enable", "CONTROL_LEASE_ENABLED"):
             return False
 
@@ -533,6 +571,13 @@ class ArduinoConnection:
             line = raw.rstrip(b"\r").decode("utf-8", errors="replace").strip()
             if not line:
                 continue
+
+            if line.startswith("FW ROBOT_MCU "):
+                self._firmware_banner = line
+                protocol_match = re.search(r"(?:^|\\s)protocol=(\\d+)(?:\\s|$)", line)
+                self._firmware_protocol_version = (
+                    int(protocol_match.group(1)) if protocol_match else None
+                )
 
             self._update_firmware_faults(line)
             parts = line.split()
