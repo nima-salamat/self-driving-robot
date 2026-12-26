@@ -263,6 +263,26 @@ def parse_args(argv=None):
         help="Run without opening the Arduino serial connection; overrides the mode configuration.",
     )
 
+    lane_loss_group = parser.add_mutually_exclusive_group()
+    lane_loss_group.add_argument(
+        "--city-continue-on-lane-loss",
+        dest="city_continue_on_lane_loss",
+        action="store_true",
+        default=None,
+        help=(
+            "City only: allow up to 1 second of temporary lane loss after a valid "
+            "lane has been acquired, using the last acknowledged steering angle "
+            "and reduced speed; camera and firmware safety gates remain active."
+        ),
+    )
+    lane_loss_group.add_argument(
+        "--strict-lane-loss-stop",
+        dest="city_continue_on_lane_loss",
+        action="store_false",
+        default=None,
+        help="City only: keep the strict bounded lane-loss stop policy.",
+    )
+
     parser.add_argument(
         "--upload-arduino",
         action="store_true",
