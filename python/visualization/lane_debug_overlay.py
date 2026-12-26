@@ -115,9 +115,10 @@ def _draw_segment_list(canvas, segments, offset, sx, sy, color, thickness):
     except (TypeError, OverflowError):
         count = 0
     if count > MAX_DEBUG_SEGMENTS_PER_REGION and hasattr(segments, "__getitem__"):
+        source_segments = segments
         stride = count / float(MAX_DEBUG_SEGMENTS_PER_REGION)
         segments = (
-            segments[int(index * stride)]
+            source_segments[int(index * stride)]
             for index in range(MAX_DEBUG_SEGMENTS_PER_REGION)
         )
     ox, oy = offset
