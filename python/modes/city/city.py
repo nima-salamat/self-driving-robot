@@ -1255,6 +1255,29 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
         return "", debug_frame
 
+    def _log_sign_detector_runtime_error(self, operation, error):
+        """Rate-limit auxiliary sign-worker failures without stopping lane control."""
+        now = time.monotonic()
+        last_log = float(getattr(self, "_last_sign_detector_error_log_at", 0.0) or 0.0)
+        if now - last_log < 2.0:
+            return
+        self._last_sign_detector_error_log_at = now
+        status = {}
+        reader = getattr(getattr(self, "sign_detector", None), "status", None)
+        if callable(reader):
+            try:
+                status = reader()
+            except Exception:
+                status = {"status_error": "worker status unavailable"}
+        logger.warning(
+            "City sign detector %s failed; lane control remains active and no new "
+            "sign decision will be inferred from this frame (%s: %s, worker=%s)",
+            operation,
+            type(error).__name__,
+            error,
+            status,
+        )
+
     @_measure_stage("sign_consume")
     def handle_read_sign_or_tag(self, frame, debug_frame, force_check=False):
         # A latched STOP keeps using the detector that originally found it,
@@ -1377,13 +1400,22 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     }
                     if getattr(self, "_perception_middleware", None) is not None:
                         submit_options["source_frame_key"] = self._current_camera_frame_key()
-                    self.sign_detector.submit(
-                        submit_frame, submit_debug, **submit_options
-                    )
-                    if getattr(self, "metrics", None) is not None:
-                        self.metrics.record_stage(
-                            "sign_submit", (time.monotonic() - submit_started) * 1000.0
+                    try:
+                        self.sign_detector.submit(
+                            submit_frame, submit_debug, **submit_options
                         )
+                    except Exception as exc:
+                        # Sign recognition is an auxiliary asynchronous detector.
+                        # Its transport/worker failure must not tear down the City
+                        # drive loop; it only invalidates a new sign observation.
+                        self.last_sign_observation_fresh = False
+                        self.last_sign_observation_at = None
+                        self._log_sign_detector_runtime_error("submit", exc)
+                    finally:
+                        if getattr(self, "metrics", None) is not None:
+                            self.metrics.record_stage(
+                                "sign_submit", (time.monotonic() - submit_started) * 1000.0
+                            )
 
                 # Consume each completed result once even if inference took longer
                 # than the configured age limit. Otherwise a slow detector can
@@ -1394,7 +1426,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     if force_check and hold_active
                     else getattr(config_city, "SIGN_RESULT_MAX_AGE", 0.75)
                 )
-                latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
+                try:
+                    latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
+                except Exception as exc:
+                    latest_sign = None
+                    self.last_sign_observation_fresh = False
+                    self.last_sign_observation_at = None
+                    self._log_sign_detector_runtime_error("poll", exc)
                 if (
                     latest_sign is not None
                     and latest_sign[0] > self.last_sign_result_id
