@@ -288,14 +288,6 @@ def _load_into(config_module, filename):
             )
             continue
         normalized = _validate(name, value)
-        if name == "CITY_CONTINUE_ON_LANE_LOSS":
-            if value is True:
-                logger.warning(
-                    "Ignoring deprecated CITY_CONTINUE_ON_LANE_LOSS=true in %s; "
-                    "lane-loss recovery is always time-bounded.",
-                    filename,
-                )
-            normalized = False
         validated[name] = normalized
 
     def effective(name, default=None):
