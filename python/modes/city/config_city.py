@@ -197,7 +197,7 @@ WITHOUT_ARDUINO = os.name == "nt"
 
 # Serial recovery / telemetry
 SERIAL_MAX_RETRIES = 3
-SERIAL_STARTUP_WAIT = 3.0
+SERIAL_STARTUP_WAIT = 8.0  # Allow USB reset plus correlated STOP and control-lease ACKs.
 SERIAL_REBOOT_WAIT = 2.0
 SERIAL_RECONNECT_INTERVAL = 0.5
 SERIAL_RECONNECT_TIMEOUT = 0.5
