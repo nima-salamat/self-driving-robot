@@ -154,6 +154,8 @@ class ArduinoConnection:
             last_failure = self._last_connection_failure
             generation = self._connection_generation
             reconnect_failures = self._consecutive_reconnect_failures
+            firmware_banner = self._firmware_banner
+            firmware_protocol_version = self._firmware_protocol_version
         return {
             "enabled": self.enabled,
             "port": self.port,
@@ -161,8 +163,8 @@ class ArduinoConnection:
             "state": state,
             "last_error": last_error,
             "last_connection_failure": last_failure,
-            "firmware_banner": self._firmware_banner,
-            "firmware_protocol_version": self._firmware_protocol_version,
+            "firmware_banner": firmware_banner,
+            "firmware_protocol_version": firmware_protocol_version,
             "required_firmware_protocol_version": self.REQUIRED_FIRMWARE_PROTOCOL_VERSION,
             "reconnect_failures": reconnect_failures,
             "connection_generation": generation,
@@ -251,6 +253,9 @@ class ArduinoConnection:
             return False
 
         self._set_state(self.RECONNECTING)
+        with self._state_lock:
+            self._firmware_banner = None
+            self._firmware_protocol_version = None
         try:
             with self._serial_lock:
                 old = self.serial_connection
