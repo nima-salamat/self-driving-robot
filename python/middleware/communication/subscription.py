@@ -340,6 +340,23 @@ class Subscription:
             self._release_lease(lease_handle)
         return len(removed)
 
+    def snapshot(self):
+        """Return bounded queue and callback diagnostics without exposing messages."""
+        with self._lock:
+            return {
+                "enabled": self._enabled,
+                "closed": self.closed,
+                "queue_depth": len(self._queue),
+                "queue_capacity": self.qos.depth,
+                "dropped": self.dropped,
+                "delivered": self.delivered,
+                "callback_errors": self.callback_errors,
+                "consecutive_failures": self.consecutive_failures,
+                "last_error": self.last_error,
+                "last_callback_duration_ns": self.last_callback_duration_ns,
+                "deadline_misses": self.deadline_misses,
+            }
+
     def _close(self):
         with self._lock:
             self._enabled = False
