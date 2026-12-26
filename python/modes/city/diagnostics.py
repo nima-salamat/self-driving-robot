@@ -33,7 +33,11 @@ class CityDiagnosticsMixin:
         debug_frame = frame_resized.copy() if (config_city.STREAM or config_city.DEBUG) else None
         perception_started = time.monotonic()
         lane_started = time.monotonic()
-        result = self._detect_lane(frame_resized, debug_frame)
+        result = self._detect_lane_or_hold(frame_resized, debug_frame)
+        if result is None:
+            # The normal lane path already latched/maintained STOP for a
+            # recoverable frame rejection or deadline. Keep diagnostics alive.
+            return False
         publish_vision_debug(config_city, result)
         self.fps.update()
         if getattr(self, "metrics", None) is not None:
