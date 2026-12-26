@@ -557,25 +557,8 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                # Do not enter normal steering/speed branches until the Python
-                # controller gate has released successfully.
-                latch_state = getattr(self, "_mcu_stop_latched", False)
-                if latch_state is True or latch_state is None:
-                    if not self._set_mcu_stop_latched(False):
-                        self._set_mode_runtime_fault(
-                            "motion_gate_release",
-                            True,
-                            "Controller motion-gate release failed; motion remains inhibited while sensing diagnostics continue.",
-                        )
-                        if not self._wait_for_processing_slot():
-                            break
-                        self._run_inhibited_diagnostic_cycle(update_sign=True)
-                        continue
-                self._set_mode_runtime_fault(
-                    "motion_gate_release",
-                    False,
-                    "Controller motion gate released; diagnostic-only mode ended.",
-                )
+                # The MCU stop latch stays closed until a fresh lane/control
+                # cycle renews the control-progress lease.
 
                 if config_race.SHOW_FPS:
                     self.fps.print_every_second(
@@ -848,6 +831,22 @@ class Robot(
                 if not self._release_perception_safety_stop():
                     self._pace_control_loop()
                     continue
+
+                latch_state = getattr(self, "_mcu_stop_latched", False)
+                if latch_state is True or latch_state is None:
+                    if not self._set_mcu_stop_latched(False):
+                        self._set_mode_runtime_fault(
+                            "motion_gate_release",
+                            True,
+                            "Controller motion-gate release failed after a fresh lane/control cycle; motion remains inhibited.",
+                        )
+                        self._pace_control_loop()
+                        continue
+                self._set_mode_runtime_fault(
+                    "motion_gate_release",
+                    False,
+                    "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
+                )
 
                 angle = result.get("steering_angle")
                 
