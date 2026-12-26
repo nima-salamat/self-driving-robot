@@ -847,6 +847,16 @@ class Robot(
                 # Normal lane-following may release a prior perception STOP;
                 # pulse recovery deliberately must not clear a latched STOP.
                 if not self._release_perception_safety_stop():
+                    # Keep rendering the current valid lane result while the
+                    # MCU still owns a physical STOP latch.
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result,
+                            frame,
+                            angle,
+                            "MOTION INHIBITED — WAITING FOR FIRMWARE RESUME",
+                            sign_text,
+                        )
                     self._pace_control_loop()
                     continue
 
