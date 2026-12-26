@@ -979,7 +979,7 @@ class PhysicalPerceptionPipeline:
                 self.config, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", None
             )
         if not sign_threads:
-            sign_threads = 2 if sign_backend == "process" else 1
+            sign_threads = 1
         max_workers = (
             getattr(
                 self.config, "AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS", None
