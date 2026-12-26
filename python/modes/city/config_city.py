@@ -114,6 +114,12 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 SPEED = 175  # [JSON] default City lane-following motor PWM command (-255..255)
 REVERSE_BRAKING_ENABLED = False  # [JSON] opt-in counter-torque stop method; disabled by default
 CITY_CONTINUE_ON_LANE_LOSS = False  # [JSON] opt in to <=1 s reduced-speed continuation after a previously valid lane briefly disappears
+# Explicit bench-test profile: keep lane perception diagnostics, but do not
+# stop solely because lane geometry is missing/untrusted or a recoverable lane
+# request timed out. Camera freshness and all MCU/actuator interlocks remain on.
+CITY_RELAXED_PERCEPTION_TEST = False  # [CLI] enabled only by --city-relaxed-perception-test
+CITY_TEST_SPEED_LIMIT = 80  # hard software cap while the test profile is enabled
+CITY_TEST_FALLBACK_SPEED = 40  # cap when lane geometry is unavailable
 CITY_FRONT_SENSOR_GUARD_ENABLED = False  # [JSON] City-only forward obstacle interlock; off by default for layouts without a usable front ultrasonic sensor
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
