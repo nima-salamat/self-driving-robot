@@ -10,9 +10,15 @@ class PerceptionRequestTimeout(RuntimeError):
 
     recoverable_perception_timeout = True
 
-    def __init__(self, *, sequence=None, timeout_s=None):
+    def __init__(
+        self, *, sequence=None, timeout_s=None, worker_diagnostics=None
+    ):
         self.sequence = sequence
         self.timeout_s = timeout_s
+        self.worker_diagnostics = (
+            dict(worker_diagnostics)
+            if isinstance(worker_diagnostics, dict) else None
+        )
         detail = "lane perception request timed out"
         if sequence is not None:
             detail += f" for frame {sequence}"
