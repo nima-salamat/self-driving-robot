@@ -87,6 +87,7 @@ class ArduinoConnection:
         self._max_telemetry_line_bytes = 4096
         self._print_telemetry = False
         self._last_error = None
+        self._last_connection_failure = None
         self._consecutive_reconnect_failures = 0
         self._telemetry_started_at = time.monotonic()
         self._telemetry_lines_received = 0
@@ -142,6 +143,30 @@ class ArduinoConnection:
         with self._state_lock:
             self._last_stop_acknowledged = False
 
+    def connection_diagnostics(self, telemetry_limit=8):
+        """Return actionable transport and firmware-handshake diagnostics."""
+        with self._state_lock:
+            state = self._state
+            last_error = self._last_error
+            last_failure = self._last_connection_failure
+            generation = self._connection_generation
+            reconnect_failures = self._consecutive_reconnect_failures
+        return {
+            "enabled": self.enabled,
+            "port": self.port,
+            "baudrate": self.baudrate,
+            "state": state,
+            "last_error": last_error,
+            "last_connection_failure": last_failure,
+            "reconnect_failures": reconnect_failures,
+            "connection_generation": generation,
+            "recent_firmware_lines": self.telemetry_snapshot(telemetry_limit),
+        }
+
+    def _record_connection_failure(self, detail):
+        with self._state_lock:
+            self._last_connection_failure = str(detail)[:1000]
+
     def set_print_telemetry(self, enabled):
         self._print_telemetry = bool(enabled)
 
@@ -195,6 +220,7 @@ class ArduinoConnection:
             self._last_error = str(error) if error else None
             if state == self.CONNECTED:
                 self._connection_generation += 1
+                self._last_connection_failure = None
             else:
                 self._last_stop_acknowledged = False
         if state == self.CONNECTED:
@@ -264,6 +290,10 @@ class ArduinoConnection:
         except (serial.SerialException, OSError) as exc:
             self.serial_connection = None
             self._consecutive_reconnect_failures += 1
+            self._record_connection_failure(
+                f"could not open {self.port} at {self.baudrate} baud: "
+                f"{type(exc).__name__}: {exc}"
+            )
             self._set_state(self.DISCONNECTED, exc)
             return False
 
@@ -312,6 +342,28 @@ class ArduinoConnection:
         """
         connection = self.serial_connection
         if connection is None or not getattr(connection, "is_open", False):
+            self._record_connection_failure(
+                "startup handshake cannot run: serial port is not open"
+            )
+            return False
+
+        def fail(command, expected_status, received_status=None, detail=None):
+            received = (
+                received_status if received_status is not None else "no ACK"
+            )
+            reason = (
+                f"startup handshake failed for {command!r}: expected "
+                f"{expected_status}, received {received}"
+            )
+            if detail:
+                reason += f" ({detail})"
+            recent = self.telemetry_snapshot(limit=8)
+            self._record_connection_failure(reason)
+            logger.warning(
+                "Arduino %s @ %s baud did not complete startup handshake: %s; "
+                "recent firmware lines=%r",
+                self.port, self.baudrate, reason, recent,
+            )
             return False
 
         def send_and_wait(command, expected_status):
@@ -328,19 +380,23 @@ class ArduinoConnection:
                         or self.serial_connection is not connection
                         or not connection.is_open
                     ):
-                        return False
+                        return fail(
+                            command, expected_status,
+                            detail="serial connection changed before the command was written",
+                        )
                     self._write_all(
                         connection,
                         f"@{command_id} {command}\n".encode("ascii"),
                     )
 
-                deadline = time.monotonic() + max(
+                timeout_s = max(
                     0.5, min(1.5, self.reconnect_timeout + self.timeout)
                 )
+                deadline = time.monotonic() + timeout_s
                 read_line = getattr(connection, "readline", None)
                 while not self._stop_event.is_set() and time.monotonic() < deadline:
                     if pending["event"].is_set():
-                        return pending["status"] == expected_status
+                        break
 
                     if callable(read_line):
                         raw = read_line()
@@ -353,11 +409,27 @@ class ArduinoConnection:
                     else:
                         time.sleep(0.005)
 
-                return pending["status"] == expected_status
+                received_status = pending["status"]
+                if received_status != expected_status:
+                    detail = (
+                        f"timed out after {timeout_s:.3f}s"
+                        if received_status is None and not self._stop_event.is_set()
+                        else None
+                    )
+                    if self._stop_event.is_set():
+                        detail = "connection shutdown interrupted the handshake"
+                    return fail(
+                        command, expected_status,
+                        received_status=received_status, detail=detail,
+                    )
+                return True
             except Exception as exc:
                 if not self._stop_event.is_set():
                     self._mark_disconnected(exc, expected_connection=connection)
-                return False
+                return fail(
+                    command, expected_status,
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
             finally:
                 with self._ack_lock:
                     self._pending_acks.pop(command_id, None)
