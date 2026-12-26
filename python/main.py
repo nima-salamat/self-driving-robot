@@ -71,6 +71,7 @@ def _apply_cli_overrides(config, args):
         "SHOW_FPS": args.fps,
         "PERFORMANCE": args.performance,
         "WITHOUT_ARDUINO": args.without_arduino,
+        "CITY_LANE_SAFETY_STOP_ENABLED": getattr(args, "city_lane_safety_stop", None),
         "CITY_CONTINUE_ON_LANE_LOSS": getattr(args, "city_continue_on_lane_loss", None),
         "CITY_RELAXED_PERCEPTION_TEST": bool(
             getattr(args, "city_relaxed_perception_test", False)
@@ -445,6 +446,8 @@ if __name__ == "__main__":
 
     if args.city_continue_on_lane_loss is not None and args.mode != "city":
         raise SystemExit("--city-continue-on-lane-loss and --strict-lane-loss-stop are supported only in city mode")
+    if args.city_lane_safety_stop is not None and args.mode != "city":
+        raise SystemExit("--city-lane-safety-stop and --no-city-lane-safety-stop are supported only in city mode")
     if args.city_relaxed_perception_test and args.mode != "city":
         raise SystemExit("--city-relaxed-perception-test is supported only in physical City mode")
 
