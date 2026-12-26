@@ -178,7 +178,7 @@ class CliConfigPrecedenceTests(unittest.TestCase):
                 self.assertEqual(config.MULTIPROCESS_SIGN_DETECTOR, expected_sign)
                 self.assertEqual(
                     config.MULTIPROCESS_SIGN_INTRA_OP_THREADS,
-                    2 if expected_sign else None,
+                    1 if expected_sign else None,
                 )
 
         config = types.SimpleNamespace()
