@@ -334,9 +334,6 @@ class Node:
             self._set_timers_enabled(True)
             self.state = LifecycleState.ACTIVE
             self._callback_gate.open()
-            # Hooks that require an actually ACTIVE node must run after the
-            # lifecycle state and callback admission gate have both changed.
-            self.on_activated()
         except Exception as exc:
             self._fail_and_cleanup(exc)
             self._record_transition("activate", previous, False, exc)
@@ -443,10 +440,6 @@ class Node:
         pass
 
     def on_activate(self):
-        pass
-
-    def on_activated(self):
-        """Optional hook called after state=ACTIVE and callbacks are admitted."""
         pass
 
     def on_deactivate(self):
