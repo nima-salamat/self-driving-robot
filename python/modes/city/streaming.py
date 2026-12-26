@@ -1,5 +1,6 @@
 """City debug rendering and Stream output coordination."""
 import logging
+import os
 import queue
 import threading
 import time
@@ -100,11 +101,11 @@ class CityStreamingMixin:
             and not capture_requested
         ):
             try:
-                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 4.0))
+                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 2.0))
             except (TypeError, ValueError, OverflowError):
-                preview_fps = 4.0
+                preview_fps = 2.0
             if not 1.0 <= preview_fps <= 8.3:
-                preview_fps = 4.0
+                preview_fps = 2.0
 
             now = time.monotonic()
             if now < self._stream_render_next_at:
@@ -172,6 +173,12 @@ class CityStreamingMixin:
         )
 
     def _stream_render_loop(self):
+        # The preview is optional background work. On POSIX, give it a lower
+        # scheduling priority so camera/lane/control threads win CPU time.
+        try:
+            os.nice(10)
+        except (AttributeError, OSError):
+            pass
         render_queue = self._stream_render_queue
         while not self._stream_render_stop.is_set() or not render_queue.empty():
             try:
