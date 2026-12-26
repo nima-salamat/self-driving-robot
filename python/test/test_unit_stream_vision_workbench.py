@@ -128,6 +128,43 @@ class StreamVisionSettingsTests(unittest.TestCase):
         self.assertIn("s.HALL_LINE_TRACKING_REACQUIRE_FRAMES", script)
         self.assertIn("HALL_LINE_TRACKING_REACQUIRE_FRAMES=Number", script)
 
+    def test_sign_detector_dropdown_is_saved_with_the_vision_settings_group(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1] / "stream"
+        panel = (root / "templates" / "stream" / "partials" / "panels" / "_settings_signs.html").read_text(encoding="utf-8")
+        settings_script = (root / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        workbench = (root / "static" / "stream-workbench.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="wb_sign_detector_method"', panel)
+        self.assertIn("wb_sign_detector_method:'sign-vision'", settings_script)
+        self.assertIn("s.SIGN_DETECTOR_METHOD=$('wb_sign_detector_method').value", workbench)
+        self.assertIn("['perception','tracking','sign-vision'].indexOf(group)>=0", workbench)
+
+    def test_persisted_city_sign_detector_method_is_loaded_and_validated(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from utils import json_config
+
+        with tempfile.TemporaryDirectory() as directory:
+            filename = Path(directory) / "city.json"
+            filename.write_text(
+                json.dumps({"SIGN_DETECTOR_METHOD": "SVM"}),
+                encoding="utf-8",
+            )
+            config = SimpleNamespace(SIGN_DETECTOR_METHOD="yolo")
+            json_config._load_into(config, str(filename))
+            self.assertEqual(config.SIGN_DETECTOR_METHOD, "svm")
+
+            filename.write_text(
+                json.dumps({"SIGN_DETECTOR_METHOD": "ssd"}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "SIGN_DETECTOR_METHOD"):
+                json_config._load_into(config, str(filename))
+            self.assertEqual(config.SIGN_DETECTOR_METHOD, "svm")
+
     def test_detector_selection_and_sign_filter_contracts(self):
         self.assertEqual(self.api()._normalize_vision_settings({"CITY_LANE_DETECTOR": "blsf-beta"})["CITY_LANE_DETECTOR"], "blsf-beta")
         with self.assertRaisesRegex(ValueError, "City lane detector"):
