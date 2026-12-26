@@ -79,7 +79,7 @@ python python/main.py --mode race --preflight
 python python/main.py --mode city --without-arduino
 
 # Experimental camera + sign-inference processes with latest-frame handoff
-python python/main.py --mode race --without-arduino --performance --target-fps 40 --multiprocess
+python python/main.py --mode race --without-arduino --performance --target-fps 40 --process-pool
 ```
 
 ### Simulator modes (CARLA and AVIS Engine)
