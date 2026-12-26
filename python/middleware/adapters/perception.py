@@ -1431,7 +1431,27 @@ class PhysicalPerceptionPipeline:
                     try:
                         snapshot = diagnostics_reader()
                         if isinstance(snapshot, dict):
-                            worker_diagnostics = snapshot
+                            worker_diagnostics = dict(snapshot)
+                            runner = getattr(self, "runner", None)
+                            runner_snapshot = getattr(runner, "snapshot", None)
+                            if callable(runner_snapshot):
+                                try:
+                                    runner_state = runner_snapshot()
+                                    if isinstance(runner_state, dict):
+                                        worker_diagnostics["executor_runner"] = {
+                                            key: runner_state.get(key)
+                                            for key in (
+                                                "running", "thread_alive",
+                                                "callback_executing", "dispatch_count",
+                                                "callback_count", "dispatch_errors",
+                                                "last_error", "last_callback_at_ns",
+                                            )
+                                        }
+                                except Exception:
+                                    logger.debug(
+                                        "Could not snapshot the executor after lane timeout",
+                                        exc_info=True,
+                                    )
                     except Exception:
                         logger.debug(
                             "Could not snapshot the lane worker after timeout",
