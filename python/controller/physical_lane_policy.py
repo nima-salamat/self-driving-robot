@@ -104,6 +104,21 @@ class PhysicalLanePolicy:
             return safe_stop("configured speed is invalid")
         if maximum < 0 or maximum > 255:
             return safe_stop("configured speed is outside the actuator range")
+
+        relaxed_test = (
+            str(getattr(self.config, "MODE", "city")).lower() == "city"
+            and bool(getattr(
+                self.config, "CITY_RELAXED_PERCEPTION_TEST", False
+            ))
+        )
+        test_speed_limit = None
+        if relaxed_test:
+            test_speed_limit = int(self._bounded_float(
+                getattr(self.config, "CITY_TEST_SPEED_LIMIT", 80),
+                80, 1, 120,
+            ))
+            maximum = min(maximum, test_speed_limit)
+
         if maximum == 0:
             self.speed_limit = 0
             self.state = "ZERO_SPEED"
@@ -164,7 +179,10 @@ class PhysicalLanePolicy:
         if tracker is None:
             tracker = {}
         if not isinstance(tracker, dict):
-            return safe_stop("lane tracker metadata is invalid")
+            if not relaxed_test:
+                return safe_stop("lane tracker metadata is invalid")
+            tracker = {}
+            diagnostics["tracker_metadata_fallback"] = True
         tracker_state = str(tracker.get("state", "")).strip().upper()
         diagnostics["tracker_state"] = tracker_state or None
         reacquiring = bool(tracker.get("pair_reacquire_required")) or tracker_state in {
@@ -181,6 +199,33 @@ class PhysicalLanePolicy:
         diagnostics["geometry_valid"] = bool(
             observed > 0 and lane_type in {"both", "only_left", "only_right"}
         )
+
+        if not valid and relaxed_test:
+            fallback_speed = int(self._bounded_float(
+                getattr(self.config, "CITY_TEST_FALLBACK_SPEED", 40),
+                40, 1, 80,
+            ))
+            target = min(maximum, fallback_speed)
+            self.speed_limit = target
+            self.state = "TEST_DEGRADED"
+            reason = (
+                "City relaxed-perception test fallback: lane geometry is "
+                "missing or untrusted; retaining the last acknowledged "
+                "steering angle at a capped low speed"
+            )
+            diagnostics.update({
+                "state": self.state,
+                "speed_limit": target,
+                "target_speed_limit": target,
+                "relaxed_perception_test": True,
+                "test_speed_limit": test_speed_limit,
+                "test_fallback_speed": fallback_speed,
+                "fallback_steering": "last_acknowledged_or_center",
+                "reason": reason,
+            })
+            self.last_diagnostics = dict(diagnostics)
+            return target, self.state, reason
+
         if valid:
             if distinct:
                 self.last_good_at = now
