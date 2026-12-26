@@ -344,7 +344,11 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 temporal_tracking_enabled=temporal_tracking
             )
             if method == "svm"
-            else YOLOTrafficSignDetector()
+            else YOLOTrafficSignDetector(
+                intra_op_num_threads=getattr(
+                    config_city, "YOLO_INTRA_OP_THREADS", 1
+                )
+            )
         )
         return AsyncSignDetector(detector)
 
