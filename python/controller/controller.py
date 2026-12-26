@@ -287,6 +287,24 @@ class RobotController(
             reset.append(fault)
 
         remaining = self.firmware_safety_faults()
+        if "direct_motor_start" in remaining:
+            # Firmware intentionally clears this latch only through MOTION
+            # ENABLE. Send that correlated release while the Python gate stays
+            # inhibited; the mode-owned release still happens later, after the
+            # operator confirms recovery and the mode is resumed.
+            if not self._send_command(
+                "motion enable",
+                allow_while_inhibited=True,
+                expected_ack="MOTION_RELEASED",
+            ):
+                return {
+                    "success": False,
+                    "reset": reset,
+                    "remaining": self.firmware_safety_faults(),
+                }
+            reset.append("direct_motor_start")
+
+        remaining = self.firmware_safety_faults()
         return {"success": not remaining, "reset": reset, "remaining": remaining}
 
     def request_encoder_telemetry(self, timeout=2.0):
