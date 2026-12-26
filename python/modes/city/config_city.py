@@ -113,7 +113,12 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 # --- Speed Config ---
 SPEED = 175  # [JSON] default City lane-following motor PWM command (-255..255)
 REVERSE_BRAKING_ENABLED = False  # [JSON] opt-in counter-torque stop method; disabled by default
-CITY_CONTINUE_ON_LANE_LOSS = False  # [JSON] opt in to <=1 s reduced-speed continuation after a previously valid lane briefly disappears
+# Lane detection remains active, but lane-loss SAFE_STOP/automatic resume is
+# opt-in. When false, City retains the last acknowledged steering angle if no
+# trustworthy lane is available and keeps the configured speed. Camera,
+# middleware, firmware and actuator interlocks remain independent and active.
+CITY_LANE_SAFETY_STOP_ENABLED = False  # [JSON] enable strict lane-loss STOP and confirmed auto-resume behavior
+CITY_CONTINUE_ON_LANE_LOSS = False  # [JSON] with lane safety enabled, allow <=1 s reduced-speed dropout after first valid lane
 # Explicit bench-test profile: keep lane perception diagnostics, but do not
 # stop solely because lane geometry is missing/untrusted or a recoverable lane
 # request timed out. Camera freshness and all MCU/actuator interlocks remain on.
