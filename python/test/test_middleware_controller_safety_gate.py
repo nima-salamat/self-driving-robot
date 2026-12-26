@@ -172,7 +172,7 @@ class ControllerMiddlewareSafetyGateTests(unittest.TestCase):
                 "frame_key": FrameKey("run-fresh", "camera-epoch-1", 11).as_dict(),
             })
             self.assertTrue(controller.set_pwm(120))
-            self.assertEqual(controller.connection.commands, ["pwm 120\\n"])
+            self.assertEqual(controller.connection.commands, ["pwm 120\n"])
             self.assertTrue(controller.last_motion_validation.accepted)
         finally:
             controller.connection.close()
