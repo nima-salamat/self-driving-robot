@@ -12,6 +12,26 @@ It targets an Arduino Mega 2560 and is the firmware used by Python City and Race
 
 Install the bundled `Encoder.zip` and `PulseQueue.zip` libraries from `arduino/libraries/` through **Sketch → Include Library → Add .ZIP Library**. The AVR core supplies `Servo` and `EEPROM`.
 
+## Automatic upload at Python startup
+
+Install **Arduino CLI** and make the `arduino-cli` executable available on `PATH` (or set the `ARDUINO_CLI` environment variable). The Python runtime can then prepare missing AVR core/libraries from the repository and flash the firmware without opening Arduino IDE.
+
+From the repository root:
+
+```bash
+python python/main.py --mode city --upload-arduino --stream
+```
+
+Or from the `python/` directory:
+
+```bash
+python main.py --mode city --upload-arduino --stream
+```
+
+The uploader uses the configured `SERIAL_PORT`, targets `arduino:avr:mega:cpu=atmega2560`, compiles the single supported `arduino/main` sketch, uploads it and asks Arduino CLI to verify the result. It runs before City/Race constructs `RobotController`, so the Python serial worker does not hold the port during programming. Missing AVR core and sketch libraries are installed on first use; existing installed versions are not upgraded.
+
+This is an explicit opt-in: ordinary starts do not flash the board. The option is unavailable in simulator modes and when Arduino is disabled. A missing CLI, missing port, compile error or upload/verification error aborts startup before the robot control loop is entered. The first run may need an internet connection to install the AVR core and libraries.
+
 ## Responsibility boundary
 
 Python owns camera capture, perception, lane/sign decisions, high-level route selection and steering requests. The Arduino owns low-level motor outputs, steering-servo writes, ultrasonic sensor polling, encoder pulse counting, pulse-sequence execution and firmware-side safety behavior.
