@@ -439,7 +439,7 @@ class ArduinoReconnectTests(unittest.TestCase):
             self.assertIsNone(diagnostics["firmware_protocol_version"])
             self.assertIn("did not advertise protocol=2",
                           diagnostics["last_connection_failure"])
-            self.assertEqual(serial.writes, [b"@1 stop\\n"])
+            self.assertEqual(serial.writes, [b"@1 stop\n"])
         finally:
             connection._stop_event.set()
             serial.close()
