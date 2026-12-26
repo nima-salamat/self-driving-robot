@@ -310,6 +310,11 @@ class LanePerceptionNode(Node):
     def on_activate(self):
         self._start_worker()
 
+    def on_activated(self):
+        # The base Node has now published ACTIVE state and opened callback
+        # admission. Start the lease heartbeat only after that transition.
+        self._start_heartbeat()
+
     def on_deactivate(self):
         with self._worker_condition:
             self._worker_active = False
@@ -434,7 +439,6 @@ class LanePerceptionNode(Node):
             self._worker_mailbox.reopen()
             self._worker_manager.start()
             self._worker_condition.notify_all()
-        self._start_heartbeat()
 
     def _stop_worker(self):
         with self._worker_condition:
