@@ -17,6 +17,7 @@ function hydrateVisionSettings(d,captureBaseline){
  $('wb_hough_morph').checked=!!s.HOUGH_MORPH_CLOSE;
  $('wb_sign_area_enabled').checked=!!s.SIGN_AREA_FILTER_ENABLED;
  $('wb_svm_temporal_tracking_enabled').checked=!!s.SVM_TEMPORAL_TRACKING_ENABLED;
+ const signMethodContainer=$('wb_sign_detector_method_container');if(signMethodContainer)signMethodContainer.hidden=mode!=='city';
  if($('wb_sign_detector_method'))$('wb_sign_detector_method').value=s.SIGN_DETECTOR_METHOD||'yolo';
  $('wb_hall_tracking_enabled').checked=!!s.HALL_LINE_TRACKING_ENABLED;
  $('wb_hall_tracking_max_missed').value=String(s.HALL_LINE_TRACKING_MAX_MISSED==null?4:s.HALL_LINE_TRACKING_MAX_MISSED);
