@@ -143,7 +143,8 @@ CROSSWALK_THRESH_SPEND = 8  # [JSON] crosswalk re-detection cooldown window, in 
 
 # Stream (enable/disable) 
 STREAM = False
-STREAM_PREVIEW_FPS = 8.0  # Maximum asynchronous City dashboard preview rate; control FPS is independent.
+STREAM_PREVIEW_FPS = 4.0  # Maximum asynchronous City dashboard preview rate; control FPS is independent.
+STREAM_VIEWER_IDLE_TIMEOUT_S = 2.5  # Stop rendering preview frames after the dashboard stops requesting them.
 ENCODER_MAP_ENABLED = False
 # Physical geometry and initial effective steering model for the encoder map.
 # 25 degrees is a tunable starting estimate, not a measured wheel angle.
