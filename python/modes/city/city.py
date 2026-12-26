@@ -834,14 +834,16 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         self._pace_control_loop()
                         continue
 
-                    if lane_missing and not firmware_pulse_owned:
+                    if (
+                        lane_missing or lane_state == "TEST_DEGRADED"
+                    ) and not firmware_pulse_owned:
                         held_angle = self.control.last_angle
                         if held_angle is None:
                             held_angle = self.control.current_angle
                         if held_angle is None:
                             held_angle = int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER))
                         result["steering_angle"] = int(held_angle)
-                        self._log_lane_detection_state(True, held_angle)
+                        self._log_lane_detection_state(lane_missing, held_angle)
                     elif not firmware_hardcode_active:
                         self._log_lane_detection_state(False)
 
