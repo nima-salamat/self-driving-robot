@@ -71,6 +71,7 @@ def _apply_cli_overrides(config, args):
         "SHOW_FPS": args.fps,
         "PERFORMANCE": args.performance,
         "WITHOUT_ARDUINO": args.without_arduino,
+        "CITY_CONTINUE_ON_LANE_LOSS": getattr(args, "city_continue_on_lane_loss", None),
         "READ_ARDUINO_OUTPUT": args.read_arduino_output,
         "SEND_TRAFFIC_STOP_COMMAND": getattr(args, "send_traffic_stop_command", None),
         "STREAM_ALLOW_CONTROL": args.stream_control,
@@ -438,6 +439,9 @@ if __name__ == "__main__":
 
     if args.city_lane_detector is not None and args.mode not in {"city", "carla", "avis"}:
         raise SystemExit("--city-lane-detector is supported only with City vision (city, carla or avis mode)")
+
+    if args.city_continue_on_lane_loss is not None and args.mode != "city":
+        raise SystemExit("--city-continue-on-lane-loss and --strict-lane-loss-stop are supported only in city mode")
 
     if spec.runtime_kind != "simulation" and any(
         getattr(args, name, None) is not None
