@@ -1072,6 +1072,11 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     self._pace_control_loop()
                     continue
 
+                if config_city.AUTO_UPDATE_KP:
+                    self.control.update_kp(result["kp"])
+
+                # Renew immediately before any operation that can release the
+                # MCU/host gate or emit steering/throttle commands.
                 if not self._report_control_progress():
                     stop_for_actuator_failure(
                         self, config_city, "Control progress watchdog"
@@ -1099,9 +1104,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
                 )
 
-                if config_city.AUTO_UPDATE_KP:
-                    self.control.update_kp(result["kp"])
-                
                 control_started = time.monotonic()
                 if not self.control.release_motion():
                     stop_for_actuator_failure(self, config_city, "Motion release")
