@@ -68,7 +68,7 @@ let gridMode = 'off', gridSpacing = 0.05, gridOpacity = 0.35, gridThickness = 1,
 function isEditorSnapEnabled(){return typeof window.__isEditorSnapEnabled === 'function' && window.__isEditorSnapEnabled();}
 function snapNormalized(value, spacing){const step=Math.max(0.001,Math.min(1,Number(spacing==null?gridSpacing:spacing)||0.05));return round01(Math.round(Number(value)/step)*step);}
 let fetchFrameTimer = null;
-let streamDisplayFps = 8.3; // Matches the previous 120 ms browser refresh cadence.
+let streamDisplayFps = 4.0; // Default to the Raspberry Pi preview budget; users can raise it in Stream settings.
 let valUpdateTimer = null;
 let healthUpdateTimer = null;
 let arduinoUpdateTimer = null;
