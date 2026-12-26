@@ -1,0 +1,119 @@
+import sys
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, "python")
+
+from modes.city import city as city_module
+
+
+class FakeSignWorker:
+    def __init__(self, name):
+        self.name = name
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        return True
+
+    def submit(self, *_args, **_kwargs):
+        return 1
+
+    def latest(self, **_kwargs):
+        return None
+
+
+class FakeSignClient:
+    def __init__(self):
+        self.cancelled = []
+        self.reopen_count = 0
+
+    def cancel_pending(self, reason):
+        self.cancelled.append(reason)
+
+    def reopen(self):
+        self.reopen_count += 1
+
+
+class FakePipeline:
+    def __init__(self, client):
+        self.closed = False
+        self.sign_client = client
+        self.worker = None
+
+    def attach_sign_worker(self, worker):
+        self.worker = worker
+
+
+class CitySignDetectorSwitchTests(unittest.TestCase):
+    def make_robot(self, old_worker, *, pipeline=None):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        robot._sign_worker_lock = threading.RLock()
+        robot._sign_reconfigure_lock = threading.Lock()
+        robot._sign_worker_method = "yolo"
+        robot._sign_worker = old_worker
+        robot.sign_detector = (
+            pipeline.sign_client if pipeline is not None else old_worker
+        )
+        robot._perception_middleware = pipeline
+        robot.last_sign_result_id = 24
+        robot.read_sign_counter = 3
+        robot._build_sign_detector_worker = Mock(
+            return_value=FakeSignWorker("svm")
+        )
+        return robot
+
+    def test_hot_switch_replaces_worker_and_keeps_middleware_client_stable(self):
+        old_worker = FakeSignWorker("yolo")
+        client = FakeSignClient()
+        pipeline = FakePipeline(client)
+        robot = self.make_robot(old_worker, pipeline=pipeline)
+
+        with patch.object(city_module.config_city, "WITH_SIGN", True), patch.object(
+            city_module.config_city, "SIGN_DETECTOR_METHOD", "yolo"
+        ), patch.object(city_module.config_city, "sign_detector", None, create=True):
+            result = robot.set_sign_detector_method("svm")
+
+        self.assertEqual(result, {"method": "svm", "changed": True, "active": True})
+        self.assertIs(robot.sign_detector, client)
+        self.assertIs(pipeline.worker, robot._sign_worker)
+        self.assertEqual(robot._sign_worker.name, "svm")
+        self.assertTrue(old_worker.closed)
+        self.assertEqual(len(client.cancelled), 1)
+        self.assertEqual(client.reopen_count, 1)
+        self.assertEqual(robot.last_sign_result_id, 0)
+        self.assertEqual(robot.read_sign_counter, 0)
+        self.assertEqual(city_module.config_city.SIGN_DETECTOR_METHOD, "svm")
+
+    def test_method_change_is_saved_without_loading_a_disabled_detector(self):
+        old_worker = None
+        robot = self.make_robot(old_worker)
+
+        with patch.object(city_module.config_city, "WITH_SIGN", False), patch.object(
+            city_module.config_city, "SIGN_DETECTOR_METHOD", "yolo"
+        ), patch.object(city_module.config_city, "sign_detector", None, create=True):
+            result = robot.set_sign_detector_method("svm")
+
+        self.assertEqual(result, {"method": "svm", "changed": True, "active": False})
+        robot._build_sign_detector_worker.assert_not_called()
+        self.assertEqual(city_module.config_city.SIGN_DETECTOR_METHOD, "svm")
+
+    def test_invalid_method_does_not_replace_active_worker(self):
+        old_worker = FakeSignWorker("yolo")
+        robot = self.make_robot(old_worker)
+
+        with patch.object(city_module.config_city, "WITH_SIGN", True), patch.object(
+            city_module.config_city, "SIGN_DETECTOR_METHOD", "yolo"
+        ):
+            with self.assertRaises(ValueError):
+                robot.set_sign_detector_method("ssd")
+
+        self.assertIs(robot._sign_worker, old_worker)
+        self.assertFalse(old_worker.closed)
+        robot._build_sign_detector_worker.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
