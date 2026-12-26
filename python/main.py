@@ -123,8 +123,10 @@ def _apply_cli_overrides(config, args):
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"Invalid runtime execution configuration: {exc}") from None
 
-    # Async coordination and process-pool inference are independent, strict
-    # command-line opt-ins. Stale mode JSON cannot silently enable either.
+    # Async coordination is independent. --process-pool also selects
+    # process-backed camera capture and sign inference, then enables the
+    # auxiliary detector pool for any configured independent detectors.
+    # Stale mode JSON cannot silently enable either feature.
     config.ASYNC_PERCEPTION_ENABLED = bool(
         getattr(args, "async_perception", False)
     )
