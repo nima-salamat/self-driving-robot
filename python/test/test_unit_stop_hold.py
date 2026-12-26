@@ -390,20 +390,25 @@ class StopHoldModeTests(unittest.TestCase):
                 robot.camera = Mock()
                 robot.camera.capture_frame.return_value = (frame.copy(), frame.copy())
                 robot.camera.last_capture_valid = True
-                robot._detect_lane_or_hold = Mock(return_value=None)
+                robot._consume_middleware_runtime_fault = Mock(return_value=False)
+                robot._set_mode_runtime_fault = Mock()
+                robot._maintain_perception_safety_stop = Mock(return_value=True)
+                robot._detect_lane = Mock(
+                    side_effect=PerceptionRequestTimeout(sequence=17, timeout_s=2.0)
+                )
                 robot.handle_debug_stream = Mock()
                 robot.fps = Mock()
 
                 with patch.object(config, "STREAM", True), patch.object(
                     config, "DEBUG", False
-                ), patch.object(mode_module, "publish_camera_frame_fallback"), patch.object(
-                    mode_module, "publish_vision_debug"
+                ), patch.object(mode_module, "publish_camera_frame_fallback"), patch(
+                    "stream.publish_vision_debug"
                 ):
                     self.assertTrue(
                         robot._run_inhibited_diagnostic_cycle(update_sign=False)
                     )
 
-                robot._detect_lane_or_hold.assert_called_once()
+                robot._detect_lane.assert_called_once()
                 robot.handle_debug_stream.assert_called_once()
                 fallback = robot.handle_debug_stream.call_args.args[0]
                 self.assertEqual(fallback["lane_type"], "none")
