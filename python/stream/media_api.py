@@ -57,6 +57,10 @@ class StreamMediaMixin:
         return jsonify(success=True, quality=quality, runtime_only=True)
 
     def video_feed_frame(self):
+        # The City renderer uses this timestamp as demand signal. Do not spend
+        # CPU preparing/annotating previews when no dashboard client is viewing.
+        if has_request_context():
+            self.config.stream_last_viewer_request_at = time.monotonic()
         requested_frame_id = request.args.get("since") if has_request_context() else None
         unchanged_frame = False
         with self._frame_lock:
@@ -105,6 +109,7 @@ class StreamMediaMixin:
                 or quality != getattr(self, "_jpeg_cache_quality", None)
                 or self._jpeg_cache is None
             ):
+                encode_started = time.monotonic()
                 try:
                     ret, buffer = cv2.imencode(
                         ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality]
@@ -119,6 +124,13 @@ class StreamMediaMixin:
                     response = Response("", status=503)
                     response.headers.update(cache_headers)
                     return response
+                finally:
+                    metrics = getattr(self.config, "runtime_metrics", None)
+                    if metrics is not None:
+                        metrics.record_stage(
+                            "stream_encode",
+                            (time.monotonic() - encode_started) * 1000.0,
+                        )
                 self._jpeg_cache = payload
                 self._jpeg_cache_frame_id = frame_id
                 self._jpeg_cache_quality = quality
@@ -138,6 +150,8 @@ class StreamMediaMixin:
             last_frame_id = None
             last_quality = None
             while True:
+                # Keep the demand signal alive for legacy MJPEG clients too.
+                self.config.stream_last_viewer_request_at = time.monotonic()
                 with self._frame_lock:
                     frozen = getattr(self.config, "frozen_debug_frame", None)
                     if frozen is not None:
