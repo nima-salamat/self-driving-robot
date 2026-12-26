@@ -43,7 +43,11 @@ class FakeSerial:
 
 
 class StopAckSerial(FakeSerial):
-    """Fake MCU that ACKs a correlated STOP only after a real line terminator."""
+    """Fake current MCU with a versioned banner and correlated command ACKs."""
+
+    def __init__(self, fail_safe_state=False):
+        super().__init__(fail_safe_state=fail_safe_state)
+        self._read_buffer.extend(b"FW ROBOT_MCU protocol=2 boot\\n")
 
     def write(self, data):
         written = super().write(data)
@@ -64,6 +68,22 @@ class StopAckSerial(FakeSerial):
                 if status is not None:
                     self._read_buffer.extend(
                         f"ACK {command_id[1:]} {status}\n".encode("ascii")
+                    )
+        return written
+
+
+class LegacyStopAckSerial(FakeSerial):
+    """Older MCU accepts STOP but has no versioned protocol banner."""
+
+    def write(self, data):
+        written = super().write(data)
+        if data.endswith(b"\\n"):
+            command = data.decode("ascii").strip()
+            if command.startswith("@"):
+                command_id, body = command.split(maxsplit=1)
+                if body == "stop":
+                    self._read_buffer.extend(
+                        f"ACK {command_id[1:]} STOPPED\\n".encode("ascii")
                     )
         return written
 
@@ -405,6 +425,21 @@ class ArduinoReconnectTests(unittest.TestCase):
             )
             self.assertTrue(connection._last_stop_acknowledged)
             self.assertIsNone(connection._last_control_progress_at)
+        finally:
+            connection._stop_event.set()
+            serial.close()
+
+    def test_safe_state_handshake_rejects_unversioned_old_firmware_before_lease_command(self):
+        serial = LegacyStopAckSerial()
+        connection = ArduinoConnection(enabled=False, timeout=0.01, reconnect_timeout=0.01)
+        connection.serial_connection = serial
+        try:
+            self.assertFalse(connection._establish_safe_state())
+            diagnostics = connection.connection_diagnostics()
+            self.assertIsNone(diagnostics["firmware_protocol_version"])
+            self.assertIn("did not advertise protocol=2",
+                          diagnostics["last_connection_failure"])
+            self.assertEqual(serial.writes, [b"@1 stop\\n"])
         finally:
             connection._stop_event.set()
             serial.close()
