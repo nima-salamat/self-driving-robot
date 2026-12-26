@@ -249,8 +249,11 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
         self._mcu_stop_latched = False
         self._stop_connection_state = None
         self._marker_lock = threading.RLock()
+        self._sign_worker_lock = threading.RLock()
+        self._sign_reconfigure_lock = threading.Lock()
         self.sign_detector = None
         self._sign_worker = None
+        self._sign_worker_method = str(getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo")).lower()
         if config_city.WITH_SIGN:
             try:
                 self._ensure_sign_detector()
@@ -295,51 +298,157 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
 
         config_city.runtime_robot = self
 
-    def _ensure_sign_detector(self):
-        worker = getattr(self, "_sign_worker", None)
-        current = getattr(self, "sign_detector", None)
-        is_middleware_client = (
-            current is not None
-            and type(current).__name__ == "SignDetectionClient"
-            and type(current).__module__ == "middleware.adapters.detectors"
-        )
-        if worker is None and current is not None and not is_middleware_client:
-            worker = current
-        if worker is None:
-            if bool(getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)):
-                camera = getattr(self, "camera", None)
-                frame_width = int(getattr(camera, "width", getattr(config_city, "CAM_WIDTH", 640)))
-                frame_height = int(getattr(camera, "height", getattr(config_city, "CAM_HEIGHT", 480)))
-                worker = ProcessSignDetector(
-                    config_city.SIGN_DETECTOR_METHOD,
-                    intra_op_num_threads=getattr(
-                        config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
-                    ),
-                    svm_temporal_tracking_enabled=bool(
-                        getattr(config_city, "SVM_TEMPORAL_TRACKING_ENABLED", False)
-                    ),
-                    max_frame_bytes=max(1, frame_width * frame_height * 3),
-                )
-            else:
-                detector = (
-                    SVMTrafficSignDetector(
-                        temporal_tracking_enabled=bool(
-                            getattr(config_city, "SVM_TEMPORAL_TRACKING_ENABLED", False)
-                        )
-                    )
-                    if config_city.SIGN_DETECTOR_METHOD == "svm"
-                    else YOLOTrafficSignDetector()
-                )
-                worker = AsyncSignDetector(detector)
-            self._sign_worker = worker
+    def _build_sign_detector_worker(self, method):
+        """Construct an isolated sign worker without disturbing the active one."""
+        method = str(method).strip().lower()
+        if method not in {"svm", "yolo"}:
+            raise ValueError("SIGN_DETECTOR_METHOD must be 'svm' or 'yolo'")
 
-        pipeline = getattr(self, "_perception_middleware", None)
-        if pipeline is not None and not pipeline.closed:
-            pipeline.attach_sign_worker(worker)
-            self.sign_detector = pipeline.sign_client
-        else:
-            self.sign_detector = worker
-        setattr(config_city, "sign_detector", self.sign_detector)
+        temporal_tracking = bool(
+            getattr(config_city, "SVM_TEMPORAL_TRACKING_ENABLED", False)
+        )
+        if bool(getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)):
+            camera = getattr(self, "camera", None)
+            frame_width = int(
+                getattr(camera, "width", getattr(config_city, "CAM_WIDTH", 640))
+            )
+            frame_height = int(
+                getattr(camera, "height", getattr(config_city, "CAM_HEIGHT", 480))
+            )
+            return ProcessSignDetector(
+                method,
+                intra_op_num_threads=getattr(
+                    config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
+                ),
+                svm_temporal_tracking_enabled=temporal_tracking,
+                max_frame_bytes=max(1, frame_width * frame_height * 3),
+            )
+
+        detector = (
+            SVMTrafficSignDetector(
+                temporal_tracking_enabled=temporal_tracking
+            )
+            if method == "svm"
+            else YOLOTrafficSignDetector()
+        )
+        return AsyncSignDetector(detector)
+
+    def _ensure_sign_detector(self):
+        with self._sign_worker_lock:
+            worker = getattr(self, "_sign_worker", None)
+            current = getattr(self, "sign_detector", None)
+            is_middleware_client = (
+                current is not None
+                and type(current).__name__ == "SignDetectionClient"
+                and type(current).__module__ == "middleware.adapters.detectors"
+            )
+            if worker is None and current is not None and not is_middleware_client:
+                worker = current
+            if worker is None:
+                worker = self._build_sign_detector_worker(
+                    getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo")
+                )
+                self._sign_worker_method = str(
+                    getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo")
+                ).lower()
+                self._sign_worker = worker
+
+            pipeline = getattr(self, "_perception_middleware", None)
+            if pipeline is not None and not pipeline.closed:
+                pipeline.attach_sign_worker(worker)
+                self.sign_detector = pipeline.sign_client
+            else:
+                self.sign_detector = worker
+            setattr(config_city, "sign_detector", self.sign_detector)
+
+    def set_sign_detector_method(self, method):
+        """Replace the live City sign worker while retaining its public API facade."""
+        method = str(method).strip().lower()
+        if method not in {"svm", "yolo"}:
+            raise ValueError("SIGN_DETECTOR_METHOD must be 'svm' or 'yolo'")
+
+        # Serialize operator requests, but keep the current detector available
+        # while the replacement model/process is being initialized.
+        with self._sign_reconfigure_lock:
+            current_method = str(
+                getattr(self, "_sign_worker_method", config_city.SIGN_DETECTOR_METHOD)
+            ).lower()
+            if method == current_method:
+                config_city.SIGN_DETECTOR_METHOD = method
+                return {
+                    "method": method,
+                    "changed": False,
+                    "active": self._sign_worker is not None,
+                }
+
+            sign_enabled = bool(getattr(config_city, "WITH_SIGN", False))
+            old_worker = getattr(self, "_sign_worker", None)
+            new_worker = None
+            if sign_enabled:
+                # Model loading is intentionally outside _sign_worker_lock. The
+                # running control loop continues using the old detector until
+                # the new worker is completely ready.
+                new_worker = self._build_sign_detector_worker(method)
+
+            try:
+                with self._sign_worker_lock:
+                    if new_worker is not None:
+                        pipeline = getattr(self, "_perception_middleware", None)
+                        if pipeline is not None and not pipeline.closed:
+                            client = pipeline.sign_client
+                            client.cancel_pending(
+                                "traffic-sign detector is being replaced"
+                            )
+                            try:
+                                pipeline.attach_sign_worker(new_worker)
+                            except Exception:
+                                client.reopen()
+                                raise
+                            client.reopen()
+                            self.sign_detector = client
+                        else:
+                            self.sign_detector = new_worker
+
+                        self._sign_worker = new_worker
+                        self.last_sign_result_id = 0
+                        self.read_sign_counter = 0
+
+                    self._sign_worker_method = method
+                    config_city.SIGN_DETECTOR_METHOD = method
+                    setattr(config_city, "sign_detector", self.sign_detector)
+            except Exception:
+                if new_worker is not None:
+                    close = getattr(new_worker, "close", None)
+                    if callable(close):
+                        try:
+                            close()
+                        except Exception:
+                            logger.exception(
+                                "Failed to close an unused replacement sign detector"
+                            )
+                raise
+
+            if new_worker is not None and old_worker is not None and old_worker is not new_worker:
+                close = getattr(old_worker, "close", None)
+                if callable(close):
+                    try:
+                        if close() is False:
+                            logger.warning(
+                                "Previous %s sign detector did not stop within its "
+                                "shutdown deadline after switching to %s",
+                                current_method, method,
+                            )
+                    except Exception:
+                        logger.exception(
+                            "Could not close the previous %s sign detector",
+                            current_method,
+                        )
+
+            return {
+                "method": method,
+                "changed": True,
+                "active": new_worker is not None,
+            }
 
     def apply_marker_mode(self, mode):
         mode = str(mode).lower()
@@ -1190,148 +1299,149 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             )
 
         elif use_sign:
-            if self.sign_detector is None:
-                self._ensure_sign_detector()
+            with self._sign_worker_lock:
+                if self.sign_detector is None:
+                    self._ensure_sign_detector()
 
-            # This preference changes only SVM debug drawing. It never removes
-            # rejected candidates from observations or changes STOP acceptance.
-            sign_worker = getattr(self, "_sign_worker", None)
-            debug_overlay_setter = getattr(
-                sign_worker, "set_debug_overlay_options", None
-            )
-            if callable(debug_overlay_setter):
-                ui_settings = getattr(config_city, "stream_ui_settings", {})
-                frame_overlay = (
-                    ui_settings.get("frame_overlay", {})
-                    if isinstance(ui_settings, dict) else {}
+                # This preference changes only SVM debug drawing. It never removes
+                # rejected candidates from observations or changes STOP acceptance.
+                sign_worker = getattr(self, "_sign_worker", None)
+                debug_overlay_setter = getattr(
+                    sign_worker, "set_debug_overlay_options", None
                 )
-                debug_overlay_setter(
-                    hide_rejected=frame_overlay.get("hide_reject_error", False) is True
-                )
-
-            multiprocess_signs = bool(
-                getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)
-            )
-            should_submit = bool(force_check or multiprocess_signs)
-            if force_check or multiprocess_signs:
-                # The process worker has a latest-frame slot of its own. Feed it
-                # every control-loop frame instead of throttling on READ_SIGN_THRESHOLD.
-                self.read_sign_counter = 0
-            else:
-                self.read_sign_counter += 1
-                should_submit = (
-                    self.read_sign_counter >= config_city.READ_SIGN_THRESHOLD
-                )
-
-            if should_submit:
-                self.read_sign_counter = 0
-                submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
-                submit_debug = (
-                    None if multiprocess_signs
-                    else debug_frame.copy() if debug_frame is not None else None
-                )
-                submit_started = time.monotonic()
-                submit_options = {
-                    "frame_captured_at": getattr(getattr(self, "camera", None), "last_capture_at", None)
-                }
-                if getattr(self, "_perception_middleware", None) is not None:
-                    submit_options["source_frame_key"] = self._current_camera_frame_key()
-                self.sign_detector.submit(
-                    submit_frame, submit_debug, **submit_options
-                )
-                if getattr(self, "metrics", None) is not None:
-                    self.metrics.record_stage(
-                        "sign_submit", (time.monotonic() - submit_started) * 1000.0
+                if callable(debug_overlay_setter):
+                    ui_settings = getattr(config_city, "stream_ui_settings", {})
+                    frame_overlay = (
+                        ui_settings.get("frame_overlay", {})
+                        if isinstance(ui_settings, dict) else {}
+                    )
+                    debug_overlay_setter(
+                        hide_rejected=frame_overlay.get("hide_reject_error", False) is True
                     )
 
-            # Consume each completed result once even if inference took longer
-            # than the configured age limit. Otherwise a slow detector can
-            # discard both the STOP sighting and the later clear observation.
-            # StopSignHold rejects clear frames captured before the hold began.
-            result_max_age = (
-                None
-                if force_check and hold_active
-                else getattr(config_city, "SIGN_RESULT_MAX_AGE", 0.75)
-            )
-            latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
-            if (
-                latest_sign is not None
-                and latest_sign[0] > self.last_sign_result_id
-            ):
-                self.last_sign_result_id = latest_sign[0]
-                if getattr(self, "metrics", None) is not None and len(latest_sign) >= 4:
-                    frame_captured_at = (
-                        latest_sign[4]
-                        if len(latest_sign) >= 5 and latest_sign[4] is not None
-                        else latest_sign[2]
-                    )
-                    self.metrics.record_stage(
-                        "sign_latency",
-                        max(0.0, (latest_sign[3] - frame_captured_at) * 1000.0),
-                    )
-                    self.metrics.record_stage(
-                        "sign_input_age",
-                        max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
-                    )
-                sign_result = latest_sign[1]
-                debug_frame = sign_result.get("debug_frame", debug_frame)
-                temporal_pending_stop = bool(
-                    sign_result.get("temporal_pending_stop", False)
+                multiprocess_signs = bool(
+                    getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)
                 )
-                detection_accepted = accepts_sign_detection(
-                    sign_result,
-                    enabled=getattr(config_city, "SIGN_AREA_FILTER_ENABLED", False),
-                    targets=getattr(config_city, "SIGN_AREA_FILTER_TARGETS", []),
-                    minimum_area_px2=getattr(config_city, "SIGN_AREA_MIN_PX2", 0),
-                ) and not temporal_pending_stop
-                filtered_stop_candidate = temporal_pending_stop or (
-                    normalize_sign_name(sign_result.get("text", "")) == "STOP"
-                    and not detection_accepted
-                )
-                if (
-                    not filtered_stop_candidate
-                    and (detection_accepted or (hold_active and force_check))
-                ):
-                    # A rejected STOP candidate is not proof that STOP is absent.
-                    # Do not let a tiny/filtered STOP count toward hold clearance.
-                    self.last_sign_observation_fresh = True
-                    self.last_sign_observation_at = (
-                        latest_sign[4]
-                        if len(latest_sign) >= 5 and latest_sign[4] is not None
-                        else latest_sign[2]
+                should_submit = bool(force_check or multiprocess_signs)
+                if force_check or multiprocess_signs:
+                    # The process worker has a latest-frame slot of its own. Feed it
+                    # every control-loop frame instead of throttling on READ_SIGN_THRESHOLD.
+                    self.read_sign_counter = 0
+                else:
+                    self.read_sign_counter += 1
+                    should_submit = (
+                        self.read_sign_counter >= config_city.READ_SIGN_THRESHOLD
                     )
 
-                if detection_accepted:
-                    coordinate = sign_result.get("coordinate")
-                    if getattr(self.sign_detector, "multiprocess", False):
-                        _draw_process_sign_overlay(
-                            debug_frame, frame, coordinate, sign_result.get("text", ""),
-                            config_city,
+                if should_submit:
+                    self.read_sign_counter = 0
+                    submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
+                    submit_debug = (
+                        None if multiprocess_signs
+                        else debug_frame.copy() if debug_frame is not None else None
+                    )
+                    submit_started = time.monotonic()
+                    submit_options = {
+                        "frame_captured_at": getattr(getattr(self, "camera", None), "last_capture_at", None)
+                    }
+                    if getattr(self, "_perception_middleware", None) is not None:
+                        submit_options["source_frame_key"] = self._current_camera_frame_key()
+                    self.sign_detector.submit(
+                        submit_frame, submit_debug, **submit_options
+                    )
+                    if getattr(self, "metrics", None) is not None:
+                        self.metrics.record_stage(
+                            "sign_submit", (time.monotonic() - submit_started) * 1000.0
                         )
 
-                    sign_label = normalize_sign_name(sign_result.get("text", ""))
-                    if sign_label == "TURN LEFT":
-                        tag_id = TURN_LEFT
-                    elif sign_label == "TURN RIGHT":
-                        tag_id = TURN_RIGHT
-                    elif sign_label == "STRAIGHT":
-                        tag_id = STRAIGHT
-                    elif sign_label == "STOP":
-                        tag_id = STOP
-                        stop_seen = True
-                        detector_kind = "sign"
-
-                    if tag_id is not None:
-                        self.last_tag = tag_id
-
-                self._trace_sign_decision_consumed(
-                    latest_sign[0],
-                    sign_result,
-                    accepted=detection_accepted,
-                    uncertain_stop_candidate=filtered_stop_candidate,
-                    stop_seen=stop_seen,
-                    tag_id=tag_id,
+                # Consume each completed result once even if inference took longer
+                # than the configured age limit. Otherwise a slow detector can
+                # discard both the STOP sighting and the later clear observation.
+                # StopSignHold rejects clear frames captured before the hold began.
+                result_max_age = (
+                    None
+                    if force_check and hold_active
+                    else getattr(config_city, "SIGN_RESULT_MAX_AGE", 0.75)
                 )
+                latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
+                if (
+                    latest_sign is not None
+                    and latest_sign[0] > self.last_sign_result_id
+                ):
+                    self.last_sign_result_id = latest_sign[0]
+                    if getattr(self, "metrics", None) is not None and len(latest_sign) >= 4:
+                        frame_captured_at = (
+                            latest_sign[4]
+                            if len(latest_sign) >= 5 and latest_sign[4] is not None
+                            else latest_sign[2]
+                        )
+                        self.metrics.record_stage(
+                            "sign_latency",
+                            max(0.0, (latest_sign[3] - frame_captured_at) * 1000.0),
+                        )
+                        self.metrics.record_stage(
+                            "sign_input_age",
+                            max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
+                        )
+                    sign_result = latest_sign[1]
+                    debug_frame = sign_result.get("debug_frame", debug_frame)
+                    temporal_pending_stop = bool(
+                        sign_result.get("temporal_pending_stop", False)
+                    )
+                    detection_accepted = accepts_sign_detection(
+                        sign_result,
+                        enabled=getattr(config_city, "SIGN_AREA_FILTER_ENABLED", False),
+                        targets=getattr(config_city, "SIGN_AREA_FILTER_TARGETS", []),
+                        minimum_area_px2=getattr(config_city, "SIGN_AREA_MIN_PX2", 0),
+                    ) and not temporal_pending_stop
+                    filtered_stop_candidate = temporal_pending_stop or (
+                        normalize_sign_name(sign_result.get("text", "")) == "STOP"
+                        and not detection_accepted
+                    )
+                    if (
+                        not filtered_stop_candidate
+                        and (detection_accepted or (hold_active and force_check))
+                    ):
+                        # A rejected STOP candidate is not proof that STOP is absent.
+                        # Do not let a tiny/filtered STOP count toward hold clearance.
+                        self.last_sign_observation_fresh = True
+                        self.last_sign_observation_at = (
+                            latest_sign[4]
+                            if len(latest_sign) >= 5 and latest_sign[4] is not None
+                            else latest_sign[2]
+                        )
+
+                    if detection_accepted:
+                        coordinate = sign_result.get("coordinate")
+                        if getattr(self.sign_detector, "multiprocess", False):
+                            _draw_process_sign_overlay(
+                                debug_frame, frame, coordinate, sign_result.get("text", ""),
+                                config_city,
+                            )
+
+                        sign_label = normalize_sign_name(sign_result.get("text", ""))
+                        if sign_label == "TURN LEFT":
+                            tag_id = TURN_LEFT
+                        elif sign_label == "TURN RIGHT":
+                            tag_id = TURN_RIGHT
+                        elif sign_label == "STRAIGHT":
+                            tag_id = STRAIGHT
+                        elif sign_label == "STOP":
+                            tag_id = STOP
+                            stop_seen = True
+                            detector_kind = "sign"
+
+                        if tag_id is not None:
+                            self.last_tag = tag_id
+
+                    self._trace_sign_decision_consumed(
+                        latest_sign[0],
+                        sign_result,
+                        accepted=detection_accepted,
+                        uncertain_stop_candidate=filtered_stop_candidate,
+                        stop_seen=stop_seen,
+                        tag_id=tag_id,
+                    )
 
         self._observe_stop_result(stop_seen, detector_kind=detector_kind)
         return tag_id, stop_seen, debug_frame, coordinate
