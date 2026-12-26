@@ -1,0 +1,88 @@
+import queue
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from modes.city import city as city_module
+
+
+class CityStreamBackpressureTests(unittest.TestCase):
+    def _robot(self):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        robot.output = SimpleNamespace(is_recording=lambda: False)
+        robot.control = SimpleNamespace(last_angle=95)
+        robot.fps = SimpleNamespace(second_fps=18.0)
+        robot.camera = SimpleNamespace(measured_frame_rate=22.0)
+        robot._stream_render_thread = SimpleNamespace(is_alive=lambda: True)
+        robot._stream_render_queue = queue.Queue(maxsize=1)
+        robot._stream_render_next_at = 0.0
+        return robot
+
+    def _config_patches(self, *, viewer_at=None):
+        config = city_module.config_city
+        return (
+            patch.object(config, "STREAM", True),
+            patch.object(config, "DEBUG", False),
+            patch.object(config, "RECORD_VIDEO", False),
+            patch.object(config, "TAKE_PICTURE", False),
+            patch.object(config, "STREAM_PREVIEW_FPS", 4.0),
+            patch.object(config, "STREAM_VIEWER_IDLE_TIMEOUT_S", 2.5),
+            patch.object(
+                config,
+                "stream_last_viewer_request_at",
+                viewer_at,
+                create=True,
+            ),
+        )
+
+    def test_preview_is_not_rendered_when_no_browser_is_requesting_frames(self):
+        robot = self._robot()
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        robot._render_debug_stream = Mock()
+
+        with self._config_patches(viewer_at=None):
+            robot.handle_debug_stream(
+                {"debug": {"combined": frame}}, frame, 95, False, "running", ""
+            )
+
+        self.assertTrue(robot._stream_render_queue.empty())
+        robot._render_debug_stream.assert_not_called()
+
+    def test_active_viewer_receives_a_copied_frame_via_the_bounded_queue(self):
+        robot = self._robot()
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        result = {"error": 2.0, "lane_type": "both", "debug": {"combined": frame}}
+
+        with self._config_patches(viewer_at=time.monotonic()):
+            robot.handle_debug_stream(result, frame, 95, False, "running", "")
+
+        self.assertEqual(robot._stream_render_queue.qsize(), 1)
+        payload = robot._stream_render_queue.get_nowait()
+        self.assertIsNot(payload[0]["debug"]["combined"], frame)
+        np.testing.assert_array_equal(payload[0]["debug"]["combined"], frame)
+        self.assertEqual(payload[0]["lane_type"], "both")
+
+    def test_expired_viewer_is_treated_as_disconnected(self):
+        with self._config_patches(viewer_at=10.0):
+            with patch.object(city_module.time, "monotonic", return_value=20.0):
+                self.assertFalse(city_module.Robot._stream_viewer_is_active())
+
+    def test_missing_async_renderer_never_falls_back_to_control_thread(self):
+        robot = self._robot()
+        robot._stream_render_thread = None
+        robot._render_debug_stream = Mock()
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+
+        with self._config_patches(viewer_at=time.monotonic()):
+            robot.handle_debug_stream(
+                {"debug": {"combined": frame}}, frame, 95, False, "running", ""
+            )
+
+        robot._render_debug_stream.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
