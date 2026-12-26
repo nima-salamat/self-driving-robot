@@ -365,7 +365,11 @@ class Robot(
                         )
                     )
                     if config_race.SIGN_DETECTOR_METHOD == "svm"
-                    else YOLOTrafficSignDetector()
+                    else YOLOTrafficSignDetector(
+                        intra_op_num_threads=getattr(
+                            config_race, "YOLO_INTRA_OP_THREADS", 1
+                        )
+                    )
                 )
                 worker = AsyncSignDetector(detector)
             self._sign_worker = worker
