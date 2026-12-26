@@ -78,10 +78,14 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         config = types.SimpleNamespace(
             AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
             AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=4,
+            MULTIPROCESS_CAMERA=True,
+            MULTIPROCESS_SIGN_DETECTOR=True,
         )
         _apply_cli_overrides(config, default_args)
         self.assertFalse(config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED)
         self.assertIsNone(config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS)
+        self.assertFalse(config.MULTIPROCESS_CAMERA)
+        self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
 
         args = parse_args([
             "--mode", "race", "--process-pool",
@@ -92,6 +96,9 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         _apply_cli_overrides(config, args)
         self.assertTrue(config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED)
         self.assertEqual(config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS, 2)
+        self.assertTrue(config.MULTIPROCESS_CAMERA)
+        self.assertTrue(config.MULTIPROCESS_SIGN_DETECTOR)
+        self.assertEqual(config.MULTIPROCESS_SIGN_INTRA_OP_THREADS, 1)
 
     def test_auxiliary_process_pool_rejects_missing_flag_and_simulator_mode(self):
         with self.assertRaises(SystemExit):
