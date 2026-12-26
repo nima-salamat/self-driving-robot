@@ -1290,18 +1290,45 @@ class PhysicalModeRuntimeMixin:
         setattr(self, state_attr, active)
         health = getattr(self, "health", None)
         logger = self.runtime_logger
-        if active:
+
+        # A stale frame can be followed by one fresh frame and another stale
+        # frame when the Pi is CPU-saturated. Keep the health latch accurate,
+        # but do not print an ERROR/INFO pair for every alternating frame.
+        if name == "perception_frame_rejected":
+            log_state = getattr(self, "_perception_rejection_fault_log_state", None)
+            if not isinstance(log_state, dict):
+                log_state = {"last_at": 0.0, "suppressed": 0}
+                self._perception_rejection_fault_log_state = log_state
+            now = time.monotonic()
+            should_log = now - float(log_state.get("last_at", 0.0)) >= 5.0
+            if should_log:
+                suppressed = int(log_state.get("suppressed", 0) or 0)
+                suffix = (
+                    f" ({suppressed} repeated transitions suppressed)"
+                    if suppressed else ""
+                )
+                if active:
+                    logger.warning("%s%s", message, suffix)
+                else:
+                    logger.info("%s%s", message, suffix)
+                log_state["last_at"] = now
+                log_state["suppressed"] = 0
+            else:
+                log_state["suppressed"] = int(log_state.get("suppressed", 0) or 0) + 1
+        elif active:
             logger.error("%s", message)
-            if health is not None:
+        else:
+            logger.info("%s", message)
+
+        if health is not None:
+            if active:
                 from utils.health import FaultSeverity
 
                 health.set_fault(
                     name, True, severity=FaultSeverity.CRITICAL, message=message
                 )
-        else:
-            if health is not None:
+            else:
                 health.set_fault(name, False)
-            logger.info("%s", message)
 
     def _report_control_progress(self):
         """Renew the MCU motion lease only from a healthy physical control cycle."""
