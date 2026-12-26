@@ -1255,6 +1255,19 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_city.speed_decision = {"target": target_speed, "reason": reason}
+
+                # The MCU's control-progress lease is only 500 ms. Steering,
+                # optional Stream work and other per-frame processing can occur
+                # after the earlier pre-release renewal, so renew once more at
+                # the throttle boundary. Communication heartbeat alone does
+                # not authorize motion.
+                if not self._report_control_progress():
+                    stop_for_actuator_failure(
+                        self, config_city, "Pre-motor control-progress watchdog"
+                    )
+                    self._pace_control_loop()
+                    continue
+
                 motor_applied = self.control.set_pwm(target_speed)
                 handle_motor_command_result(self, config_city, motor_applied)
                 if getattr(self, "metrics", None) is not None:
