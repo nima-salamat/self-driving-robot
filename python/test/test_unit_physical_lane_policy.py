@@ -26,6 +26,10 @@ def make_config(**overrides):
         "LANE_LOSS_SPEED_FACTOR": 0.25,
         "LANE_RECOVERY_SPEED_STEP": 10,
         "CITY_CONTINUE_ON_LANE_LOSS": False,
+        "CITY_RELAXED_PERCEPTION_TEST": False,
+        "CITY_TEST_SPEED_LIMIT": 80,
+        "CITY_TEST_FALLBACK_SPEED": 40,
+        "SERVO_CENTER": 95,
         "LANE_LOSS_PULSE_RECOVERY_ENABLED": False,
         "LANE_LOSS_RECOVERY_PULSES": 20,
         "LANE_LOSS_RECOVERY_SPEED": 80,
@@ -61,6 +65,8 @@ class FakeControl:
         self.stop_result = stop_result
         self.release_result = release_result
         self.motion_inhibited = False
+        self.last_angle = 104
+        self.current_angle = 95
         self.inhibit_calls = []
         self.stop_calls = []
         self._last_command_deferred = False
@@ -360,6 +366,64 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         self.assertIn("no valid lane has been acquired yet", reason)
         self.assertIn("after the first valid lane observation", reason)
 
+    def test_relaxed_perception_test_allows_startup_without_lane_at_capped_speed(self):
+        config = make_config(
+            CITY_RELAXED_PERCEPTION_TEST=True,
+            CITY_TEST_SPEED_LIMIT=80,
+            CITY_TEST_FALLBACK_SPEED=40,
+        )
+        policy = PhysicalLanePolicy(config)
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=time.monotonic() - 0.005,
+            frame_sequence=1,
+        )
+        control = SimpleNamespace(last_angle=104, current_angle=95)
+
+        limit, state, reason = policy.evaluate(
+            {
+                "lane_type": "none",
+                "perception_valid": False,
+                "perception_quality": 0.0,
+                "observed_lane_boundaries": 0,
+            },
+            camera,
+            control,
+            175,
+        )
+
+        self.assertEqual((limit, state), (40, "TEST_DEGRADED"))
+        self.assertIn("last acknowledged steering angle", reason)
+        self.assertTrue(policy.last_diagnostics["relaxed_perception_test"])
+        self.assertEqual(
+            policy.last_diagnostics["fallback_steering"],
+            "last_acknowledged_or_center",
+        )
+
+    def test_relaxed_perception_test_does_not_bypass_stale_camera_guard(self):
+        config = make_config(CITY_RELAXED_PERCEPTION_TEST=True)
+        policy = PhysicalLanePolicy(config)
+        camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=time.monotonic() - 1.0,
+            frame_sequence=2,
+        )
+
+        limit, state, reason = policy.evaluate(
+            {
+                "lane_type": "none",
+                "perception_valid": False,
+                "perception_quality": 0.0,
+                "observed_lane_boundaries": 0,
+            },
+            camera,
+            SimpleNamespace(last_angle=95, current_angle=95),
+            175,
+        )
+
+        self.assertEqual((limit, state), (0, "SAFE_STOP"))
+        self.assertEqual(reason, "camera frame is invalid or stale")
+
     def test_city_lane_loss_option_off_keeps_bounded_safe_stop(self):
         config = make_config(CITY_CONTINUE_ON_LANE_LOSS=False)
         policy = PhysicalLanePolicy(config)
@@ -427,6 +491,46 @@ class PerceptionSafetyStopLatchTests(unittest.TestCase):
         # physical lane-policy release path; a valid detection alone is not
         # allowed to clear the actuator inhibit here.
         self.assertTrue(control.motion_inhibited)
+
+    def test_relaxed_city_test_mode_uses_fresh_camera_fallback_on_lane_timeout(self):
+        runtime, control = self.make_runtime()
+        runtime.config.CITY_RELAXED_PERCEPTION_TEST = True
+        runtime.camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=time.monotonic() - 0.01,
+        )
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(
+                PerceptionRequestTimeout(sequence=17, timeout_s=2.0)
+            )
+        )
+
+        result = runtime._detect_lane_or_hold(object())
+
+        self.assertEqual(result["lane_type"], "none")
+        self.assertEqual(result["diagnostic_status"], "city_relaxed_perception_test_fallback")
+        self.assertEqual(result["steering_angle"], control.last_angle)
+        self.assertEqual(control.stop_calls, [])
+        self.assertFalse(control.motion_inhibited)
+
+    def test_relaxed_city_test_mode_does_not_fallback_on_stale_camera_frame(self):
+        runtime, control = self.make_runtime()
+        runtime.config.CITY_RELAXED_PERCEPTION_TEST = True
+        runtime.camera = SimpleNamespace(
+            last_capture_valid=True,
+            last_capture_at=time.monotonic() - 1.0,
+        )
+        runtime._detect_lane = lambda _frame, _debug=None: (
+            (_ for _ in ()).throw(
+                PerceptionRequestTimeout(sequence=18, timeout_s=2.0)
+            )
+        )
+
+        result = runtime._detect_lane_or_hold(object())
+
+        self.assertIsNone(result)
+        self.assertTrue(control.motion_inhibited)
+        self.assertEqual(control.stop_calls, ["perception_safety_stop"])
 
     def test_typed_request_timeout_latches_safe_stop(self):
         runtime, control = self.make_runtime()
