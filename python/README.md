@@ -76,7 +76,7 @@ Camera capture and traffic-sign inference have independent execution backends. B
 python main.py --mode race --without-arduino --camera-execution process
 
 # Sign inference only:
-python main.py --mode race --without-arduino --sign-execution process --sign-intra-op-threads 2
+python main.py --mode race --without-arduino --sign-execution process --sign-intra-op-threads 1
 
 # Both (legacy compatibility alias):
 python main.py --mode race --without-arduino --multiprocess
@@ -88,7 +88,7 @@ An optional, versioned `runtime-execution.json` in the `python/` directory store
 
 The process camera uses a shared-memory latest-frame slot; the sign process replaces stale waiting requests rather than accumulating a backlog. Lane perception remains a serial worker, the middleware executor remains a single-dispatch-owner, and the mode's main thread retains PID/steering/STOP decisions and Arduino serial ownership. These controls are not configurable through the runtime profile.
 
-The sign process defaults to two ONNX intra-op threads. Tune `--sign-intra-op-threads` on the target Raspberry Pi while measuring complete-loop FPS, stage p95, frame age, CPU use and temperature. Do not actuate the robot during initial performance comparisons; use `--without-arduino`.
+The sign process defaults to one ONNX intra-op thread to leave more CPU time for the camera and lane detector on small boards; use `--sign-intra-op-threads 2` or higher only after measuring the target device. City process-backed sign submissions are rate-limited (default 0.75 s) instead of being sent on every control frame. This bounds ONNX load while retaining the worker's latest-frame replacement behavior. Measure complete-loop FPS, stage p95, frame age, CPU use and temperature. Do not actuate the robot during initial performance comparisons; use `--without-arduino`.
 
 See [Performance and frame freshness](../docs/PERFORMANCE.md) for the process layout, measurement workflow and current limitations.
 
