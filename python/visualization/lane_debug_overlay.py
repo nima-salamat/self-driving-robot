@@ -10,6 +10,8 @@ import math
 import cv2
 import numpy as np
 
+MAX_DEBUG_SEGMENTS_PER_REGION = 96
+
 _DEFAULT_ROI_COLORS = {
     "RL": "#ff7b7b",
     "LL": "#7bffb8",
@@ -103,6 +105,21 @@ def _scaled_point(x, y, sx, sy):
 def _draw_segment_list(canvas, segments, offset, sx, sy, color, thickness):
     if segments is None:
         return
+    # These lines are presentation-only. Hough may emit a very large candidate
+    # set on noisy frames; drawing all of it can monopolize the Stream renderer
+    # and compete with camera/perception on small CPUs. Sample the full set so
+    # the preview still shows candidates from across the ROI without changing
+    # the detector output or the control path.
+    try:
+        count = len(segments)
+    except (TypeError, OverflowError):
+        count = 0
+    if count > MAX_DEBUG_SEGMENTS_PER_REGION and hasattr(segments, "__getitem__"):
+        stride = count / float(MAX_DEBUG_SEGMENTS_PER_REGION)
+        segments = (
+            segments[int(index * stride)]
+            for index in range(MAX_DEBUG_SEGMENTS_PER_REGION)
+        )
     ox, oy = offset
     for item in segments:
         coords = _extract_segment(item)
