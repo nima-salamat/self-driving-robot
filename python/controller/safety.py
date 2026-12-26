@@ -339,9 +339,21 @@ class ControllerSafetyMixin:
                 self.last_motion_validation = result
                 if not result.accepted:
                     logger.warning(
-                        "Middleware rejected actuator command (%s): %s",
+                        "Middleware rejected actuator command (%s): %s "
+                        "(armed=%s, host_motion_inhibited=%s, release_required=%s, "
+                        "emergency_stop_latched=%s, actuator_ready=%s, "
+                        "motion_inhibit_reason=%s, firmware_faults=%s, "
+                        "connection_generation=%s)",
                         expected_ack,
                         result.reason,
+                        state.armed,
+                        state.motion_inhibited,
+                        bool(getattr(self, "_motion_release_required", True)),
+                        state.emergency_stop_latched,
+                        state.actuator_ready,
+                        getattr(self, "motion_inhibit_reason", None),
+                        list(firmware_faults)[:8],
+                        generation,
                     )
                     return False
 
