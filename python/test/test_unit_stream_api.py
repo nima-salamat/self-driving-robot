@@ -17,6 +17,7 @@ if str(PYTHON_ROOT) not in sys.path:
 
 from stream import WebStreamer, publish_camera_frame_fallback, publish_debug_frame
 from calibration.asset_store import CALIBRATION_ASSET_RELATIVE_DIR
+from utils.runtime_metrics import RuntimeMetrics
 
 
 class StreamApiTests(unittest.TestCase):
@@ -2607,6 +2608,18 @@ class StreamApiTests(unittest.TestCase):
         self.assertNotEqual(first.data, second.data)
         self.assertEqual(second.headers["X-Stream-Frame-Sequence"], "2")
         self.assertIn("no-store", second.headers["Cache-Control"])
+
+    def test_video_feed_frame_records_jpeg_encode_duration(self):
+        config = self.make_config()
+        config.runtime_metrics = RuntimeMetrics()
+        response = WebStreamer(config).app.test_client().get(
+            "/video_feed_frame"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        timing = config.runtime_metrics.snapshot()["timing"]["stream_encode"]
+        self.assertEqual(timing["count"], 1)
+        self.assertGreaterEqual(timing["p95_ms"], 0.0)
 
     def test_missing_video_frame_is_retryable_and_not_cacheable(self):
         config = self.make_config()
