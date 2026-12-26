@@ -22,6 +22,52 @@ class CityFpsReportingTests(unittest.TestCase):
             0.0, "|", 0.0, "|", 12.5
         )
 
+    def test_firmware_latch_keeps_motion_inhibited_and_diagnostics_alive(self):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        robot.control = Mock()
+        robot.control.firmware_safety_faults.return_value = ["direct_motor_start"]
+        robot._set_mode_runtime_fault = Mock()
+        robot._maintain_perception_safety_stop = Mock(return_value=True)
+        robot.handle_debug_stream = Mock()
+
+        with (
+            patch.object(city_module.config_city, "STREAM", True),
+            patch.object(city_module.config_city, "DEBUG", False),
+        ):
+            handled = robot._hold_for_latched_firmware_fault(
+                {"lane_type": "both"}, object(), 95, False, ""
+            )
+
+        self.assertTrue(handled)
+        robot._set_mode_runtime_fault.assert_called_once()
+        self.assertEqual(
+            robot._set_mode_runtime_fault.call_args.args[0],
+            "firmware_safety_latch",
+        )
+        self.assertTrue(robot._set_mode_runtime_fault.call_args.args[1])
+        robot._maintain_perception_safety_stop.assert_called_once()
+        robot.handle_debug_stream.assert_called_once()
+        self.assertIn(
+            "FIRMWARE SAFETY FAULT",
+            robot.handle_debug_stream.call_args.args[4],
+        )
+
+    def test_no_firmware_latch_falls_back_to_actuator_failure_handling(self):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        robot.control = Mock()
+        robot.control.firmware_safety_faults.return_value = []
+        robot._set_mode_runtime_fault = Mock()
+        robot._maintain_perception_safety_stop = Mock()
+        robot.handle_debug_stream = Mock()
+
+        handled = robot._hold_for_latched_firmware_fault(
+            {"lane_type": "both"}, object(), 95, False, ""
+        )
+
+        self.assertFalse(handled)
+        robot._set_mode_runtime_fault.assert_not_called()
+        robot._maintain_perception_safety_stop.assert_not_called()
+
     def test_fps_counter_is_quiet_when_disabled(self):
         robot = city_module.Robot.__new__(city_module.Robot)
         robot.fps = Mock()
