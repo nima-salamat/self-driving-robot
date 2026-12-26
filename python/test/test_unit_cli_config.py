@@ -227,6 +227,24 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertFalse(config.MULTIPROCESS_CAMERA)
         self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
 
+    def test_city_lane_safety_stop_is_an_explicit_cli_opt_in(self):
+        default_args = parse_args(["--mode", "city"])
+        self.assertIsNone(default_args.city_lane_safety_stop)
+
+        config = types.SimpleNamespace(CITY_LANE_SAFETY_STOP_ENABLED=False)
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--city-lane-safety-stop"])
+        )
+        self.assertTrue(config.CITY_LANE_SAFETY_STOP_ENABLED)
+
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--no-city-lane-safety-stop"])
+        )
+        self.assertFalse(config.CITY_LANE_SAFETY_STOP_ENABLED)
+
+        with self.assertRaises(SystemExit):
+            parse_args(["--mode", "race", "--city-lane-safety-stop"])
+
     def test_without_arduino_flag_is_a_boolean_cli_override(self):
         config = types.SimpleNamespace(WITHOUT_ARDUINO=False)
 
