@@ -936,6 +936,21 @@ class PhysicalModeRuntimeMixin:
                 "Lane perception request timed out; motion is being held "
                 "until a fresh frame is processed successfully."
             )
+            if request_timed_out:
+                worker = getattr(exc, "worker_diagnostics", None)
+                if isinstance(worker, dict):
+                    snapshot = {
+                        key: worker.get(key)
+                        for key in (
+                            "state", "node_state", "queue_depth", "in_flight",
+                            "last_error", "last_shutdown_error",
+                        )
+                    }
+                    snapshot["worker"] = worker.get("worker")
+                    fault_message += (
+                        " Middleware lane-worker snapshot: "
+                        + repr(snapshot)[:1200]
+                    )
             self._set_mode_runtime_fault(fault_name, True, fault_message)
             self._maintain_perception_safety_stop()
             return None
