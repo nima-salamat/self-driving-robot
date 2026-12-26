@@ -826,9 +826,17 @@ class Robot(
                     self._pace_control_loop()
                     continue
 
-                # Renew the MCU lease only after this fresh lane frame and
-                # safety arbitration. Perception-stop release may itself send
-                # motion enable, so the control-progress ACK must come first.
+                angle = result.get("steering_angle")
+                status = "running"
+
+                if config_race.DETECT_OBJECT:
+                    self.handle_detect_object(frame)
+
+                if config_race.AUTO_UPDATE_KP:
+                    self.control.update_kp(result["kp"])
+
+                # Renew immediately before any operation that can release the
+                # MCU/host gate or emit steering/throttle commands.
                 if not self._report_control_progress():
                     stop_for_actuator_failure(
                         self, config_race, "Control progress watchdog"
@@ -858,16 +866,6 @@ class Robot(
                     "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
                 )
 
-                angle = result.get("steering_angle")
-                
-                status = "running"
-
-                if config_race.DETECT_OBJECT:
-                    self.handle_detect_object(frame)
-
-                if config_race.AUTO_UPDATE_KP:
-                    self.control.update_kp(result["kp"])
-                
                 control_started = time.monotonic()
                 if not self.control.release_motion():
                     stop_for_actuator_failure(self, config_race, "Motion release")
