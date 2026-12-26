@@ -118,6 +118,13 @@ def _apply_cli_overrides(config, args):
         if value is not None:
             setattr(config, name, value)
 
+    # The mode configuration historically enables local DEBUG rendering by
+    # default. A dashboard-only run must not inherit that synchronous path:
+    # --stream uses the asynchronous preview renderer unless --debug is
+    # explicitly requested by the operator.
+    if bool(getattr(args, "stream", False)) and getattr(args, "debug", None) is None:
+        config.DEBUG = False
+
     try:
         apply_runtime_execution_cli_overrides(config, args)
     except (TypeError, ValueError) as exc:
