@@ -20,6 +20,7 @@ from modes.physical_runtime import PhysicalModeRuntimeMixin
 
 def make_config(**overrides):
     values = {
+        "MODE": "city",
         "LANE_FRAME_MAX_AGE": 0.25,
         "LANE_LOSS_MAX_SECONDS": 0.20,
         "LANE_SINGLE_SPEED_FACTOR": 0.5,
