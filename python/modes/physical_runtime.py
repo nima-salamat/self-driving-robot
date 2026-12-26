@@ -155,6 +155,34 @@ class PhysicalModeRuntimeMixin:
 
         without_arduino = getattr(control, "without_arduino", False) is True
         if not without_arduino:
+            # Firmware latches such as direct_motor_start are not transient
+            # perception faults. In particular, "motion enable" clears the
+            # direct-start latch, so never issue it as an automatic perception
+            # recovery action. Require the explicit operator fault-recovery flow.
+            fault_reader = getattr(control, "firmware_safety_faults", None)
+            if callable(fault_reader):
+                try:
+                    firmware_faults = tuple(fault_reader())
+                except Exception:
+                    firmware_faults = ("status_unavailable",)
+                    self.runtime_logger.exception(
+                        "Could not read firmware safety faults before automatic lane resume"
+                    )
+                if firmware_faults:
+                    self._set_mode_runtime_fault(
+                        "firmware_safety_latch",
+                        True,
+                        "Automatic lane resume is blocked by latched Arduino safety faults: "
+                        + ", ".join(str(item) for item in firmware_faults[:8])
+                        + ". Use the operator-confirmed safety recovery flow after inspecting the robot.",
+                    )
+                    self._maintain_perception_safety_stop()
+                    return False
+                self._set_mode_runtime_fault(
+                    "firmware_safety_latch",
+                    False,
+                    "No latched Arduino safety faults remain; perception recovery may release motion.",
+                )
             connection = getattr(control, "connection", None)
             connected = bool(getattr(connection, "connected", False))
             generation = getattr(connection, "connection_generation", None)
