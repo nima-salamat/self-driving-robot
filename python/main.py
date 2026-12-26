@@ -503,6 +503,12 @@ if __name__ == "__main__":
     )
     if os.name == "nt":
         print("[Runtime] Windows detected; Arduino is disabled by default.", flush=True)
+    if bool(getattr(config, "WITHOUT_ARDUINO", False)):
+        print(
+            "[Runtime] Arduino hardware is disabled for this run "
+            "(--without-arduino); actuator writes use the local virtual controller.",
+            flush=True,
+        )
 
     if args.preflight:
         report = run_preflight(config)

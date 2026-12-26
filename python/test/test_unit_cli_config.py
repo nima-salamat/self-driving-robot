@@ -227,6 +227,22 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertFalse(config.MULTIPROCESS_CAMERA)
         self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
 
+    def test_without_arduino_flag_is_a_boolean_cli_override(self):
+        config = types.SimpleNamespace(WITHOUT_ARDUINO=False)
+
+        args = parse_args(["--mode", "city", "--without-arduino"])
+        self.assertIs(args.without_arduino, True)
+        _apply_cli_overrides(config, args)
+        self.assertIs(config.WITHOUT_ARDUINO, True)
+
+        # Omitting the switch leaves the selected mode's saved configuration
+        # unchanged; it is not a three-state string/argument option.
+        args = parse_args(["--mode", "city"])
+        self.assertIsNone(args.without_arduino)
+        config.WITHOUT_ARDUINO = False
+        _apply_cli_overrides(config, args)
+        self.assertIs(config.WITHOUT_ARDUINO, False)
+
     def test_stream_is_disabled_unless_flag_is_supplied(self):
         for mode in ("city", "race"):
             with self.subTest(mode=mode):

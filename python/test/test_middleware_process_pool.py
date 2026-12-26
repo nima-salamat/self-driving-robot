@@ -481,7 +481,13 @@ class PipelineProcessPoolIntegrationTests(unittest.TestCase):
             def shutdown(self):
                 return ()
 
-        apriltag = SimpleNamespace(config=SimpleNamespace())
+        class FakeAprilTagDetector:
+            config = SimpleNamespace()
+
+            def detect(self, _frame, debug_frame=None):
+                return [], debug_frame, None, None
+
+        apriltag = FakeAprilTagDetector()
         object_detector = ObjectDetector(
             lower_hsv=(5, 100, 100),
             upper_hsv=(20, 255, 255),
