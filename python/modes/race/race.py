@@ -350,7 +350,7 @@ class Robot(
                 worker = ProcessSignDetector(
                     config_race.SIGN_DETECTOR_METHOD,
                     intra_op_num_threads=getattr(
-                        config_race, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
+                        config_race, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 1
                     ),
                     svm_temporal_tracking_enabled=bool(
                         getattr(config_race, "SVM_TEMPORAL_TRACKING_ENABLED", False)
