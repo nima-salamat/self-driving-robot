@@ -68,6 +68,7 @@ class LanePerceptionNode(Node):
         result_topic="/perception/lane",
         source_epoch=None,
         frame_qos=None,
+        result_qos=None,
         pipeline_coordinator=None,
         trace_recorder=None,
         run_id=None,
@@ -89,6 +90,9 @@ class LanePerceptionNode(Node):
         self.frame_topic = frame_topic
         self.result_topic = result_topic
         self.frame_qos = frame_qos if frame_qos is not None else SENSOR_LATEST
+        self.result_qos = (
+            result_qos if result_qos is not None else PERCEPTION_LATEST
+        )
         self.pipeline_coordinator = pipeline_coordinator
         self.trace_recorder = trace_recorder
         self.run_id = run_id
@@ -224,7 +228,7 @@ class LanePerceptionNode(Node):
 
     def on_configure(self):
         self.result_publisher = create_schema_publisher(
-            self, self.result_topic, LanePerception, qos=PERCEPTION_LATEST
+            self, self.result_topic, LanePerception, qos=self.result_qos
         )
         self._frame_subscription = create_schema_subscription(
             self, self.frame_topic, ImageFrame, self._on_frame, qos=self.frame_qos
@@ -732,6 +736,15 @@ class PhysicalPerceptionPipeline:
                 max_age_ns=None,
                 max_queue_age_ns=None,
             )
+            # Lane results carry the original capture timestamp. The mode
+            # waiter must receive even an over-age result so detect() can reject
+            # it with FreshnessGuard instead of silently waiting for the
+            # unrelated two-second request timeout.
+            lane_result_qos = replace(
+                PERCEPTION_LATEST,
+                max_age_ns=None,
+                max_queue_age_ns=None,
+            )
             self.perception_node = self.context.create_node(
                 "lane_detector",
                 namespace=f"/perception/{mode}",
@@ -742,6 +755,7 @@ class PhysicalPerceptionPipeline:
                     "frame_topic": self.resized_topic,
                     "result_topic": self.result_topic,
                     "frame_qos": lane_input_qos,
+                    "result_qos": lane_result_qos,
                     "pipeline_coordinator": self.coordinator,
                     "trace_recorder": self.trace,
                     "run_id": self.run_id,
@@ -830,7 +844,7 @@ class PhysicalPerceptionPipeline:
             )
             create_schema_subscription(
                 self.mode_node, self.result_topic, LanePerception,
-                self._receive_observation, qos=PERCEPTION_LATEST,
+                self._receive_observation, qos=lane_result_qos,
             )
 
             self.sign_client = SignDetectionClient(
