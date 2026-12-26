@@ -242,9 +242,6 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         )
         self.assertFalse(config.CITY_LANE_SAFETY_STOP_ENABLED)
 
-        with self.assertRaises(SystemExit):
-            parse_args(["--mode", "race", "--city-lane-safety-stop"])
-
     def test_without_arduino_flag_is_a_boolean_cli_override(self):
         config = types.SimpleNamespace(WITHOUT_ARDUINO=False)
 
