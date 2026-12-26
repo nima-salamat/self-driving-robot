@@ -576,6 +576,21 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             self._last_lane_state_log_at = now
         self._lane_missing_state = lane_missing
 
+    def _print_fps_if_enabled(self):
+        """Print perception FPS in every mode state, including STOP/fault waits."""
+        if not bool(getattr(config_city, "SHOW_FPS", False)):
+            return
+        fps = getattr(self, "fps", None)
+        if fps is None:
+            return
+        fps.print_every_second(
+            fps.instant_fps,
+            "|",
+            fps.second_fps,
+            "|",
+            fps.avg_fps,
+        )
+
     def run(self):
         logger.info("starting")
         self.fps.start()
@@ -592,14 +607,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 # including RUN_LVL=STOP, STOP-sign holds and fault diagnostics.
                 # A safety latch must not hide the fact that perception FPS has
                 # dropped to zero while the control loop is still alive.
-                if config_city.SHOW_FPS:
-                    self.fps.print_every_second(
-                        self.fps.instant_fps,
-                        "|",
-                        self.fps.second_fps,
-                        "|",
-                        self.fps.avg_fps,
-                    )
+                self._print_fps_if_enabled()
                 self.fps.maybe_log_performance()
                 if self._consume_middleware_runtime_fault():
                     # Stop before traffic-light, crosswalk, race-gate, or
