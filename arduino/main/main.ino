@@ -1937,7 +1937,14 @@ void loop() {
     }
     else if (work == "motion enable") {
       if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive) {
-        Serial.println("MOTION ENABLE REJECTED: SAFETY LATCH");
+        Serial.print("MOTION ENABLE REJECTED: SAFETY LATCH");
+        Serial.print(" adaptive_emergency="); Serial.print(adaptiveEmergencyLatched ? 1 : 0);
+        Serial.print(" adaptive_watchdog="); Serial.print(adaptiveWatchdogLatched ? 1 : 0);
+        Serial.print(" host_watchdog="); Serial.print(hostWatchdogLatched ? 1 : 0);
+        Serial.print(" pulse_fault="); Serial.print(pulseFaultLatched ? 1 : 0);
+        Serial.print(" front_sensor_fault="); Serial.print(frontSensorFaultLatched ? 1 : 0);
+        Serial.print(" direct_start_fault="); Serial.print(directMotorStartFaultLatched ? 1 : 0);
+        Serial.print(" emergency_stop="); Serial.println(emergencyStopActive ? 1 : 0);
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else if (!hostHeartbeatSeen ||
                  millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
