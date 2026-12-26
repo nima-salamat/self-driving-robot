@@ -15,7 +15,7 @@
 <label class="robot-settings-field">Stop level<input id="stop_lvl" type="number" min="0" step="1"></label>
 </div>
 <div class="robot-settings-switches"><label class="robot-settings-check"><input type="checkbox" id="with_sign"> Enable sign vision</label><label class="robot-settings-check"><input type="checkbox" id="with_apriltag"> Enable AprilTag detection</label></div>
-<div class="robot-settings-fields">
+<div class="robot-settings-fields" id="wb_sign_detector_method_container" hidden>
 <label class="robot-settings-field">Traffic sign detector<select id="wb_sign_detector_method" data-settings-search-terms="traffic sign detector model SVM YOLO switch live"><option value="yolo">YOLO · ONNX</option><option value="svm">SVM · classical</option></select><small>Apply to switch the active City sign detector. The current detector keeps running while the replacement model initializes.</small></label>
 </div>
 <label class="robot-settings-check"><input id="wb_svm_temporal_tracking_enabled" type="checkbox" data-settings-search-terms="SVM temporal object tracking multi frame confirmation persistence debounce"> Enable multi-frame confirmation for SVM</label>
