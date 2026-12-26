@@ -357,7 +357,8 @@ class PhysicalLanePolicyTests(unittest.TestCase):
         )
 
         self.assertEqual((limit, state), (0, "SAFE_STOP"))
-        self.assertEqual(reason, "lane geometry is unavailable or untrusted")
+        self.assertIn("no valid lane has been acquired yet", reason)
+        self.assertIn("after the first valid lane observation", reason)
 
     def test_city_lane_loss_option_off_keeps_bounded_safe_stop(self):
         config = make_config(CITY_CONTINUE_ON_LANE_LOSS=False)
