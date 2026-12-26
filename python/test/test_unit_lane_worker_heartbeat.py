@@ -11,6 +11,7 @@ class LaneWorkerHeartbeatTests(unittest.TestCase):
     @staticmethod
     def make_node(*, worker_alive=True, interval_s=0.01, timeout_ns=500_000_000):
         node = LanePerceptionNode.__new__(LanePerceptionNode)
+        node.name = "test_lane_detector"
         node.config = SimpleNamespace(
             MIDDLEWARE_LANE_HEARTBEAT_INTERVAL_S=interval_s,
             MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS=timeout_ns,
