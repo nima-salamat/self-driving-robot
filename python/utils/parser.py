@@ -402,8 +402,10 @@ def parse_args(argv=None):
         action="store_true",
         default=False,
         help=(
-            "Enable experimental process-pool inference for independent "
-            "AprilTag, traffic-light and object detectors (City/Race only)."
+            "Enable the full process-perception topology in City/Race: camera "
+            "capture and traffic-sign inference use dedicated processes, and "
+            "eligible AprilTag/traffic-light/object detectors use the auxiliary "
+            "process pool. Lane tracking and control stay in the main runtime."
         ),
     )
     parser.add_argument(
@@ -423,8 +425,9 @@ def parse_args(argv=None):
         default=None,
         metavar="N",
         help=(
-            "CPU thread budget for ONNX traffic-sign inference in multiprocessing "
-            "mode (default: 2); requires --sign-execution process or --multiprocess."
+            "CPU thread budget for ONNX traffic-sign inference in process mode "
+            "(default: 1); requires --sign-execution process, --multiprocess, "
+            "or --process-pool."
         ),
     )
 
