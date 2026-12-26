@@ -66,6 +66,7 @@ class SerialAdversarialTests(unittest.TestCase):
                 self.assertEqual(connection.state, ArduinoConnection.RECONNECTING)
                 self.assertFalse(connection.connected)
 
+                connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\n")
                 self.assertTrue(connection._establish_safe_state())
                 self.assertEqual(
                     fake.writes,
