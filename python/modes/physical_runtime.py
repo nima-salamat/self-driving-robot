@@ -888,6 +888,83 @@ class PhysicalModeRuntimeMixin:
             )
         return result
 
+    def _city_relaxed_perception_test_enabled(self):
+        """Return whether the explicitly opted-in City bench-test profile is active."""
+        return (
+            str(getattr(self.runtime_config, "MODE", "")).lower() == "city"
+            and bool(getattr(
+                self.runtime_config, "CITY_RELAXED_PERCEPTION_TEST", False
+            ))
+        )
+
+    def _city_relaxed_perception_fallback(self, frame, debug_frame, reason):
+        """Build a bounded fallback only when the current camera frame is fresh.
+
+        This deliberately drops perception provenance for this test-only cycle;
+        the controller's motion validator, serial readiness, MCU watchdog and
+        firmware safety latches remain active. A stale/invalid camera frame is
+        never eligible for this fallback.
+        """
+        if not self._city_relaxed_perception_test_enabled():
+            return None
+
+        camera = getattr(self, "camera", None)
+        capture_at = getattr(camera, "last_capture_at", None)
+        now = time.monotonic()
+        max_age = float(getattr(self.runtime_config, "LANE_FRAME_MAX_AGE", 0.25))
+        if (
+            camera is None
+            or getattr(camera, "last_capture_valid", False) is not True
+            or isinstance(capture_at, bool)
+            or not isinstance(capture_at, (int, float))
+            or not math.isfinite(float(capture_at))
+            or now - float(capture_at) < 0
+            or now - float(capture_at) > max_age
+        ):
+            return None
+
+        control = getattr(self, "control", None)
+        if control is None:
+            return None
+        angle = getattr(control, "last_angle", None)
+        if angle is None:
+            angle = getattr(control, "current_angle", None)
+        if angle is None:
+            angle = getattr(self.runtime_config, "SERVO_CENTER", 95)
+        try:
+            angle = int(angle)
+        except (TypeError, ValueError, OverflowError):
+            angle = int(getattr(self.runtime_config, "SERVO_CENTER", 95))
+
+        context_setter = getattr(control, "set_motion_safety_context", None)
+        if callable(context_setter):
+            context_setter(None)
+
+        was_active = bool(getattr(self, "_city_test_fallback_active", False))
+        if not was_active:
+            self.runtime_logger.warning(
+                "City relaxed-perception test fallback active: %s; "
+                "holding steering at %s with the configured low-speed cap. "
+                "Camera freshness and Arduino/firmware interlocks remain enforced.",
+                str(reason)[:180],
+                angle,
+            )
+        self._city_test_fallback_active = True
+        canvas = debug_frame if debug_frame is not None else frame
+        return {
+            "steering_angle": angle,
+            "error": 0.0,
+            "lane_type": "none",
+            "perception_valid": False,
+            "perception_quality": 0.0,
+            "observed_lane_boundaries": 0,
+            "line_tracking": {"state": "TEST_FALLBACK"},
+            "crosswalk": False,
+            "debug": {"combined": canvas},
+            "diagnostic_status": "city_relaxed_perception_test_fallback",
+            "test_fallback_reason": str(reason)[:180],
+        }
+
     def _detect_lane_or_hold(self, frame, debug_frame=None):
         """Convert typed frame rejection/deadline outcomes into a confirmed safe hold.
 
@@ -911,6 +988,12 @@ class PhysicalModeRuntimeMixin:
             context_setter = getattr(control, "set_motion_safety_context", None)
             if callable(context_setter):
                 if not context_setter(safety_context):
+                    fallback = self._city_relaxed_perception_fallback(
+                        frame, debug_frame,
+                        "lane observation provenance is unavailable or invalid",
+                    )
+                    if fallback is not None:
+                        return fallback
                     self._set_mode_runtime_fault(
                         "motion_source_context",
                         True,
@@ -948,6 +1031,12 @@ class PhysicalModeRuntimeMixin:
                                 exc_info=True,
                             )
             elif safety_context is not None:
+                fallback = self._city_relaxed_perception_fallback(
+                    frame, debug_frame,
+                    "controller cannot validate lane observation provenance",
+                )
+                if fallback is not None:
+                    return fallback
                 self._set_mode_runtime_fault(
                     "motion_source_context",
                     True,
@@ -1006,6 +1095,12 @@ class PhysicalModeRuntimeMixin:
                         " Middleware lane-worker/executor snapshot: "
                         + repr(snapshot)[:1800]
                     )
+            fallback = self._city_relaxed_perception_fallback(
+                frame, debug_frame, fault_message
+            )
+            if fallback is not None:
+                return fallback
+
             self._set_mode_runtime_fault(fault_name, True, fault_message)
             self._maintain_perception_safety_stop()
             self._publish_lane_unavailable_debug(
@@ -1029,6 +1124,11 @@ class PhysicalModeRuntimeMixin:
             )
             return None
 
+        if bool(getattr(self, "_city_test_fallback_active", False)):
+            self._city_test_fallback_active = False
+            self.runtime_logger.info(
+                "City relaxed-perception test fallback ended; a new middleware lane observation was accepted."
+            )
         self._set_mode_runtime_fault(
             "motion_source_context",
             False,
