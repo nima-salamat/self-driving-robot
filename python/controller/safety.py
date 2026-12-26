@@ -399,6 +399,23 @@ class ControllerSafetyMixin:
                 self.pid.reset()
             return True
 
+        if not inhibited and not self.without_arduino:
+            faults_reader = getattr(self, "firmware_safety_faults", None)
+            if callable(faults_reader):
+                try:
+                    firmware_faults = tuple(faults_reader())
+                except Exception:
+                    logger.exception(
+                        "Could not read firmware safety faults before motion release"
+                    )
+                    return False
+                if firmware_faults:
+                    logger.warning(
+                        "Motion release blocked by latched firmware safety faults: %s",
+                        ", ".join(str(item) for item in firmware_faults[:8]),
+                    )
+                    return False
+
         if not self.motion_inhibited and not self._motion_release_required:
             return True
 
@@ -429,6 +446,22 @@ class ControllerSafetyMixin:
 
     def release_motion(self):
         self._sync_connection_state()
+        if not self.without_arduino:
+            faults_reader = getattr(self, "firmware_safety_faults", None)
+            if callable(faults_reader):
+                try:
+                    firmware_faults = tuple(faults_reader())
+                except Exception:
+                    logger.exception(
+                        "Could not read firmware safety faults before release_motion"
+                    )
+                    return False
+                if firmware_faults:
+                    logger.warning(
+                        "release_motion blocked by latched firmware safety faults: %s",
+                        ", ".join(str(item) for item in firmware_faults[:8]),
+                    )
+                    return False
         if self.motion_inhibited:
             return False
         if not self._motion_release_required:
