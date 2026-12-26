@@ -349,6 +349,12 @@ class LanePerceptionNode(Node):
             with self._worker_condition:
                 if not self._worker_active or self._stopping:
                     return
+                # Node.activate() invokes this worker hook just before the
+                # Node's lifecycle state flips from INACTIVE to ACTIVE. Do not
+                # treat that normal activation window as a failed heartbeat.
+                node_state = getattr(self.state, "value", str(self.state))
+                if node_state != "active":
+                    continue
 
             worker = self._worker_manager.thread
             if worker is None or not worker.is_alive():
