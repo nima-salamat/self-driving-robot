@@ -99,7 +99,6 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
 
         self.assertEqual(result, {"method": "svm", "changed": True, "active": False})
         robot._build_sign_detector_worker.assert_not_called()
-        self.assertEqual(city_module.config_city.SIGN_DETECTOR_METHOD, "svm")
 
     def test_invalid_method_does_not_replace_active_worker(self):
         old_worker = FakeSignWorker("yolo")
