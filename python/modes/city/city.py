@@ -1085,6 +1085,18 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     continue
 
                 if not self._release_perception_safety_stop():
+                    # Lane perception is healthy, but firmware has not yet
+                    # released its physical motion latch. Keep publishing the
+                    # current valid lane overlay while the robot remains stopped.
+                    if config_city.STREAM or config_city.DEBUG:
+                        self.handle_debug_stream(
+                            result,
+                            frame,
+                            angle,
+                            crosswalk,
+                            "MOTION INHIBITED — WAITING FOR FIRMWARE RESUME",
+                            sign_text,
+                        )
                     self._pace_control_loop()
                     continue
 
