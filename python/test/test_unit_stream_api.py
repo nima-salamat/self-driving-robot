@@ -87,6 +87,7 @@ class StreamApiTests(unittest.TestCase):
             partials / "_dialogs.html",
             partials / "_command_terminal.html",
             partials / "_workspace_overlays.html",
+            partials / "_settings_center.html",
         ]
         files.extend(sorted((partials / "panels").glob("*.html")))
         return "\n".join(path.read_text(encoding="utf-8") for path in files)
@@ -647,6 +648,8 @@ class StreamApiTests(unittest.TestCase):
         search_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_search.js").read_text(encoding="utf-8")
         maneuver_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_maneuver_dialogs.js").read_text(encoding="utf-8")
         motion_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_settings_motion.html").read_text(encoding="utf-8")
+        settings_center = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        workbench = (PYTHON_ROOT / "stream" / "static" / "stream-workbench.js").read_text(encoding="utf-8")
 
         self.assertIn("ext_pid_settings_dialog", search_js)
         self.assertIn("openPidConfigDialog", search_js)
@@ -665,13 +668,6 @@ class StreamApiTests(unittest.TestCase):
         lane_loss_panel = (
             PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
             / "panels" / "_settings_motion.html"
-        ).read_text(encoding="utf-8")
-        workbench = (
-            PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
-        ).read_text(encoding="utf-8")
-        settings_center = (
-            PYTHON_ROOT / "stream" / "templates" / "stream" / "js"
-            / "_settings_center.js"
         ).read_text(encoding="utf-8")
         for control_id in (
             "ext_lane_loss_recovery_enabled",
@@ -2796,7 +2792,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("extSettingsTimer=setInterval", extensions)
         self.assertIn("if(extensionPollingEnabled){", extensions)
         # The polling button must never send a RUN_LVL/safety mutation.
-        stop_handler = core.split("Pause Dashboard Requests Logic", 1)[1].split(
+        stop_handler = core.split("function setDashboardRequestsActive", 1)[1].split(
             "Advanced API Sync", 1
         )[0]
         self.assertNotIn("/api/safety", stop_handler)
