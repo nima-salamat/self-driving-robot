@@ -1927,9 +1927,15 @@ void loop() {
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
     else if (work == "motion enable") {
-      if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive ||
-          !hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS ||
-          !controlProgressFresh()) {
+      if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive) {
+        Serial.println("MOTION ENABLE REJECTED: SAFETY LATCH");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (!hostHeartbeatSeen ||
+                 millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+        Serial.println("MOTION ENABLE REJECTED: HOST HEARTBEAT STALE");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (!controlProgressFresh()) {
+        Serial.println("MOTION ENABLE REJECTED: CONTROL PROGRESS STALE");
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
         hostStopRequested = false;
