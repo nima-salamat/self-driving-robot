@@ -10,6 +10,8 @@ if str(PYTHON_ROOT) not in sys.path:
     sys.path.insert(0, str(PYTHON_ROOT))
 
 from visualization.lane_debug_overlay import (
+    MAX_DEBUG_SEGMENTS_PER_REGION,
+    _draw_segment_list,
     render_lane_debug_overlay,
     resolve_visual_steering_angle,
     normalize_display_frame,
@@ -74,6 +76,20 @@ class LaneDebugOverlayTests(unittest.TestCase):
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
         config = SimpleNamespace(camera=SimpleNamespace(resize_width=160, resize_height=120))
         self.assertIs(normalize_display_frame(frame, config), frame)
+
+    def test_segment_renderer_samples_large_hough_sets_to_a_fixed_budget(self):
+        from unittest.mock import patch
+
+        canvas = np.zeros((120, 160, 3), dtype=np.uint8)
+        segments = [
+            np.array([index % 140, 5, (index % 140) + 10, 100], dtype=np.int32)
+            for index in range(5000)
+        ]
+        with patch("visualization.lane_debug_overlay.cv2.line") as draw_line:
+            _draw_segment_list(
+                canvas, segments, (0, 0), 1.0, 1.0, (255, 255, 255), 1
+            )
+        self.assertEqual(draw_line.call_count, MAX_DEBUG_SEGMENTS_PER_REGION)
 
     def test_renderer_returns_annotated_copy_and_preserves_source(self):
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
