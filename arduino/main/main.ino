@@ -906,7 +906,7 @@ void setup() {
   Serial.begin(115200);
   while (!Serial) {}
 
-  Serial.print("FW ROBOT_MCU ultrasonic_timeout_us=");
+  Serial.print("FW ROBOT_MCU protocol=2 ultrasonic_timeout_us=");
   Serial.print(ULTRA_TIMEOUT_US);
   Serial.print(" left_trig=");
   Serial.print(ULTRA_LEFT_TRIG);
