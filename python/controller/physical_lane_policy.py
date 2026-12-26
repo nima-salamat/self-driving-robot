@@ -15,6 +15,9 @@ class PhysicalLanePolicy:
         self.loss_started_at = None
         self.speed_limit = 0
         self.state = "SAFE_STOP"
+        self.resume_required = True
+        self.resume_frames = 0
+        self.resume_candidate = None
 
     @staticmethod
     def _bounded_float(value, default, minimum, maximum):
@@ -32,6 +35,9 @@ class PhysicalLanePolicy:
         self.loss_started_at = None
         self.speed_limit = 0
         self.state = "SAFE_STOP"
+        self.resume_required = True
+        self.resume_frames = 0
+        self.resume_candidate = None
 
     def evaluate(self, result, camera, control, configured_speed):
         now = time.monotonic()
@@ -226,6 +232,58 @@ class PhysicalLanePolicy:
             self.last_diagnostics = dict(diagnostics)
             return target, self.state, reason
 
+        if not valid:
+            self.resume_frames = 0
+            self.resume_candidate = None
+
+        resume_confirmed_this_cycle = False
+        if valid and self.resume_required:
+            full_pair = (
+                observed >= 2
+                and lane_type == "both"
+                and not reacquiring
+            )
+            candidate = "full_pair" if full_pair else lane_type
+            required_frames = int(self._bounded_float(
+                getattr(
+                    self.config,
+                    "LANE_RESUME_FULL_FRAMES" if full_pair else "LANE_RESUME_SINGLE_FRAMES",
+                    1,
+                ),
+                1, 1, 30,
+            ))
+            if distinct:
+                if candidate != self.resume_candidate:
+                    self.resume_candidate = candidate
+                    self.resume_frames = 1
+                else:
+                    self.resume_frames += 1
+            diagnostics.update({
+                "resume_confirmation_required": required_frames,
+                "resume_confirmation_frames": self.resume_frames,
+                "resume_candidate": candidate,
+            })
+            if self.resume_frames < required_frames:
+                reason = (
+                    "waiting for stable lane reacquisition "
+                    f"({self.resume_frames}/{required_frames} distinct fresh frames)"
+                )
+                self.speed_limit = 0
+                self.state = "REACQUIRING"
+                diagnostics.update({
+                    "state": "SAFE_STOP",
+                    "reacquire_state": "REACQUIRING",
+                    "speed_limit": 0,
+                    "reason": reason,
+                })
+                self.last_diagnostics = dict(diagnostics)
+                return 0, "SAFE_STOP", reason
+            self.resume_required = False
+            self.resume_frames = 0
+            self.resume_candidate = None
+            resume_confirmed_this_cycle = True
+            diagnostics["resume_confirmation_complete"] = True
+
         if valid:
             if distinct:
                 self.last_good_at = now
@@ -348,11 +406,28 @@ class PhysicalLanePolicy:
             # A safety cap must take effect immediately; recovery may be gradual.
             self.speed_limit = target
         elif distinct:
-            recovery_step = int(self._bounded_float(
-                getattr(self.config, "LANE_RECOVERY_SPEED_STEP", 10),
-                10, 1, 255,
-            ))
-            self.speed_limit = min(target, self.speed_limit + recovery_step)
+            if self.speed_limit <= 0:
+                # The MCU has only a short encoder-confirmed direct-start window.
+                # Do not feed it a tiny 10-PWM request after every confirmed
+                # perception recovery; its own adaptive startup ramp treats the
+                # host PWM as the floor and boosts it only when needed.
+                startup_floor = int(self._bounded_float(
+                    getattr(self.config, "LANE_STARTUP_MIN_SPEED", 0),
+                    0, 0, 160,
+                ))
+                self.speed_limit = min(target, startup_floor) if startup_floor else min(
+                    target,
+                    int(self._bounded_float(
+                        getattr(self.config, "LANE_RECOVERY_SPEED_STEP", 10),
+                        10, 1, 255,
+                    )),
+                )
+            else:
+                recovery_step = int(self._bounded_float(
+                    getattr(self.config, "LANE_RECOVERY_SPEED_STEP", 10),
+                    10, 1, 255,
+                ))
+                self.speed_limit = min(target, self.speed_limit + recovery_step)
 
         self.state = state
         diagnostics.update({
