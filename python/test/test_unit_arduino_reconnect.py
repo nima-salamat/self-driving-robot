@@ -409,6 +409,25 @@ class ArduinoReconnectTests(unittest.TestCase):
             connection._stop_event.set()
             serial.close()
 
+    def test_safe_state_handshake_reports_missing_firmware_ack(self):
+        serial = FakeSerial()
+        connection = ArduinoConnection(
+            enabled=False, timeout=0.01, reconnect_timeout=0.01
+        )
+        connection.serial_connection = serial
+        try:
+            self.assertFalse(connection._establish_safe_state())
+            diagnostics = connection.connection_diagnostics()
+            self.assertEqual(diagnostics["port"], "/dev/ttyUSB0")
+            self.assertEqual(diagnostics["state"], ArduinoConnection.DISCONNECTED)
+            self.assertIn("expected STOPPED, received no ACK",
+                          diagnostics["last_connection_failure"])
+            self.assertTrue(diagnostics["recent_firmware_lines"] == [])
+            self.assertEqual(serial.writes, [b"@1 stop\n"])
+        finally:
+            connection._stop_event.set()
+            serial.close()
+
     def test_retries_repeated_open_failures_without_new_commands(self):
         attempts = []
         fake = StopAckSerial()
