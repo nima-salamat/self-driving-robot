@@ -444,10 +444,13 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             "/perception/city/lane_detector"
         ]["state"] == "active")
 
-    def test_idle_lane_worker_keeps_supervisor_heartbeat_alive(self):
-        processor = FakeLaneProcessor()
+    def test_idle_lane_worker_uses_request_liveness_not_heartbeat_lease(self):
+        class Processor:
+            def detect(self, frame, debug_frame=None):
+                return FakeLaneProcessor().detect(frame, debug_frame)
+
         pipeline = PhysicalPerceptionPipeline(
-            processor,
+            Processor(),
             mode="city",
             config=SimpleNamespace(
                 DEBUG=False,
@@ -458,35 +461,29 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.addCleanup(pipeline.shutdown)
 
         node_name = "/perception/city/lane_detector"
-        before = pipeline.context.supervisor.snapshot()["nodes"][node_name][
-            "heartbeat_ns"
-        ]
+        snapshot = pipeline.context.supervisor.snapshot()
+        self.assertIsNone(
+            snapshot["nodes"][node_name]["heartbeat_timeout_ns"]
+        )
+        self.assertTrue(pipeline.perception_node.worker_diagnostics()["thread_alive"])
+
         deadline = time.monotonic() + 0.7
-        latest = before
         while time.monotonic() < deadline:
             time.sleep(0.02)
             snapshot = pipeline.context.supervisor.snapshot()
-            latest = snapshot["nodes"][node_name]["heartbeat_ns"]
             self.assertTrue(snapshot["started"], snapshot)
             self.assertEqual(snapshot["nodes"][node_name]["state"], "active", snapshot)
+            self.assertTrue(pipeline.perception_node.worker_diagnostics()["thread_alive"])
 
-        self.assertGreater(latest, before)
-
-        # Intentional frame cancellation suspends perception input but does not
-        # terminate the active worker thread or its Supervisor liveness.
+        # Cancellation suspends pending perception work, not the worker itself.
         pipeline.perception_node.cancel_pending()
-        before_cancel = pipeline.context.supervisor.snapshot()["nodes"][node_name][
-            "heartbeat_ns"
-        ]
         deadline = time.monotonic() + 0.35
-        latest_cancel = before_cancel
         while time.monotonic() < deadline:
             time.sleep(0.02)
             snapshot = pipeline.context.supervisor.snapshot()
-            latest_cancel = snapshot["nodes"][node_name]["heartbeat_ns"]
             self.assertTrue(snapshot["started"], snapshot)
             self.assertEqual(snapshot["nodes"][node_name]["state"], "active", snapshot)
-        self.assertGreater(latest_cancel, before_cancel)
+            self.assertTrue(pipeline.perception_node.worker_diagnostics()["thread_alive"])
 
     def test_slow_lane_detector_does_not_block_executor_dispatch(self):
         class BlockingProcessor:
