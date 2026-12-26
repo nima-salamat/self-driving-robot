@@ -467,8 +467,8 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             time.sleep(0.02)
             snapshot = pipeline.context.supervisor.snapshot()
             latest = snapshot["nodes"][node_name]["heartbeat_ns"]
-            self.assertTrue(snapshot["started"])
-            self.assertEqual(snapshot["nodes"][node_name]["state"], "active")
+            self.assertTrue(snapshot["started"], snapshot)
+            self.assertEqual(snapshot["nodes"][node_name]["state"], "active", snapshot)
 
         self.assertGreater(latest, before)
 
@@ -484,8 +484,8 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
             time.sleep(0.02)
             snapshot = pipeline.context.supervisor.snapshot()
             latest_cancel = snapshot["nodes"][node_name]["heartbeat_ns"]
-            self.assertTrue(snapshot["started"])
-            self.assertEqual(snapshot["nodes"][node_name]["state"], "active")
+            self.assertTrue(snapshot["started"], snapshot)
+            self.assertEqual(snapshot["nodes"][node_name]["state"], "active", snapshot)
         self.assertGreater(latest_cancel, before_cancel)
 
     def test_slow_lane_detector_does_not_block_executor_dispatch(self):
