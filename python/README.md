@@ -21,6 +21,16 @@ python main.py --mode race
 
 The default mode is \`city\`.
 
+### Upload firmware automatically before a physical run
+
+With Arduino CLI installed, add `--upload-arduino` to a physical City/Race startup to compile, flash and verify the repository's Mega2560 firmware before Python opens the serial connection:
+
+```bash
+python main.py --mode city --upload-arduino --stream
+```
+
+This flag is opt-in; regular runs do not reflash the board. See [Arduino Integration](../docs/ARDUINO_INTEGRATION.md#automatic-upload-at-python-startup) for setup and failure behavior.
+
 ## Middleware foundation
 
 The `middleware/` package provides typed in-process topics, bounded freshness-aware queues,
