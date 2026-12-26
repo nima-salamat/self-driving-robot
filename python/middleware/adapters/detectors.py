@@ -1564,7 +1564,13 @@ class SignDetectionNode(Node):
 
 
 class SignDetectionClient:
-    """Compatibility facade retaining the legacy sign worker API over topics."""
+    """Same-process facade for the sign worker with typed result-topic publication.
+
+    Requests enter the worker through its bounded local handoff so the physical
+    mode loop never waits for the middleware Executor to acknowledge an
+    auxiliary frame. SignDetectionNode still publishes every new result as a
+    typed SignDetectionObservation for graph consumers.
+    """
 
     def __init__(self, mode_node, detector_node, *, request_topic, timeout_s=2.0):
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
