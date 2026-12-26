@@ -65,6 +65,24 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
         )
         return robot
 
+    def test_threaded_yolo_worker_uses_configured_cpu_budget(self):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        detector = object()
+        worker = FakeSignWorker("yolo-async")
+
+        with patch.object(city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", False, create=True), patch.object(
+            city_module.config_city, "YOLO_INTRA_OP_THREADS", 1, create=True
+        ), patch.object(
+            city_module, "YOLOTrafficSignDetector", return_value=detector
+        ) as yolo_factory, patch.object(
+            city_module, "AsyncSignDetector", return_value=worker
+        ) as async_factory:
+            result = robot._build_sign_detector_worker("yolo")
+
+        yolo_factory.assert_called_once_with(intra_op_num_threads=1)
+        async_factory.assert_called_once_with(detector)
+        self.assertIs(result, worker)
+
     def test_hot_switch_replaces_worker_and_keeps_middleware_client_stable(self):
         old_worker = FakeSignWorker("yolo")
         client = FakeSignClient()
