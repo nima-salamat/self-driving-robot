@@ -253,6 +253,12 @@ def _validate(name, value):
     if name == "CITY_LANE_DETECTOR" and value not in ("default", "blsf-beta"):
         raise ValueError("CITY_LANE_DETECTOR must be one of: default, blsf-beta")
 
+    if name == "SIGN_DETECTOR_METHOD":
+        method = str(value).strip().lower() if isinstance(value, str) else ""
+        if method not in {"svm", "yolo"}:
+            raise ValueError("SIGN_DETECTOR_METHOD must be one of: svm, yolo")
+        return method
+
     return value
 
 
