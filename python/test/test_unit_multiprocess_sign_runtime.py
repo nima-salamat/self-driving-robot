@@ -59,6 +59,19 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
             city_module, city_module.config_city
         )
 
+    def test_process_pool_cli_selects_city_process_sign_backend(self):
+        from utils.runtime_execution import RuntimeExecutionConfig
+
+        options = RuntimeExecutionConfig().with_cli_args(
+            city_module.parse_args(["--mode", "city", "--process-pool"])
+            if hasattr(city_module, "parse_args")
+            else __import__("utils.parser", fromlist=["parse_args"]).parse_args(
+                ["--mode", "city", "--process-pool"]
+            )
+        )
+        self.assertEqual(options.sign_backend, "process")
+        self.assertEqual(options.camera_backend, "process")
+
     def test_city_multiprocess_signs_obey_minimum_process_interval(self):
         robot = self._robot(city_module)
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
