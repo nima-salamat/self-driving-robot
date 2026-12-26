@@ -26,11 +26,13 @@ class RuntimeMetricsTests(unittest.TestCase):
         metrics = RuntimeMetrics()
         metrics.record_stage("lane", 12.5)
         metrics.record_stage("sign_latency", 34.0)
+        metrics.record_stage("stream_encode", 6.25)
 
         timing = metrics.snapshot()["timing"]
         self.assertEqual(timing["lane"]["count"], 1)
         self.assertEqual(timing["lane"]["p95_ms"], 12.5)
         self.assertEqual(timing["sign_latency"]["p95_ms"], 34.0)
+        self.assertEqual(timing["stream_encode"]["p95_ms"], 6.25)
 
     def test_percentile_statistics_use_nearest_rank(self):
         statistics = RuntimeMetrics._statistics(list(range(1, 101)))
