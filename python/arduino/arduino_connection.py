@@ -587,6 +587,7 @@ class ArduinoConnection:
 
             self._update_firmware_faults(line)
             parts = line.split()
+            pending_ack_event = None
             if len(parts) == 3 and parts[0] == "ACK" and parts[1].isdigit():
                 with self._ack_lock:
                     pending = self._pending_acks.get(int(parts[1]))
@@ -595,16 +596,24 @@ class ArduinoConnection:
                         if parts[2] == "STOPPED":
                             with self._state_lock:
                                 self._last_stop_acknowledged = True
-                        pending["event"].set()
+                        pending_ack_event = pending["event"]
 
+            # Store the descriptive firmware line before waking a command
+            # waiter on the correlated ACK. This prevents a race where the
+            # caller sees REJECTED before "PWM REJECTED CONTROL PROGRESS" or
+            # "FRONT SENSOR DIAG" has entered the telemetry buffer.
             with self._telemetry_lock:
+                received_at = time.monotonic()
                 self._telemetry_lines_received += 1
                 self._telemetry_bytes_received += len(raw) + 1
-                self._last_telemetry_at = time.monotonic()
+                self._last_telemetry_at = received_at
                 if len(self._telemetry) == self._telemetry.maxlen:
                     self._telemetry_dropped_lines += 1
                 self._telemetry.append(line)
-                self._telemetry_records.append({"line": line, "received_at": time.monotonic()})
+                self._telemetry_records.append({"line": line, "received_at": received_at})
+
+            if pending_ack_event is not None:
+                pending_ack_event.set()
 
             if self._print_telemetry:
                 print(f"[Arduino] {line}", flush=True)
@@ -809,6 +818,7 @@ class ArduinoConnection:
             pending = {"event": threading.Event(), "status": None}
             self._pending_acks[command_id] = pending
         try:
+            transmitted_at = time.monotonic()
             transmitted = self._send_serial_command(
                 f"@{command_id} {command}\n"
             )
@@ -834,11 +844,33 @@ class ArduinoConnection:
                 if self._send_serial_command(f"@{command_id} {command}\n"):
                     acknowledged = pending["event"].wait(timeout)
                     received_status = pending["status"]
+            diagnostic_keywords = (
+                "REJECTED", "BLOCKED", "STALE", "FAULT", "FRONT SENSOR",
+                "WATCHDOG", "MOTION ENABLE",
+            )
+            diagnostic_lines = []
+            if received_status != expected_status:
+                for record in self.telemetry_records():
+                    if not isinstance(record, dict):
+                        continue
+                    try:
+                        received_at = float(record.get("received_at", 0.0))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if received_at < transmitted_at:
+                        continue
+                    line = str(record.get("line", "")).strip()
+                    upper_line = line.upper()
+                    if line and any(key in upper_line for key in diagnostic_keywords):
+                        diagnostic_lines.append(line[:240])
+                diagnostic_lines = diagnostic_lines[-8:]
+
             self._confirmed_ack_local.value = {
                 "command_id": command_id,
                 "command": str(command).strip(),
                 "status": received_status,
                 "received_at": time.monotonic(),
+                "diagnostics": list(diagnostic_lines),
             }
             if received_status != expected_status:
                 if received_status is None and not acknowledged:
@@ -856,8 +888,14 @@ class ArduinoConnection:
                 else:
                     logger.warning(
                         "Arduino command %r (ACK id=%s) was rejected: "
-                        "expected %s, received %s",
-                        command, command_id, expected_status, received_status,
+                        "expected %s, received %s; firmware diagnostics: %s",
+                        command,
+                        command_id,
+                        expected_status,
+                        received_status,
+                        " | ".join(diagnostic_lines)
+                        if diagnostic_lines else
+                        "no correlated rejection detail was received before the ACK",
                     )
                     if (
                         str(command).strip().lower() == "motion enable"
