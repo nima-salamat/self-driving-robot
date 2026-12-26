@@ -911,7 +911,14 @@ class PhysicalModeRuntimeMixin:
         camera = getattr(self, "camera", None)
         capture_at = getattr(camera, "last_capture_at", None)
         now = time.monotonic()
-        max_age = float(getattr(self.runtime_config, "LANE_FRAME_MAX_AGE", 0.25))
+        try:
+            max_age = float(getattr(
+                self.runtime_config, "LANE_FRAME_MAX_AGE", 0.25
+            ))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(max_age) or not 0.05 <= max_age <= 1.0:
+            return None
         if (
             camera is None
             or getattr(camera, "last_capture_valid", False) is not True
