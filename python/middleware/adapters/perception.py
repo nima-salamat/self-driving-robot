@@ -119,6 +119,12 @@ class LanePerceptionNode(Node):
             shutdown_timeout_s=self._worker_shutdown_timeout_s(),
             daemon=True,
         )
+        # The detector call may block longer than the supervisor heartbeat
+        # lease. Keep node liveness independent from inference duration; request
+        # timeouts and fresh-frame gates still decide whether a result can move
+        # the robot.
+        self._heartbeat_stop_event = threading.Event()
+        self._heartbeat_thread = None
         self._processing_sequence = None
         self._callback_error_handler = None
         self.last_processed_sequence = None
@@ -139,6 +145,10 @@ class LanePerceptionNode(Node):
             in_flight = self._processing_sequence is not None
             active = self._worker_active
             node_state = getattr(self.state, "value", str(self.state))
+            heartbeat_thread = self._heartbeat_thread
+            heartbeat_alive = bool(
+                heartbeat_thread is not None and heartbeat_thread.is_alive()
+            )
 
         if lifecycle.get("state") == "stopping":
             state = "stopping"
@@ -168,6 +178,7 @@ class LanePerceptionNode(Node):
             "queue_depth": mailbox.get("pending", 0),
             "queue_capacity": mailbox.get("capacity", 1),
             "in_flight": in_flight,
+            "heartbeat_thread_alive": heartbeat_alive,
             "last_error": (
                 f"{type(last_error).__name__}: {last_error}"[:512]
                 if isinstance(last_error, BaseException)
@@ -288,7 +299,10 @@ class LanePerceptionNode(Node):
         self._start_worker()
 
     def on_deactivate(self):
-        self._worker_active = False
+        with self._worker_condition:
+            self._worker_active = False
+            self._worker_condition.notify_all()
+        self._stop_heartbeat()
         self._clear_pending()
 
     def on_cleanup(self):
@@ -300,12 +314,96 @@ class LanePerceptionNode(Node):
     def on_shutdown(self):
         self._stop_worker()
 
+    def _heartbeat_interval_s(self):
+        """Keep the heartbeat comfortably inside the supervisor's lease."""
+        configured = getattr(
+            self.config, "MIDDLEWARE_LANE_HEARTBEAT_INTERVAL_S", 0.1
+        )
+        try:
+            interval = float(configured)
+        except (TypeError, ValueError, OverflowError):
+            interval = 0.1
+        if not math.isfinite(interval) or interval <= 0:
+            interval = 0.1
+
+        timeout_ns = getattr(
+            self.config, "MIDDLEWARE_LANE_HEARTBEAT_TIMEOUT_NS", 500_000_000
+        )
+        try:
+            timeout_s = float(timeout_ns) / 1_000_000_000.0
+        except (TypeError, ValueError, OverflowError):
+            timeout_s = 0.5
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            timeout_s = 0.5
+        return max(0.01, min(interval, timeout_s / 3.0))
+
+    def _heartbeat_loop(self):
+        """Renew the node lease while the managed worker thread is alive.
+
+        This thread never reports inference success. A stuck/slow detector still
+        times out at the mode request boundary and the physical lane policy
+        keeps motion inhibited until a fresh valid lane observation returns.
+        """
+        interval = self._heartbeat_interval_s()
+        while not self._heartbeat_stop_event.wait(interval):
+            with self._worker_condition:
+                if not self._worker_active or self._stopping:
+                    return
+
+            worker = self._worker_manager.thread
+            if worker is None or not worker.is_alive():
+                # Stop renewing the lease if the actual worker has exited.
+                return
+
+            try:
+                self.heartbeat()
+            except RuntimeError:
+                # A supervisor fault/deactivation owns this lifecycle change.
+                # Never turn that expected race into a detector processing error.
+                return
+            except Exception:
+                logger.exception(
+                    "Lane-perception liveness heartbeat failed for %s",
+                    self.fully_qualified_name,
+                )
+                return
+
+    def _start_heartbeat(self):
+        self._heartbeat_stop_event.clear()
+        with self._worker_condition:
+            current = self._heartbeat_thread
+            if current is not None and current.is_alive():
+                return
+            thread = threading.Thread(
+                target=self._heartbeat_loop,
+                name=f"lane-heartbeat-{self.name}",
+                daemon=True,
+            )
+            self._heartbeat_thread = thread
+            thread.start()
+
+    def _stop_heartbeat(self):
+        self._heartbeat_stop_event.set()
+        with self._worker_condition:
+            thread = self._heartbeat_thread
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            thread.join(timeout=min(1.0, self._worker_shutdown_timeout_s()))
+        if thread is not None and not thread.is_alive():
+            with self._worker_condition:
+                if self._heartbeat_thread is thread:
+                    self._heartbeat_thread = None
+
     def _start_worker(self):
         with self._worker_condition:
             self._worker_active = True
             self._worker_mailbox.reopen()
             self._worker_manager.start()
             self._worker_condition.notify_all()
+        self._start_heartbeat()
 
     def _stop_worker(self):
         with self._worker_condition:
@@ -317,6 +415,7 @@ class LanePerceptionNode(Node):
                 self._mark_cancelled_locked(self._processing_sequence)
             self._worker_mailbox.close()
             self._worker_condition.notify_all()
+        self._stop_heartbeat()
         errors = self._worker_manager.stop(
             timeout_s=self._worker_shutdown_timeout_s()
         )
@@ -331,17 +430,8 @@ class LanePerceptionNode(Node):
             if stop_event.is_set():
                 return
             if pending is None:
-                # Node liveness is independent of sensor traffic. A healthy
-                # idle worker still renews its heartbeat while ACTIVE.
-                with self._state_lock:
-                    heartbeat_idle = self._worker_active
-                if heartbeat_idle:
-                    try:
-                        self.heartbeat()
-                    except RuntimeError:
-                        # Deactivation/fault handling may race an idle heartbeat.
-                        # The Supervisor owns that lifecycle decision.
-                        pass
+                # Liveness is renewed by the independent heartbeat thread, so
+                # both idle and busy inference periods share one lease owner.
                 continue
 
             image, debug_frame = pending
@@ -508,7 +598,8 @@ class LanePerceptionNode(Node):
                     "perception.valid_frames" if observation.perception_valid
                     else "perception.invalid_frames"
                 )
-            self.heartbeat()
+            # Do not heartbeat from the inference thread: a healthy inference
+            # call can outlive the supervisor lease. Liveness has its own thread.
         except Exception as exc:
             if stage_started and frame_key is not None and self.pipeline_coordinator is not None:
                 self.pipeline_coordinator.finish_stage(
