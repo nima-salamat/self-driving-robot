@@ -578,11 +578,12 @@ class ArduinoConnection:
                 continue
 
             if line.startswith("FW ROBOT_MCU "):
-                self._firmware_banner = line
-                protocol_match = re.search(r"(?:^|\\s)protocol=(\\d+)(?:\\s|$)", line)
-                self._firmware_protocol_version = (
-                    int(protocol_match.group(1)) if protocol_match else None
-                )
+                protocol_match = re.search(r"(?:^|\s)protocol=(\d+)(?:\s|$)", line)
+                with self._state_lock:
+                    self._firmware_banner = line
+                    self._firmware_protocol_version = (
+                        int(protocol_match.group(1)) if protocol_match else None
+                    )
 
             self._update_firmware_faults(line)
             parts = line.split()
