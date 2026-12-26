@@ -642,8 +642,23 @@ class CityRaceStreamIntegrationTests(unittest.TestCase):
             config, "stream_frame_lock", threading.RLock(), create=True
         ), patch.object(
             config, "stream_frame_timestamps", None, create=True
+        ), patch.object(
+            config, "stream_last_viewer_request_at", time.monotonic(), create=True
         ):
+            if mode == "city":
+                import queue
+
+                # Exercise the asynchronous City preview handoff explicitly;
+                # no render work should run in the control caller.
+                robot._stream_render_queue = queue.Queue(maxsize=1)
+                robot._stream_render_thread = SimpleNamespace(
+                    is_alive=lambda: True
+                )
+                robot._stream_render_next_at = 0.0
             stream_method(robot, result, frame, *stream_args)
+            if mode == "city":
+                payload = robot._stream_render_queue.get_nowait()
+                robot._render_debug_stream(*payload)
 
             response = WebStreamer(config).app.test_client().get(
                 "/video_feed_frame"
