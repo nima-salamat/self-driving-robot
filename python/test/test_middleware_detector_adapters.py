@@ -581,9 +581,13 @@ class DetectorAdapterTests(unittest.TestCase):
             event["details"]["frame_role"], "auxiliary_detector_input"
         )
 
-    def test_sign_worker_is_kept_behind_request_result_topics(self):
+    def test_sign_worker_submission_and_polling_do_not_depend_on_executor_dispatch(self):
         worker = FakeSignWorker()
         pipeline = self.make_pipeline(sign_worker=worker, april=False, traffic=False, objects=False)
+        # Simulate the middleware dispatcher being temporarily unavailable.
+        # Sign inference is an auxiliary latest-frame worker and its local
+        # handoff/result polling must not block on a command ACK from Executor.
+        pipeline.runner.stop()
         frame = np.zeros((10, 12, 3), dtype=np.uint8)
         debug = frame.copy()
 
@@ -615,6 +619,40 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertFalse(worker.requests_enabled)
         pipeline.sign_client.resume_requests()
         self.assertTrue(worker.requests_enabled)
+
+    def test_sign_client_preserves_typed_result_publication_without_executor(self):
+        worker = FakeSignWorker()
+        pipeline = self.make_pipeline(
+            sign_worker=worker, april=False, traffic=False, objects=False
+        )
+        pipeline.trace.mode = "detailed"
+        frame = np.zeros((10, 12, 3), dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        frame_key = pipeline.frame_key_for_receipt(receipt)
+
+        pipeline.runner.stop()
+        request_id = pipeline.sign_client.submit(
+            frame,
+            frame_captured_at=time.monotonic(),
+            source_frame_key=frame_key,
+        )
+        result = pipeline.sign_client.latest()
+
+        self.assertEqual(request_id, 1)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], request_id)
+        self.assertEqual(result[1]["text"], "STOP")
+        self.assertEqual(
+            pipeline.sign_client.source_frame_key_for_request(request_id),
+            frame_key.as_dict(),
+        )
+        event = next(
+            item for item in pipeline.trace.snapshot()["events"]
+            if item["event"] == "auxiliary_detector_result"
+            and item["stage"] == "sign"
+        )
+        self.assertEqual(event["frame"], frame_key.as_dict())
+        self.assertEqual(event["details"]["detector_request_id"], request_id)
 
     def test_sign_worker_can_be_attached_after_graph_startup(self):
         pipeline = self.make_pipeline(
