@@ -450,14 +450,19 @@ class ArduinoReconnectTests(unittest.TestCase):
             enabled=False, timeout=0.01, reconnect_timeout=0.01
         )
         connection.serial_connection = serial
+        connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\\n")
         try:
             self.assertFalse(connection._establish_safe_state())
             diagnostics = connection.connection_diagnostics()
             self.assertEqual(diagnostics["port"], "/dev/ttyUSB0")
             self.assertEqual(diagnostics["state"], ArduinoConnection.DISCONNECTED)
+            self.assertEqual(diagnostics["firmware_protocol_version"], 2)
             self.assertIn("expected STOPPED, received no ACK",
                           diagnostics["last_connection_failure"])
-            self.assertTrue(diagnostics["recent_firmware_lines"] == [])
+            self.assertEqual(
+                diagnostics["recent_firmware_lines"],
+                ["FW ROBOT_MCU protocol=2 boot"],
+            )
             self.assertEqual(serial.writes, [b"@1 stop\n"])
         finally:
             connection._stop_event.set()
