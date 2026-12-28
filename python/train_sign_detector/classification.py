@@ -29,17 +29,20 @@ MODEL_FILE = Path(BASE_DIR) / "assets" / "svm_model.xml"
 MODEL_METADATA_FILE = MODEL_FILE.with_suffix(MODEL_FILE.suffix + ".metadata.json")
 MODEL_REPORT_FILE = MODEL_FILE.with_suffix(MODEL_FILE.suffix + ".report.json")
 
-FEATURE_VERSION = "hs-spatial-hist-hog-letterbox-v3"
+FEATURE_VERSION = "hs-spatial-hist-hog-letterbox-v4"
+V3_FEATURE_VERSION = "hs-spatial-hist-hog-letterbox-v3"
 PREVIOUS_FEATURE_VERSION = "hs-hist-hog-clahe-v2"
 LEGACY_FEATURE_VERSION = "hs-hist-hog-v1"
 SUPPORTED_FEATURE_VERSIONS = frozenset({
     FEATURE_VERSION,
+    V3_FEATURE_VERSION,
     PREVIOUS_FEATURE_VERSION,
     LEGACY_FEATURE_VERSION,
 })
 
 LEGACY_IMAGE_SIZE = (32, 32)
-IMAGE_SIZE = (48, 48)
+V3_IMAGE_SIZE = (48, 48)
+IMAGE_SIZE = (64, 64)
 BLOCK_SIZE = (16, 16)
 BLOCK_STRIDE = (8, 8)
 CELL_SIZE = (8, 8)
@@ -47,16 +50,19 @@ NBINS = 9
 COLOR_BINS = (16, 16)
 HOG_FEATURE_COUNT = 324
 COLOR_FEATURE_COUNT = 256
-FEATURE_COUNT = 900 + 320
 V3_HOG_FEATURE_COUNT = 900
 V3_COLOR_FEATURE_COUNT = 320
+V3_FEATURE_COUNT = V3_HOG_FEATURE_COUNT + V3_COLOR_FEATURE_COUNT
+V4_HOG_FEATURE_COUNT = 1764
+V4_COLOR_FEATURE_COUNT = 320
+FEATURE_COUNT = V4_HOG_FEATURE_COUNT + V4_COLOR_FEATURE_COUNT
 MIN_TRAIN_CROP_SIZE = 20
 
 _FEATURE_CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
 
 def _numpy_hog(gray, cells_per_axis=4):
-    """Deterministic HOG fallback for the 32px legacy and 48px current contracts."""
+    """Deterministic HOG fallback for the 32px, 48px and 64px contracts."""
     gray = np.asarray(gray, dtype=np.float32)
     expected_size = int(cells_per_axis) * 8
     if gray.shape != (expected_size, expected_size):
@@ -119,6 +125,19 @@ if hasattr(cv2, "HOGDescriptor"):
         64,
     )
     _HOG_V3 = cv2.HOGDescriptor(
+        V3_IMAGE_SIZE,
+        BLOCK_SIZE,
+        BLOCK_STRIDE,
+        CELL_SIZE,
+        NBINS,
+        1,
+        4.0,
+        0,
+        0.2,
+        0,
+        64,
+    )
+    _HOG_V4 = cv2.HOGDescriptor(
         IMAGE_SIZE,
         BLOCK_SIZE,
         BLOCK_STRIDE,
@@ -137,15 +156,22 @@ if hasattr(cv2, "HOGDescriptor"):
 
     def _compute_hog_v3(gray):
         return _HOG_V3.compute(gray).reshape(-1).astype(np.float32)
+
+    def _compute_hog_v4(gray):
+        return _HOG_V4.compute(gray).reshape(-1).astype(np.float32)
 else:  # pragma: no cover - OpenCV builds normally expose HOGDescriptor.
     _HOG = None
     _HOG_V3 = None
+    _HOG_V4 = None
 
     def _compute_hog(gray):
         return _numpy_hog(gray, cells_per_axis=4)
 
     def _compute_hog_v3(gray):
         return _numpy_hog(gray, cells_per_axis=6)
+
+    def _compute_hog_v4(gray):
+        return _numpy_hog(gray, cells_per_axis=8)
 
 
 def _prepare_image(image, interpolation=cv2.INTER_LINEAR, size=LEGACY_IMAGE_SIZE):
@@ -156,19 +182,22 @@ def _prepare_image(image, interpolation=cv2.INTER_LINEAR, size=LEGACY_IMAGE_SIZE
     return cv2.resize(image, size, interpolation=interpolation)
 
 
-def _prepare_letterboxed_image(image):
-    """Resize to 48px without stretching; pad the shorter axis with neutral gray."""
+def _prepare_letterboxed_image(image, size=IMAGE_SIZE):
+    """Resize to a square feature size without stretching the sign crop."""
     if image is None or getattr(image, "size", 0) == 0:
         raise ValueError("Cannot extract traffic-sign features from an empty image.")
     if getattr(image, "ndim", 0) != 3 or image.shape[2] != 3:
         raise ValueError("Traffic-sign feature extraction expects a BGR color image.")
 
+    target_width, target_height = (int(size[0]), int(size[1]))
+    if target_width < 1 or target_height < 1:
+        raise ValueError("Feature image dimensions must be positive.")
     height, width = image.shape[:2]
     if height < 1 or width < 1:
         raise ValueError("Traffic-sign crop must have positive dimensions.")
-    scale = min(IMAGE_SIZE[0] / float(width), IMAGE_SIZE[1] / float(height))
-    resized_width = max(1, min(IMAGE_SIZE[0], int(round(width * scale))))
-    resized_height = max(1, min(IMAGE_SIZE[1], int(round(height * scale))))
+    scale = min(target_width / float(width), target_height / float(height))
+    resized_width = max(1, min(target_width, int(round(width * scale))))
+    resized_height = max(1, min(target_height, int(round(height * scale))))
     interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
     resized = cv2.resize(
         image,
@@ -176,12 +205,12 @@ def _prepare_letterboxed_image(image):
         interpolation=interpolation,
     )
     canvas = np.full(
-        (IMAGE_SIZE[1], IMAGE_SIZE[0], 3),
+        (target_height, target_width, 3),
         114,
         dtype=np.uint8,
     )
-    x_offset = (IMAGE_SIZE[0] - resized_width) // 2
-    y_offset = (IMAGE_SIZE[1] - resized_height) // 2
+    x_offset = (target_width - resized_width) // 2
+    y_offset = (target_height - resized_height) // 2
     canvas[
         y_offset:y_offset + resized_height,
         x_offset:x_offset + resized_width,
@@ -261,16 +290,18 @@ def extract_features(image, feature_version=FEATURE_VERSION):
         expected_count = COLOR_FEATURE_COUNT + HOG_FEATURE_COUNT
 
     else:
-        resized = _prepare_letterboxed_image(image)
+        is_v3 = feature_version == V3_FEATURE_VERSION
+        target_size = V3_IMAGE_SIZE if is_v3 else IMAGE_SIZE
+        resized = _prepare_letterboxed_image(image, size=target_size)
         hsv = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
         global_histogram = _normalized_hs_histogram(
-            hsv, 0, 0, IMAGE_SIZE[0], IMAGE_SIZE[1]
+            hsv, 0, 0, target_size[0], target_size[1]
         )
-        half_width = IMAGE_SIZE[0] // 2
-        half_height = IMAGE_SIZE[1] // 2
+        half_width = target_size[0] // 2
+        half_height = target_size[1] // 2
         spatial_histograms = []
-        for y1, y2 in ((0, half_height), (half_height, IMAGE_SIZE[1])):
-            for x1, x2 in ((0, half_width), (half_width, IMAGE_SIZE[0])):
+        for y1, y2 in ((0, half_height), (half_height, target_size[1])):
+            for x1, x2 in ((0, half_width), (half_width, target_size[0])):
                 spatial_histograms.append(
                     _normalized_hs_histogram(hsv, x1, y1, x2, y2)
                 )
@@ -280,10 +311,13 @@ def extract_features(image, feature_version=FEATURE_VERSION):
 
         lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
         gray = _FEATURE_CLAHE.apply(lab[:, :, 0])
+        hog_features = (
+            _compute_hog_v3(gray) if is_v3 else _compute_hog_v4(gray)
+        )
         features = np.concatenate(
-            (color_features, _compute_hog_v3(gray))
+            (color_features, hog_features)
         ).astype(np.float32)
-        expected_count = FEATURE_COUNT
+        expected_count = V3_FEATURE_COUNT if is_v3 else FEATURE_COUNT
 
     if features.shape != (expected_count,):
         raise RuntimeError(
@@ -850,9 +884,9 @@ def train_and_evaluate(
         "model_type": "svm",
         "feature_version": FEATURE_VERSION,
         "feature_contract": (
-            "48x48 aspect-preserving letterbox; 8x8 global H-S histogram plus "
-            "four 8x8 quadrant histograms (L1); 48x48 HOG on CLAHE-normalized "
-            "Lab luminance"
+            "64x64 aspect-preserving letterbox; 8x8 global H-S histogram plus "
+            "four 8x8 quadrant histograms (L1); 64x64 HOG with 16x16 blocks, "
+            "8x8 cells and 9 orientation bins on CLAHE-normalized Lab luminance"
         ),
         "image_size": list(IMAGE_SIZE),
         "feature_count": FEATURE_COUNT,
