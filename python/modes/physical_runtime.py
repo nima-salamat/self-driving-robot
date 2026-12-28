@@ -471,14 +471,42 @@ class PhysicalModeRuntimeMixin:
                 "lane detection requested without a valid captured camera frame"
             )
         timestamp_ns = self._camera_capture_timestamp_ns()
-        receipt = pipeline.publish_capture(
-            raw_frame, frame, timestamp_ns=timestamp_ns, debug_frame=debug_frame
+        metrics = getattr(self, "metrics", None)
+        measure_stages = bool(
+            getattr(self.runtime_config, "PERFORMANCE", False) and metrics is not None
         )
+
+        def start_stage():
+            return time.perf_counter() if measure_stages else None
+
+        def finish_stage(name, started_at):
+            if started_at is not None:
+                metrics.record_stage(
+                    name, (time.perf_counter() - started_at) * 1000.0
+                )
+
+        publish_started = start_stage()
+        try:
+            receipt = pipeline.publish_capture(
+                raw_frame, frame, timestamp_ns=timestamp_ns, debug_frame=debug_frame
+            )
+        finally:
+            finish_stage("middleware_publish", publish_started)
         self._last_camera_publish_receipt = receipt
-        self._begin_async_perception_frame(
-            pipeline, receipt, raw_frame, debug_frame
-        )
-        return pipeline.detect(receipt, debug_frame=debug_frame)
+
+        auxiliary_started = start_stage()
+        try:
+            self._begin_async_perception_frame(
+                pipeline, receipt, raw_frame, debug_frame
+            )
+        finally:
+            finish_stage("middleware_aux_submit", auxiliary_started)
+
+        wait_started = start_stage()
+        try:
+            return pipeline.detect(receipt, debug_frame=debug_frame)
+        finally:
+            finish_stage("middleware_wait", wait_started)
 
     def _begin_async_perception_frame(
         self, pipeline, receipt, raw_frame, debug_frame

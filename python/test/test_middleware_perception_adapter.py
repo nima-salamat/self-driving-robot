@@ -119,6 +119,29 @@ class PhysicalPerceptionPipelineTests(unittest.TestCase):
         self.assertIn(pipeline.result_topic, graph["topics"])
         self.assertEqual(pipeline.perception_node.last_processed_sequence, receipt.sequence)
 
+    def test_low_latency_profile_wakes_executor_for_exact_lane_result(self):
+        processor = FakeLaneProcessor()
+        config = SimpleNamespace(
+            DEBUG=False, STREAM=False, MIDDLEWARE_PROFILE="low-latency"
+        )
+        pipeline = PhysicalPerceptionPipeline(
+            processor, mode="city", config=config
+        )
+        self.addCleanup(pipeline.shutdown)
+
+        self.assertEqual(
+            pipeline.context.runner.snapshot()["wakeup_mode"], "event-wakeup"
+        )
+        frame = np.full((6, 8, 3), 41, dtype=np.uint8)
+        receipt = pipeline.publish_capture(frame, frame.copy())
+        result = pipeline.detect(receipt)
+
+        self.assertEqual(len(processor.calls), 1)
+        self.assertEqual(result["steering_angle"], 93.5)
+        self.assertEqual(
+            result["_middleware_safety_context"]["sequence"], receipt.sequence
+        )
+
     def test_lane_worker_diagnostics_report_paused_when_node_is_inactive(self):
         pipeline, _ = self.make_pipeline(debug=False)
         node = pipeline.perception_node

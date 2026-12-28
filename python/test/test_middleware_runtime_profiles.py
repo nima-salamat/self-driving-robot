@@ -14,6 +14,8 @@ from middleware import (
     TraceRecorder,
 )
 from utils.parser import parse_args
+from modes.city import config_city
+from modes.race import config_race
 
 
 class MiddlewareRuntimeOptionsTests(unittest.TestCase):
@@ -37,6 +39,14 @@ class MiddlewareRuntimeOptionsTests(unittest.TestCase):
         self.assertEqual(low_latency.trace_mode, "off")
         self.assertEqual(diagnostic.executor, "cooperative")
         self.assertEqual(diagnostic.trace_mode, "detailed")
+
+    def test_physical_city_and_race_default_to_low_latency_executor(self):
+        for config in (config_city, config_race):
+            with self.subTest(mode=config.MODE):
+                self.assertEqual(config.MIDDLEWARE_PROFILE, "low-latency")
+                options = MiddlewareRuntimeOptions.from_config(config)
+                self.assertEqual(options.executor, "event-wakeup")
+                self.assertEqual(options.trace_mode, "off")
 
     def test_cli_overrides_config_and_validates_disabled_middleware(self):
         args = parse_args([

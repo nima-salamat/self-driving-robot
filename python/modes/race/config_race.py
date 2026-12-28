@@ -14,6 +14,8 @@ from utils.camera_defaults import (
 )
 
 MODE = "race"
+# Wake the single-owner middleware executor on topic publication, avoiding poll latency.
+MIDDLEWARE_PROFILE = "low-latency"
 # Settings marked [JSON] below are overridden by race.json at startup when CHANGE_WITH_JSON=True.
 # --- Camera Defaults ---
 CAMERA_PITCH_DEG = -40 # camera angle in real world

@@ -10,7 +10,7 @@ The runtime has several different rates and latencies:
 - **Stream display/update rate:** browser/network presentation, separate from the camera sensor and control loop.
 - **Frame/result age:** how old a camera frame or detector result is when consumed.
 
-A target is a requested scheduling rate, not a guarantee. A camera may deliver fewer frames than requested, and the loop may be slower than the camera or target when a synchronous stage is expensive. On Windows, the default USB FourCC request is MJPG to reduce USB bandwidth; unsupported requests are detected and the driver-native format is retained. The API backend, accepted setters and negotiated format are logged at startup.
+A target is a requested scheduling rate, not a guarantee. A camera may deliver fewer frames than requested, and the loop may be slower than the camera or target when a synchronous stage is expensive. On Windows, the default USB FourCC request is MJPG to reduce USB bandwidth. OpenCV receives the requested FOURCC, dimensions and FPS as open-time parameters when the selected binding/backend supports them; otherwise the camera falls back to the legacy post-open setters. A successful setter or open call is not proof of negotiation: actual FOURCC, dimensions and driver-reported FPS are read back and logged, and the driver-native format is retained when the request is not negotiated.
 
 ## Performance diagnostics
 
@@ -32,6 +32,9 @@ For physical City and Race vision, pass `--performance` to enable opt-in sub-sta
 - `camera_shared_publish_copy`: camera-worker copy into the reusable shared-memory slot (Process backend).
 - `camera_wait`: parent waiting for a newer camera sequence (Process backend).
 - `camera_handoff_copy`: copy from the shared-memory slot into parent-owned arrays (Process backend).
+- `middleware_publish`: time to copy/admit the current camera frame into middleware topics.
+- `middleware_aux_submit`: time to submit optional asynchronous detector requests for that frame.
+- `middleware_wait`: time the mode waits for the matching LanePerception result, including worker execution and executor dispatch.
 - `lane_bev`: cached perspective-warp application (matrix-cache lookup/build is included).
 - `lane_debug_copy`: creation of the lane detector's debug image; recorded only on frames where that copy is requested.
 - `lane_roi_setup`: ROI coordinate preparation, image views and trapezoid masks.
@@ -74,7 +77,7 @@ The mode runtime limits OpenCV's internal thread pool to `OPENCV_NUM_THREADS` (d
 
 The sign process accepts ROI requests, performs inference and publishes results. There is at most one inference in flight and at most one waiting request; stale waiting work is replaced or skipped. Process-backed City submissions are rate-limited to one every 0.75 seconds by default (and may be forced for an explicit check), instead of submitting every camera frame. This avoids keeping ONNX continuously busy when its inference time is longer than the lane loop. Detector confidence thresholds, area filters and mode safety checks remain separate and in force. The process backend defaults to one ONNX intra-op thread; raise it with `--sign-intra-op-threads N` only after benchmarking CPU contention on the target board.
 
-Lane perception stays a serial worker; the middleware executor stays a single-dispatch-owner. The main mode thread retains mode decisions, STOP/phase handling, steering, speed decisions and Arduino I/O. These boundaries are deliberately not exposed as execution-backend settings.
+Lane perception stays a serial worker; the middleware executor stays a single-dispatch-owner. Physical City and Race default to the `low-latency` middleware profile, which uses TopicBus event notifications to wake that same cooperative dispatcher instead of polling at a 10 ms interval. This removes avoidable result-delivery delay without running callbacks concurrently. Use `--middleware-profile balanced` (or `--middleware-executor cooperative`) to restore polling for comparison. The main mode thread retains mode decisions, STOP/phase handling, steering, speed decisions and Arduino I/O. These boundaries are deliberately not exposed as execution-backend settings.
 
 ## Four-way execution-backend benchmark
 

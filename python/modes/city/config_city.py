@@ -14,6 +14,8 @@ from utils.camera_defaults import (
 )
 
 MODE = "city"
+# Wake the single-owner middleware executor on topic publication, avoiding poll latency.
+MIDDLEWARE_PROFILE = "low-latency"
 # Settings marked [JSON] below are overridden by city.json at startup when CHANGE_WITH_JSON=True.
 
 # --- Camera Defaults ---

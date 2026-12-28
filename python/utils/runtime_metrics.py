@@ -20,6 +20,7 @@ class RuntimeMetrics:
         "object", "apriltag", "traffic_light", "debug_stream", "stream_encode",
         "camera_wait", "camera_handoff_copy", "camera_handoff_total",
         "camera_shared_publish_copy", "frame_age", "rate_wait",
+        "middleware_publish", "middleware_aux_submit", "middleware_wait",
     )
 
     def __init__(self, window_size=DEFAULT_WINDOW_SIZE):

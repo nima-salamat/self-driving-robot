@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
+import cv2
 
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
 if str(PYTHON_ROOT) not in sys.path:
@@ -26,6 +27,83 @@ class BlockingPicamera:
         if not self.release.wait(2.0):
             raise TimeoutError("test capture was not released")
         return self.frame
+
+
+class OpenCvCameraOpenOptionsTests(unittest.TestCase):
+    def make_camera(self):
+        camera = Camera.__new__(Camera)
+        camera.config = SimpleNamespace(CAMERA_FPS=60.0)
+        camera.usbcam_addr = 2
+        camera.width = 640
+        camera.height = 480
+        camera.camera_backend_preference = "dshow"
+        camera.camera_fourcc = "MJPG"
+        camera.opencv_backend_name = None
+        camera._opencv_open_params_used = False
+        return camera
+
+    def test_capture_mode_is_requested_during_video_capture_open(self):
+        camera = self.make_camera()
+        capture = Mock()
+        capture.isOpened.return_value = True
+        with patch("vision.camera.cv2.VideoCapture", return_value=capture) as opener:
+            result = camera._open_opencv_capture()
+        self.assertIs(result, capture)
+        self.assertTrue(camera._opencv_open_params_used)
+        args = opener.call_args.args
+        self.assertEqual(args[:2], (2, cv2.CAP_DSHOW))
+        params = args[2]
+        requested = {params[i]: params[i + 1] for i in range(0, len(params), 2)}
+        self.assertEqual(requested[cv2.CAP_PROP_FOURCC], cv2.VideoWriter_fourcc(*"MJPG"))
+        self.assertEqual(requested[cv2.CAP_PROP_FRAME_WIDTH], 640)
+        self.assertEqual(requested[cv2.CAP_PROP_FRAME_HEIGHT], 480)
+        self.assertEqual(requested[cv2.CAP_PROP_FPS], 60)
+
+    def test_unsupported_open_parameter_overload_falls_back_to_legacy_open(self):
+        camera = self.make_camera()
+        capture = Mock()
+        capture.isOpened.return_value = True
+        calls = []
+        def open_capture(*args):
+            calls.append(args)
+            if len(args) == 3:
+                raise TypeError("open parameters are unsupported by this binding")
+            return capture
+        with patch("vision.camera.cv2.VideoCapture", side_effect=open_capture):
+            result = camera._open_opencv_capture()
+        self.assertIs(result, capture)
+        self.assertEqual([len(args) for args in calls], [3, 2])
+        self.assertFalse(camera._opencv_open_params_used)
+
+    def test_successful_open_parameters_are_not_overwritten_after_open(self):
+        camera = self.make_camera()
+        class FakeCapture:
+            def __init__(self):
+                self.set_calls = []
+                self.properties = {
+                    cv2.CAP_PROP_FRAME_WIDTH: 640.0,
+                    cv2.CAP_PROP_FRAME_HEIGHT: 480.0,
+                    cv2.CAP_PROP_FPS: 60.0,
+                    cv2.CAP_PROP_FOURCC: float(cv2.VideoWriter_fourcc(*"MJPG")),
+                    cv2.CAP_PROP_BUFFERSIZE: 1.0,
+                }
+            def isOpened(self): return True
+            def set(self, property_id, value):
+                self.set_calls.append((property_id, value)); return True
+            def read(self): return True, np.zeros((480, 640, 3), dtype=np.uint8)
+            def get(self, property_id): return self.properties.get(property_id, 0.0)
+            def getBackendName(self): return "DSHOW"
+            def release(self): return None
+        capture = FakeCapture()
+        camera.config = SimpleNamespace(CAMERA_FPS=60.0, PERFORMANCE=False)
+        camera.mode = "webcam"
+        camera.allow_picam_fallback = False
+        camera.cap = capture
+        camera.camera_initialized = False
+        camera.pi_mode = False
+        camera._opencv_open_params_used = True
+        camera.setup_camera()
+        self.assertEqual(capture.set_calls, [(cv2.CAP_PROP_BUFFERSIZE, 1)])
 
 
 class CameraCaptureStatusTests(unittest.TestCase):

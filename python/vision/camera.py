@@ -44,6 +44,7 @@ class Camera:
         self.reported_frame_rate = None
         self.opencv_backend_name = None
         self.opencv_fourcc = None
+        self._opencv_open_params_used = False
         self.camera_fourcc = str(getattr(self.config, "CAMERA_FOURCC", "") or "").strip().upper()
         self.camera_backend_preference = str(
             getattr(self.config, "CAMERA_OPENCV_BACKEND", "auto") or "auto"
@@ -130,8 +131,25 @@ class Camera:
                 raise
             logger.info("Using OpenCV VideoCapture")
 
+    def _build_opencv_open_params(self):
+        """Build integer VideoCapture parameters applied before backend negotiation."""
+        requested_fps = float(getattr(self.config, "CAMERA_FPS", 30.0))
+        requested_fourcc = self.camera_fourcc
+        if requested_fourcc and len(requested_fourcc) != 4:
+            raise ValueError("CAMERA_FOURCC must be empty or a four-character code")
+        params = []
+        if requested_fourcc:
+            params.extend((cv2.CAP_PROP_FOURCC, int(cv2.VideoWriter_fourcc(*requested_fourcc))))
+        params.extend((
+            cv2.CAP_PROP_FRAME_WIDTH, int(self.width),
+            cv2.CAP_PROP_FRAME_HEIGHT, int(self.height),
+        ))
+        if requested_fps > 0:
+            params.extend((cv2.CAP_PROP_FPS, int(round(requested_fps))))
+        return params
+
     def _open_opencv_capture(self):
-        """Open a USB camera using an explicit API preference with safe fallback."""
+        """Open a USB camera and request its mode during backend negotiation."""
         preference = self.camera_backend_preference
         backend_map = {
             "any": getattr(cv2, "CAP_ANY", 0),
@@ -150,14 +168,35 @@ class Camera:
         else:
             raise ValueError("CAMERA_OPENCV_BACKEND must be auto, any, dshow, or msmf")
 
+        open_params = self._build_opencv_open_params()
         attempted = []
         for name, api in candidates:
             if api is None:
                 continue
             attempted.append(name)
-            capture = cv2.VideoCapture(self.usbcam_addr, api)
+            capture = None
+            opened_with_params = False
+            try:
+                capture = cv2.VideoCapture(self.usbcam_addr, api, open_params)
+                opened_with_params = True
+            except (TypeError, ValueError, cv2.error) as exc:
+                logger.debug(
+                    "OpenCV backend %s does not accept open-time camera parameters; "
+                    "falling back to post-open property requests: %s", name, exc
+                )
+            if capture is None or not capture.isOpened():
+                if capture is not None:
+                    capture.release()
+                capture = None
+                opened_with_params = False
+                try:
+                    capture = cv2.VideoCapture(self.usbcam_addr, api)
+                except (TypeError, ValueError, cv2.error) as exc:
+                    logger.debug("Could not open USB camera with backend %s: %s", name, exc)
+                    continue
             if capture.isOpened():
                 self.opencv_backend_name = name
+                self._opencv_open_params_used = opened_with_params
                 if len(attempted) > 1:
                     logger.warning(
                         "USB camera backend fallback selected %s after %s failed",
@@ -165,6 +204,7 @@ class Camera:
                     )
                 return capture
             capture.release()
+        self._opencv_open_params_used = False
         raise RuntimeError(
             "Could not open USB camera index "
             f"{self.usbcam_addr} with OpenCV backend(s): {', '.join(attempted) or 'none'}"
@@ -318,48 +358,50 @@ class Camera:
                 
             requested_fps = float(getattr(self.config, "CAMERA_FPS", 30.0))
             requested_fourcc = self.camera_fourcc
+            if requested_fourcc and len(requested_fourcc) != 4:
+                raise ValueError("CAMERA_FOURCC must be empty or a four-character code")
+            open_params_used = bool(getattr(self, "_opencv_open_params_used", False))
             fourcc_accepted = None
             if requested_fourcc:
-                if len(requested_fourcc) != 4:
-                    raise ValueError("CAMERA_FOURCC must be empty or a four-character code")
-                try:
-                    fourcc_accepted = bool(self.cap.set(
-                        cv2.CAP_PROP_FOURCC,
-                        cv2.VideoWriter_fourcc(*requested_fourcc),
-                    ))
-                except Exception:
-                    logger.warning(
-                        "OpenCV backend could not request camera FOURCC %s",
-                        requested_fourcc,
-                        exc_info=True,
-                    )
-                    fourcc_accepted = False
-            settings_accepted = {
-                "width": bool(self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)),
-                "height": bool(self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)),
-                "fps": bool(self.cap.set(cv2.CAP_PROP_FPS, requested_fps)),
-                "buffer": bool(self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)),
-            }
+                if open_params_used:
+                    fourcc_accepted = "open-params"
+                else:
+                    try:
+                        fourcc_accepted = bool(self.cap.set(
+                            cv2.CAP_PROP_FOURCC,
+                            cv2.VideoWriter_fourcc(*requested_fourcc),
+                        ))
+                    except Exception:
+                        logger.warning(
+                            "OpenCV backend could not request camera FOURCC %s",
+                            requested_fourcc, exc_info=True,
+                        )
+                        fourcc_accepted = False
+            if open_params_used:
+                width_accepted = "open-params"
+                height_accepted = "open-params"
+                fps_accepted = "open-params"
+            else:
+                width_accepted = bool(self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width))
+                height_accepted = bool(self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height))
+                fps_accepted = bool(self.cap.set(cv2.CAP_PROP_FPS, requested_fps))
+            buffer_accepted = bool(self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1))
             self.requested_frame_rate = requested_fps
-
             for _ in range(5):
                 ret, frame = self.cap.read()
                 if ret and frame is not None:
                     self.camera_initialized = True
                     break
                 sleep(0.1)
-
             if not self.camera_initialized:
                 logger.error("Webcam test capture failed")
                 raise RuntimeError("Webcam not functioning properly")
-
             def reported_property(property_id):
                 try:
                     value = float(self.cap.get(property_id))
                     return value if value > 0 else None
                 except Exception:
                     return None
-
             try:
                 backend_name = self.cap.getBackendName()
             except Exception:
@@ -373,29 +415,23 @@ class Camera:
             self.reported_frame_rate = reported_fps
             fourcc_name = self._decode_fourcc(reported_fourcc)
             self.opencv_fourcc = fourcc_name
+            request_path = "open-params" if open_params_used else "post-open-set"
             if requested_fourcc and fourcc_name != requested_fourcc:
                 logger.warning(
                     "Camera backend %s did not negotiate requested FOURCC %s "
-                    "(set_accepted=%s, reported=%s); continuing with driver format",
+                    "(request_path=%s, request_status=%s, reported=%s); continuing with driver format",
                     self.opencv_backend_name, requested_fourcc,
-                    fourcc_accepted, fourcc_name,
+                    request_path, fourcc_accepted, fourcc_name,
                 )
             logger.info(
-                "OpenCV camera configuration: backend=%s index=%s "
-                "requested=%sx%s@%.2ffps fourcc=%s "
-                "set_accepted(fourcc=%s,width=%s,height=%s,fps=%s,buffer=%s) "
+                "OpenCV camera configuration: backend=%s index=%s requested=%sx%s@%.2ffps "
+                "fourcc=%s request_path=%s request_status(fourcc=%s,width=%s,height=%s,fps=%s,buffer=%s) "
                 "reported=%sx%s@%sfps fourcc=%s buffer=%s",
-                self.opencv_backend_name,
-                self.usbcam_addr,
-                self.width,
-                self.height,
-                requested_fps,
-                requested_fourcc or "driver-default",
+                self.opencv_backend_name, self.usbcam_addr,
+                self.width, self.height, requested_fps,
+                requested_fourcc or "driver-default", request_path,
                 fourcc_accepted if fourcc_accepted is not None else "n/a",
-                settings_accepted["width"],
-                settings_accepted["height"],
-                settings_accepted["fps"],
-                settings_accepted["buffer"],
+                width_accepted, height_accepted, fps_accepted, buffer_accepted,
                 int(reported_width) if reported_width is not None else "unknown",
                 int(reported_height) if reported_height is not None else "unknown",
                 f"{reported_fps:.2f}" if reported_fps is not None else "unknown",

@@ -179,7 +179,7 @@ its own inter-process ownership and sequence protocol.
   containment, not process-level isolation.
 - The executor rotates from the task after the last dispatched callback. A
   continuously busy early subscription must not starve later subscriptions.
-  The executor is cooperatively single-threaded; callbacks must not block.
+  The executor is cooperatively single-threaded; callbacks must not block. Physical City and Race select the `low-latency` profile by default: TopicBus readiness notifications wake this same dispatcher immediately, rather than waiting for its polling interval. This does not make callbacks concurrent or move mode/control decisions into the executor; `--middleware-profile balanced` remains available for polling-mode comparisons.
 - Node shutdown unregisters its publishers, subscriptions, services and action
   servers and clears queued messages. Topic type contracts remain registered
   while any publisher or subscriber remains; after the final topic endpoint
