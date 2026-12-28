@@ -1,4 +1,4 @@
-  <div class="stack">
+  <div class="stack" id="sim-secondary-stack" aria-label="Simulator controls and settings">
     {% if caps.simulator_backend != 'avis' %}
     <section class="panel carla-run-panel" id="carla-run-panel">
       <div class="panel-head"><div><h2>Autonomous run control</h2><p>{{ caps.simulator_backend|upper }} starts STOPPED after launch, reset or reconnect. Press Start Run to arm autonomous motion.</p></div><span class="sim-spacer"></span><span class="pill carla-run-state stopped" id="carla-run-state">STOPPED</span></div>

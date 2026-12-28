@@ -222,31 +222,68 @@ document.querySelectorAll('.left-toolbar .tool-button[title]').forEach(function(
     button.removeAttribute('title');
   }
 });
-const narrow=()=>window.matchMedia('(max-width:720px)').matches;
+const narrow=()=>window.matchMedia('(max-width:1020px)').matches;
+const drawer=workspace.querySelector('.right-panel');
+const drawerClose=document.getElementById('settings_drawer_close');
+const drawerBackdrop=document.getElementById('settings_drawer_backdrop');
 let dockIsOpen=!narrow();
 const dockVisible=()=>dockIsOpen;
-function setDock(open){
+function drawerFocusableItems(){
+  if(!drawer)return [];
+  return Array.from(drawer.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])'))
+    .filter(function(element){return element.getClientRects().length>0&&element.getAttribute('aria-hidden')!=='true';});
+}
+function setDock(open,focusOptions){
   dockIsOpen=Boolean(open);
-  const isNarrow=narrow();
-  workspace.classList.toggle('show-dock',isNarrow&&dockIsOpen);
+  const isNarrow=narrow(),drawerOpen=isNarrow&&dockIsOpen;
+  workspace.classList.toggle('show-dock',drawerOpen);
   workspace.classList.toggle('dock-hidden',!isNarrow&&!dockIsOpen);
+  document.body.classList.toggle('settings-drawer-open',drawerOpen);
   const dockText=isNarrow?(dockIsOpen?'Close Menu':'Menu'):(dockIsOpen?'Hide Panels':'Show Panels');
   const dockLabel=dockToggle.querySelector('#toggle_dock_label');if(dockLabel)dockLabel.textContent=dockText;else dockToggle.textContent=dockText;
   dockToggle.setAttribute('aria-expanded',String(dockIsOpen));
-  dockToggle.setAttribute('aria-label',isNarrow?(dockIsOpen?'Close left settings menu':'Open left settings menu'):(dockIsOpen?'Hide settings panels':'Show settings panels'));
-  const drawerBackdrop=document.getElementById('settings_drawer_backdrop');if(drawerBackdrop)drawerBackdrop.hidden=!(isNarrow&&dockIsOpen);
+  dockToggle.setAttribute('aria-label',isNarrow?(dockIsOpen?'Close settings panel':'Open settings panel'):(dockIsOpen?'Hide settings panels':'Show settings panels'));
+  if(drawer){
+    drawer.setAttribute('aria-hidden',String(isNarrow&&!dockIsOpen));
+    drawer.setAttribute('role',isNarrow?'dialog':'complementary');
+    drawer.setAttribute('aria-label','Workspace settings');
+    if(drawerOpen)drawer.setAttribute('aria-modal','true');else drawer.removeAttribute('aria-modal');
+  }
+  if(drawerBackdrop)drawerBackdrop.hidden=!drawerOpen;
   const menuDockToggle=document.querySelector('[data-action="toggle-properties"]');
   if(menuDockToggle)menuDockToggle.textContent=dockIsOpen?'Hide Panels':'Show Panels';
-  window.requestAnimationFrame(()=>{syncCameraCanvasSize();renderWorkspaceCanvas();if(typeof window.drawPrecisionOverlay==='function')window.drawPrecisionOverlay();});
+  window.requestAnimationFrame(function(){
+    syncCameraCanvasSize();renderWorkspaceCanvas();
+    if(typeof window.drawPrecisionOverlay==='function')window.drawPrecisionOverlay();
+    if(focusOptions&&focusOptions.focus&&drawerOpen){
+      const target=drawerClose||drawerFocusableItems()[0];
+      if(target&&typeof target.focus==='function')target.focus({preventScroll:true});
+    }
+    if(focusOptions&&focusOptions.restoreFocus&&isNarrow&&dockToggle)dockToggle.focus({preventScroll:true});
+  });
 }
 window.ensureStreamDockVisible=()=>setDock(true);
-dockToggle.addEventListener('click',()=>{
+dockToggle.addEventListener('click',function(){
   const open=!dockIsOpen;
-  setDock(open);
-  noteWorkspaceEvent('info',(narrow()?'Left settings menu ':'Settings dock ')+(open?'shown':'hidden'));
+  setDock(open,{focus:open&&narrow(),restoreFocus:!open&&narrow()});
+  noteWorkspaceEvent('info',(narrow()?'Settings drawer ':'Settings dock ')+(open?'shown':'hidden'));
 });
-const drawerBackdrop=document.getElementById('settings_drawer_backdrop');
-if(drawerBackdrop)drawerBackdrop.addEventListener('click',()=>{setDock(false);noteWorkspaceEvent('info','Left settings menu closed');});
+if(drawerClose)drawerClose.addEventListener('click',function(){
+  setDock(false,{restoreFocus:true});noteWorkspaceEvent('info','Settings drawer closed');
+});
+if(drawerBackdrop)drawerBackdrop.addEventListener('click',function(){
+  setDock(false,{restoreFocus:true});noteWorkspaceEvent('info','Settings drawer closed');
+});
+document.addEventListener('keydown',function(event){
+  if(!narrow()||!dockIsOpen||!drawer)return;
+  if(event.key==='Escape'){event.preventDefault();setDock(false,{restoreFocus:true});return;}
+  if(event.key!=='Tab')return;
+  const items=drawerFocusableItems();
+  if(!items.length){event.preventDefault();return;}
+  const first=items[0],last=items[items.length-1],active=document.activeElement;
+  if(event.shiftKey&&(active===first||!drawer.contains(active))){event.preventDefault();last.focus();}
+  else if(!event.shiftKey&&(active===last||!drawer.contains(active))){event.preventDefault();first.focus();}
+});
 const shortcutDialog=document.getElementById('shortcut_dialog'),shortcutClose=document.getElementById('shortcut_close'),shortcutDone=document.getElementById('shortcut_done');
 if(shortcutClose)shortcutClose.addEventListener('click',closeStreamShortcuts);
 if(shortcutDone)shortcutDone.addEventListener('click',closeStreamShortcuts);

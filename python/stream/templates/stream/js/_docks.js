@@ -27,7 +27,7 @@ function initializeResize(){
     scheduleWorkspaceSave();
   }
   handle.addEventListener('pointerdown',function(event){
-    if(window.innerWidth<721||(event.button!==0&&event.pointerType!=='touch'))return;
+    if(window.innerWidth<1021||(event.button!==0&&event.pointerType!=='touch'))return;
     active=true;
     startX=event.clientX;
     startWidth=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'))||panel.getBoundingClientRect().width;
@@ -42,7 +42,7 @@ function initializeResize(){
   handle.addEventListener('pointerup',finishResize);
   handle.addEventListener('pointercancel',finishResize);
   handle.addEventListener('keydown',function(event){
-    if(window.innerWidth<721)return;
+    if(window.innerWidth<1021)return;
     const bounds=limits();
     const current=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'))||panel.getBoundingClientRect().width;
     if(event.key==='ArrowLeft'){event.preventDefault();setWidth(current+24);scheduleWorkspaceSave();}
@@ -51,7 +51,7 @@ function initializeResize(){
     else if(event.key==='End'){event.preventDefault();setWidth(bounds.maximum);scheduleWorkspaceSave();}
   });
   window.addEventListener('resize',function(){
-    if(window.innerWidth<721)return;
+    if(window.innerWidth<1021)return;
     const saved=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'));
     if(Number.isFinite(saved))setWidth(saved);
     else announceWidth(panel.getBoundingClientRect().width);
