@@ -64,16 +64,17 @@ function initializeConsoleResize(){
   let active=false,startY=0,startHeight=178,lastExpandedHeight=178;
   function limits(){
     const mobile=window.matchMedia('(max-width: 720px)').matches;
-    const shortLandscape=window.matchMedia('(max-width: 900px) and (orientation: landscape) and (max-height: 520px)').matches;
-    const minimum=mobile?84:96;
+    const landscape=window.matchMedia('(orientation: landscape) and (max-height: 820px)').matches;
+    const shortLandscape=window.matchMedia('(orientation: landscape) and (max-height: 620px)').matches;
+    const minimum=shortLandscape?72:(landscape?84:(mobile?84:96));
     const maximum=Math.max(minimum,Math.min(
-      shortLandscape?200:(mobile?360:520),
-      window.innerHeight*(shortLandscape?0.42:(mobile?0.55:0.62)),
-      window.innerHeight-(mobile?80:120)
+      shortLandscape?190:(landscape?220:(mobile?360:520)),
+      window.innerHeight*(shortLandscape?0.42:(landscape?0.46:(mobile?0.55:0.62))),
+      window.innerHeight-(landscape?80:(mobile?80:120))
     ));
-    return {minimum:minimum,maximum:maximum,mobile:mobile};
+    return {minimum:minimum,maximum:maximum,mobile:mobile,landscape:landscape,shortLandscape:shortLandscape};
   }
-  function closedHeight(bounds){return bounds.mobile?56:52;}
+  function closedHeight(bounds){return bounds.shortLandscape?34:(bounds.landscape?38:(bounds.mobile?56:52));}
   function isOpen(){return consoleDock.classList.contains('console-open');}
   function toggleOpen(open){
     if(isOpen()!==open)toggle.click();
