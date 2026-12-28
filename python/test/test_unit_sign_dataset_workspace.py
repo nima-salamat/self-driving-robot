@@ -465,6 +465,29 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
         )
 
     def test_picamera_mode_enables_and_validates_npz_undistortion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = SignDatasetWorkspaceServer.from_options(
+                camera_mode="picam",
+                dataset_dir=temporary,
+                host="127.0.0.1",
+                port=5052,
+                fps=20,
+                camera_factory=FakeCamera,
+            )
+            try:
+                self.assertTrue(workspace.config.APPLY_CAMERA_CALIBRATION)
+                self.assertEqual(
+                    workspace.config.CAMERA_CALIBRATION_FILE,
+                    DEFAULT_CALIBRATION_REFERENCE,
+                )
+                self.assertTrue(workspace.camera_calibration_info["valid"])
+                self.assertEqual(
+                    workspace.camera_calibration_info["image_size"],
+                    [640, 480],
+                )
+            finally:
+                workspace.stop()
+
     def test_runtime_detector_loads_bundled_legacy_rtrees_model_without_training(self):
         model_path = Path(__file__).resolve().parents[1] / "assets" / "svm_model.xml"
         self.assertTrue(model_path.is_file(), f"Bundled runtime model is missing: {model_path}")
@@ -518,29 +541,6 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIsNone(workspace._test_detector_error)
                 self.assertEqual(factory.call_count, 2)
             workspace.stop()
-
-        with tempfile.TemporaryDirectory() as temporary:
-            workspace = SignDatasetWorkspaceServer.from_options(
-                camera_mode="picam",
-                dataset_dir=temporary,
-                host="127.0.0.1",
-                port=5052,
-                fps=20,
-                camera_factory=FakeCamera,
-            )
-            try:
-                self.assertTrue(workspace.config.APPLY_CAMERA_CALIBRATION)
-                self.assertEqual(
-                    workspace.config.CAMERA_CALIBRATION_FILE,
-                    DEFAULT_CALIBRATION_REFERENCE,
-                )
-                self.assertTrue(workspace.camera_calibration_info["valid"])
-                self.assertEqual(
-                    workspace.camera_calibration_info["image_size"],
-                    [640, 480],
-                )
-            finally:
-                workspace.stop()
 
     def test_webcam_mode_keeps_camera_calibration_disabled(self):
         with tempfile.TemporaryDirectory() as temporary:
