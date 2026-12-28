@@ -73,7 +73,7 @@ function initializeConsoleResize(){
     ));
     return {minimum:minimum,maximum:maximum,mobile:mobile};
   }
-  function closedHeight(bounds){return bounds.mobile?38:42;}
+  function closedHeight(bounds){return bounds.mobile?56:52;}
   function isOpen(){return consoleDock.classList.contains('console-open');}
   function toggleOpen(open){
     if(isOpen()!==open)toggle.click();

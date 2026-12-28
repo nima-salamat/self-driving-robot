@@ -19,6 +19,7 @@ class StreamMediaMixin:
             return 85
         return max(30, min(100, quality))
 
+    @_config_transaction
     def stream_quality_api(self):
         if request.method == "GET":
             return jsonify(

@@ -237,6 +237,15 @@ class StreamRuntimeMixin:
         enabled = body.get("enabled", active_enabled)
         if not isinstance(enabled, bool):
             return jsonify(success=False, message="enabled must be boolean"), 400
+        # Selecting a calibration changes the image geometry consumed by lane
+        # perception and steering. Upload/validation is harmless while moving,
+        # but activating a new calibration is a STOP-only maintenance action.
+        if run_level != "STOP":
+            return jsonify(
+                success=False,
+                message="Camera calibration can only be selected or activated while RUN_LVL=STOP.",
+                run_level=run_level,
+            ), 409
 
         try:
             path = calibration_path_from_reference(reference, require_exists=True)
@@ -365,9 +374,22 @@ class StreamRuntimeMixin:
                         raise ValueError(f"{key} must be between the camera-supported limits {float(lower):g} and {float(upper):g}")
                     controls[key] = int(round(number)) if key == "ExposureTime" else number
             before = self._full_config_snapshot()
-            previous_controls = dict(getattr(camera, "_dashboard_image_controls", {}))
+            default_controls = {
+                "ExposureTime": 10000,
+                "AnalogueGain": 6.0,
+                "AeEnable": False,
+                "AwbEnable": False,
+            }
+            raw_previous_controls = getattr(camera, "_dashboard_image_controls", default_controls)
+            if not isinstance(raw_previous_controls, dict):
+                raw_previous_controls = default_controls
+            previous_controls = {
+                key: value for key, value in raw_previous_controls.items()
+                if key in allowed and key in supported
+            }
+            controls_attempted = True
             camera.picam.set_controls(controls)
-            current = dict(getattr(camera, "_dashboard_image_controls", {}))
+            current = dict(raw_previous_controls)
             current.update(controls)
             if current.get("AeEnable") is True:
                 current.pop("ExposureTime", None)
@@ -386,10 +408,22 @@ class StreamRuntimeMixin:
             logger.info("Dashboard applied camera controls: %s", ", ".join(sorted(controls)))
             return jsonify(success=True, camera=self._camera_settings_snapshot(camera))
         except (TypeError, ValueError) as exc:
+            if locals().get("controls_attempted", False):
+                try:
+                    camera.picam.set_controls(previous_controls)
+                    setattr(camera, "_dashboard_image_controls", previous_controls)
+                except Exception:
+                    logger.exception("Could not roll back Picamera2 controls after a rejected update")
             return jsonify(success=False, message=str(exc)), 400
         except Exception:
+            if locals().get("controls_attempted", False):
+                try:
+                    camera.picam.set_controls(previous_controls)
+                    setattr(camera, "_dashboard_image_controls", previous_controls)
+                except Exception:
+                    logger.exception("Could not roll back Picamera2 controls after an unexpected failure")
             logger.exception("Failed to apply runtime Picamera2 controls")
-            return jsonify(success=False, message="camera rejected these controls"), 502
+            return jsonify(success=False, message="camera rejected these controls; previous controls were restored where possible"), 502
 
     @_config_transaction
     def processing_rate_api(self):
@@ -402,24 +436,61 @@ class StreamRuntimeMixin:
             return self._control_denied()
         if rate is None or not callable(getattr(rate, "set_target_fps", None)):
             return jsonify(success=False, message="the active runtime does not expose live processing-rate control"), 409
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or "target_fps" not in body:
+            return jsonify(success=False, message="request body must contain target_fps"), 400
         try:
             fps = float(body.get("target_fps"))
             if not math.isfinite(fps) or not 1.0 <= fps <= 60.0:
                 raise ValueError("target_fps must be between 1 and 60")
-            before = self._full_config_snapshot()
-            old_fps = float(rate.target_fps)
+        except (TypeError, ValueError, OverflowError) as exc:
+            return jsonify(success=False, message=str(exc)), 400
+
+        before = self._full_config_snapshot()
+        old_fps = float(getattr(rate, "target_fps", getattr(self.config, "TARGET_PROCESSING_FPS", fps)))
+        update_attempted = False
+
+        def restore_previous_rate():
+            if not update_attempted:
+                return
+            try:
+                rate.set_target_fps(old_fps)
+            except Exception:
+                logger.exception("Could not restore the previous processing-rate target")
+            setattr(self.config, "TARGET_PROCESSING_FPS", old_fps)
+
+        try:
+            update_attempted = True
             rate.set_target_fps(fps)
             setattr(self.config, "TARGET_PROCESSING_FPS", fps)
             if not self.save_conf_to_json():
-                rate.set_target_fps(old_fps)
-                setattr(self.config, "TARGET_PROCESSING_FPS", old_fps)
-                return jsonify(success=False, message="could not persist processing-rate change; previous rate restored"), 500
+                restore_previous_rate()
+                return jsonify(success=False, persisted=False,
+                               message="could not persist processing-rate change; previous rate restored"), 500
             self._record_config_history("before processing rate update", before)
             self._record_config_history("processing rate updated")
-            return jsonify(success=True, persisted=True, target_fps=rate.target_fps, diagnostics=rate.snapshot())
-        except (TypeError, ValueError) as exc:
-            return jsonify(success=False, message=str(exc)), 400
+            try:
+                diagnostics = rate.snapshot() if callable(getattr(rate, "snapshot", None)) else None
+            except Exception:
+                logger.exception("Processing-rate diagnostics could not be collected after a successful update")
+                diagnostics = None
+            return jsonify(
+                success=True,
+                persisted=True,
+                target_fps=getattr(rate, "target_fps", fps),
+                diagnostics=diagnostics,
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            restore_previous_rate()
+            return jsonify(success=False, persisted=False, message=str(exc)), 400
+        except Exception:
+            restore_previous_rate()
+            logger.exception("Failed to apply or persist processing-rate change")
+            return jsonify(
+                success=False,
+                persisted=False,
+                message="processing-rate change failed; previous rate restored where possible",
+            ), 502
 
     def safety_api(self):
         if request.method == "GET":

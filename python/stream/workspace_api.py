@@ -114,7 +114,14 @@ class StreamWorkspaceMixin:
         panels = workspace.get("panels", {})
         if not isinstance(panels, dict):
             raise ValueError("panels must be an object")
-        clean["panels"] = {str(key)[:80]: value for key, value in panels.items() if isinstance(value, bool)}
+        clean_panels = {}
+        for key, value in panels.items():
+            if not isinstance(key, str) or not key.strip() or len(key) > 80:
+                raise ValueError("panel keys must be non-empty strings of at most 80 characters")
+            if not isinstance(value, bool):
+                raise ValueError(f"panels.{key} must be boolean")
+            clean_panels[key] = value
+        clean["panels"] = clean_panels
         layers = workspace.get("layers", {})
         if not isinstance(layers, dict):
             raise ValueError("layers must be an object")
@@ -128,6 +135,8 @@ class StreamWorkspaceMixin:
                     raise ValueError(f"layers.{key}.visible must be boolean")
                 entry["visible"] = layer["visible"]
             if "opacity" in layer:
+                if isinstance(layer["opacity"], bool):
+                    raise ValueError(f"layers.{key}.opacity must be numeric")
                 val = float(layer["opacity"])
                 if not math.isfinite(val) or not 0 <= val <= 1:
                     raise ValueError(f"layers.{key}.opacity must be between 0 and 1")
@@ -175,7 +184,14 @@ class StreamWorkspaceMixin:
         return clean
 
     def workspace_api(self):
+        # Serialize the complete read/validate/modify/write transaction. Atomic
+        # replacement alone is insufficient: two concurrent saves could both
+        # read the same old file and silently drop one another's updates.
         filename = self._state_filename("workspace")
+        with _state_file_lock(filename):
+            return self._workspace_api_locked(filename)
+
+    def _workspace_api_locked(self, filename):
         data = self._read_json_file(filename, self._workspace_default())
         if not isinstance(data, dict):
             data = self._workspace_default()
@@ -247,11 +263,15 @@ class StreamWorkspaceMixin:
                     "refusing to overwrite saved data."
                 ),
             ), 409
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(success=False, message="request body must be a JSON object"), 400
         action = str(body.get("action", "save_workspace"))
+        if action == "save_workspace" and "workspace" not in body:
+            return jsonify(success=False, message="request body must contain workspace"), 400
         try:
             if action == "save_workspace":
-                data["workspace"] = self._sanitize_workspace(body.get("workspace", {}))
+                data["workspace"] = self._sanitize_workspace(body["workspace"])
             elif action == "save_profile":
                 name = str(body.get("name", "")).strip()
                 if not name or len(name) > 48 or not re.fullmatch(r"[A-Za-z0-9 _.-]+", name):

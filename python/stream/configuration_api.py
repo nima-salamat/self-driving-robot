@@ -425,6 +425,12 @@ class StreamConfigurationMixin:
         if "SERVO_DIRECTION" in advanced and advanced["SERVO_DIRECTION"] != getattr(self.config, "SERVO_DIRECTION", ADVANCED_VARS["SERVO_DIRECTION"]):
             if current_run_level != "STOP":
                 raise ValueError("SERVO_DIRECTION may only be changed while RUN_LVL=STOP")
+        calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
+        if any(
+            key in advanced and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in calibration_fields
+        ) and current_run_level != "STOP":
+            raise ValueError("Camera calibration may only be changed while RUN_LVL=STOP")
 
         lane_policy_tuning_keys = {
             "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
