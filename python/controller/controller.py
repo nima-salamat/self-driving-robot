@@ -745,9 +745,15 @@ class RobotController(
             return False
 
         generation = getattr(connection, "connection_generation", None)
+        mode = str(getattr(self.config, "MODE", "city")).lower()
+        front_guard_key = (
+            "CITY_FRONT_SENSOR_GUARD_ENABLED"
+            if mode == "city"
+            else "RACE_FRONT_SENSOR_GUARD_ENABLED"
+        )
         expected_front_guard = (
             generation,
-            bool(getattr(self.config, "CITY_FRONT_SENSOR_GUARD_ENABLED", True)),
+            bool(getattr(self.config, front_guard_key, mode != "city")),
         )
         expected_reverse_braking = (
             generation,
