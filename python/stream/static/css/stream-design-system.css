@@ -1801,7 +1801,8 @@
 /* Touch landscape workspace: keep quick tools beside the camera and align the
    action row into left / centered safety / right panel zones. This breakpoint
    uses any-pointer so high-DPI tablets are covered even when CSS width > 1366px. */
-@media screen and (orientation: landscape) and (max-height: 1100px) and (any-pointer: coarse) {
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
   :root {
     --landscape-header-height: 40px;
     --landscape-controls-height: 42px;
@@ -2269,7 +2270,8 @@
 }
 
 /* Extra-short touch landscape: reduce chrome but keep controls in their positions. */
-@media screen and (orientation: landscape) and (max-height: 620px) and (any-pointer: coarse) {
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 620px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 620px) {
   :root {
     --landscape-header-height: 36px;
     --landscape-controls-height: 38px;
@@ -2358,7 +2360,8 @@
 
 /* Keep the safety pair mathematically centered; the panel control is anchored
    independently to the far right so its width cannot shift STOP / RESUME. */
-@media screen and (orientation: landscape) and (max-height: 1100px) and (any-pointer: coarse) {
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
   .editor-controls {
     grid-template-columns: 44px minmax(0,1fr) 44px !important;
   }
@@ -2374,7 +2377,8 @@
     max-width: 96px !important;
   }
 }
-@media screen and (orientation: landscape) and (max-height: 620px) and (any-pointer: coarse) {
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 620px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 620px) {
   .editor-controls { grid-template-columns: 44px minmax(0,1fr) 44px !important; }
   .editor-controls #toggle_dock_btn {
     width: 88px !important;
@@ -2388,3 +2392,153 @@
 .app-menubar #ext_toggle_fullscreen .app-fullscreen-exit-icon { display: none !important; }
 .app-menubar #ext_toggle_fullscreen.is-fullscreen .app-fullscreen-enter-icon { display: none !important; }
 .app-menubar #ext_toggle_fullscreen.is-fullscreen .app-fullscreen-exit-icon { display: block !important; }
+
+
+/* Final compact-landscape override: no pointer capability assumption. */
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
+  .editor-controls {
+    display: grid !important;
+    grid-template-columns: 44px minmax(0, 1fr) 44px !important;
+    grid-template-rows: var(--landscape-controls-height, 38px) !important;
+    position: relative !important;
+    align-items: center !important;
+    justify-content: stretch !important;
+    flex: 0 0 var(--landscape-controls-height, 38px) !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: var(--landscape-controls-height, 38px) !important;
+    min-height: var(--landscape-controls-height, 38px) !important;
+    max-height: var(--landscape-controls-height, 38px) !important;
+    overflow: visible !important;
+  }
+  .editor-controls > .editor-toolbar-overflow {
+    display: block !important;
+    position: static !important;
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    justify-self: start !important;
+    align-self: center !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 36px !important;
+  }
+  .editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    padding: 0 !important;
+  }
+  .editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover {
+    display: none !important;
+  }
+  .editor-controls > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
+    display: grid !important;
+  }
+  .editor-controls > .editor-controls-right {
+    display: contents !important;
+  }
+  .editor-controls > .editor-controls-right > .editor-safety-controls {
+    display: flex !important;
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    justify-self: center !important;
+    align-self: center !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    width: max-content !important;
+    max-width: calc(100% - 8px) !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .editor-controls > .editor-controls-right > .editor-safety-controls .safety-state-icon,
+  .editor-controls > .editor-controls-right > .editor-safety-controls .safety-state-tooltip {
+    display: none !important;
+  }
+  .editor-controls #ext_software_stop,
+  .editor-controls #ext_software_resume {
+    display: inline-flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+    transform: none !important;
+  }
+  .editor-controls #toggle_dock_btn {
+    display: inline-flex !important;
+    position: absolute !important;
+    top: 50% !important;
+    right: 3px !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    justify-self: auto !important;
+    align-self: auto !important;
+    transform: translateY(-50%) !important;
+    width: 92px !important;
+    min-width: 92px !important;
+    max-width: 92px !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    max-height: 34px !important;
+    margin: 0 !important;
+    z-index: 4 !important;
+  }
+  .editor-controls #toggle_dock_label { display: inline !important; }
+  .app-menubar > .app-brand {
+    flex: 0 0 176px !important;
+    width: 176px !important;
+    min-width: 176px !important;
+    max-width: 176px !important;
+  }
+  .app-menubar > .app-brand > span:not(.app-brand-icon-shell) {
+    display: inline !important;
+    width: auto !important;
+    max-width: none !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    white-space: nowrap !important;
+  }
+}
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 620px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 620px) {
+  .editor-controls {
+    grid-template-columns: 40px minmax(0,1fr) 40px !important;
+    grid-template-rows: var(--landscape-controls-height, 34px) !important;
+  }
+  .editor-controls > .editor-toolbar-overflow,
+  .editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    max-height: 32px !important;
+  }
+  .editor-controls #ext_software_stop {
+    width: 62px !important;
+    min-width: 62px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+  }
+  .editor-controls #ext_software_resume {
+    width: 78px !important;
+    min-width: 78px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+  }
+  .editor-controls #toggle_dock_btn {
+    width: 84px !important;
+    min-width: 84px !important;
+    max-width: 84px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+  }
+}
