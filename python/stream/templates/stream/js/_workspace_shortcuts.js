@@ -187,3 +187,50 @@ function installWorkspaceKeyboardShortcuts(){
   });
 }
 
+
+
+(function initializeResponsiveEditorToolbar(){
+  const toolbar=document.getElementById('editor_toolbar_overflow');
+  if(!toolbar)return;
+  const compact=window.matchMedia('(max-width: 1180px), (orientation: landscape) and (any-pointer: coarse) and (max-height: 1100px)');
+  function sync(){
+    toolbar.open=!compact.matches;
+  }
+  sync();
+  if(typeof compact.addEventListener==='function')compact.addEventListener('change',sync);
+  else if(typeof compact.addListener==='function')compact.addListener(sync);
+})();
+
+(function initializeApplicationFullscreen(){
+  const button=document.getElementById('ext_toggle_fullscreen');
+  if(!button)return;
+  const root=document.documentElement;
+  function active(){
+    return document.fullscreenElement===root||document.webkitFullscreenElement===root;
+  }
+  function sync(){
+    const enabled=active();
+    button.classList.toggle('is-fullscreen',enabled);
+    button.setAttribute('aria-pressed',String(enabled));
+    button.setAttribute('aria-label',enabled?'Exit application fullscreen':'Enter application fullscreen');
+    button.title=enabled?'Exit application fullscreen':'Enter application fullscreen';
+  }
+  button.addEventListener('click',async function(){
+    try{
+      if(active()){
+        if(document.exitFullscreen)await document.exitFullscreen();
+        else if(document.webkitExitFullscreen)document.webkitExitFullscreen();
+        return;
+      }
+      if(root.requestFullscreen)await root.requestFullscreen({navigationUI:'hide'});
+      else if(root.webkitRequestFullscreen)root.webkitRequestFullscreen();
+      else if(typeof showToast==='function')showToast('Application fullscreen is not supported by this browser.');
+    }catch(error){
+      if(typeof showToast==='function')showToast('Could not change application fullscreen: '+(error&&error.message?error.message:'request denied'));
+    }
+    sync();
+  });
+  document.addEventListener('fullscreenchange',sync);
+  document.addEventListener('webkitfullscreenchange',sync);
+  sync();
+})();
