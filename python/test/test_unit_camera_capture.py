@@ -92,6 +92,24 @@ class CameraCaptureStatusTests(unittest.TestCase):
         self.assertIn("camera_read", stage_names)
         self.assertIn("camera_undistort", stage_names)
 
+    def test_camera_fps_uses_read_timestamp_before_postprocessing(self):
+        frame = np.full((4, 6, 3), 127, dtype=np.uint8)
+
+        class ImmediatePicamera:
+            def capture_array(self):
+                return frame
+
+        camera = self.make_camera(ImmediatePicamera())
+        clock_values = iter((0.00, 0.01, 0.03, 0.05, 0.06, 0.11))
+        with patch("vision.camera.time.monotonic", side_effect=lambda: next(clock_values)):
+            camera.capture_frame(with_resize=False)
+            camera.capture_frame(with_resize=False)
+
+        # The read-completion timestamps are 50 ms apart although post-processing
+        # completes 80 ms after the first capture call started.
+        self.assertAlmostEqual(camera.measured_frame_rate, 20.0)
+        self.assertAlmostEqual(camera.last_capture_at, 0.06)
+
     def test_failed_completed_capture_updates_last_capture_status(self):
         class EmptyPicamera:
             def capture_array(self):

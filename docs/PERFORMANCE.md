@@ -4,13 +4,13 @@
 
 The runtime has several different rates and latencies:
 
-- **Camera FPS:** measured capture-call completion cadence. With the default `in-process` backend this is loop-coupled because capture is synchronous with lane processing; only the `process` backend measures the capture worker independently of the mode loop.
+- **Camera FPS:** measured frame-acquisition cadence (timestamped immediately after the blocking camera read returns), independent of calibration/resize time. The `in-process` backend still couples that read to the mode loop; the `process` backend captures independently.
 - **Target processing FPS:** desired rate of complete perception/control cycles; default is 30 FPS when no value is saved, and an explicit `--target-fps` overrides the active mode JSON.
 - **Measured loop FPS:** what the full runtime actually achieves after perception, control, I/O and waiting.
 - **Stream display/update rate:** browser/network presentation, separate from the camera sensor and control loop.
 - **Frame/result age:** how old a camera frame or detector result is when consumed.
 
-A target is a requested scheduling rate, not a guarantee. A camera may deliver fewer frames than requested, and the loop may be slower than the camera or target when a synchronous stage is expensive.
+A target is a requested scheduling rate, not a guarantee. A camera may deliver fewer frames than requested, and the loop may be slower than the camera or target when a synchronous stage is expensive. On Windows, the default USB FourCC request is MJPG to reduce USB bandwidth; unsupported requests are detected and the driver-native format is retained. The API backend, accepted setters and negotiated format are logged at startup.
 
 ## Performance diagnostics
 
@@ -26,9 +26,12 @@ Compare p50/p95 stage latency, measured camera FPS, loop FPS, dropped/skipped fr
 
 For physical City and Race vision, pass `--performance` to enable opt-in sub-stage timings inside the lane detector. The following bounded-window metrics are collected only while performance mode is enabled; normal runs do not call the stage clocks:
 
-- `camera_read`: blocking Picamera2 `capture_array()` or OpenCV `VideoCapture.read()` (non-multiprocess capture path).
-- `camera_undistort`: camera calibration remap (non-multiprocess capture path).
-- `camera_resize`: camera output resizing (non-multiprocess capture path).
+- `camera_read`: blocking Picamera2 `capture_array()` or OpenCV `VideoCapture.read()`.
+- `camera_undistort`: camera calibration remap.
+- `camera_resize`: camera output resizing.
+- `camera_shared_publish_copy`: camera-worker copy into the reusable shared-memory slot (Process backend).
+- `camera_wait`: parent waiting for a newer camera sequence (Process backend).
+- `camera_handoff_copy`: copy from the shared-memory slot into parent-owned arrays (Process backend).
 - `lane_bev`: cached perspective-warp application (matrix-cache lookup/build is included).
 - `lane_debug_copy`: creation of the lane detector's debug image; recorded only on frames where that copy is requested.
 - `lane_roi_setup`: ROI coordinate preparation, image views and trapezoid masks.
@@ -66,6 +69,8 @@ python python/main.py --mode race --without-arduino --performance --multiprocess
 `--multiprocess-camera` selects camera isolation only. `--multiprocess` preserves the old combined camera+sign behavior. `--process-pool` is the recommended umbrella selector for camera, sign and configured auxiliary detector processes. The optional `python/runtime-execution.json` file is versioned independently from mode JSON; CLI selections override its values for the current run. See `python/runtime-execution.example.json` for the default v1 schema.
 
 When selected, the camera child owns capture/calibration/resize and publishes raw/resized frames through a fixed shared-memory latest-frame slot. Bytes do not travel through a normal multiprocessing queue, and the parent skips obsolete sequence numbers rather than creating an unbounded backlog.
+
+The mode runtime limits OpenCV's internal thread pool to `OPENCV_NUM_THREADS` (default 1) so the small lane-processing images do not oversubscribe the CPU alongside camera and ONNX workers. The value is configurable in the active mode configuration.
 
 The sign process accepts ROI requests, performs inference and publishes results. There is at most one inference in flight and at most one waiting request; stale waiting work is replaced or skipped. Process-backed City submissions are rate-limited to one every 0.75 seconds by default (and may be forced for an explicit check), instead of submitting every camera frame. This avoids keeping ONNX continuously busy when its inference time is longer than the lane loop. Detector confidence thresholds, area filters and mode safety checks remain separate and in force. The process backend defaults to one ONNX intra-op thread; raise it with `--sign-intra-op-threads N` only after benchmarking CPU contention on the target board.
 

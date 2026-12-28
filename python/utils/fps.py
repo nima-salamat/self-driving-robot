@@ -21,11 +21,19 @@ class FPS:
         self._last_performance_log = None
 
     def start(self):
+        """Start a clean measurement epoch; repeated runs must not inherit old samples."""
         now = time.monotonic()
         self._start_time = now
+        self._num_frames = 0
+        self.avg_fps = 0.0
+        self.instant_fps = 0.0
+        self.second_fps = 0.0
         self._last_frame_time = now
         self._last_period_time = None
         self._sec_start = now
+        self._sec_frames = 0
+        self._last_performance_log = None
+        self._last_print = now
         return self
 
     def loop_update(self):
@@ -119,6 +127,7 @@ class FPS:
         stage_groups = (
             ("performance camera stages", (
                 "camera_read", "camera_undistort", "camera_resize",
+                "camera_shared_publish_copy", "camera_handoff_copy",
             )),
             ("performance vision stages", (
                 "lane", "confidence", "object", "apriltag", "traffic_light",
@@ -127,7 +136,8 @@ class FPS:
                 "sign_submit", "sign_consume", "sign_latency", "sign_input_age",
             )),
             ("performance runtime stages", (
-                "camera_wait", "frame_age", "rate_wait", "debug_stream",
+                "camera_wait", "camera_handoff_total", "frame_age",
+                "rate_wait", "debug_stream",
                 "stream_encode",
             )),
         )
@@ -188,6 +198,18 @@ class FPS:
                 f"camera_alive={camera_alive}",
                 f"camera_skipped_frames={int(camera_skipped or 0)}",
             ))
+            reported_fps = getattr(camera, "reported_frame_rate", None)
+            requested_fps = getattr(camera, "requested_frame_rate", None)
+            if reported_fps is not None:
+                source_items.append(f"camera_reported_fps={float(reported_fps):.1f}")
+            if requested_fps is not None:
+                source_items.append(f"camera_requested_fps={float(requested_fps):.1f}")
+            backend_name = getattr(camera, "opencv_backend_name", None)
+            fourcc_name = getattr(camera, "opencv_fourcc", None)
+            if backend_name:
+                source_items.append(f"camera_api={str(backend_name).lower()}")
+            if fourcc_name:
+                source_items.append(f"camera_fourcc={str(fourcc_name)}")
 
         sign_worker = getattr(self.config, "sign_detector", None)
         if sign_worker is not None and callable(getattr(sign_worker, "status", None)):

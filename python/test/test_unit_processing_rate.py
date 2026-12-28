@@ -75,6 +75,18 @@ class ProcessingRateControllerTests(unittest.TestCase):
         self.assertTrue(limiter.wait_for_slot())
         self.assertAlmostEqual(limiter.last_start, clock.now)
 
+    def test_live_rate_update_resets_old_measurement_window(self):
+        clock = FakeClock()
+        limiter = ProcessingRateController(40, clock, clock.sleep)
+        limiter.wait_for_slot()
+        clock.now += 0.025
+        limiter.wait_for_slot()
+        self.assertGreater(limiter.snapshot()["achieved_fps"], 0)
+
+        limiter.set_target_fps(20)
+        self.assertEqual(limiter.snapshot()["achieved_fps"], 0.0)
+        self.assertEqual(limiter.snapshot()["cycles"], 0)
+
     def test_live_rate_update_rejects_out_of_range_values(self):
         limiter = ProcessingRateController(30)
         for rate in (0, -1, 0.5, 60.1, math.inf, math.nan):

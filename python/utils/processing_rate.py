@@ -43,6 +43,8 @@ class ProcessingRateController:
         # deliberate operator rate change.
         self._next_start = None
         self.last_wait_seconds = 0.0
+        self._starts.clear()
+        self.cycle_starts = 0
         return self.snapshot()
 
     def wait_for_slot(self, shutdown_event=None):
@@ -50,17 +52,20 @@ class ProcessingRateController:
         now = self._clock()
         deadline = self._next_start
         delay = max(0.0, deadline - now) if deadline is not None else 0.0
-        self.last_wait_seconds = delay
         if delay:
             if shutdown_event is not None:
                 if shutdown_event.wait(delay):
+                    self.last_wait_seconds = max(0.0, self._clock() - now)
                     return False
             else:
                 self._sleeper(delay)
         elif shutdown_event is not None and shutdown_event.is_set():
+            self.last_wait_seconds = max(0.0, self._clock() - now)
             return False
 
         started = self._clock()
+        # OS scheduling may overshoot the requested sleep; report elapsed wait.
+        self.last_wait_seconds = max(0.0, started - now)
         self.last_start = started
         self._next_start = started + self.interval
         self.cycle_starts += 1

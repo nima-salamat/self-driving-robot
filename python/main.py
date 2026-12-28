@@ -24,6 +24,29 @@ from modes.registry import get_mode_spec, is_simulation_mode
 import base_config
 
 
+def _configure_opencv_runtime(config):
+    """Bound OpenCV internal threads to avoid nested worker oversubscription."""
+    requested = getattr(config, "OPENCV_NUM_THREADS", 1)
+    if (
+        isinstance(requested, bool)
+        or not isinstance(requested, int)
+        or not 1 <= requested <= 32
+    ):
+        raise SystemExit("OPENCV_NUM_THREADS must be an integer between 1 and 32")
+    try:
+        import cv2
+        cv2.setNumThreads(requested)
+        actual = int(cv2.getNumThreads())
+    except Exception as exc:
+        raise SystemExit(
+            f"Could not configure OpenCV thread budget ({type(exc).__name__}: {exc})"
+        ) from None
+    print(
+        f"[Runtime] OpenCV internal threads: requested={requested} actual={actual}",
+        flush=True,
+    )
+
+
 def _install_shutdown_handlers(shutdown_event):
     def request_shutdown(signum, _frame):
         shutdown_event.set()
@@ -555,6 +578,7 @@ if __name__ == "__main__":
         level=args.log_level,
         log_dir=getattr(config, "OUTPUT_DIR", "output"),
     )
+    _configure_opencv_runtime(config)
     if os.name == "nt":
         print("[Runtime] Windows detected; Arduino is disabled by default.", flush=True)
     if bool(getattr(config, "WITHOUT_ARDUINO", False)):

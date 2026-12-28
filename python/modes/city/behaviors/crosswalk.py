@@ -31,16 +31,19 @@ class CrosswalkBehaviorMixin:
         self._crosswalk_hardcode_route_tag = None
         self._crosswalk_hardcode_route_name = None
         self._crosswalk_last_telemetry_at = now
+        without_arduino = bool(getattr(self.control, "without_arduino", False))
         self.control.record_event(
             "crosswalk_stop_started",
             {
                 "planned_duration_s": float(getattr(config_city, "CROSSWALK_SLEEP", 3.0)),
                 "last_tag": self.last_tag,
-                "stop_confirmed_by_firmware_ack": True,
+                "stop_confirmed_by_firmware_ack": not without_arduino,
+                "stop_accepted_by_virtual_controller": without_arduino,
             },
         )
         logger.info(
-            "City crosswalk detected; STOP command sent, holding for %.1f seconds",
+            "City crosswalk detected; %s STOP accepted, holding for %.1f seconds",
+            "local virtual controller" if without_arduino else "firmware",
             float(getattr(config_city, "CROSSWALK_SLEEP", 3.0)),
         )
         return True
@@ -322,6 +325,29 @@ class CrosswalkBehaviorMixin:
         # A green light grants permission but never bypasses the configured dwell.
         can_cross = elapsed >= duration and (permitted if enabled else True)
         if not can_cross or self._shutdown_requested():
+            return False
+
+        # A virtual controller has no motor, pulse counter, or MCU telemetry.
+        # Do not release the stop gate or pretend a firmware pulse route completed.
+        if bool(getattr(self.control, "without_arduino", False)):
+            self._crosswalk_hardcode_failed = True
+            self._crosswalk_hardcode_failure_reason = (
+                "Pulse route skipped because this run has no physical Arduino; "
+                "the crosswalk remains held in STOP."
+            )
+            self._maintain_crosswalk_stop()
+            logger.info(
+                "City crosswalk dwell complete; no physical Arduino is configured. "
+                "Skipping actuator route and keeping STOP latched."
+            )
+            self.control.record_event(
+                "crosswalk_maneuver_skipped",
+                {
+                    "tag": self.last_tag,
+                    "reason": "without_arduino",
+                    "motion_released": False,
+                },
+            )
             return False
 
         # The perception gate is held throughout the pedestrian dwell and any
