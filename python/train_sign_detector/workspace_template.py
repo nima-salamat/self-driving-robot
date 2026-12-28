@@ -1402,11 +1402,21 @@ function updateTrainingPanel(training){
  const running=status==="running";
  const completed=status==="completed";
  const failed=status==="failed";
- $("model_dot").className="dot "+(completed?"ok":(failed?"err":(running?"warn":"")));
+ const modelAvailable=!!training.model_available;
+ const modelType=String(training.model_type||"traffic-sign").toUpperCase();
+ $("model_dot").className="dot "+(running?"warn":(modelAvailable?"ok":(failed?"err":"")));
  $("model_state").textContent=running
   ?"Training · "+(training.phase||"Working")
-  :(completed?"SVM model ready":(failed?"Training failed":"Model not trained in this session"));
- $("model_message").textContent=training.message||"Collect labelled crops, then train the model.";
+  :(modelAvailable?(modelType+" model ready"):(failed?"Training failed":"Saved model unavailable"));
+ const defaultMessage=modelAvailable
+  ?"Loaded the saved "+modelType+" model ("+
+   String(training.model_feature_version||"legacy feature contract")+
+   "). You can use Test Mode without training again."
+  :(training.model_load_error||("No compatible saved model found at "+
+   String(training.model_path||"the runtime model path")+". Train a model to create one."));
+ $("model_message").textContent=running||completed||failed
+  ?(training.message||defaultMessage)
+  :defaultMessage;
  $("model_sample_count").innerHTML="Samples <b>"+Number(training.sample_count||0)+"</b>";
  const accuracy=training.accuracy;
  const hasAccuracy=accuracy!==null&&accuracy!==undefined&&Number.isFinite(Number(accuracy));
@@ -1446,7 +1456,10 @@ async function refreshTestStatus(){
   }
   button.disabled=(!test.available&&!testMode)||(trainingRunning&&!testMode);
   button.setAttribute("aria-pressed",testMode?"true":"false");
-  button.textContent=testMode?"Stop Test Mode":(test.available?"Start Test Mode":"Train first");
+  button.textContent=testMode?"Stop Test Mode":(test.available?"Start Test Mode":(test.model_exists?"Model unavailable":"No saved model"));
+  button.title=test.available
+   ?"Run live detection with the saved "+String(test.model_type||"traffic-sign")+" model."
+   :(test.model_load_error||("No compatible model found at "+String(test.model_path||"the runtime model path")+"; Test Mode is unavailable."));
   renderTestCandidateDiagnostics(test);
   if(testMode){
    const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
