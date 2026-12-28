@@ -45,6 +45,13 @@ from train_sign_detector.open_set import (
 )
 from train_sign_detector.dataset_store import SignDatasetStore
 from traffic_sign_detector.svm_detector import TrafficSignDetector
+from vision.apriltag import (
+    ApriltagDetector,
+    crop_debug_frame_roi,
+    merge_debug_frame_roi,
+    translate_apriltag_detections,
+)
+from utils.roi_manager import crop_image
 from train_sign_detector.workspace import (
     SignDatasetWorkspaceServer,
     _workspace_access_urls,
@@ -1629,6 +1636,152 @@ class SignCandidateNmsTests(unittest.TestCase):
             "within_class_envelope",
         })
 
+
+    def test_primary_svm_answer_is_the_largest_bounding_box(self):
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        detector.model = object()
+        detector.model_type = "svm"
+        detector.feature_version = "hs-hist-hog-clahe-v2"
+        detector.rejection_enabled = False
+        detector.rejection_calibration = None
+        detector.clahe = cv2.createCLAHE(
+            clipLimit=2.0, tileGridSize=(8, 8)
+        )
+        detector.temporal_tracking_enabled = False
+        detector._temporal_tracker = None
+        detector.count = 0
+
+        # Candidate 0 has the larger bounding box but a smaller contour area.
+        # Candidate 1 has the larger contour area; it must not win primary
+        # selection because proposal contour areas vary by proposal source.
+        candidates = [
+            {
+                "bounds": (10, 10, 90, 70),
+                "coordinate": ((10, 10), (90, 70)),
+                "crop": np.full((60, 80, 3), (0, 0, 180), dtype=np.uint8),
+                "area": 500.0,
+                "aspect_ratio": 80 / 60,
+                "solidity": 0.80,
+                "fill_ratio": 0.60,
+                "proposal_source": "color:red",
+                "proposal_score": 0.80,
+                "color_fraction": 0.60,
+                "edge_density": 0.10,
+            },
+            {
+                "bounds": (110, 10, 160, 50),
+                "coordinate": ((110, 10), (160, 50)),
+                "crop": np.full((40, 50, 3), (180, 0, 0), dtype=np.uint8),
+                "area": 1300.0,
+                "aspect_ratio": 50 / 40,
+                "solidity": 0.90,
+                "fill_ratio": 0.90,
+                "proposal_source": "color:blue",
+                "proposal_score": 0.90,
+                "color_fraction": 0.70,
+                "edge_density": 0.20,
+            },
+        ]
+        with mock.patch.object(
+            detector, "find_sign_candidates", return_value=candidates
+        ), mock.patch.object(
+            detector,
+            "_predict_features",
+            side_effect=[
+                (2, np.zeros(FEATURE_COUNT, dtype=np.float32)),
+                (3, np.zeros(FEATURE_COUNT, dtype=np.float32)),
+            ],
+        ):
+            result = detector.process_frame(
+                np.zeros((100, 180, 3), dtype=np.uint8)
+            )
+
+        self.assertEqual(len(result["detections"]), 2)
+        self.assertEqual(
+            result["primary_detection"]["coordinate"],
+            ((10, 10), (90, 70)),
+        )
+        self.assertEqual(result["coordinate"], ((10, 10), (90, 70)))
+        self.assertEqual(result["sign_type"], 2)
+        self.assertEqual(result["text"], "TURN RIGHT")
+        self.assertEqual(result["primary_detection"]["bbox_area"], 4800.0)
+        self.assertEqual(result["primary_detection"]["proposal_area"], 500.0)
+
+    def test_apriltag_ids_and_debug_boxes_keep_full_frame_roi_alignment(self):
+        from cv2 import aruco
+
+        config = SimpleNamespace(
+            AT_LEFT_ROI=0.0,
+            AT_TOP_ROI=0.0,
+            AT_RIGHT_ROI=1.0,
+            AT_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.25,
+            ST_TOP_ROI=0.20,
+            ST_RIGHT_ROI=1.0,
+            ST_BOTTOM_ROI=1.0,
+            STREAM=True,
+            DEBUG=False,
+        )
+        dictionary = aruco.getPredefinedDictionary(aruco.DICT_APRILTAG_36h11)
+        big_marker = aruco.generateImageMarker(dictionary, 23, 100)
+        small_marker = aruco.generateImageMarker(dictionary, 7, 55)
+
+        frame = np.full((300, 400, 3), 255, dtype=np.uint8)
+        frame[100:200, 210:310] = cv2.cvtColor(
+            big_marker, cv2.COLOR_GRAY2BGR
+        )
+        frame[125:180, 125:180] = cv2.cvtColor(
+            small_marker, cv2.COLOR_GRAY2BGR
+        )
+        debug_frame = frame.copy()
+
+        tag_frame = crop_image(
+            frame,
+            config.ST_TOP_ROI,
+            config.ST_BOTTOM_ROI,
+            config.ST_LEFT_ROI,
+            config.ST_RIGHT_ROI,
+        )
+        tag_debug_frame, debug_bounds = crop_debug_frame_roi(
+            debug_frame,
+            frame,
+            config,
+        )
+        detected_tags, rendered_roi, largest_tag, _local_coordinate = (
+            ApriltagDetector(config).detect(tag_frame, tag_debug_frame)
+        )
+        self.assertEqual(rendered_roi.shape[:2], tag_frame.shape[:2])
+        merge_debug_frame_roi(debug_frame, rendered_roi, debug_bounds)
+
+        source_left = int(config.ST_LEFT_ROI * frame.shape[1])
+        source_top = int(config.ST_TOP_ROI * frame.shape[0])
+        translate_apriltag_detections(
+            detected_tags,
+            offset_x=source_left,
+            offset_y=source_top,
+        )
+
+        self.assertEqual({tag["id"] for tag in detected_tags}, {7, 23})
+        self.assertEqual(largest_tag["id"], 23)
+        self.assertEqual(largest_tag["coordinate_space"], "full_frame_pixels")
+        x1, y1 = largest_tag["coordinate"][0]
+        x2, y2 = largest_tag["coordinate"][1]
+        self.assertGreaterEqual(x1, 205)
+        self.assertGreaterEqual(y1, 95)
+        self.assertLessEqual(x2, 315)
+        self.assertLessEqual(y2, 205)
+        self.assertGreater(largest_tag["bbox_area"], 5_000)
+
+        # The worker draws into a cropped debug canvas; merging it must keep
+        # the ID label and green marker outline over the actual full-frame tag.
+        self.assertFalse(np.array_equal(
+            debug_frame[100:200, 210:310],
+            frame[100:200, 210:310],
+        ))
+        self.assertTrue(any(
+            tag["coordinate"][0][0] >= 120
+            for tag in detected_tags if tag["id"] == 7
+        ))
 
     def test_temporal_tracking_can_be_disabled_for_immediate_per_frame_detections(self):
         class LabelOneModel:
