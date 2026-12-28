@@ -83,14 +83,35 @@ class TrafficSignDetector:
 
             loaded = None
             loaded_type = None
-            # SVM_load can return an empty/untrained model object for an XML
-            # file belonging to another OpenCV model family instead of raising.
-            # Always verify the loaded object before deciding that this was the
-            # correct format; the bundled svm_model.xml is a legacy RTrees model.
-            for model_type, loader in (
-                ("svm", cv2.ml.SVM_load),
-                ("rtrees", cv2.ml.RTrees_load),
-            ):
+            # The historical asset is named svm_model.xml but its OpenCV root
+            # node is opencv_ml_rtrees. Read the XML family marker before loading
+            # so OpenCV never silently interprets it as an empty SVM object.
+            try:
+                with candidate_path.open(
+                    "r",
+                    encoding="utf-8",
+                    errors="ignore",
+                ) as model_stream:
+                    model_header = model_stream.read(8192)
+            except OSError:
+                model_header = ""
+            if "opencv_ml_rtrees" in model_header:
+                loaders = (
+                    ("rtrees", cv2.ml.RTrees_load),
+                    ("svm", cv2.ml.SVM_load),
+                )
+            elif "opencv_ml_svm" in model_header:
+                loaders = (
+                    ("svm", cv2.ml.SVM_load),
+                    ("rtrees", cv2.ml.RTrees_load),
+                )
+            else:
+                loaders = (
+                    ("svm", cv2.ml.SVM_load),
+                    ("rtrees", cv2.ml.RTrees_load),
+                )
+
+            for model_type, loader in loaders:
                 try:
                     candidate = loader(str(candidate_path))
                     if candidate is None:
