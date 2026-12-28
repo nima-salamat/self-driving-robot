@@ -439,7 +439,103 @@ document.querySelectorAll('[data-console-tab]').forEach(b=>b.addEventListener('c
   }
   updatePythonLogPolling();
 }));
-document.querySelectorAll('.menu-group').forEach(m=>m.addEventListener('toggle',()=>{if(m.open)document.querySelectorAll('.menu-group').forEach(o=>{if(o!==m)o.open=false;});}));document.addEventListener('click',e=>{if(!e.target.closest('.menu-group'))document.querySelectorAll('.menu-group').forEach(m=>m.open=false);});
+(function installResponsiveTopMenuPortals(){
+  const selector='.app-menubar .menu-group[data-menu-id]';
+  const menus=()=>Array.from(document.querySelectorAll(selector));
+  const isMobile=()=>window.matchMedia('(max-width:720px)').matches;
+
+  function positionPortal(owner){
+    const portal=owner&&owner.__streamMenuPortal;
+    const summary=owner&&owner.querySelector(':scope > summary');
+    const bar=document.querySelector('.app-menubar');
+    if(!portal||!summary||!bar)return;
+    const rect=summary.getBoundingClientRect();
+    const barRect=bar.getBoundingClientRect();
+    const viewportWidth=Math.max(240,document.documentElement.clientWidth||window.innerWidth);
+    const viewportHeight=Math.max(120,window.innerHeight);
+    const width=Math.min(340,Math.max(180,viewportWidth-20));
+    const maxLeft=Math.max(10,viewportWidth-width-10);
+    const left=Math.max(10,Math.min(rect.left,maxLeft));
+    const top=Math.max(barRect.bottom+5,rect.bottom+5);
+    const maxHeight=Math.max(120,Math.min(520,viewportHeight-top-10,viewportHeight*.7));
+    portal.style.left=Math.round(left)+'px';
+    portal.style.top=Math.round(top)+'px';
+    portal.style.width=Math.round(width)+'px';
+    portal.style.maxHeight=Math.round(maxHeight)+'px';
+    const dropdown=owner.__streamMenuDropdown;
+    if(dropdown)dropdown.style.maxHeight=Math.round(maxHeight)+'px';
+  }
+
+  function restorePortal(owner){
+    const portal=owner&&owner.__streamMenuPortal;
+    const dropdown=owner&&owner.__streamMenuDropdown;
+    if(!portal)return;
+    const summary=owner.querySelector(':scope > summary');
+    if(dropdown&&summary&&dropdown.parentNode===portal){
+      owner.insertBefore(dropdown,summary.nextSibling);
+    }
+    portal.remove();
+    owner.__streamMenuPortal=null;
+    owner.__streamMenuDropdown=null;
+  }
+
+  function attachPortal(owner){
+    if(!owner||!owner.open||!isMobile()||owner.__streamMenuPortal)return;
+    const dropdown=owner.querySelector(':scope > .menu-dropdown');
+    const summary=owner.querySelector(':scope > summary');
+    if(!dropdown||!summary||!document.body)return;
+    const portal=document.createElement('div');
+    portal.className='menu-group stream-menu-portal';
+    portal.dataset.menuId=owner.dataset.menuId||'';
+    portal.setAttribute('open','');
+    Object.defineProperty(portal,'open',{
+      configurable:true,
+      get(){return owner.open;},
+      set(value){owner.open=Boolean(value);}
+    });
+    owner.__streamMenuDropdown=dropdown;
+    owner.__streamMenuPortal=portal;
+    portal.appendChild(dropdown);
+    portal.addEventListener('click',event=>{
+      if(event.target.closest('button'))owner.open=false;
+    });
+    document.body.appendChild(portal);
+    positionPortal(owner);
+  }
+
+  function syncMenu(owner){
+    if(!owner)return;
+    if(owner.open){
+      menus().forEach(other=>{if(other!==owner&&other.open)other.open=false;});
+      if(isMobile())attachPortal(owner);
+      else restorePortal(owner);
+    }else{
+      restorePortal(owner);
+    }
+  }
+
+  menus().forEach(menu=>menu.addEventListener('toggle',()=>syncMenu(menu)));
+
+  document.addEventListener('click',event=>{
+    if(event.target.closest(selector)||event.target.closest('.stream-menu-portal'))return;
+    menus().forEach(menu=>{if(menu.open)menu.open=false;});
+  });
+
+  function refreshOpenMenus(){
+    menus().forEach(menu=>{
+      if(!menu.open){restorePortal(menu);return;}
+      if(isMobile())attachPortal(menu);
+      else restorePortal(menu);
+      positionPortal(menu);
+    });
+  }
+  window.addEventListener('resize',refreshOpenMenus,{passive:true});
+  window.addEventListener('orientationchange',refreshOpenMenus,{passive:true});
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',refreshOpenMenus,{passive:true});
+    window.visualViewport.addEventListener('scroll',refreshOpenMenus,{passive:true});
+  }
+})();
 const consolePause=document.getElementById('console_pause');if(consolePause)consolePause.addEventListener('change',()=>{workspaceConsolePaused=consolePause.checked;updatePythonLogPolling();if(!workspaceConsolePaused&&consoleTab!=='arduino')renderWorkspaceEventLog(consoleTab);});
 function setTool(tool){if(tool==='pan'&&workspaceViewLocked){showToast('View is locked. Unlock it to pan.');tool='select';}workspaceTool=tool==='pan'?'pan':'select';document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tool===workspaceTool)));canvas.style.cursor=workspaceTool==='pan'?'grab':'default';noteWorkspaceEvent('info',workspaceTool==='pan'?'Hand / Pan tool selected':'Select / Edit ROI tool selected');if(typeof window.onStreamWorkspaceToolChanged==='function')window.onStreamWorkspaceToolChanged(workspaceTool);}
 window.setStreamWorkspaceTool=setTool;

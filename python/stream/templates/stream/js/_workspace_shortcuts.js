@@ -88,9 +88,12 @@ function openTopMenu(menuId){
   const menu=document.querySelector('.app-menubar .menu-group[data-menu-id="'+menuId+'"]');
   if(!menu)return;
   document.querySelectorAll('.app-menubar .menu-group').forEach(function(item){item.open=item===menu;});
-  const first=menu.querySelector('.menu-dropdown button:not(:disabled)');
-  const summary=menu.querySelector(':scope > summary');
-  if(first)first.focus();else if(summary)summary.focus();
+  window.requestAnimationFrame(function(){
+    const dropdown=menu.__streamMenuDropdown||menu.querySelector(':scope > .menu-dropdown');
+    const first=dropdown&&dropdown.querySelector('button:not(:disabled)');
+    const summary=menu.querySelector(':scope > summary');
+    if(first)first.focus();else if(summary)summary.focus();
+  });
 }
 function installWorkspaceKeyboardShortcuts(){
   const menuKeyMap={KeyF:'file',KeyE:'edit',KeyV:'view',KeyT:'tools',KeyH:'help'};
@@ -118,8 +121,13 @@ function installWorkspaceKeyboardShortcuts(){
         return;
       }
       if(event.key==='Escape'){
-        event.preventDefault();event.stopPropagation();menu.open=false;
-        const summary=menu.querySelector(':scope > summary');if(summary)summary.focus();
+        event.preventDefault();event.stopPropagation();
+        const owner=menu.classList.contains('stream-menu-portal')
+          ?document.querySelector('.app-menubar .menu-group[data-menu-id="'+menu.dataset.menuId+'"]')
+          :menu;
+        if(owner)owner.open=false;
+        const summary=owner&&owner.querySelector(':scope > summary');
+        if(summary)summary.focus();
         return;
       }
     }
