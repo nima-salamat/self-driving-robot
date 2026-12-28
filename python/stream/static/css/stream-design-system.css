@@ -3531,3 +3531,59 @@ select[multiple] {
     box-sizing: border-box !important;
   }
 }
+
+
+/* Shortened quick-access rail: keep every tool button inside its frame.
+   The rail becomes its own vertical scroll area; children keep their target
+   size and continue below the visible edge instead of painting outside it. */
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
+  .workspace-main > .left-toolbar {
+    box-sizing: border-box !important;
+    align-self: stretch !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: 100% !important;
+    flex-wrap: nowrap !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin !important;
+    scrollbar-color: #47647c rgba(8, 17, 27, .45) !important;
+    scroll-padding-block: 6px;
+  }
+  .workspace-main > .left-toolbar > * {
+    flex-shrink: 0 !important;
+    min-height: 0;
+  }
+  .workspace-main > .left-toolbar > .tool-button,
+  .workspace-main > .left-toolbar > .view-lock-button,
+  .workspace-main > .left-toolbar > [data-action="toggle-console"] {
+    flex-shrink: 0 !important;
+    position: relative !important;
+    z-index: auto !important;
+  }
+  .workspace-main > .left-toolbar::-webkit-scrollbar { width: 5px; }
+  .workspace-main > .left-toolbar::-webkit-scrollbar-thumb {
+    border-radius: 6px;
+    background: #47647c;
+  }
+  .workspace-main > .left-toolbar::-webkit-scrollbar-track {
+    background: rgba(8, 17, 27, .45);
+  }
+}
+
+/* In the short-landscape horizontal layout, scroll the row rather than
+   allowing fixed-width buttons to shrink or overlap when space is limited. */
+@media screen and (min-width: 721px) and (max-height: 680px) {
+  .workspace-main > .left-toolbar {
+    min-width: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    flex-wrap: nowrap !important;
+    scrollbar-width: thin;
+    overscroll-behavior-x: contain;
+  }
+  .workspace-main > .left-toolbar > * { flex-shrink: 0 !important; }
+}
