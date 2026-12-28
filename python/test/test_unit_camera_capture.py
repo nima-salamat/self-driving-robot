@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import Mock
 from collections import deque
 from types import SimpleNamespace
 from pathlib import Path
@@ -71,6 +72,25 @@ class CameraCaptureStatusTests(unittest.TestCase):
         self.assertTrue(camera.last_capture_valid)
         self.assertEqual(camera.frame_sequence, 8)
         np.testing.assert_array_equal(result["frames"][0], frame)
+
+    def test_capture_read_stage_is_recorded_when_performance_is_enabled(self):
+        class ImmediatePicamera:
+            def capture_array(self):
+                return np.full((4, 6, 3), 127, dtype=np.uint8)
+
+        metrics = Mock()
+        camera = self.make_camera(ImmediatePicamera())
+        camera.config.PERFORMANCE = True
+        camera.config.runtime_metrics = metrics
+
+        frames = camera.capture_frame(with_resize=False)
+
+        self.assertIsNotNone(frames[0])
+        stage_names = [
+            call.args[0] for call in metrics.record_stage.call_args_list
+        ]
+        self.assertIn("camera_read", stage_names)
+        self.assertIn("camera_undistort", stage_names)
 
     def test_failed_completed_capture_updates_last_capture_status(self):
         class EmptyPicamera:

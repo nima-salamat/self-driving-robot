@@ -117,6 +117,9 @@ class FPS:
         # Keep stage distributions on separate lines so the periodic output is
         # useful on the Pi without producing one oversized log entry.
         stage_groups = (
+            ("performance camera stages", (
+                "camera_read", "camera_undistort", "camera_resize",
+            )),
             ("performance vision stages", (
                 "lane", "confidence", "object", "apriltag", "traffic_light",
             )),

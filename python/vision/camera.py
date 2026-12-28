@@ -40,6 +40,9 @@ class Camera:
         self.consecutive_failures = 0
         self.requested_frame_rate = None
         self.measured_frame_rate = None
+        self.reported_frame_rate = None
+        self.opencv_backend_name = None
+        self.opencv_fourcc = None
         self._capture_timestamps = deque(maxlen=120)
         self.last_capture_duration_ms = None
         self.frame_sequence = 0
@@ -236,24 +239,78 @@ class Camera:
                 logger.error("Failed to open webcam (index 0)")
                 raise RuntimeError("No webcam detected.")
                 
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-            self.cap.set(
-                cv2.CAP_PROP_FPS,
-                float(getattr(self.config, "CAMERA_FPS", 30.0)),
-            )
-            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            
-            for _ in range(5): 
+            requested_fps = float(getattr(self.config, "CAMERA_FPS", 30.0))
+            settings_accepted = {
+                "width": bool(self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)),
+                "height": bool(self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)),
+                "fps": bool(self.cap.set(cv2.CAP_PROP_FPS, requested_fps)),
+                "buffer": bool(self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)),
+            }
+            self.requested_frame_rate = requested_fps
+
+            for _ in range(5):
                 ret, frame = self.cap.read()
                 if ret and frame is not None:
                     self.camera_initialized = True
                     break
                 sleep(0.1)
-            
+
             if not self.camera_initialized:
                 logger.error("Webcam test capture failed")
                 raise RuntimeError("Webcam not functioning properly")
+
+            def reported_property(property_id):
+                try:
+                    value = float(self.cap.get(property_id))
+                    return value if value > 0 else None
+                except Exception:
+                    return None
+
+            try:
+                backend_name = self.cap.getBackendName()
+            except Exception:
+                backend_name = "unknown"
+            reported_width = reported_property(cv2.CAP_PROP_FRAME_WIDTH)
+            reported_height = reported_property(cv2.CAP_PROP_FRAME_HEIGHT)
+            reported_fps = reported_property(cv2.CAP_PROP_FPS)
+            reported_fourcc = reported_property(cv2.CAP_PROP_FOURCC)
+            reported_buffer = reported_property(cv2.CAP_PROP_BUFFERSIZE)
+            self.opencv_backend_name = str(backend_name or "unknown")
+            self.reported_frame_rate = reported_fps
+            fourcc_name = "unknown"
+            if reported_fourcc is not None:
+                fourcc_code = int(reported_fourcc)
+                if fourcc_code > 0:
+                    decoded = "".join(
+                        chr((fourcc_code >> (8 * index)) & 0xFF)
+                        for index in range(4)
+                    )
+                    fourcc_name = (
+                        decoded
+                        if all(character.isprintable() for character in decoded)
+                        else f"0x{fourcc_code:08X}"
+                    )
+            self.opencv_fourcc = fourcc_name
+            logger.info(
+                "OpenCV camera configuration: backend=%s index=%s "
+                "requested=%sx%s@%.2ffps "
+                "set_accepted(width=%s,height=%s,fps=%s,buffer=%s) "
+                "reported=%sx%s@%sfps fourcc=%s buffer=%s",
+                self.opencv_backend_name,
+                self.usbcam_addr,
+                self.width,
+                self.height,
+                requested_fps,
+                settings_accepted["width"],
+                settings_accepted["height"],
+                settings_accepted["fps"],
+                settings_accepted["buffer"],
+                int(reported_width) if reported_width is not None else "unknown",
+                int(reported_height) if reported_height is not None else "unknown",
+                f"{reported_fps:.2f}" if reported_fps is not None else "unknown",
+                fourcc_name,
+                int(reported_buffer) if reported_buffer is not None else "unknown",
+            )
     
     def get_frame_rate_limits(self):
         if getattr(self, "_shared_capture", None) is not None:
@@ -425,17 +482,21 @@ class Camera:
             return finish(frame, frame_resized, False)
 
         try:
-            if self.pi_mode:
-                frame = self.picam.capture_array()
+            read_started = start_stage(profile_metrics)
+            try:
+                if self.pi_mode:
+                    frame = self.picam.capture_array()
+                else:
+                    ret, frame = self.cap.read()
+            finally:
+                record_stage(profile_metrics, "camera_read", read_started)
 
+            if self.pi_mode:
                 if frame is None or frame.size == 0:
                     logger.warning("Picamera2 returned empty frame")
                     self.consecutive_failures += 1
                     return finish(frame, frame_resized, False)
-
             else:
-                ret, frame = self.cap.read()
-
                 if not ret or frame is None:
                     logger.warning("OpenCV camera returned no frame")
                     self.consecutive_failures += 1

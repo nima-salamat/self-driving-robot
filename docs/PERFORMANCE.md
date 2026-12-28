@@ -4,7 +4,7 @@
 
 The runtime has several different rates and latencies:
 
-- **Camera FPS:** measured frame delivery from the configured camera backend.
+- **Camera FPS:** measured capture-call completion cadence. With the default `in-process` backend this is loop-coupled because capture is synchronous with lane processing; only the `process` backend measures the capture worker independently of the mode loop.
 - **Target processing FPS:** desired rate of complete perception/control cycles; default is 30 FPS when no value is saved, and an explicit `--target-fps` overrides the active mode JSON.
 - **Measured loop FPS:** what the full runtime actually achieves after perception, control, I/O and waiting.
 - **Stream display/update rate:** browser/network presentation, separate from the camera sensor and control loop.
@@ -26,6 +26,7 @@ Compare p50/p95 stage latency, measured camera FPS, loop FPS, dropped/skipped fr
 
 For physical City and Race vision, pass `--performance` to enable opt-in sub-stage timings inside the lane detector. The following bounded-window metrics are collected only while performance mode is enabled; normal runs do not call the stage clocks:
 
+- `camera_read`: blocking Picamera2 `capture_array()` or OpenCV `VideoCapture.read()` (non-multiprocess capture path).
 - `camera_undistort`: camera calibration remap (non-multiprocess capture path).
 - `camera_resize`: camera output resizing (non-multiprocess capture path).
 - `lane_bev`: cached perspective-warp application (matrix-cache lookup/build is included).
@@ -40,7 +41,7 @@ These stages are nested within the existing `lane` timing and must not be added 
 
 The lane sub-stage timings describe the classical Hough path. They are not emitted when Race returns early through its ML lane detector or when City selects the separate `blsf-beta` detector; use the aggregate `lane` timer for those detector paths. A missing sub-stage or a metric with `count: 0` means that no samples were collected for that path (for example, no debug copy was requested or no valid crosswalk ROI was available), not that the stage took zero milliseconds.
 
-Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtime details. In camera-multiprocessing mode, undistortion and resize execute in the capture worker and remain included in the aggregate `camera` timing; the two fine-grained camera timers are currently emitted by the non-multiprocess path only.
+Open Stream → Runtime & Performance and inspect `metrics.timing` in the runtime details. OpenCV startup logs also report the requested camera mode, the `VideoCapture` backend, whether each property setter was accepted, and the width/height/FPS/FourCC/buffer values reported back by the driver. These reported properties describe the driver's negotiated configuration; compare them with worker-measured capture cadence rather than treating the reported FPS as proof of delivered FPS. In camera-multiprocessing mode, read, undistortion and resize execute in the capture worker and remain included in the aggregate `camera` timing; fine-grained camera stage timers are currently emitted by the non-multiprocess path only.
 
 City Stream is demand-driven and separate from the control cadence. When `--stream` is used without `--debug`, the CLI disables the inherited local DEBUG renderer so preview work stays on its low-priority background thread; `--debug` explicitly opts back into local debug visualization. The renderer publishes at 2 FPS by default, keeps a one-frame queue, and stops preparing overlays when the browser has not requested a frame for 2.5 seconds. The Stream settings control the browser refresh rate; the producer cap is `STREAM_PREVIEW_FPS` in `modes/city/config_city.py` (valid runtime range 1..8.3). Compare `debug_stream` (overlay/render work) with `stream_encode` (server-side JPEG encoding) before increasing the preview rate. A closed dashboard should contribute no recurring City preview-render work.
 
