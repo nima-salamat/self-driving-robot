@@ -1123,19 +1123,38 @@ class SignDatasetWorkspaceServer:
                 ), 400
             try:
                 with self._training_lock:
-                    start_index = self.store.set_start_index(payload["start_index"])
+                    training_thread = self._training_thread
+                    if training_thread is not None and training_thread.is_alive():
+                        return jsonify(
+                            success=False,
+                            message="Image numbering cannot be changed while SVM training is running.",
+                        ), 409
+                    start_index, renamed_count = self.store.apply_start_index(
+                        payload["start_index"]
+                    )
+                    self._invalidate_folder_snapshot()
+            except FileExistsError as exc:
+                return jsonify(success=False, message=str(exc)), 409
             except ValueError as exc:
                 return jsonify(success=False, message=str(exc)), 400
             except OSError as exc:
-                logger.exception("Could not save traffic-sign collector settings")
+                logger.exception("Could not apply traffic-sign collector numbering")
                 return jsonify(
                     success=False,
-                    message=f"Could not save collector settings: {exc}",
+                    message=f"Could not apply image numbering: {exc}",
                 ), 500
+            next_index = start_index + renamed_count
             return jsonify(
                 success=True,
-                message=f"New image numbering will start at {start_index} or the next available number.",
-                settings={"start_index": start_index},
+                message=(
+                    f"Renumbered {renamed_count} existing images starting at "
+                    f"{start_index}. New captures will continue at {next_index}."
+                ),
+                settings={
+                    "start_index": start_index,
+                    "renumbered_count": renamed_count,
+                    "next_index": next_index,
+                },
             )
 
         @app.get("/api/dataset/export.zip")
