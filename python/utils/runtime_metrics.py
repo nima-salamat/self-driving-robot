@@ -18,7 +18,8 @@ class RuntimeMetrics:
         "confidence", "sign_submit", "sign_consume",
         "sign_latency", "sign_input_age",
         "object", "apriltag", "traffic_light", "debug_stream", "stream_encode",
-        "camera_wait", "frame_age", "rate_wait",
+        "camera_wait", "camera_handoff_copy", "camera_handoff_total",
+        "camera_shared_publish_copy", "frame_age", "rate_wait",
     )
 
     def __init__(self, window_size=DEFAULT_WINDOW_SIZE):
