@@ -1,10 +1,33 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from utils.fps import FPS
 from modes.city import city as city_module
 
 
 class CityFpsReportingTests(unittest.TestCase):
+    def test_fps_start_resets_previous_run_counters(self):
+        fps = FPS()
+        fps._num_frames = 99
+        fps.avg_fps = 98.0
+        fps.instant_fps = 97.0
+        fps.second_fps = 96.0
+        fps._sec_frames = 95
+        fps._last_performance_log = 12.0
+
+        with patch("utils.fps.time.monotonic", return_value=42.0):
+            fps.start()
+
+        self.assertEqual(fps._num_frames, 0)
+        self.assertEqual(fps.avg_fps, 0.0)
+        self.assertEqual(fps.instant_fps, 0.0)
+        self.assertEqual(fps.second_fps, 0.0)
+        self.assertEqual(fps._sec_frames, 0)
+        self.assertIsNone(fps._last_period_time)
+        self.assertIsNone(fps._last_performance_log)
+        self.assertEqual(fps._start_time, 42.0)
+        self.assertEqual(fps._last_print, 42.0)
+
     def test_fps_counter_still_prints_when_run_level_is_stop(self):
         robot = city_module.Robot.__new__(city_module.Robot)
         robot.fps = Mock()

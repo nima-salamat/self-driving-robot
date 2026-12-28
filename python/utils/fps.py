@@ -130,7 +130,9 @@ class FPS:
                 "camera_shared_publish_copy", "camera_handoff_copy",
             )),
             ("performance vision stages", (
-                "lane", "confidence", "object", "apriltag", "traffic_light",
+                "lane", "lane_bev", "lane_debug_copy", "lane_roi_setup",
+                "lane_preprocess", "lane_crosswalk", "lane_select", "lane_tracking",
+                "confidence", "object", "apriltag", "traffic_light",
             )),
             ("performance sign stages", (
                 "sign_submit", "sign_consume", "sign_latency", "sign_input_age",
