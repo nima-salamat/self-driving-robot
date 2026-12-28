@@ -3508,3 +3508,26 @@ select[multiple] {
 .bottom-console.console-open {
   max-height: min(66.6667dvh, calc(100dvh - 80px)) !important;
 }
+
+
+/* Keep the expanded Event Console inside the camera column in landscape.
+   The quick-access rail occupies its own grid track; anchoring the console to
+   the workspace and offsetting it by that track prevents the overlay from
+   painting over the tool buttons while the resize grip is dragged. */
+@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
+       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
+  .workspace-main {
+    position: relative !important;
+  }
+  .workspace-main > .left-toolbar {
+    position: relative !important;
+    z-index: 91 !important;
+  }
+  .workspace-main > .bottom-console.console-open {
+    left: calc(var(--landscape-toolbar-width, 38px) + 4px) !important;
+    right: 0 !important;
+    width: auto !important;
+    max-width: calc(100% - var(--landscape-toolbar-width, 38px) - 4px) !important;
+    box-sizing: border-box !important;
+  }
+}
