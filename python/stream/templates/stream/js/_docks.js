@@ -67,11 +67,11 @@ function initializeConsoleResize(){
     const landscape=window.matchMedia('(orientation: landscape) and (max-height: 820px)').matches;
     const shortLandscape=window.matchMedia('(orientation: landscape) and (max-height: 620px)').matches;
     const minimum=shortLandscape?72:(landscape?84:(mobile?84:96));
-    const maximum=Math.max(minimum,Math.min(
-      shortLandscape?190:(landscape?220:(mobile?360:520)),
-      window.innerHeight*(shortLandscape?0.42:(landscape?0.46:(mobile?0.55:0.62))),
-      window.innerHeight-(landscape?80:(mobile?80:120))
-    ));
+    const viewportHeight=Math.max(1,window.innerHeight||document.documentElement.clientHeight||1);
+    const reservedHeight=(landscape||mobile)?80:120;
+    /* Let the console use roughly two thirds of the available viewport.
+       Keep the small-screen reserve for the workspace controls/status area. */
+    const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight));
     return {minimum:minimum,maximum:maximum,mobile:mobile,landscape:landscape,shortLandscape:shortLandscape};
   }
   function closedHeight(bounds){return bounds.shortLandscape?34:(bounds.landscape?38:(bounds.mobile?56:52));}

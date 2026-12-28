@@ -50,9 +50,12 @@ function adjustSettingsPanelWidth(direction){
 }
 function consoleResizeLimits(){
   const mobile=window.matchMedia('(max-width: 720px)').matches;
-  const shortLandscape=window.matchMedia('(max-width: 900px) and (orientation: landscape) and (max-height: 520px)').matches;
-  const minimum=mobile?84:96;
-  const maximum=Math.max(minimum,Math.min(shortLandscape?200:(mobile?360:520),window.innerHeight*(shortLandscape?0.42:(mobile?0.55:0.62)),window.innerHeight-(mobile?80:120)));
+  const landscape=window.matchMedia('(orientation: landscape) and (max-height: 820px)').matches;
+  const shortLandscape=window.matchMedia('(orientation: landscape) and (max-height: 620px)').matches;
+  const minimum=shortLandscape?72:(landscape?84:(mobile?84:96));
+  const viewportHeight=Math.max(1,window.innerHeight||document.documentElement.clientHeight||1);
+  const reservedHeight=(landscape||mobile)?80:120;
+  const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight));
   return {minimum:minimum,maximum:maximum};
 }
 function changeConsoleHeight(direction){

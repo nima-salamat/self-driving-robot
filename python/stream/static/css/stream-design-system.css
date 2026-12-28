@@ -3500,3 +3500,11 @@ select[multiple] {
 @media(prefers-reduced-motion:reduce) {
   .stream-select-popup,.stream-select-trigger,.stream-select-arrow,.stream-select-option { animation:none!important; transition:none!important; }
 }
+
+
+/* Event Console open height: one consistent limit across desktop, tablet and
+   mobile. Resize logic uses the same two-thirds rule; this final override wins
+   over earlier legacy landscape/mobile caps (185px, 220px, 360px, 520px). */
+.bottom-console.console-open {
+  max-height: min(66.6667dvh, calc(100dvh - 80px)) !important;
+}
