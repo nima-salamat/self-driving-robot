@@ -21,6 +21,7 @@ from train_sign_detector.classification import (
 )
 from train_sign_detector.labels import SIGN_LABELS, SIGN_NAMES
 from train_sign_detector.open_set import classify_with_envelope, load_calibration
+from traffic_sign_detector.area_filter import bounding_box_area
 from traffic_sign_detector.temporal_tracker import TemporalSignTracker
 
 
@@ -731,6 +732,7 @@ class TrafficSignDetector:
         empty_result = {
             "coordinate": None, "binary_mask": None, "sign_type": -1,
             "confidence": None, "text": "", "detections": [],
+            "primary_detection": None,
             "candidate_count": 0, "rejected_count": 0, "duplicate_count": 0,
             "pending_count": 0,
             "candidate_diagnostics": [],
@@ -876,9 +878,15 @@ class TrafficSignDetector:
                     if item["sign_type"] == 1:
                         unconfirmed_stop_candidate = True
                     continue
+                box_area = bounding_box_area(item["coordinate"]) or 0.0
                 detections.append({
                     "coordinate": item["coordinate"], "sign_type": item["sign_type"],
-                    "text": diagnostic["predicted_text"], "area": diagnostic["area"],
+                    "text": diagnostic["predicted_text"],
+                    # "area" is the user-visible detection-box area. Keep the
+                    # proposal contour's area separately for diagnostics only.
+                    "area": float(box_area),
+                    "bbox_area": float(box_area),
+                    "proposal_area": float(diagnostic["area"]),
                     "novelty_ratio": diagnostic["distance_ratio"],
                     "track_id": state["track_id"], "temporal_hits": state["hits"],
                 })
@@ -895,9 +903,13 @@ class TrafficSignDetector:
                     "temporal_confirmed": False,
                     "temporal_status": "disabled",
                 })
+                box_area = bounding_box_area(item["coordinate"]) or 0.0
                 detections.append({
                     "coordinate": item["coordinate"], "sign_type": item["sign_type"],
-                    "text": diagnostic["predicted_text"], "area": diagnostic["area"],
+                    "text": diagnostic["predicted_text"],
+                    "area": float(box_area),
+                    "bbox_area": float(box_area),
+                    "proposal_area": float(diagnostic["area"]),
                     "novelty_ratio": diagnostic["distance_ratio"],
                     "track_id": None, "temporal_hits": 0,
                 })
@@ -938,7 +950,14 @@ class TrafficSignDetector:
 
         full_mask = np.zeros(original_image.shape[:2], dtype=np.uint8)
         full_mask[top_y:bottom_y, :] = binary_mask
-        primary = max(detections, key=lambda item: item["area"]) if detections else None
+        # Multiple accepted windows may describe the same or different signs.
+        # The public one-sign answer is always the largest actual bounding box,
+        # never the largest contour proposal (those areas are not comparable
+        # across colour and edge proposal sources).
+        primary = (
+            max(detections, key=lambda item: item["bbox_area"])
+            if detections else None
+        )
         return {
             "coordinate": primary["coordinate"] if primary else None,
             "binary_mask": full_mask,
@@ -946,6 +965,7 @@ class TrafficSignDetector:
             "confidence": None,
             "text": primary["text"] if primary else "",
             "detections": detections,
+            "primary_detection": dict(primary) if primary else None,
             "candidate_count": len(candidates),
             "rejected_count": sum(1 for item in candidate_diagnostics if not item["open_set_accepted"]),
             "duplicate_count": sum(
