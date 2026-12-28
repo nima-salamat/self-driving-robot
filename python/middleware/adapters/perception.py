@@ -767,10 +767,7 @@ class PhysicalPerceptionPipeline:
                 raw_topic="~/image_raw",
                 resized_topic="~/image_resized",
                 qos=self.frame_qos,
-                # Each capture returns fresh, owned arrays. FrameLease retains
-                # them until every subscriber releases the image message.
-                copy_payload=False,
-                on_buffer_released=lambda _frame: None,
+                copy_payload=True,
             )
             # The mode waits on a correlated response for this exact frame.
             # Do not let the generic topic queue silently discard a 100-250 ms

@@ -21,7 +21,20 @@ _CAPTURE_MS, _PI_MODE, _INITIALIZED, _MIN_FPS, _MAX_FPS = range(5, 10)
 _READ_MS, _UNDISTORT_MS, _RESIZE_MS, _SHARED_COPY_MS = range(10, 14)
 
 
+def _metadata_value(metadata, index, default=-1.0):
+    """Read optional timing slots while remaining compatible with short test/legacy buffers."""
+    try:
+        return float(metadata[index])
+    except (IndexError, TypeError, ValueError):
+        return float(default)
+
+
 def _state(metadata):
+    timing_stages = (
+        ("camera_read", _READ_MS),
+        ("camera_undistort", _UNDISTORT_MS),
+        ("camera_resize", _RESIZE_MS),
+    )
     return {
         "sequence": int(metadata[_SEQ]),
         "capture_at": float(metadata[_CAPTURE_AT]) if metadata[_CAPTURE_AT] > 0 else None,
@@ -32,15 +45,14 @@ def _state(metadata):
         "pi_mode": bool(metadata[_PI_MODE]),
         "initialized": int(metadata[_INITIALIZED]) == 1,
         "stage_timings_ms": {
-            name: max(0.0, float(metadata[index]))
-            for name, index in (
-                ("camera_read", _READ_MS),
-                ("camera_undistort", _UNDISTORT_MS),
-                ("camera_resize", _RESIZE_MS),
-            )
-            if metadata[index] >= 0
+            name: max(0.0, value)
+            for name, index in timing_stages
+            for value in (_metadata_value(metadata, index),)
+            if value >= 0.0
         },
-        "shared_publish_copy_ms": max(0.0, float(metadata[_SHARED_COPY_MS])),
+        "shared_publish_copy_ms": max(
+            0.0, _metadata_value(metadata, _SHARED_COPY_MS, 0.0)
+        ),
     }
 
 

@@ -1,6 +1,6 @@
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from collections import deque
 from types import SimpleNamespace
 from pathlib import Path
