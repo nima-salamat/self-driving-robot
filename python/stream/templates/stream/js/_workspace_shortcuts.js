@@ -25,7 +25,7 @@ function toggleSettingsPanels(){
 function focusPanelNavigation(){
   const container=document.querySelector('.container');
   if(typeof window.ensureStreamDockVisible==='function')window.ensureStreamDockVisible();
-  else if(container&&(container.classList.contains('dock-hidden')||(window.matchMedia('(max-width: 720px)').matches&&!container.classList.contains('show-dock'))))toggleSettingsPanels();
+  else if(container&&(container.classList.contains('dock-hidden')||(window.matchMedia('(max-width: 1020px)').matches&&!container.classList.contains('show-dock'))))toggleSettingsPanels();
   window.requestAnimationFrame(function(){
     const first=document.querySelector('.right-panel details.dock-panel > summary');
     if(first)first.focus();
@@ -33,7 +33,7 @@ function focusPanelNavigation(){
   });
 }
 function adjustSettingsPanelWidth(direction){
-  if(window.innerWidth<721)return;
+  if(window.innerWidth<1021)return;
   const container=document.querySelector('.container');
   const panel=document.querySelector('.right-panel');
   if(!container||!panel||container.classList.contains('dock-hidden'))return;

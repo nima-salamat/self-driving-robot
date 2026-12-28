@@ -284,6 +284,28 @@ document.addEventListener('keydown',function(event){
   if(event.shiftKey&&(active===first||!drawer.contains(active))){event.preventDefault();last.focus();}
   else if(!event.shiftKey&&(active===last||!drawer.contains(active))){event.preventDefault();first.focus();}
 });
+const consoleTools=document.querySelector('.console-tools-overflow');
+if(consoleTools){
+  const compactConsoleTools=window.matchMedia('(max-width:720px)');
+  function syncConsoleToolsMode(){
+    consoleTools.open=!compactConsoleTools.matches;
+  }
+  syncConsoleToolsMode();
+  if(typeof compactConsoleTools.addEventListener==='function')compactConsoleTools.addEventListener('change',syncConsoleToolsMode);
+  else if(typeof compactConsoleTools.addListener==='function')compactConsoleTools.addListener(syncConsoleToolsMode);
+  document.addEventListener('pointerdown',function(event){
+    if(compactConsoleTools.matches&&consoleTools.open&&!consoleTools.contains(event.target))consoleTools.open=false;
+  });
+  consoleTools.addEventListener('keydown',function(event){
+    if(event.key==='Escape'&&compactConsoleTools.matches&&consoleTools.open){
+      event.preventDefault();
+      event.stopPropagation();
+      consoleTools.open=false;
+      const summary=consoleTools.querySelector('summary');
+      if(summary)summary.focus();
+    }
+  });
+}
 const shortcutDialog=document.getElementById('shortcut_dialog'),shortcutClose=document.getElementById('shortcut_close'),shortcutDone=document.getElementById('shortcut_done');
 if(shortcutClose)shortcutClose.addEventListener('click',closeStreamShortcuts);
 if(shortcutDone)shortcutDone.addEventListener('click',closeStreamShortcuts);

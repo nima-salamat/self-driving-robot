@@ -65,3 +65,97 @@
   .settings-center-footer-actions button{min-height:40px;padding:7px 9px}.settings-center-search-results{max-height:42dvh}
 }
 @media(prefers-reduced-motion:reduce){.container .right-panel{transition:none!important}.settings-drawer-backdrop{backdrop-filter:none;-webkit-backdrop-filter:none}}
+
+/* Tablet grid override must match the specificity of the desktop resizable-grid rule. */
+@media(min-width:721px) and (max-width:1020px){
+  .container:not(.dock-hidden){
+    width:100%!important;
+    max-width:100%!important;
+    grid-template-columns:minmax(0,1fr)!important;
+  }
+  .container:not(.dock-hidden)>.panel-resize-handle{display:none!important}
+  .container:not(.dock-hidden)>.card{grid-column:1;grid-row:1;width:100%;min-width:0;max-width:100%}
+}
+
+/* Phone header and action controls: never clip a partial brand word or button label. */
+@media(max-width:720px){
+  .app-brand{
+    flex:0 0 32px!important;
+    width:32px!important;
+    max-width:32px!important;
+    min-width:32px;
+    padding:0!important;
+    justify-content:center;
+    overflow:hidden;
+  }
+  .app-brand>span:not(.app-brand-icon-shell){display:none!important}
+  .app-brand-icon-shell{width:27px;height:27px;flex:0 0 27px}
+  .editor-controls{overflow:visible!important}
+  .editor-controls-right{gap:6px;min-width:0}
+  .editor-safety-controls{gap:5px;margin-right:4px;padding-right:5px}
+  .editor-safety-controls .safety-state-tooltip{max-width:18px}
+  .editor-safety-controls .safety-state-readout{display:none!important}
+  .editor-controls #ext_software_stop,
+  .editor-controls #ext_software_resume{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    flex:0 0 36px;
+    width:36px;
+    min-width:36px;
+    max-width:36px;
+    padding:3px;
+  }
+  .editor-controls #ext_software_stop>span,
+  .editor-controls #ext_software_resume>span{display:none!important}
+  .editor-controls #toggle_dock_btn{flex:0 0 auto;min-width:64px;width:auto}
+  .console-titlebar{overflow-x:auto;overflow-y:visible;scrollbar-width:thin}
+}
+@media(max-width:560px){
+  .editor-controls #toggle_dock_btn{flex:0 0 34px;width:34px;min-width:34px;max-width:34px;padding:3px;justify-content:center}
+  .editor-controls #toggle_dock_label{display:none!important}
+}
+
+
+/* Keep the Event Console's frequently used tabs visible; put filters and utilities in a compact menu. */
+.console-tools-overflow{display:contents}
+.console-tools-overflow>summary{display:none}
+.console-tools-popover{display:contents}
+.console-tool-field{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;margin:0;color:var(--muted);font-size:10px;white-space:nowrap}
+.console-tool-field>span{display:none}
+.console-tool-check{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;margin:0;color:var(--muted);font-size:10px;white-space:nowrap}
+.console-tool-check input{margin:0}
+.console-tools-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+@media(max-width:720px){
+  .console-titlebar{gap:5px;min-width:0}
+  .console-toggle{flex:0 0 auto;min-width:34px;padding:3px 5px}
+  .console-toggle>span{font-size:9px;letter-spacing:.01em}
+  .console-tab{padding:0 5px;font-size:9px}
+  .console-tools-overflow{display:block;position:static;flex:0 0 36px;width:36px;height:30px;align-self:center}
+  .console-tools-overflow>summary{
+    display:flex;align-items:center;justify-content:center;gap:4px;width:36px;height:29px;
+    padding:3px;border:1px solid #39536a;border-radius:6px;color:#cce5f5;background:#152536;
+    list-style:none;cursor:pointer;user-select:none;
+  }
+  .console-tools-overflow>summary::-webkit-details-marker{display:none}
+  .console-tools-overflow>summary::marker{content:""}
+  .console-tools-overflow>summary svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+  .console-tools-overflow[open]>summary{border-color:#61bfd5;background:#203d54;color:#fff}
+  .console-tools-popover{
+    display:none;position:fixed;z-index:100050;right:max(9px,env(safe-area-inset-right,0px));
+    bottom:calc(48px + env(safe-area-inset-bottom,0px));width:min(320px,calc(100vw - 18px));
+    max-height:min(54dvh,390px);overflow:auto;overscroll-behavior:contain;
+    padding:12px;border:1px solid #3a5b74;border-radius:10px;color:#e6edf5;
+    background:linear-gradient(180deg,#172636,#0d1723);box-shadow:0 18px 48px rgba(0,0,0,.62);
+  }
+  .console-tools-overflow[open]>.console-tools-popover{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
+  .console-tool-field{display:grid;gap:5px;font-size:10px}
+  .console-tool-field>span{display:block;color:#94aabe}
+  .console-tools-popover #console_filter,.console-tools-popover #console_level{
+    width:100%!important;min-width:0!important;min-height:40px;padding:8px 9px!important;font-size:14px!important;
+  }
+  .console-tool-check{min-height:34px;gap:8px;font-size:11px}
+  .console-tool-check input{width:17px;height:17px}
+  .console-tools-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .console-tools-actions button{min-height:40px}
+}
