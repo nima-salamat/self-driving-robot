@@ -286,44 +286,55 @@ document.addEventListener('keydown',function(event){
 });
 const consoleTools=document.querySelector('.console-tools-overflow');
 if(consoleTools){
-  const consoleToolsSummary=consoleTools.querySelector('summary');
-  const consoleToolsPanel=consoleTools.querySelector('.console-tools-popover');
-  let consoleToolsPositionFrame=0;
+  const summary=consoleTools.querySelector('summary');
+  const panel=consoleTools.querySelector('.console-tools-popover');
+  const closeButton=document.getElementById('console_tools_close');
+  let positionFrame=0;
+  function viewportRect(){
+    const viewport=window.visualViewport;
+    return viewport
+      ?{left:viewport.offsetLeft,top:viewport.offsetTop,width:viewport.width,height:viewport.height}
+      :{left:0,top:0,width:document.documentElement.clientWidth||window.innerWidth,height:window.innerHeight||document.documentElement.clientHeight};
+  }
   function positionConsoleTools(){
-    if(!consoleTools.open||!consoleToolsSummary||!consoleToolsPanel)return;
-    const rect=consoleToolsSummary.getBoundingClientRect();
-    const viewportWidth=document.documentElement.clientWidth||window.innerWidth;
-    const viewportHeight=window.innerHeight||document.documentElement.clientHeight;
-    const panelWidth=Math.min(360,Math.max(0,viewportWidth-20));
-    consoleToolsPanel.style.width=panelWidth+'px';
-    consoleToolsPanel.style.maxWidth='calc(100vw - 20px)';
-    const panelHeight=Math.min(consoleToolsPanel.getBoundingClientRect().height||360,Math.max(120,viewportHeight-20));
-    const left=Math.max(10,Math.min(rect.right-panelWidth,viewportWidth-panelWidth-10));
-    let top=rect.top-panelHeight-8;
-    const safeTop=10;
-    if(top<safeTop)top=Math.min(viewportHeight-panelHeight-10,rect.bottom+8);
-    top=Math.max(safeTop,Math.min(top,viewportHeight-panelHeight-10));
-    consoleToolsPanel.style.left=left+'px';
-    consoleToolsPanel.style.right='auto';
-    consoleToolsPanel.style.top=top+'px';
-    consoleToolsPanel.style.bottom='auto';
+    if(!consoleTools.open||!summary||!panel)return;
+    const viewport=viewportRect();
+    const anchor=summary.getBoundingClientRect();
+    const margin=12;
+    const panelWidth=Math.min(340,Math.max(220,viewport.width-margin*2));
+    panel.style.width=panelWidth+'px';
+    panel.style.maxWidth='calc(100vw - 24px)';
+    panel.style.left='0px';
+    panel.style.top='0px';
+    const measuredHeight=Math.min(panel.scrollHeight||360,viewport.height-margin*2);
+    const left=Math.max(viewport.left+margin,Math.min(anchor.right-panelWidth,viewport.left+viewport.width-panelWidth-margin));
+    const roomBelow=viewport.top+viewport.height-anchor.bottom-margin;
+    const openBelow=roomBelow>=measuredHeight+12;
+    let top=openBelow?anchor.bottom+8:anchor.top-measuredHeight-8;
+    top=Math.max(viewport.top+margin,Math.min(top,viewport.top+viewport.height-measuredHeight-margin));
+    panel.style.left=Math.round(left)+'px';
+    panel.style.top=Math.round(top)+'px';
   }
   function scheduleConsoleToolsPosition(){
-    if(consoleToolsPositionFrame)window.cancelAnimationFrame(consoleToolsPositionFrame);
-    consoleToolsPositionFrame=window.requestAnimationFrame(function(){
-      consoleToolsPositionFrame=0;
+    if(positionFrame)window.cancelAnimationFrame(positionFrame);
+    positionFrame=window.requestAnimationFrame(function(){
+      positionFrame=0;
       positionConsoleTools();
     });
   }
   consoleTools.open=false;
-  if(consoleToolsSummary){
-    consoleToolsSummary.setAttribute('aria-expanded','false');
+  if(summary){
+    summary.setAttribute('aria-expanded','false');
     consoleTools.addEventListener('toggle',function(){
       const open=consoleTools.open;
-      consoleToolsSummary.setAttribute('aria-expanded',String(open));
+      summary.setAttribute('aria-expanded',String(open));
       if(open)scheduleConsoleToolsPosition();
     });
   }
+  if(closeButton)closeButton.addEventListener('click',function(){
+    consoleTools.open=false;
+    if(summary)summary.focus({preventScroll:true});
+  });
   document.addEventListener('pointerdown',function(event){
     if(consoleTools.open&&!consoleTools.contains(event.target))consoleTools.open=false;
   });
@@ -332,11 +343,15 @@ if(consoleTools){
       event.preventDefault();
       event.stopPropagation();
       consoleTools.open=false;
-      if(consoleToolsSummary)consoleToolsSummary.focus();
+      if(summary)summary.focus();
     }
   });
   window.addEventListener('resize',scheduleConsoleToolsPosition);
   window.addEventListener('scroll',scheduleConsoleToolsPosition,true);
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',scheduleConsoleToolsPosition);
+    window.visualViewport.addEventListener('scroll',scheduleConsoleToolsPosition);
+  }
 }
 const shortcutDialog=document.getElementById('shortcut_dialog'),shortcutClose=document.getElementById('shortcut_close'),shortcutDone=document.getElementById('shortcut_done');
 if(shortcutClose)shortcutClose.addEventListener('click',closeStreamShortcuts);

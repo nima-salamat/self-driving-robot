@@ -353,7 +353,7 @@ async function safetyAction(action,options){
     if(window.StreamUI&&typeof window.StreamUI.confirm==='function'){
       return await window.StreamUI.confirm(config);
     }
-    return window.confirm(config.message);
+    throw new Error('The application confirmation dialog is unavailable. No robot motion command was sent.');
   };
   if(action==='stop'&&!settings.skipConfirm){
     const accepted=await confirmMotionAction({
