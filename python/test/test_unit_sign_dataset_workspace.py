@@ -1208,7 +1208,6 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             self.assertEqual(training["report"]["samples"], 2)
             workspace.stop()
 
-    def test_live_test_mode_returns_annotated_frames_and_detection_metadata(self):
     def test_test_status_api_exposes_saved_model_without_session_training(self):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = self.create_workspace(temporary)
@@ -1231,6 +1230,7 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             finally:
                 workspace.stop()
 
+    def test_live_test_mode_returns_annotated_frames_and_detection_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = self.create_workspace(temporary)
             workspace.temporal_tracking_enabled = True
