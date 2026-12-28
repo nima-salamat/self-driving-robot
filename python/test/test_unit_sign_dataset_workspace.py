@@ -58,6 +58,7 @@ from train_sign_detector.workspace import (
     normalize_bbox,
     main as workspace_main,
 )
+from modes.physical_runtime import PhysicalModeRuntimeMixin
 
 
 class FakeDetector:
@@ -1782,6 +1783,51 @@ class SignCandidateNmsTests(unittest.TestCase):
             tag["coordinate"][0][0] >= 120
             for tag in detected_tags if tag["id"] == 7
         ))
+
+    def test_async_apriltag_request_uses_roi_sized_debug_canvas(self):
+        config = SimpleNamespace(
+            WITH_APRILTAG=True,
+            WITH_SIGN=False,
+            ST_LEFT_ROI=0.25,
+            ST_TOP_ROI=0.20,
+            ST_RIGHT_ROI=0.90,
+            ST_BOTTOM_ROI=0.95,
+            TRAFFIC_LIGHTS_ENABLED=False,
+            DETECT_OBJECT=False,
+        )
+        robot = PhysicalModeRuntimeMixin.__new__(PhysicalModeRuntimeMixin)
+        robot.runtime_config = config
+        robot.stop_hold = SimpleNamespace(active=False)
+        robot.crosswalk_time_start = 0
+        robot._crosswalk_hardcode_sent = False
+
+        pipeline = SimpleNamespace(
+            async_enabled=True,
+            apriltag_client=object(),
+            traffic_light_client=None,
+            object_client=None,
+            begin_async_frame=mock.Mock(return_value="submitted"),
+        )
+        raw_frame = np.full((300, 400, 3), 255, dtype=np.uint8)
+        debug_frame = raw_frame.copy()
+        receipt = object()
+
+        result = robot._begin_async_perception_frame(
+            pipeline,
+            receipt,
+            raw_frame,
+            debug_frame,
+        )
+
+        self.assertEqual(result, "submitted")
+        submitted_receipt, requests = pipeline.begin_async_frame.call_args.args
+        self.assertIs(submitted_receipt, receipt)
+        tag_source, tag_debug = requests["apriltag"]
+        expected_width = int(0.90 * 400) - int(0.25 * 400)
+        expected_height = int(0.95 * 300) - int(0.20 * 300)
+        self.assertEqual(tag_source.shape[:2], (expected_height, expected_width))
+        self.assertEqual(tag_debug.shape[:2], (expected_height, expected_width))
+        np.testing.assert_array_equal(tag_debug, tag_source)
 
     def test_temporal_tracking_can_be_disabled_for_immediate_per_frame_detections(self):
         class LabelOneModel:
