@@ -239,7 +239,7 @@ function setDock(open,focusOptions){
   workspace.classList.toggle('show-dock',drawerOpen);
   workspace.classList.toggle('dock-hidden',!isNarrow&&!dockIsOpen);
   document.body.classList.toggle('settings-drawer-open',drawerOpen);
-  const dockText=isNarrow?(dockIsOpen?'Close Menu':'Menu'):(dockIsOpen?'Hide Panels':'Show Panels');
+  const dockText=isNarrow?'Panel':(dockIsOpen?'Hide Panels':'Show Panels');
   const dockLabel=dockToggle.querySelector('#toggle_dock_label');if(dockLabel)dockLabel.textContent=dockText;else dockToggle.textContent=dockText;
   dockToggle.setAttribute('aria-expanded',String(dockIsOpen));
   dockToggle.setAttribute('aria-label',isNarrow?(dockIsOpen?'Close settings panel':'Open settings panel'):(dockIsOpen?'Hide settings panels':'Show settings panels'));
