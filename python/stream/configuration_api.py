@@ -196,10 +196,16 @@ class StreamConfigurationMixin:
             sorted(set(raw_advanced) & CITY_ONLY_ADVANCED_VARS)
             if self._mode_slug() != "city" else []
         )
+        race_only_in_city = (
+            sorted(set(raw_advanced) & RACE_ONLY_ADVANCED_VARS)
+            if self._mode_slug() != "race" else []
+        )
         if unknown_values or unknown_advanced:
             raise ValueError("unknown configuration keys: " + ", ".join(unknown_values + unknown_advanced))
         if city_only_in_race:
             raise ValueError("City-only settings are not available in Race mode: " + ", ".join(city_only_in_race))
+        if race_only_in_city:
+            raise ValueError("Race-only settings are not available in City mode: " + ", ".join(race_only_in_city))
         values = {}
         for key, value in raw_values.items():
             if isinstance(value, bool):
@@ -365,6 +371,26 @@ class StreamConfigurationMixin:
             raise ValueError("PID_MAX_DT must be greater than or equal to PID_MIN_DT")
         if advanced.get("WITH_SIGN", getattr(self.config, "WITH_SIGN", False)) and advanced.get("WITH_APRILTAG", getattr(self.config, "WITH_APRILTAG", False)):
             raise ValueError("WITH_SIGN and WITH_APRILTAG cannot both be enabled")
+
+        # Optional safety policies, hardware interlocks and startup-owned
+        # planners may only be changed when the active mode is stopped. This
+        # also covers imports, presets, undo and redo.
+        safety_policy_keys = {
+            "CITY_LANE_SAFETY_STOP_ENABLED", "RACE_LANE_SAFETY_STOP_ENABLED",
+            "CITY_FRONT_SENSOR_GUARD_ENABLED", "RACE_FRONT_SENSOR_GUARD_ENABLED",
+            "CONFIDENCE_AWARE_ENABLED", "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+        }
+        changed_safety_policy = any(
+            key in advanced
+            and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in safety_policy_keys
+        )
+        if changed_safety_policy:
+            target_run_level = str(
+                advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                raise ValueError("Safety-system settings may only be changed while RUN_LVL=STOP")
 
         ui = json.loads(json.dumps(self.ui_settings))
         # Backfill the maneuver layers for UI profiles saved before these ROIs existed.
@@ -534,6 +560,10 @@ class StreamConfigurationMixin:
             "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
             getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False),
         ))
+        if adaptive_obstacle_enabled and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError(
+                "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED requires a physical Arduino with ODOM2 telemetry"
+            )
         if pulse_recovery_enabled and adaptive_obstacle_enabled:
             raise ValueError(
                 "Lane-loss pulse recovery cannot be combined with adaptive obstacle actuator ownership"
@@ -641,10 +671,15 @@ class StreamConfigurationMixin:
             "SERVO_DIRECTION" in normalized["advanced"]
             and normalized["advanced"]["SERVO_DIRECTION"] != before.get("advanced", {}).get("SERVO_DIRECTION")
         )
+        front_sensor_guard_key = (
+            "CITY_FRONT_SENSOR_GUARD_ENABLED"
+            if self._mode_slug() == "city"
+            else "RACE_FRONT_SENSOR_GUARD_ENABLED"
+        )
         front_sensor_guard_changed = (
-            "CITY_FRONT_SENSOR_GUARD_ENABLED" in normalized["advanced"]
-            and normalized["advanced"]["CITY_FRONT_SENSOR_GUARD_ENABLED"]
-                != before.get("advanced", {}).get("CITY_FRONT_SENSOR_GUARD_ENABLED")
+            front_sensor_guard_key in normalized["advanced"]
+            and normalized["advanced"][front_sensor_guard_key]
+                != before.get("advanced", {}).get(front_sensor_guard_key)
         )
         reverse_braking_changed = (
             "REVERSE_BRAKING_ENABLED" in normalized["advanced"]

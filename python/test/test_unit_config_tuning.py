@@ -185,5 +185,24 @@ class ConfigTuningTests(unittest.TestCase):
         self.assertIn("count>99?'+99':String(count)", stream_core)
 
 
+    def test_safety_policy_defaults_are_mode_specific_and_json_backed(self):
+        city = json.loads((PYTHON_ROOT / "city.json").read_text(encoding="utf-8"))
+        race = json.loads((PYTHON_ROOT / "race.json").read_text(encoding="utf-8"))
+
+        self.assertFalse(config_city.CITY_LANE_SAFETY_STOP_ENABLED)
+        self.assertFalse(city["CITY_LANE_SAFETY_STOP_ENABLED"])
+        self.assertFalse(config_city.CONFIDENCE_AWARE_ENABLED)
+        self.assertFalse(city["CONFIDENCE_AWARE_ENABLED"])
+
+        self.assertTrue(config_race.RACE_LANE_SAFETY_STOP_ENABLED)
+        self.assertTrue(race["RACE_LANE_SAFETY_STOP_ENABLED"])
+        self.assertTrue(config_race.RACE_FRONT_SENSOR_GUARD_ENABLED)
+        self.assertTrue(race["RACE_FRONT_SENSOR_GUARD_ENABLED"])
+        self.assertFalse(config_race.CONFIDENCE_AWARE_ENABLED)
+        self.assertFalse(race["CONFIDENCE_AWARE_ENABLED"])
+        self.assertFalse(config_race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        self.assertFalse(race["ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED"])
+
+
 if __name__ == "__main__":
     unittest.main()

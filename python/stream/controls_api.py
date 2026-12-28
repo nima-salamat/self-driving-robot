@@ -22,6 +22,8 @@ class StreamControlsMixin:
                 continue
             if active_mode != "city" and k in CITY_ONLY_ADVANCED_VARS:
                 continue
+            if active_mode != "race" and k in RACE_ONLY_ADVANCED_VARS:
+                continue
             val = getattr(self.config, k, default_v)
             if k == "OUTPUT_LIMITS":
                 if not isinstance(val, (tuple, list)) or len(val) != 2:

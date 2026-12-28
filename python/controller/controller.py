@@ -149,8 +149,15 @@ class RobotController(
         if not bool(getattr(connection, "connected", False)):
             return True
 
-        # Race and non-City modes retain the legacy guarded behavior.
-        enabled = bool(getattr(self.config, "CITY_FRONT_SENSOR_GUARD_ENABLED", True))
+        mode = str(getattr(self.config, "MODE", "city")).lower()
+        setting = (
+            "CITY_FRONT_SENSOR_GUARD_ENABLED"
+            if mode == "city"
+            else "RACE_FRONT_SENSOR_GUARD_ENABLED"
+        )
+        # City may not have a usable front sensor; Race historically defaulted
+        # to a guarded firmware configuration.
+        enabled = bool(getattr(self.config, setting, mode != "city"))
         generation = getattr(connection, "connection_generation", None)
         signature = (generation, enabled)
         if not force and getattr(self, "_front_sensor_guard_sync", None) == signature:

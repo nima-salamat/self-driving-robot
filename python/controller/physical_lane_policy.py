@@ -112,8 +112,13 @@ class PhysicalLanePolicy:
             return safe_stop("configured speed is outside the actuator range")
 
         city_mode = str(getattr(self.config, "MODE", "city")).lower() == "city"
-        city_lane_safety_enabled = bool(getattr(
-            self.config, "CITY_LANE_SAFETY_STOP_ENABLED", False
+        lane_safety_key = (
+            "CITY_LANE_SAFETY_STOP_ENABLED"
+            if city_mode
+            else "RACE_LANE_SAFETY_STOP_ENABLED"
+        )
+        lane_safety_enabled = bool(getattr(
+            self.config, lane_safety_key, not city_mode
         ))
         relaxed_test = (
             city_mode
@@ -189,9 +194,7 @@ class PhysicalLanePolicy:
         if tracker is None:
             tracker = {}
         if not isinstance(tracker, dict):
-            if not relaxed_test and not (
-                city_mode and not city_lane_safety_enabled
-            ):
+            if not relaxed_test and lane_safety_enabled:
                 return safe_stop("lane tracker metadata is invalid")
             tracker = {}
             diagnostics["tracker_metadata_fallback"] = True
@@ -238,7 +241,16 @@ class PhysicalLanePolicy:
             self.last_diagnostics = dict(diagnostics)
             return target, self.state, reason
 
-        if city_mode and not city_lane_safety_enabled:
+        if not lane_safety_enabled:
+            # Keep Race at a conservative PWM ceiling whenever lane-loss STOP
+            # is deliberately disabled for a controlled bench test. City
+            # preserves its established operator-selected speed behavior.
+            if not city_mode:
+                test_cap = int(self._bounded_float(
+                    getattr(self.config, "RACE_LANE_SAFETY_DISABLED_SPEED_LIMIT", 80),
+                    80, 1, 120,
+                ))
+                maximum = min(maximum, test_cap)
             lane_usable = bool(valid and not reacquiring)
             if distinct:
                 if lane_usable:
@@ -250,14 +262,14 @@ class PhysicalLanePolicy:
 
             if lane_usable and observed >= 2 and lane_type == "both":
                 state = "FULL_LANE"
-                reason = "City lane STOP policy disabled; full-lane perception remains active"
+                reason = "Lane-loss STOP policy disabled; full-lane perception remains active"
             elif lane_usable:
                 state = "SINGLE_BOUNDARY"
-                reason = "City lane STOP policy disabled; single-boundary perception remains active"
+                reason = "Lane-loss STOP policy disabled; single-boundary perception remains active"
             else:
                 state = "LANE_GUARD_DISABLED"
                 reason = (
-                    "City lane-loss STOP/automatic resume is disabled; "
+                    "Lane-loss STOP/automatic resume is disabled; "
                     "retaining the last acknowledged steering angle"
                 )
 
@@ -268,6 +280,9 @@ class PhysicalLanePolicy:
                 "speed_limit": maximum,
                 "target_speed_limit": maximum,
                 "lane_safety_stop_enabled": False,
+                "lane_safety_disabled_speed_cap": (
+                    maximum if not city_mode else None
+                ),
                 "lane_policy_valid": lane_usable,
                 "steering_fallback": (
                     None if lane_usable else "last_acknowledged_or_center"
@@ -282,9 +297,7 @@ class PhysicalLanePolicy:
             self.last_diagnostics = dict(diagnostics)
             return maximum, state, reason
 
-        diagnostics["lane_safety_stop_enabled"] = bool(
-            city_mode and city_lane_safety_enabled
-        )
+        diagnostics["lane_safety_stop_enabled"] = bool(lane_safety_enabled)
         diagnostics["lane_policy_valid"] = bool(valid and not reacquiring)
 
         if not valid:

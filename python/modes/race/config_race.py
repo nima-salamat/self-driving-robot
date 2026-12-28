@@ -112,6 +112,9 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 # --- Speed Config ---
 SPEED = 255  # [JSON] default Race lane-following motor PWM command (-255..255)
 REVERSE_BRAKING_ENABLED = False  # [JSON] opt-in counter-torque stop method; disabled by default
+RACE_LANE_SAFETY_STOP_ENABLED = True  # [JSON] strict lane-loss STOP and confirmed recovery; enabled by default
+RACE_LANE_SAFETY_DISABLED_SPEED_LIMIT = 80  # hard PWM cap when lane STOP is disabled for bench tests
+RACE_FRONT_SENSOR_GUARD_ENABLED = True  # [JSON] Race forward-motion ultrasonic interlock; retains historic guarded default
 MOTOR_COMMAND_REFRESH_INTERVAL = 0.0  # Send requested motor PWM on every Race control-loop iteration
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
@@ -132,8 +135,8 @@ ENCODER_PULSE_DISTANCE_CM = 0.4
 ENCODER_WHEELBASE_CM = 25.0
 ENCODER_MAX_WHEEL_ANGLE_DEG = 25.0
 
-CONFIDENCE_AWARE_ENABLED = False
-ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+CONFIDENCE_AWARE_ENABLED = False  # [JSON] enable the startup-created confidence-aware speed limiter
+ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False  # [JSON] Race host-adaptive obstacle planner; requires ODOM2-capable Arduino
 debug_frames_list = [] # global stream frame variable
 
 # tack snapshot and video of camera

@@ -5,6 +5,7 @@ const CATEGORIES=[
  {id:'tracking',label:'Line Tracking',description:'Configure temporal line identity and reacquisition between processed frames.'},
  {id:'signs',label:'Signs & Tags',description:'Configure traffic-sign and AprilTag filtering and recognition thresholds.'},
  {id:'motion',label:'Motion & Steering',description:'Configure motor speed and steering calibration. Use the header shortcuts for PID tuning and maneuver routes.'},
+ {id:'safety',label:'Safety Systems',description:'Enable or disable optional lane, perception, obstacle and hardware safety policies for this mode.'},
  {id:'runtime',label:'Runtime & Execution',description:'Select worker execution backends and inspect active runtime health. Saved backend changes require a restart.'}
 ];
 const TERMS={
@@ -46,7 +47,12 @@ const TERMS={
  ext_lane_loss_recovery_speed:'lane loss recovery speed motor pwm throttle',
  ext_lane_loss_recovery_no_progress:'encoder no progress stalled timeout watchdog recovery',
  ext_lane_loss_recovery_max_duration:'lane recovery maximum duration emergency timeout watchdog',
+ ext_city_lane_safety_stop_enabled:'city lane loss strict safe stop auto resume guard',
+ ext_race_lane_safety_stop_enabled:'race lane loss strict safe stop auto resume guard',
+ ext_confidence_aware_enabled:'confidence aware perception quality speed limiter stop threshold',
+ ext_adaptive_obstacle_avoidance_enabled:'adaptive obstacle avoidance planner odometry encoder lane change race',
  ext_city_front_sensor_guard_enabled:'front ultrasonic sensor safety obstacle range echo interlock enabled disabled city',
+ ext_race_front_sensor_guard_enabled:'front ultrasonic sensor safety obstacle range echo interlock enabled disabled race',
  ext_reverse_braking_enabled:'reverse braking brake counter torque opposite direction negative pwm stop motor forward backward reverse rpm experimental',
  ext_motion_hardcode_speed:'hardcode speed maneuver sequence default pwm step vehicle',
  ext_servo_center:'servo center steering calibration straight',
@@ -69,10 +75,14 @@ const SETTINGS_GROUP_BY_ID={
  wb_hall_tracking_enabled:'tracking',wb_hall_tracking_max_missed:'tracking',wb_hall_tracking_reacquire_frames:'tracking',
  wb_sign_area_enabled:'sign-vision',wb_sign_targets:'sign-vision',wb_sign_min_area:'sign-vision',
  wb_sign_detector_method:'sign-vision',wb_svm_temporal_tracking_enabled:'sign-vision',
- ext_motion_speed:'motion-speed',ext_reverse_braking_enabled:'motion-reverse-braking',ext_servo_center:'motion-servo',
- ext_lane_loss_recovery_enabled:'motion-lane-loss',ext_lane_loss_recovery_pulses:'motion-lane-loss',
- ext_lane_loss_recovery_speed:'motion-lane-loss',ext_lane_loss_recovery_no_progress:'motion-lane-loss',
- ext_lane_loss_recovery_max_duration:'motion-lane-loss',
+ ext_motion_speed:'motion-speed',ext_servo_center:'motion-servo',
+ ext_city_lane_safety_stop_enabled:'safety-lane-policy',ext_race_lane_safety_stop_enabled:'safety-lane-policy',
+ ext_confidence_aware_enabled:'safety-confidence',ext_adaptive_obstacle_avoidance_enabled:'safety-adaptive',
+ ext_city_front_sensor_guard_enabled:'safety-front-sensor',ext_race_front_sensor_guard_enabled:'safety-front-sensor',
+ ext_reverse_braking_enabled:'safety-reverse-braking',
+ ext_lane_loss_recovery_enabled:'safety-lane-loss',ext_lane_loss_recovery_pulses:'safety-lane-loss',
+ ext_lane_loss_recovery_speed:'safety-lane-loss',ext_lane_loss_recovery_no_progress:'safety-lane-loss',
+ ext_lane_loss_recovery_max_duration:'safety-lane-loss',
  cross_thresh:'crosswalk',crosswalk_sleep:'crosswalk',crosswalk_thresh_spend:'crosswalk',
  crosswalk_vertical_min_lines:'crosswalk',crosswalk_horizontal_min_lines:'crosswalk',
  crosswalk_horizontal_angle:'crosswalk',crosswalk_vertical_angle:'crosswalk',
@@ -97,6 +107,7 @@ function settingsDirtyGroup(control){
  if(page.dataset.settingsPage==='lane')return 'perception';
  if(page.dataset.settingsPage==='tracking')return 'tracking';
  if(page.dataset.settingsPage==='signs')return 'signs';
+ if(page.dataset.settingsPage==='safety')return 'safety';
  if(page.dataset.settingsPage==='runtime')return 'runtime';
  return null;
 }
@@ -242,7 +253,7 @@ function buildSearchIndex(){
 }
 function updateCategoryCounts(){
  const root=$('stream_settings_center');if(!root)return;
- const counts={lane:0,tracking:0,signs:0,motion:0,runtime:0};
+ const counts={lane:0,tracking:0,signs:0,motion:0,safety:0,runtime:0};
  root.querySelectorAll('input:not([type="hidden"]),select,textarea,button[data-settings-searchable]').forEach(function(control){
   if(controlIsHidden(control)||control.disabled)return;
   const id=categoryFor(control);if(Object.prototype.hasOwnProperty.call(counts,id))counts[id]+=1;
@@ -267,7 +278,7 @@ function renderSearchResults(){
  if(!matches.length){const empty=document.createElement('div');empty.className='settings-search-empty';empty.textContent='No robot settings match “'+input.value.trim()+'”.';host.appendChild(empty);}
  else matches.forEach(function(entry){
   const button=document.createElement('button');button.type='button';button.className='settings-search-result';button.setAttribute('role','option');
-  const glyph=document.createElement('span');glyph.className='settings-search-result-glyph';glyph.textContent=entry.category==='lane'?'LN':entry.category==='tracking'?'TR':entry.category==='signs'?'SG':entry.category==='runtime'?'RT':'MT';
+  const glyph=document.createElement('span');glyph.className='settings-search-result-glyph';glyph.textContent=entry.category==='lane'?'LN':entry.category==='tracking'?'TR':entry.category==='signs'?'SG':entry.category==='safety'?'SF':entry.category==='runtime'?'RT':'MT';
   const copy=document.createElement('span');copy.className='settings-search-result-copy';const title=document.createElement('strong');title.textContent=entry.label;const crumb=document.createElement('small');crumb.textContent=entry.categoryLabel+(entry.cardTitle?' · '+entry.cardTitle:'');copy.append(title,crumb);
   const value=document.createElement('span');value.className='settings-search-result-value';value.textContent=entry.value||(entry.optionValue!==null?'Select':'Open');button.append(glyph,copy,value);
   button.addEventListener('click',function(){

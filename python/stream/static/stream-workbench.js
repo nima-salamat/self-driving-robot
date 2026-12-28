@@ -57,7 +57,12 @@ function hydrateAdvancedSettings(response){
  fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
  if($('crosswalk_old_method'))$('crosswalk_old_method').checked=!!a.CW_OLD_METHOD;
  if($('ext_lane_loss_recovery_enabled'))$('ext_lane_loss_recovery_enabled').checked=!!a.LANE_LOSS_PULSE_RECOVERY_ENABLED;
+ if($('ext_city_lane_safety_stop_enabled'))$('ext_city_lane_safety_stop_enabled').checked=!!a.CITY_LANE_SAFETY_STOP_ENABLED;
+ if($('ext_race_lane_safety_stop_enabled'))$('ext_race_lane_safety_stop_enabled').checked=!!a.RACE_LANE_SAFETY_STOP_ENABLED;
+ if($('ext_confidence_aware_enabled'))$('ext_confidence_aware_enabled').checked=!!a.CONFIDENCE_AWARE_ENABLED;
+ if($('ext_adaptive_obstacle_avoidance_enabled'))$('ext_adaptive_obstacle_avoidance_enabled').checked=!!a.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED;
  if($('ext_city_front_sensor_guard_enabled'))$('ext_city_front_sensor_guard_enabled').checked=!!a.CITY_FRONT_SENSOR_GUARD_ENABLED;
+ if($('ext_race_front_sensor_guard_enabled'))$('ext_race_front_sensor_guard_enabled').checked=!!a.RACE_FRONT_SENSOR_GUARD_ENABLED;
  if($('ext_reverse_braking_enabled'))$('ext_reverse_braking_enabled').checked=!!a.REVERSE_BRAKING_ENABLED;
  if($('with_sign'))$('with_sign').checked=!!a.WITH_SIGN;
  if($('with_apriltag'))$('with_apriltag').checked=!!a.WITH_APRILTAG;
@@ -335,15 +340,25 @@ async function applyAllRobotSettings(){
     :'Runtime execution profile saved. The selection matches the active run.');
   }catch(error){failed.push('Runtime execution: '+error.message);}
  }
- const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-front-sensor','motion-reverse-braking','motion-servo','motion-lane-loss'].indexOf(group)>=0;});
- if(motionGroups.length){
+ const safetyGroups=initialGroups.filter(function(group){return [
+  'safety-lane-policy','safety-confidence','safety-adaptive','safety-front-sensor',
+  'safety-reverse-braking','safety-lane-loss'
+ ].indexOf(group)>=0;});
+ if(safetyGroups.length){
   try{
    const payload={};
-   if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
-   if(motionGroups.indexOf('motion-front-sensor')>=0)payload.CITY_FRONT_SENSOR_GUARD_ENABLED=$('ext_city_front_sensor_guard_enabled').checked;
-   if(motionGroups.indexOf('motion-reverse-braking')>=0)payload.REVERSE_BRAKING_ENABLED=$('ext_reverse_braking_enabled').checked;
-   if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
-   if(motionGroups.indexOf('motion-lane-loss')>=0){
+   if(safetyGroups.indexOf('safety-lane-policy')>=0){
+    if(mode==='city')payload.CITY_LANE_SAFETY_STOP_ENABLED=$('ext_city_lane_safety_stop_enabled').checked;
+    else payload.RACE_LANE_SAFETY_STOP_ENABLED=$('ext_race_lane_safety_stop_enabled').checked;
+   }
+   if(safetyGroups.indexOf('safety-confidence')>=0)payload.CONFIDENCE_AWARE_ENABLED=$('ext_confidence_aware_enabled').checked;
+   if(safetyGroups.indexOf('safety-adaptive')>=0)payload.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=$('ext_adaptive_obstacle_avoidance_enabled').checked;
+   if(safetyGroups.indexOf('safety-front-sensor')>=0){
+    if(mode==='city')payload.CITY_FRONT_SENSOR_GUARD_ENABLED=$('ext_city_front_sensor_guard_enabled').checked;
+    else payload.RACE_FRONT_SENSOR_GUARD_ENABLED=$('ext_race_front_sensor_guard_enabled').checked;
+   }
+   if(safetyGroups.indexOf('safety-reverse-braking')>=0)payload.REVERSE_BRAKING_ENABLED=$('ext_reverse_braking_enabled').checked;
+   if(safetyGroups.indexOf('safety-lane-loss')>=0){
     payload.LANE_LOSS_PULSE_RECOVERY_ENABLED=$('ext_lane_loss_recovery_enabled').checked;
     payload.LANE_LOSS_RECOVERY_PULSES=numberValue('ext_lane_loss_recovery_pulses','Lane-loss encoder pulse target',true);
     payload.LANE_LOSS_RECOVERY_SPEED=numberValue('ext_lane_loss_recovery_speed','Lane-loss recovery PWM',true);
@@ -351,13 +366,30 @@ async function applyAllRobotSettings(){
     payload.LANE_LOSS_RECOVERY_MAX_DURATION_S=numberValue('ext_lane_loss_recovery_max_duration','Maximum recovery duration',false);
    }
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
+   if(!result)throw new Error('The server rejected the safety settings. Keep the robot in STOP and check hardware/telemetry requirements.');
+   markSaved(safetyGroups);
+   if(safetyGroups.indexOf('safety-lane-policy')>=0&&$('ext_lane_safety_policy_status')){
+    const enabled=mode==='city'?!!payload.CITY_LANE_SAFETY_STOP_ENABLED:!!payload.RACE_LANE_SAFETY_STOP_ENABLED;
+    $('ext_lane_safety_policy_status').textContent='Saved. Lane-loss STOP policy '+(enabled?'enabled':'disabled')+'.';
+   }
+   if(safetyGroups.indexOf('safety-confidence')>=0&&$('ext_confidence_aware_status'))$('ext_confidence_aware_status').textContent='Saved. Restart '+mode.toUpperCase()+' for the confidence estimator to be rebuilt.';
+   if(safetyGroups.indexOf('safety-adaptive')>=0&&$('ext_adaptive_obstacle_status'))$('ext_adaptive_obstacle_status').textContent='Saved. Restart Race to negotiate ODOM2 and adaptive actuator ownership.';
+   if(safetyGroups.indexOf('safety-front-sensor')>=0&&$('ext_front_sensor_guard_status'))$('ext_front_sensor_guard_status').textContent='Saved. Arduino acknowledged the active mode front-sensor guard.';
+   if(safetyGroups.indexOf('safety-reverse-braking')>=0&&$('ext_reverse_braking_status'))$('ext_reverse_braking_status').textContent='Saved and acknowledged by Arduino. The option will be synchronized again at startup.';
+   if(safetyGroups.indexOf('safety-lane-loss')>=0&&$('ext_lane_loss_recovery_status'))$('ext_lane_loss_recovery_status').textContent='Saved. Restart '+mode.toUpperCase()+' to initialize ODOM1.';
+  }catch(error){failed.push('Safety systems: '+error.message);}
+ }
+ const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-servo'].indexOf(group)>=0;});
+ if(motionGroups.length){
+  try{
+   const payload={};
+   if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
+   if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
+   const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
    if(!result)throw new Error('The server rejected the motion settings. Check the value ranges and active-mode validation.');
    markSaved(motionGroups);
    if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
-   if(motionGroups.indexOf('motion-front-sensor')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The front ultrasonic interlock is '+(payload.CITY_FRONT_SENSOR_GUARD_ENABLED?'enabled':'disabled')+' in the active City firmware.';
-   if(motionGroups.indexOf('motion-reverse-braking')>=0&&$('ext_reverse_braking_status'))$('ext_reverse_braking_status').textContent='Saved and acknowledged by Arduino. The option will be synchronized again at the next City/Race startup.';
    if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
-   if(motionGroups.indexOf('motion-lane-loss')>=0&&$('ext_lane_loss_recovery_status'))$('ext_lane_loss_recovery_status').textContent='Saved. Keep the robot stopped and restart City/Race after changing the enable toggle so ODOM1 is initialized.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
  }
  if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();
