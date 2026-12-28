@@ -474,3 +474,281 @@
   .container .right-panel{transition:none!important}
   .settings-drawer-backdrop{animation:none!important}
 }
+
+
+/* The Properties card uses order:-1 in the component layer.
+   Place the drawer heading and its close control before it. */
+@media(max-width:1020px){
+  .container .right-panel>.settings-drawer-header{order:-2!important}
+  .container .right-panel>.properties-panel{order:-1!important}
+}
+
+/* Normalize SVG label icons in the compact editor toolbar. */
+.editor-controls .toolbar-label-icon,
+.editor-control-group .toolbar-label-icon{
+  display:inline-block!important;
+  flex:0 0 14px!important;
+  width:14px!important;
+  height:14px!important;
+  fill:none!important;
+  stroke:currentColor!important;
+  stroke-width:1.8;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  color:#d7e4ef!important;
+  opacity:.95;
+  vertical-align:middle;
+}
+.editor-selection-group>label,
+.editor-overlay-toggle{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  color:#d7e4ef!important;
+  line-height:1.2;
+}
+.editor-selection-group>label .toolbar-label-icon,
+.editor-overlay-toggle .toolbar-label-icon{align-self:center;transform:none!important}
+
+/* STOP and RESUME share a single height, icon box and text baseline. */
+.editor-safety-controls{align-items:center!important}
+.editor-safety-controls #ext_software_stop,
+.editor-safety-controls #ext_software_resume{
+  display:inline-flex!important;
+  flex:0 0 auto!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:6px!important;
+  box-sizing:border-box!important;
+  height:34px!important;
+  min-height:34px!important;
+  max-height:34px!important;
+  margin:0!important;
+  padding:0 9px!important;
+  border-width:1px!important;
+  line-height:1!important;
+  vertical-align:middle!important;
+  font-size:10px!important;
+  font-weight:700!important;
+}
+.editor-safety-controls #ext_software_stop .toolbar-icon,
+.editor-safety-controls #ext_software_resume .toolbar-icon{
+  display:block!important;
+  flex:0 0 14px!important;
+  width:14px!important;
+  height:14px!important;
+  margin:0!important;
+  padding:0!important;
+  align-self:center!important;
+  transform:none!important;
+}
+.editor-safety-controls #ext_software_stop>span,
+.editor-safety-controls #ext_software_resume>span{
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  flex:0 0 auto;
+  height:1em!important;
+  margin:0!important;
+  padding:0!important;
+  line-height:1!important;
+  transform:none!important;
+  vertical-align:middle!important;
+}
+
+/* Event Console: reserve flexible width for tab labels and compact the utilities.
+   Only the tab strip scrolls when all labels genuinely cannot fit. */
+.console-titlebar{
+  display:flex!important;
+  align-items:center!important;
+  flex-wrap:nowrap!important;
+  gap:clamp(3px,.45vw,7px)!important;
+  min-width:0!important;
+  overflow:hidden!important;
+}
+.console-toggle{
+  display:inline-flex!important;
+  flex:0 0 auto!important;
+  align-items:center!important;
+  justify-content:flex-start;
+  gap:7px;
+  min-width:max-content;
+  white-space:nowrap;
+  line-height:1!important;
+}
+.console-toggle .console-icon{display:block;flex:0 0 17px;width:17px;height:17px}
+.console-tabs{
+  display:flex!important;
+  flex:1 1 auto!important;
+  align-items:stretch!important;
+  gap:2px!important;
+  min-width:0!important;
+  overflow-x:auto!important;
+  overflow-y:hidden!important;
+  overscroll-behavior-x:contain;
+  scrollbar-width:thin;
+  -webkit-overflow-scrolling:touch;
+}
+.console-tabs .console-tab{
+  display:inline-flex;
+  flex:0 0 auto!important;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  min-width:max-content;
+  height:31px;
+  padding:0 clamp(4px,.55vw,9px);
+  font-size:clamp(10px,.72vw,12px);
+  line-height:1!important;
+  white-space:nowrap;
+}
+.console-tools-overflow{
+  display:flex!important;
+  flex:0 1 auto!important;
+  align-items:center;
+  align-self:stretch;
+  min-width:0;
+  margin-left:auto;
+  position:relative;
+}
+.console-tools-overflow>summary{display:none!important}
+.console-tools-popover{
+  display:flex!important;
+  flex:1 1 auto;
+  align-items:center;
+  justify-content:flex-end;
+  gap:clamp(4px,.5vw,8px);
+  min-width:0;
+  overflow:hidden;
+}
+.console-tool-field{
+  display:inline-flex!important;
+  flex:0 1 auto!important;
+  align-items:center!important;
+  gap:4px!important;
+  min-width:0;
+  margin:0!important;
+  white-space:nowrap;
+  font-size:10px!important;
+}
+.console-tool-field>span{display:none!important}
+.console-tools-popover #console_filter{
+  flex:0 1 auto!important;
+  width:clamp(76px,8.5vw,132px)!important;
+  min-width:68px!important;
+  max-width:150px;
+  height:27px;
+  min-height:27px!important;
+  padding:3px 6px!important;
+  font-size:10px!important;
+}
+.console-tools-popover #console_level{
+  flex:0 1 auto!important;
+  width:clamp(72px,6.5vw,96px)!important;
+  min-width:64px!important;
+  height:27px;
+  min-height:27px!important;
+  padding:2px 5px!important;
+  font-size:10px!important;
+}
+.console-tool-check{
+  display:inline-flex!important;
+  flex:0 0 auto!important;
+  align-items:center!important;
+  gap:4px!important;
+  min-height:26px;
+  margin:0!important;
+  font-size:10px!important;
+  white-space:nowrap;
+}
+.console-tool-check input{width:13px;height:13px;margin:0}
+.console-tools-actions{display:flex!important;flex:0 0 auto!important;align-items:center;gap:4px!important}
+.console-tools-actions .console-clear{
+  height:26px;
+  min-height:26px!important;
+  padding:3px 6px;
+  font-size:9px;
+  white-space:nowrap;
+}
+@media(min-width:1021px){
+  .console-tools-overflow{display:flex!important;flex:0 1 470px!important;max-width:48%}
+  .console-tools-popover{display:flex!important}
+}
+@media(min-width:721px) and (max-width:1020px){
+  .console-titlebar{gap:5px!important}
+  .console-tabs{flex:1 1 auto!important}
+  .console-tools-overflow{
+    display:block!important;
+    flex:0 0 58px!important;
+    width:58px!important;
+    min-width:58px!important;
+    height:30px;
+    align-self:center;
+  }
+  .console-tools-overflow>summary{
+    display:inline-flex!important;
+    align-items:center;
+    justify-content:center;
+    gap:5px;
+    width:58px;
+    height:28px;
+    min-height:28px;
+    padding:0 6px;
+    border:1px solid #3b596f;
+    border-radius:7px;
+    color:#c9e4f4;
+    background:#142537;
+    font:650 10px/1 Inter,"Segoe UI",Arial,sans-serif;
+    white-space:nowrap;
+    list-style:none;
+    cursor:pointer;
+  }
+  .console-tools-overflow>summary::-webkit-details-marker{display:none}
+  .console-tools-overflow>summary::marker{content:""}
+  .console-tools-popover{
+    display:none!important;
+    position:fixed;
+    z-index:100050;
+    right:10px;
+    bottom:calc(48px + env(safe-area-inset-bottom,0px));
+    width:min(320px,calc(100vw - 20px));
+    max-height:56dvh;
+    overflow:auto;
+    padding:12px;
+    border:1px solid #3a5b74;
+    border-radius:10px;
+    background:linear-gradient(180deg,#172636,#0d1723);
+    box-shadow:0 18px 48px rgba(0,0,0,.62);
+  }
+  .console-tools-overflow[open]>.console-tools-popover{
+    display:grid!important;
+    grid-template-columns:minmax(0,1fr);
+    gap:9px;
+  }
+  .console-tools-popover .console-tool-field{display:grid!important;gap:5px!important}
+  .console-tools-popover .console-tool-field>span{display:block!important}
+  .console-tools-popover #console_filter,
+  .console-tools-popover #console_level{width:100%!important;min-width:0!important;height:40px;min-height:40px!important;font-size:14px!important}
+  .console-tools-popover .console-tool-check{min-height:34px;font-size:11px!important}
+  .console-tools-popover .console-tool-check input{width:17px;height:17px}
+  .console-tools-popover .console-tools-actions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .console-tools-popover .console-tools-actions button{min-height:40px!important}
+}
+@media(max-width:720px){
+  .console-titlebar{gap:5px!important;overflow:visible!important}
+  .console-tabs{flex:1 1 auto!important}
+  .console-toggle{width:32px;min-width:32px;justify-content:center}
+  .console-toggle>span{display:none!important}
+  .console-tools-overflow{flex:0 0 50px!important;width:50px!important;min-width:50px!important;margin-left:auto}
+  .console-tools-overflow>summary{
+    display:inline-flex!important;
+    width:50px!important;
+    min-width:50px!important;
+    max-width:50px!important;
+    height:28px!important;
+    min-height:28px!important;
+    justify-content:center;
+    font-size:9px!important;
+  }
+}
+@media(prefers-reduced-motion:reduce){.console-tabs{scroll-behavior:auto}}

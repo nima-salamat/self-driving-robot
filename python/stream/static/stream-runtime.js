@@ -286,7 +286,7 @@ document.addEventListener('keydown',function(event){
 });
 const consoleTools=document.querySelector('.console-tools-overflow');
 if(consoleTools){
-  const compactConsoleTools=window.matchMedia('(max-width:720px)');
+  const compactConsoleTools=window.matchMedia('(max-width:1020px)');
   function syncConsoleToolsMode(){
     consoleTools.open=!compactConsoleTools.matches;
   }
