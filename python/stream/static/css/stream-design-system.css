@@ -2620,3 +2620,315 @@
 .bottom-console .console-titlebar .console-tabs {
   align-items: center !important;
 }
+
+
+/* -------------------------------------------------------------------------
+   Unified modern dropdown system
+   - Native select controls use one local, offline chevron and shared surface.
+   - Accordion/dropdown triggers share a tactile, accessible visual language.
+   - Properties expands to its natural content height; the drawer owns scrolling.
+   ------------------------------------------------------------------------- */
+
+:root {
+  --stream-dropdown-bg: #0c1926;
+  --stream-dropdown-bg-raised: #142638;
+  --stream-dropdown-border: #36536b;
+  --stream-dropdown-border-hover: #4b748e;
+  --stream-dropdown-accent: #45c5d5;
+  --stream-dropdown-text: #e4eff7;
+  --stream-dropdown-muted: #91a8ba;
+  --stream-dropdown-radius: 10px;
+}
+
+/* Every native select across the dashboard: object selectors, Properties,
+   side-panel controls, Editor Settings, Settings Center and console tools. */
+select:not([multiple]) {
+  box-sizing: border-box !important;
+  min-width: 0;
+  min-height: 38px !important;
+  padding: 7px 36px 7px 11px !important;
+  border: 1px solid var(--stream-dropdown-border) !important;
+  border-radius: var(--stream-dropdown-radius) !important;
+  color: var(--stream-dropdown-text) !important;
+  background-color: var(--stream-dropdown-bg) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='m6 9 6 6 6-6' stroke='%2389aabe' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 10px center !important;
+  background-size: 15px 15px !important;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.2), 0 1px 0 rgba(255,255,255,.018) !important;
+  font: 550 11px/1.35 Inter, "Segoe UI", Arial, sans-serif !important;
+  color-scheme: dark;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+}
+select:not([multiple]):hover:not(:disabled) {
+  border-color: var(--stream-dropdown-border-hover) !important;
+  background-color: #102235 !important;
+}
+select:not([multiple]):focus,
+select:not([multiple]):focus-visible {
+  border-color: var(--stream-dropdown-accent) !important;
+  outline: 0 !important;
+  box-shadow: 0 0 0 3px rgba(56,201,219,.13), inset 0 1px 2px rgba(0,0,0,.18) !important;
+}
+select:not([multiple]):disabled {
+  opacity: .52;
+  cursor: not-allowed;
+  filter: saturate(.65);
+}
+select option,
+select optgroup {
+  color: #e5eef6;
+  background: #101e2c;
+}
+select option:checked {
+  color: #f0fcff;
+  background: #1b5264;
+}
+select[multiple] {
+  border: 1px solid var(--stream-dropdown-border);
+  border-radius: var(--stream-dropdown-radius);
+  color: var(--stream-dropdown-text);
+  background: var(--stream-dropdown-bg);
+  color-scheme: dark;
+}
+
+/* Keep compact object selection in the top toolbar compact while retaining
+   the same updated arrow, border, focus and hover treatment. */
+.editor-controls #variable_select {
+  min-height: 32px !important;
+  height: 32px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  font-size: 10px !important;
+}
+.editor-toolbar-popover #variable_select {
+  min-height: 40px !important;
+  height: 40px !important;
+  padding-top: 7px !important;
+  padding-bottom: 7px !important;
+  font-size: 13px !important;
+}
+
+/* Properties has its own fixed 310px / 46vh height in the legacy workspace
+   sheet. That was clipping its expanded form. Let the section grow naturally
+   and let the right-panel scroll container manage the overall height. */
+.right-panel > .properties-panel[open] {
+  display: block !important;
+  flex: 0 0 auto !important;
+  width: 100%;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+.right-panel > .properties-panel[open] > .dock-summary {
+  display: flex !important;
+  flex: 0 0 auto !important;
+  width: 100%;
+}
+.right-panel > .properties-panel[open] > .dock-content {
+  display: block !important;
+  flex: 0 0 auto !important;
+  width: 100%;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  padding: 13px 12px 15px !important;
+}
+.right-panel > .properties-panel[open] .property-field {
+  height: auto !important;
+  min-height: 44px !important;
+  overflow: visible !important;
+}
+.right-panel > .properties-panel[open] .property-field select,
+.right-panel > .properties-panel[open] .property-field input {
+  min-height: 39px !important;
+}
+.right-panel > .properties-panel[open] .properties-mode {
+  height: auto !important;
+  min-height: 20px !important;
+  line-height: 1.4 !important;
+  overflow: visible !important;
+  white-space: normal !important;
+}
+
+/* Consistent details/accordion surface across all right-side setting groups. */
+.right-panel > .dock-panel {
+  flex: 0 0 auto !important;
+  min-width: 0;
+  border: 1px solid #304a60 !important;
+  border-radius: 11px !important;
+  background: linear-gradient(155deg, #122131 0%, #0c1824 84%) !important;
+  box-shadow: inset 0 1px rgba(255,255,255,.025), 0 3px 12px rgba(0,0,0,.14) !important;
+  transition: border-color .16s ease, background .16s ease, box-shadow .16s ease !important;
+}
+.right-panel > .dock-panel:hover {
+  border-color: #456780 !important;
+  background: linear-gradient(155deg, #15283a 0%, #0d1b28 84%) !important;
+}
+.right-panel > .dock-panel[open] {
+  border-color: rgba(67,190,205,.52) !important;
+  background: linear-gradient(155deg, #152a3d 0%, #0e1c29 86%) !important;
+  box-shadow: inset 0 1px rgba(255,255,255,.04), 0 7px 20px rgba(0,0,0,.2) !important;
+}
+.right-panel > .dock-panel > .dock-summary {
+  display: flex !important;
+  align-items: center !important;
+  box-sizing: border-box !important;
+  width: 100%;
+  min-height: 42px !important;
+  height: auto !important;
+  padding: 9px 11px !important;
+  gap: 9px !important;
+  border-radius: 10px !important;
+  color: #dce8f1 !important;
+  font-size: 10.5px !important;
+  font-weight: 680 !important;
+  line-height: 1.35 !important;
+  letter-spacing: .01em;
+  list-style: none !important;
+  cursor: pointer !important;
+  user-select: none;
+  transition: color .14s ease, background .14s ease, border-color .14s ease !important;
+}
+.right-panel > .dock-panel > .dock-summary::-webkit-details-marker {
+  display: none !important;
+}
+.right-panel > .dock-panel > .dock-summary::marker {
+  content: "" !important;
+}
+.right-panel > .dock-panel > .dock-summary:hover {
+  color: #f1fbff !important;
+  background: linear-gradient(90deg, rgba(62,157,179,.11), rgba(54,105,135,.04)) !important;
+}
+.right-panel > .dock-panel > .dock-summary:focus-visible {
+  outline: 2px solid rgba(67,197,213,.82) !important;
+  outline-offset: -2px !important;
+}
+.right-panel > .dock-panel[open] > .dock-summary {
+  color: #b6f1f3 !important;
+  border-bottom: 1px solid rgba(68,177,192,.27) !important;
+  border-radius: 10px 10px 0 0 !important;
+  background: linear-gradient(90deg, rgba(49,166,183,.16), rgba(49,166,183,.035)) !important;
+}
+.right-panel .dock-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 9px !important;
+}
+.right-panel .dock-chevron {
+  flex: 0 0 22px !important;
+  width: 22px !important;
+  height: 22px !important;
+  border: 1px solid rgba(112,155,181,.24) !important;
+  border-radius: 7px !important;
+  color: #9ab3c5 !important;
+  background: rgba(7,17,27,.42) !important;
+  transition: transform .18s ease, color .16s ease, border-color .16s ease, background .16s ease !important;
+}
+.right-panel > .dock-panel[open] .dock-chevron {
+  transform: rotate(180deg);
+  border-color: rgba(66,185,201,.34) !important;
+  color: #a7edf2 !important;
+  background: rgba(44,160,177,.15) !important;
+}
+.right-panel > .dock-panel > .dock-content {
+  min-width: 0;
+  padding: 12px 13px !important;
+  color: #d1dee8;
+  background: linear-gradient(180deg, rgba(7,15,23,.12), rgba(7,15,23,.025)) !important;
+}
+
+/* Modernize application menus and secondary disclosure controls with the
+   same layered surface, corner radius, hover and keyboard-focus treatment. */
+.app-menubar .menu-group[open] > .menu-dropdown {
+  border: 1px solid #3b5a72 !important;
+  border-radius: 12px !important;
+  padding: 7px !important;
+  background: linear-gradient(155deg, #182b3d, #0d1925 82%) !important;
+  box-shadow: 0 20px 55px rgba(0,0,0,.62), inset 0 1px rgba(255,255,255,.035) !important;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.app-menubar .menu-dropdown button {
+  min-height: 39px !important;
+  padding: 9px 11px !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px !important;
+  color: #dce8f1 !important;
+  background: transparent !important;
+  transition: background .13s ease, border-color .13s ease, color .13s ease !important;
+}
+.app-menubar .menu-dropdown button:hover,
+.app-menubar .menu-dropdown button:focus-visible {
+  border-color: rgba(75,172,192,.2) !important;
+  color: #f2fcff !important;
+  background: linear-gradient(90deg, rgba(44,145,164,.2), rgba(40,84,112,.12)) !important;
+}
+.app-menubar .menu-dropdown button:focus-visible {
+  outline: 2px solid rgba(69,197,213,.75) !important;
+  outline-offset: -2px !important;
+}
+.editor-toolbar-popover,
+.console-tools-popover {
+  border-color: #3c5d75 !important;
+  border-radius: 13px !important;
+  background: linear-gradient(155deg, #192e42 0%, #101c2a 78%) !important;
+  box-shadow: 0 22px 62px rgba(0,0,0,.66), inset 0 1px rgba(255,255,255,.035) !important;
+}
+#arduino_command_history_panel,
+#arduino_command_favorites_panel {
+  overflow: hidden;
+  border: 1px solid #304a60 !important;
+  border-radius: 9px !important;
+  background: linear-gradient(155deg, #122131, #0d1925) !important;
+}
+#arduino_command_history_panel > summary,
+#arduino_command_favorites_panel > summary {
+  display: flex !important;
+  align-items: center;
+  min-height: 39px;
+  padding: 8px 10px !important;
+  border-radius: 8px;
+  color: #dce8f1;
+  cursor: pointer;
+  list-style: none;
+}
+#arduino_command_history_panel > summary::-webkit-details-marker,
+#arduino_command_favorites_panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Comfortable touch sizing without changing the compact desktop toolbar. */
+@media (max-width: 720px) {
+  .right-panel > .dock-panel > .dock-summary {
+    min-height: 44px !important;
+    padding: 10px 11px !important;
+    font-size: 11px !important;
+  }
+  .right-panel > .dock-panel > .dock-content {
+    padding: 12px 11px !important;
+  }
+  select:not([multiple]) {
+    min-height: 40px !important;
+    padding-right: 38px !important;
+    border-radius: 10px !important;
+  }
+  .editor-controls #variable_select {
+    min-height: 32px !important;
+    height: 32px !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  select:not([multiple]),
+  .right-panel > .dock-panel,
+  .right-panel > .dock-panel > .dock-summary,
+  .right-panel .dock-chevron,
+  .app-menubar .menu-dropdown button {
+    transition: none !important;
+  }
+}
