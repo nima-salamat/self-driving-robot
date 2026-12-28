@@ -45,6 +45,7 @@ class TrafficSignDetector:
         self.model = None
         self.model_type = None
         self.feature_version = LEGACY_FEATURE_VERSION
+        self.model_load_error = None
         self.rejection_calibration = None
         self.rejection_enabled = False
         self.rejection_status = "legacy model: open-set rejection unavailable"
@@ -55,43 +56,72 @@ class TrafficSignDetector:
             TemporalSignTracker() if temporal_tracking_enabled else None
         )
 
-        if self.model_file.exists():
-            try:
-                self.model = cv2.ml.SVM_load(str(self.model_file))
-                self.model_type = "svm"
-            except Exception:
-                try:
-                    self.model = cv2.ml.RTrees_load(str(self.model_file))
-                    self.model_type = "rtrees"
-                except Exception as exc:
-                    logger.warning(
-                        "Could not load traffic-sign model %s: %s",
-                        self.model_file,
-                        exc,
-                    )
-        else:
+        candidate_paths = [self.model_file]
+        if model_path is None:
+            # Some older project installs still keep the Random Trees model at
+            # the repository root. Try it when the packaged asset is absent or
+            # unreadable, not only when the first path does not exist.
             legacy_path = Path(BASE_DIR) / "rf_model.xml"
-            if legacy_path.exists():
-                try:
-                    self.model = cv2.ml.RTrees_load(str(legacy_path))
-                    self.model_file = legacy_path
-                    self.model_type = "rtrees"
-                except Exception as exc:
-                    logger.warning("Could not load legacy traffic-sign model: %s", exc)
+            if legacy_path.resolve() != self.model_file.resolve():
+                candidate_paths.append(legacy_path)
 
-        metadata = None
-        if self.model is not None:
-            metadata = load_model_metadata(self.model_file)
-            metadata_path = self.model_file.with_suffix(
-                self.model_file.suffix + ".metadata.json"
+        load_errors = []
+        for candidate_path in candidate_paths:
+            if not candidate_path.is_file():
+                load_errors.append(f"Model file not found: {candidate_path}")
+                continue
+
+            metadata_path = candidate_path.with_suffix(
+                candidate_path.suffix + ".metadata.json"
             )
+            metadata = load_model_metadata(candidate_path)
             if metadata_path.exists() and metadata is None:
-                logger.error(
-                    "Rejecting traffic-sign model with unreadable metadata: %s",
-                    metadata_path,
+                load_errors.append(
+                    f"Model metadata is unreadable: {metadata_path}"
                 )
-                self.model = None
-            elif metadata is not None:
+                continue
+
+            loaded = None
+            loaded_type = None
+            # SVM_load can return an empty/untrained model object for an XML
+            # file belonging to another OpenCV model family instead of raising.
+            # Always verify the loaded object before deciding that this was the
+            # correct format; the bundled svm_model.xml is a legacy RTrees model.
+            for model_type, loader in (
+                ("svm", cv2.ml.SVM_load),
+                ("rtrees", cv2.ml.RTrees_load),
+            ):
+                try:
+                    candidate = loader(str(candidate_path))
+                    if candidate is None:
+                        load_errors.append(
+                            f"{model_type.upper()} loader returned no model for {candidate_path}"
+                        )
+                        continue
+                    empty = getattr(candidate, "empty", None)
+                    if callable(empty) and empty():
+                        load_errors.append(
+                            f"{model_type.upper()} loader returned an empty model for {candidate_path}"
+                        )
+                        continue
+                    is_trained = getattr(candidate, "isTrained", None)
+                    if callable(is_trained) and not is_trained():
+                        load_errors.append(
+                            f"{model_type.upper()} model is not trained: {candidate_path}"
+                        )
+                        continue
+                    loaded = candidate
+                    loaded_type = model_type
+                    break
+                except Exception as exc:
+                    load_errors.append(
+                        f"{model_type.upper()} could not load {candidate_path}: {exc}"
+                    )
+
+            if loaded is None:
+                continue
+
+            if metadata is not None:
                 try:
                     mapping = {
                         int(key): value
@@ -99,32 +129,28 @@ class TrafficSignDetector:
                     }
                 except (AttributeError, TypeError, ValueError):
                     mapping = {}
-                expected_type = metadata.get("model_type")
                 valid = (
-                    expected_type == self.model_type
+                    metadata.get("model_type") == loaded_type
                     and mapping == SIGN_LABELS
                     and metadata.get("feature_version", LEGACY_FEATURE_VERSION)
                     in SUPPORTED_FEATURE_VERSIONS
                 )
                 if not valid:
-                    logger.error(
-                        "Rejecting traffic-sign model with incompatible metadata: %s",
-                        self.model_file,
+                    load_errors.append(
+                        "Model metadata does not match its type, class labels or "
+                        f"supported feature contract: {metadata_path}"
                     )
-                    self.model = None
-                else:
-                    self.feature_version = model_feature_version(self.model_file)
+                    continue
+                feature_version = model_feature_version(candidate_path)
             else:
-                # The checked-in Random Trees model predates feature metadata and
-                # was trained with the original 580-value feature vector.
-                self.feature_version = LEGACY_FEATURE_VERSION
+                # The checked-in Random Trees model predates feature metadata
+                # and was trained with the original 580-value feature vector.
+                feature_version = LEGACY_FEATURE_VERSION
 
-        if self.model is None:
-            logger.warning(
-                "Traffic-sign model unavailable or incompatible: %s",
-                self.model_file,
-            )
-        else:
+            self.model_file = candidate_path
+            self.model = loaded
+            self.model_type = loaded_type
+            self.feature_version = feature_version
             if self.model_type == "svm" and metadata is not None:
                 self.rejection_calibration = load_calibration(
                     self.model_file,
@@ -142,10 +168,21 @@ class TrafficSignDetector:
                         self.model_file,
                     )
             logger.info(
-                "Loaded traffic-sign %s model using feature contract %s (%s)",
+                "Loaded traffic-sign %s model from %s using feature contract %s (%s)",
                 self.model_type,
+                self.model_file,
                 self.feature_version,
                 self.rejection_status,
+            )
+            break
+
+        if self.model is None:
+            self.model_load_error = " | ".join(load_errors) or (
+                "No traffic-sign model was found in the configured locations."
+            )
+            logger.warning(
+                "Traffic-sign model unavailable or incompatible: %s",
+                self.model_load_error,
             )
 
     def set_debug_overlay_options(self, *, hide_rejected=False):
