@@ -11,7 +11,13 @@ from vision.camera import Camera
 from vision.city_vision_processing import VisionProcessor
 from vision.blsf_lane import create_blsf_lane_detector
 from visualization.lane_debug_overlay import roi_color_bgr
-from vision.apriltag import ApriltagDetector
+from vision.apriltag import (
+    ApriltagDetector,
+    crop_debug_frame_roi,
+    merge_debug_frame_roi,
+    roi_bounds,
+    translate_apriltag_detections,
+)
 from vision.object_detector import ObjectDetector
 from vision.traffic_light import TrafficLightDetector, GreenConfirmationWindow
 from traffic_sign_detector.svm_detector import TrafficSignDetector as SVMTrafficSignDetector
@@ -1410,9 +1416,36 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
         if use_apriltag:
             apriltag_started = time.monotonic()
             try:
-                _, debug_frame, largest_tag, coordinate = self._detect_apriltag(
-                    sign_tag_frame,
+                # The detector input is ST-ROI-cropped. Its debug canvas must be
+                # cropped identically, otherwise its local marker coordinates
+                # are drawn onto unrelated locations in the full camera frame.
+                tag_debug_frame, tag_debug_bounds = crop_debug_frame_roi(
                     debug_frame,
+                    frame,
+                    config_city,
+                    prefix="ST",
+                )
+                detected_tags, tag_debug_frame, largest_tag, _local_coordinate = (
+                    self._detect_apriltag(sign_tag_frame, tag_debug_frame)
+                )
+                debug_frame = merge_debug_frame_roi(
+                    debug_frame,
+                    tag_debug_frame,
+                    tag_debug_bounds,
+                )
+                source_left, source_top, _source_right, _source_bottom = roi_bounds(
+                    frame.shape,
+                    config_city,
+                    prefix="ST",
+                )
+                translate_apriltag_detections(
+                    detected_tags,
+                    offset_x=source_left,
+                    offset_y=source_top,
+                )
+                coordinate = (
+                    largest_tag["coordinate"]
+                    if largest_tag is not None else None
                 )
             except PerceptionFrameRejected as exc:
                 self._last_auxiliary_perception_error = exc
@@ -1430,14 +1463,14 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             self.last_sign_observation_at = time.monotonic()
 
             if largest_tag is not None:
-                tag_id = largest_tag["id"]
+                tag_id = int(largest_tag["id"])
+                # This is explicitly a last-seen field for Stream telemetry.
+                # Update it for every current-frame marker, not only when one
+                # arbitrary corner passes a crop-local Y threshold.
+                self.last_tag = tag_id
                 if tag_id == STOP:
-                    # STOP must not be hidden by the old y-coordinate gate.
                     stop_seen = True
                     detector_kind = "apriltag"
-                    self.last_tag = tag_id
-                elif largest_tag["corners"][1][1] > 180:
-                    self.last_tag = tag_id
 
             self._trace_auxiliary_decision_consumed(
                 "apriltag",
