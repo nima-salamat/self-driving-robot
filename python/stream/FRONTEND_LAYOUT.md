@@ -13,6 +13,8 @@ The Stream UI is split by responsibility while preserving the runtime contracts 
 - `static/css/stream-responsive-panels.css` owns tablet/mobile drawer behavior, touch sizing, settings-center navigation and shared panel/dialog refinements; keep these rules out of the core component styles.
 - `static/css/stream-quick-tools.css` owns the left quick-tool rail, its fixed hit targets, and the short-viewport layout that keeps the Event Console from covering the final tool button.
 - `static/css/stream-mobile-overlays.css` owns the Event Console tools popup, pinned mobile header actions and responsive styling for the custom safety confirmation dialog.
+- `static/css/stream-design-system.css` is the final visual layer for workspace panels, editor settings forms, stream performance controls and shared responsive surfaces.
+- Stream display FPS is a per-workspace browser request interval stored in the workspace file; JPEG quality is a per-mode display preference stored under `stream.jpeg_quality` in `<mode>_ui.json`. Neither setting changes the camera sensor FPS or robot motion-control configuration.
 - The Stream settings drawer breakpoint is shared by `static/stream-runtime.js` and `templates/stream/js/_docks.js`; update both when the tablet breakpoint changes.
 - The global dashboard runtime is loaded in order: state helpers, core, camera loop, overlays, controls, and runtime. These are classic scripts and intentionally share the page's global lexical environment; do not add `async` or `type="module"` without migrating those contracts first. `stream-ui.js` is loaded before them.
 - `stream-auth.js` centralizes the optional 401-to-login redirect. `stream-workbench.js` remains the final dashboard enhancement layer.

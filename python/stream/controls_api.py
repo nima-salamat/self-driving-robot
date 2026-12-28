@@ -74,19 +74,23 @@ class StreamControlsMixin:
 
     def load_ui_settings(self):
         fname = self.ui_filename()
+        default_quality = self._normalize_stream_jpeg_quality(
+            getattr(self.config, "STREAM_JPEG_QUALITY", 85)
+        )
         default_ui = {
             "colors": {"RL":"#ff7b7b", "LL":"#7bffb8", "CW":"#ffd27b", "BEV":"#d946ef", "ST":"#bf7bff", "OBJ":"#ff5757", "ML":"#38bdf8", "MR":"#f59e0b"},
             "visible": {"RL":True, "LL":True, "CW":True, "BEV":True, "ST":True, "OBJ":True, "ML":True, "MR":True},
             "opacity": {"RL":1.0, "LL":1.0, "CW":1.0, "BEV":0.8, "ST":1.0, "OBJ":1.0, "ML":1.0, "MR":1.0},
             "frame_overlay": {
-            "fps": True, "realfps": False, "status": True,
-            "applied_angle": True, "vision_angle": True, "servo_center": True,
-            "crosswalk": False, "sign": False, "last_tag": False,
-            "error": False, "lane_type": False, "speed": False,
-            "confidence": False, "obstacle": False,
+                "fps": True, "realfps": False, "status": True,
+                "applied_angle": True, "vision_angle": True, "servo_center": True,
+                "crosswalk": False, "sign": False, "last_tag": False,
+                "error": False, "lane_type": False, "speed": False,
+                "confidence": False, "obstacle": False,
                 "servo_guide": True, "candidate_labels": True,
                 "hide_reject_error": False,
-        }
+            },
+            "stream": {"jpeg_quality": default_quality},
         }
         if os.path.exists(fname):
             try:
@@ -98,6 +102,18 @@ class StreamControlsMixin:
                         "opacity": data.get("opacity", default_ui["opacity"]),
                         "frame_overlay": data.get("frame_overlay", default_ui["frame_overlay"]),
                     }
+                    stream_settings = data.get("stream", {})
+                    if not isinstance(stream_settings, dict):
+                        stream_settings = {}
+                    raw_quality = stream_settings.get("jpeg_quality", default_quality)
+                    try:
+                        numeric_quality = float(raw_quality)
+                        if isinstance(raw_quality, bool) or not numeric_quality.is_integer() or not 30 <= numeric_quality <= 100:
+                            raise ValueError("invalid saved JPEG quality")
+                        saved_quality = int(numeric_quality)
+                    except (TypeError, ValueError, OverflowError):
+                        saved_quality = default_quality
+                    ui["stream"] = {"jpeg_quality": saved_quality}
                     if not isinstance(ui["frame_overlay"], dict):
                         ui["frame_overlay"] = dict(default_ui["frame_overlay"])
                     else:

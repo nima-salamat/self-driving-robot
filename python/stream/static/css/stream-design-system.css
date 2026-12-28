@@ -323,3 +323,246 @@
   #stream_confirm_dialog .settings-footer-spacer{display:none}
   #stream_confirm_dialog .settings-footer button{flex:1 1 120px;min-height:42px}
 }
+
+/* Dashboard surface system: right-side cards, form controls, status and workspace chrome. */
+.right-panel{
+  gap:9px!important;
+  padding:10px!important;
+  background:linear-gradient(180deg,#0d1824,#0a141f)!important;
+  scrollbar-color:#3a526a transparent;
+}
+.right-panel>.dock-panel{
+  overflow:hidden;
+  border:1px solid #293e51!important;
+  border-radius:11px!important;
+  background:linear-gradient(150deg,#111f2d,#0d1823 78%)!important;
+  box-shadow:inset 0 1px rgba(255,255,255,.025),0 3px 12px rgba(0,0,0,.12);
+  transition:border-color .15s ease,background .15s ease,box-shadow .15s ease;
+}
+.right-panel>.dock-panel:hover{border-color:#3b586e!important}
+.right-panel>.dock-panel[open]{
+  border-color:rgba(60,174,192,.38)!important;
+  background:linear-gradient(150deg,#142536,#0e1a27 78%)!important;
+  box-shadow:inset 0 1px rgba(255,255,255,.035),0 6px 18px rgba(0,0,0,.16);
+}
+.right-panel .dock-summary{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-height:46px!important;
+  padding:10px 12px!important;
+  color:#d5e1eb!important;
+  background:transparent!important;
+  font-size:11px!important;
+  font-weight:700!important;
+  letter-spacing:.015em;
+  line-height:1.3;
+}
+.right-panel .dock-summary:hover{background:rgba(95,139,168,.075)!important}
+.right-panel .dock-panel[open]>.dock-summary{
+  color:#a5edf2!important;
+  border-bottom:1px solid rgba(67,145,164,.23)!important;
+  background:linear-gradient(90deg,rgba(49,166,183,.12),rgba(49,166,183,.025))!important;
+}
+.right-panel .dock-title{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.right-panel .dock-title>.ui-icon{width:18px;height:18px;flex:0 0 18px;color:#5ecddc;opacity:.95}
+.right-panel .dock-chevron{
+  display:grid;place-items:center;flex:0 0 22px;width:22px;height:22px;
+  border:1px solid rgba(107,140,164,.18);border-radius:6px;color:#8ca5b8;
+  background:rgba(8,18,28,.26);font-size:12px;line-height:1;
+  transition:transform .18s ease,color .18s ease,background .18s ease;
+}
+.right-panel .dock-panel[open] .dock-chevron{color:#8fe5eb;background:rgba(44,160,177,.10)}
+.right-panel .dock-content{min-width:0;padding:14px!important;color:#d0dce6;background:rgba(7,15,23,.18)}
+.right-panel .section-title{
+  margin:2px 0 9px!important;color:#72cbd7!important;font-size:10px!important;
+  font-weight:800!important;letter-spacing:.09em;line-height:1.35;text-transform:uppercase;
+}
+.right-panel .small-muted,.right-panel .notice,.right-panel .arduino-command-note{
+  color:#91a5b7!important;font-size:10px!important;line-height:1.6!important;
+}
+.right-panel .notice{
+  padding:10px 11px;border:1px solid rgba(87,125,151,.22);border-radius:8px;
+  background:rgba(16,31,45,.62);
+}
+.right-panel .status-line{
+  display:block;min-width:0;margin-top:6px;padding:8px 10px;
+  border:1px solid rgba(58,161,178,.19);border-radius:7px;color:#9bdce3!important;
+  background:rgba(27,110,125,.09);font-size:10px!important;line-height:1.45;overflow-wrap:anywhere;
+}
+.right-panel .form-row{align-items:center;gap:8px;margin:9px 0}
+.right-panel .form-row>.label{color:#a7bac9;font-size:10px;font-weight:600;line-height:1.4}
+.right-panel input:not([type=checkbox]):not([type=range]):not([type=color]):not([type=file]),
+.right-panel select,.right-panel textarea{
+  box-sizing:border-box;min-width:0;min-height:36px;padding:7px 9px;border:1px solid #324a60;
+  border-radius:7px;color:#e4edf5;background:#0a1520;box-shadow:inset 0 1px 2px rgba(0,0,0,.2);font-size:11px;
+}
+.right-panel input:focus,.right-panel select:focus,.right-panel textarea:focus{
+  border-color:#4cb6c6;outline:2px solid rgba(56,201,219,.1);
+}
+.right-panel input[type=checkbox]{accent-color:#36c5d5}
+.right-panel input[type=range]{accent-color:#3cc7d7}
+.right-panel .toggle-row{gap:7px;margin:9px 0}
+.right-panel .toggle-row>label,.right-panel .wb-check{
+  display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:6px 9px;
+  border:1px solid rgba(80,113,139,.24);border-radius:7px;color:#c3d2de;
+  background:rgba(18,34,49,.55);font-size:10px;line-height:1.4;
+}
+.right-panel .ext-pre{
+  max-height:220px;padding:10px;border:1px solid #263d52;border-radius:8px;
+  color:#bfd8e5;background:#07111b;font-size:10px;line-height:1.55;
+}
+.right-panel .ext-list{gap:6px}
+.right-panel .ext-list-row{
+  padding:8px 9px;border:1px solid rgba(70,103,129,.3);border-radius:8px;background:rgba(10,22,34,.5);
+}
+.right-panel .property-field{
+  gap:6px;color:#9db1c1;font-size:9px;font-weight:650;letter-spacing:.025em;
+}
+.right-panel .properties-grid{gap:8px!important}
+.right-panel .property-field input,.right-panel .property-field select{
+  min-height:38px!important;border-radius:7px;font-size:11px;font-variant-numeric:tabular-nums;
+}
+.right-panel .property-actions{gap:8px;margin-top:12px}
+.right-panel .property-actions>button{
+  min-height:38px!important;border-radius:8px;font-size:10px;font-weight:700;
+}
+.right-panel .property-hint{
+  height:auto;min-height:0;max-height:none;margin-top:10px;padding:9px 10px;
+  border-left:2px solid rgba(58,190,205,.5);border-radius:0 7px 7px 0;
+  color:#8ca2b5;background:rgba(43,133,149,.07);font-size:9px;line-height:1.55;
+}
+.right-panel .arduino-policy-control{
+  gap:12px;padding:12px;border:1px solid rgba(74,114,141,.28);border-radius:9px;
+  background:rgba(10,23,35,.58);
+}
+.right-panel .arduino-policy-toggle{border-radius:8px;font-size:10px}
+.workspace-statusbar{
+  min-height:30px;padding:4px 8px;border:1px solid #26394d;border-radius:7px;
+  color:#9fb2c2;background:linear-gradient(180deg,#101d2a,#0b1520);
+}
+.workspace-statusbar .zoom-percent{border-radius:6px;font-weight:700}
+.canvas-fullscreen-btn{border-radius:8px!important;padding:7px 10px!important}
+.bottom-console .console-body{
+  background:#080f18;
+  scrollbar-color:#39536a transparent;
+}
+.bottom-console .console-empty{
+  display:flex;align-items:center;justify-content:center;min-height:46px;padding:12px;
+  color:#758da2;font-size:10px;letter-spacing:.015em;
+}
+.bottom-console .console-event{
+  border-bottom:1px solid rgba(90,119,145,.12);
+}
+.bottom-console .console-event:hover{background:rgba(66,105,135,.08)}
+.toast{
+  border-radius:10px!important;
+  border-color:#38536a!important;
+  background:rgba(13,25,38,.97)!important;
+}
+
+/* Editor Settings: a compact, two-column performance area and stable dialog shell. */
+#roi_settings_dialog .settings-card{
+  display:flex;flex-direction:column;width:min(660px,calc(100vw - 32px));max-width:660px;
+  max-height:min(90dvh,920px);padding:0;overflow:hidden;border:1px solid #3b566d;
+  border-radius:15px;background:linear-gradient(150deg,#142536,#0c1722 78%);
+  box-shadow:0 28px 90px rgba(0,0,0,.72),inset 0 1px rgba(255,255,255,.035);
+}
+#roi_settings_dialog .settings-header{
+  flex:0 0 auto;min-height:68px;margin:0;padding:14px 18px;
+  border-bottom:1px solid rgba(88,123,149,.24);background:linear-gradient(180deg,#1a3043,#142638);
+}
+#roi_settings_dialog .settings-header h2{color:#eff7fb;font-size:16px;font-weight:750;letter-spacing:-.02em}
+#roi_settings_dialog .settings-header p{margin-top:4px;color:#8da5b9;font-size:10px}
+#roi_settings_dialog .settings-header>button{
+  display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;min-height:34px;
+  padding:0;border:1px solid #3b566e;border-radius:8px;color:#bbccd9;background:#152a3d;font-size:20px;
+}
+#roi_settings_dialog .settings-section{
+  flex:0 0 auto;margin:0 14px;padding:13px 4px 14px;border-top:1px solid rgba(86,117,141,.2);
+}
+#roi_settings_dialog .settings-section:first-of-type{border-top:0}
+#roi_settings_dialog .settings-section h3{
+  margin:0 0 11px;color:#68cbd7;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;
+}
+#roi_settings_dialog .settings-section>label:not(.stream-performance-control){
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,auto);align-items:center;gap:8px 14px;
+  margin:9px 0;color:#c6d4df;font-size:10px;line-height:1.45;
+}
+#roi_settings_dialog .settings-section>label:not(.stream-performance-control)>input[type=range]{
+  grid-column:1/-1;width:100%;min-width:0;margin:2px 0 0;accent-color:#38c9db;
+}
+#roi_settings_dialog .settings-section>label:not(.stream-performance-control)>input[type=number],
+#roi_settings_dialog .settings-section>label:not(.stream-performance-control)>select{
+  box-sizing:border-box;width:100%;min-width:0;min-height:36px;padding:7px 9px;
+  border:1px solid #344d63;border-radius:7px;color:#e5eff6;background:#0a1520;font-size:11px;
+}
+#roi_settings_dialog .settings-section>label.settings-check{
+  display:flex!important;align-items:center;gap:9px;min-height:36px;padding:7px 9px;
+  border:1px solid rgba(79,112,137,.25);border-radius:7px;background:rgba(10,24,36,.48);
+}
+#roi_settings_dialog .settings-note{margin:8px 2px 0;color:#8299ac;font-size:9px;line-height:1.55}
+#roi_settings_dialog .settings-footer{
+  flex:0 0 auto;margin-top:auto;padding:12px 16px;border-top:1px solid rgba(88,123,149,.24);
+  background:rgba(7,16,25,.58);
+}
+#roi_settings_dialog .settings-footer button{min-height:38px;border-radius:8px;font-size:10px;font-weight:700}
+#roi_settings_dialog #roi_settings_apply{
+  min-width:110px;color:#052027;border-color:#58d4df;
+  background:linear-gradient(180deg,#84e5e9,#45c2d0);box-shadow:0 4px 12px rgba(43,195,210,.12);
+}
+#roi_settings_dialog #roi_settings_apply:disabled{opacity:.55;cursor:wait}
+#roi_settings_dialog .stream-performance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#roi_settings_dialog .stream-performance-control{
+  display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:10px;min-width:0;
+  margin:0!important;padding:12px;border:1px solid #2d465b;border-radius:10px;
+  color:#cbd9e4;background:linear-gradient(150deg,rgba(23,43,61,.75),rgba(11,24,36,.82));
+}
+#roi_settings_dialog .stream-performance-label{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;
+}
+#roi_settings_dialog .stream-performance-label strong{color:#e2edf4;font-size:10px;font-weight:700}
+#roi_settings_dialog .stream-performance-label output{
+  flex:0 0 auto;padding:4px 7px;border:1px solid rgba(55,185,201,.24);
+  border-radius:6px;color:#89e1e8;background:rgba(29,125,139,.12);
+  font:700 9px/1 ui-monospace,Consolas,monospace;white-space:nowrap;
+}
+#roi_settings_dialog .stream-performance-control>input[type=number]{
+  box-sizing:border-box;width:100%;min-width:0;min-height:39px;padding:8px 10px;
+  border:1px solid #3b566d;border-radius:8px;color:#f0f7fb;background:#081520;
+  font:700 13px/1 Inter,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
+}
+#roi_settings_dialog .stream-performance-control>input[type=range]{
+  width:100%;min-width:0;margin:8px 0 2px;accent-color:#39c8d8;
+}
+#roi_settings_dialog .stream-performance-control>small{
+  display:block;min-height:42px;color:#859caf;font-size:9px;font-weight:450;line-height:1.5;
+}
+#roi_settings_dialog .stream-settings-save-status{
+  margin:11px 1px 0;padding:8px 10px;border:1px solid rgba(72,136,157,.2);
+  border-radius:7px;color:#91acbd;background:rgba(13,38,51,.42);font-size:9px;line-height:1.45;
+}
+@media(max-width:620px){
+  .right-panel{gap:7px!important}
+  .right-panel>.dock-panel{border-radius:9px!important}
+  .right-panel .dock-summary{min-height:44px!important;padding:9px 10px!important;font-size:10px!important}
+  .right-panel .dock-title{gap:8px}
+  .right-panel .dock-content{padding:11px!important}
+  .right-panel .properties-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #roi_settings_dialog .settings-card{width:100%;max-width:none;max-height:calc(100dvh - 24px);border-radius:13px}
+  #roi_settings_dialog .settings-header{min-height:60px;padding:11px 13px}
+  #roi_settings_dialog .settings-section{margin:0 11px;padding:11px 2px 12px}
+  #roi_settings_dialog .stream-performance-grid{grid-template-columns:minmax(0,1fr);gap:8px}
+  #roi_settings_dialog .stream-performance-control{grid-template-columns:minmax(0,1fr);align-items:stretch;gap:9px;padding:10px}
+  #roi_settings_dialog .stream-performance-label{grid-column:auto}
+  #roi_settings_dialog .stream-performance-control>input[type=number],
+  #roi_settings_dialog .stream-performance-control>input[type=range]{grid-column:auto;grid-row:auto}
+  #roi_settings_dialog .stream-performance-control>small{grid-column:auto;min-height:0}
+  #roi_settings_dialog .settings-footer{gap:7px;padding:10px 12px}
+  #roi_settings_dialog .settings-footer-spacer{display:none}
+  #roi_settings_dialog .settings-footer button{flex:1 1 105px;min-height:42px}
+}
+@media(prefers-reduced-motion:reduce){
+  .right-panel>.dock-panel,.right-panel .dock-chevron{transition:none!important}
+  #roi_settings_dialog .settings-card{animation:none!important}
+}

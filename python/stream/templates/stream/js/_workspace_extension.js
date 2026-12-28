@@ -8,7 +8,79 @@ function installExtension(){
   if($('ext_export_annotations'))$('ext_export_annotations').onclick=function(){downloadText(JSON.stringify(extAnnotations,null,2),'roboy-annotations.json','application/json');};
   $('ext_grid').addEventListener('change',function(){if(this.checked){if(gridMode==='off')gridMode=lastVisibleGridMode;extGrid=gridMode!=='off';}else{if(gridMode==='grid'||gridMode==='dots')lastVisibleGridMode=gridMode;gridMode='off';extGrid=false;}renderWorkspaceCanvas();scheduleWorkspaceSave();});
   $('roi_settings_open').addEventListener('click',openEditorSettings);$('roi_settings_close').addEventListener('click',()=>closeEditorSettings(true));$('roi_settings_cancel').addEventListener('click',()=>closeEditorSettings(true));
-  $('roi_settings_apply').addEventListener('click',async()=>{const qualityInput=$('roi_setting_jpeg_quality');const requestedQuality=qualityInput?Number(qualityInput.value):streamJpegQuality;try{if(requestedQuality!==streamJpegQuality||streamQualityDraftDirty){if(!STREAM_CONTROL_ALLOWED)throw new Error('Stream controls are disabled; JPEG quality was not changed.');const response=await nativeFetch('/api/stream/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quality:requestedQuality})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||('HTTP '+response.status));streamJpegQuality=Number(data.quality);}previewEditorSettings();scheduleWorkspaceSave();closeEditorSettings(false);showToast('Editor settings applied'+(requestedQuality!==85?' · JPEG quality '+streamJpegQuality:''));}catch(error){showToast('Could not apply JPEG quality: '+(error&&error.message?error.message:'request failed'));}});$('roi_settings_reset').addEventListener('click',resetEditorSettingsDraft);
+  const settingsApplyButton=$('roi_settings_apply');
+  settingsApplyButton.addEventListener('click',async function(){
+    if(settingsApplyButton.disabled)return;
+    const before=settingsBeforeOpen||currentEditorSettings();
+    const previousQuality=streamJpegQuality;
+    const qualityInput=$('roi_setting_jpeg_quality');
+    const requestedQuality=qualityInput?Number(qualityInput.value):previousQuality;
+    const requestedFps=Number($('roi_setting_stream_fps').value);
+    const saveStatus=$('roi_settings_save_status');
+    if(!Number.isFinite(requestedFps)||requestedFps<1||requestedFps>8.3){
+      if(saveStatus)saveStatus.textContent='Display FPS must be between 1.0 and 8.3.';
+      showToast('Display FPS must be between 1.0 and 8.3.');
+      return;
+    }
+    if(!Number.isInteger(requestedQuality)||requestedQuality<30||requestedQuality>100){
+      if(saveStatus)saveStatus.textContent='JPEG quality must be an integer from 30 to 100.';
+      showToast('JPEG quality must be an integer from 30 to 100.');
+      return;
+    }
+    const originalLabel=settingsApplyButton.textContent;
+    let qualityPersisted=false;
+    settingsApplyButton.disabled=true;
+    settingsApplyButton.textContent='Saving…';
+    if(saveStatus)saveStatus.textContent='Applying display settings and saving this workspace…';
+    try{
+      previewEditorSettings();
+      if(requestedQuality!==previousQuality||streamQualityDraftDirty){
+        const response=await nativeFetch('/api/stream/quality',{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({quality:requestedQuality})
+        });
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok||data.success!==true)throw new Error(data.message||('HTTP '+response.status));
+        streamJpegQuality=Number(data.quality);
+        qualityPersisted=true;
+      }
+      await persistWorkspaceImmediately();
+      closeEditorSettings(false);
+      showToast('Editor settings saved · '+streamFps.toFixed(1)+' FPS · JPEG '+streamJpegQuality);
+    }catch(error){
+      if(qualityPersisted){
+        try{
+          const rollback=await nativeFetch('/api/stream/quality',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({quality:previousQuality})
+          });
+          const rollbackData=await rollback.json().catch(()=>({}));
+          if(rollback.ok&&rollbackData.success===true)streamJpegQuality=Number(rollbackData.quality);
+          else if(typeof recordApiEvent==='function')recordApiEvent('error','Could not roll back JPEG quality after workspace save failed.');
+        }catch(rollbackError){
+          if(typeof recordApiEvent==='function')recordApiEvent('error','Could not roll back JPEG quality: '+rollbackError.message);
+        }
+      }
+      applyEditorSettings(before);
+      syncSettingsFormControls(before);
+      if(qualityInput)qualityInput.value=String(streamJpegQuality);
+      const qualityValue=$('roi_setting_jpeg_quality_value');
+      if(qualityValue)qualityValue.textContent=streamJpegQuality+' / 100';
+      streamQualityDraftDirty=false;
+      if(qualityPersisted){
+        try{await persistWorkspaceImmediately();}
+        catch(rollbackError){if(typeof recordApiEvent==='function')recordApiEvent('error','Could not restore prior workspace settings: '+rollbackError.message);}
+      }
+      if(saveStatus)saveStatus.textContent='Save failed: '+(error&&error.message?error.message:'request failed');
+      showToast('Could not save editor settings: '+(error&&error.message?error.message:'request failed'));
+    }finally{
+      settingsApplyButton.disabled=false;
+      settingsApplyButton.textContent=originalLabel;
+    }
+  });
+  $('roi_settings_reset').addEventListener('click',resetEditorSettingsDraft);
   const settingsModalElement=$('roi_settings_dialog');settingsModalElement.addEventListener('click',e=>{if(e.target===settingsModalElement)closeEditorSettings(true);});settingsModalElement.querySelectorAll('input,select').forEach(el=>['input','change'].forEach(evt=>el.addEventListener(evt,previewEditorSettings)));
   const jpegQualityInput=$('roi_setting_jpeg_quality');
   if(jpegQualityInput)jpegQualityInput.addEventListener('input',function(){streamQualityDraftDirty=true;const label=$('roi_setting_jpeg_quality_value');if(label)label.textContent=this.value+' / 100';});

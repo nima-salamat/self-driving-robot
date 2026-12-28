@@ -278,6 +278,12 @@ class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin
 
         self.ui_settings = self.load_ui_settings()
         setattr(self.config, "stream_ui_settings", self.ui_settings)
+        stream_preferences = self.ui_settings.get("stream", {})
+        stream_quality = (
+            stream_preferences.get("jpeg_quality", getattr(config, "STREAM_JPEG_QUALITY", 85))
+            if isinstance(stream_preferences, dict) else getattr(config, "STREAM_JPEG_QUALITY", 85)
+        )
+        setattr(config, "STREAM_JPEG_QUALITY", self._normalize_stream_jpeg_quality(stream_quality))
 
         self._jpeg_cache_lock = threading.Lock()
         self._frame_lock = getattr(config, "stream_frame_lock", None)
@@ -287,8 +293,6 @@ class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin
         self._jpeg_cache_frame_id = None
         self._jpeg_cache = None
         self._jpeg_cache_quality = None
-        if not hasattr(config, "STREAM_JPEG_QUALITY"):
-            config.STREAM_JPEG_QUALITY = 85
         self._setup_routes()
 
     def _setup_routes(self):
