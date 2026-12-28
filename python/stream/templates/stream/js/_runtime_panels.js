@@ -349,7 +349,22 @@ async function refreshServerLogs(){
 async function safetyAction(action,options){
   const settings=options||{};
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
-  if(action==='stop'&&!settings.skipConfirm&&!confirm('Request the active Python mode loop to stop robot motion? This is software control, not a hardware E-stop.'))return;
+  const confirmMotionAction=async function(config){
+    if(window.StreamUI&&typeof window.StreamUI.confirm==='function'){
+      return await window.StreamUI.confirm(config);
+    }
+    return window.confirm(config.message);
+  };
+  if(action==='stop'&&!settings.skipConfirm){
+    const accepted=await confirmMotionAction({
+      title:'Stop robot motion?',
+      message:'This will send a software STOP request to the active Python mode loop (RUN_LVL=STOP). It is not a hardware emergency stop. Confirm only when you intend to stop the robot.',
+      confirmLabel:'Request STOP',
+      cancelLabel:'Keep running',
+      tone:'danger'
+    });
+    if(!accepted)return false;
+  }
   let operatorConfirmed=false;
   if(action==='resume'){
     const stateResponse=await nativeFetch('/api/safety',{cache:'no-store'});
@@ -357,23 +372,32 @@ async function safetyAction(action,options){
     if(!stateResponse.ok)throw new Error(state.message||('HTTP '+stateResponse.status));
     const obstacleLocked=!!state.obstacle_operator_ack_required;
     const firmwareLocked=!!state.firmware_operator_ack_required;
-    if(obstacleLocked||firmwareLocked){
-      const prompt=[
+    const safetyLatchActive=obstacleLocked||firmwareLocked;
+    let message='Resume robot motion? Before continuing, verify that the route is clear, the robot is physically safe to move, the camera feed is current and all nearby people are clear.';
+    if(safetyLatchActive){
+      message=[
         obstacleLocked?'Adaptive obstacle SAFE_STOP is latched.':'',
         firmwareLocked?'A firmware watchdog, pulse or range-sensor safety latch requires recovery.':'',
-        'Resume only after manually checking that the route and obstacle area are clear, the front sonar is valid, the camera feed is current, and the vehicle is physically safe.',
-        'This acknowledges the fault; movement remains blocked until the firmware confirms its reset and the mode completes its normal release handshake.',
-        'Continue?'
+        'Before acknowledging, manually check that the route and obstacle area are clear, the front sonar is valid, the camera feed is current, and the vehicle is physically safe.',
+        'Movement remains blocked until the firmware confirms its reset and the mode completes its normal release handshake.',
+        'Do you acknowledge these conditions and request resume?'
       ].filter(Boolean).join(' ');
-      if(!confirm(prompt))return;
-      operatorConfirmed=true;
-    }else{
-      if(action==='resume'&&!confirm('Resume motion? Confirm the track is clear and the robot is safe to move.'))return;
     }
+    const accepted=await confirmMotionAction({
+      title:safetyLatchActive?'Acknowledge safety state':'Resume robot motion?',
+      message:message,
+      confirmLabel:safetyLatchActive?'Acknowledge & Resume':'Resume motion',
+      cancelLabel:'Stay stopped',
+      tone:safetyLatchActive?'warning':'info'
+    });
+    if(!accepted)return false;
+    operatorConfirmed=safetyLatchActive;
   }
   const data=await nativeFetch('/api/safety',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,operator_confirmed:operatorConfirmed})}).then(async function(r){const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;});
-  
-  showToast(action==='stop'?'Force Stop requested · RUN_LVL=STOP':'Motion resume requested');noteWorkspaceEvent(action==='stop'?'warn':'info','Dashboard RUN_LVL '+(action==='stop'?'STOP':'MOVE')+' requested'+(settings.source==='keyboard'?' via Ctrl+Shift+Space':settings.source==='command-palette'?' via Command Palette':''));await Promise.all([refreshSafety(),refreshSignRequests()]);
+  showToast(action==='stop'?'Force Stop requested · RUN_LVL=STOP':'Motion resume requested');
+  noteWorkspaceEvent(action==='stop'?'warn':'info','Dashboard RUN_LVL '+(action==='stop'?'STOP':'MOVE')+' requested'+(settings.source==='keyboard'?' via Ctrl+Shift+Space':settings.source==='command-palette'?' via Command Palette':''));
+  await Promise.all([refreshSafety(),refreshSignRequests()]);
+  return data;
 }
 async function toggleMotionSafetyFromKeyboard(){
   if(motionHotkeyActionInFlight)return;
