@@ -260,7 +260,11 @@ RACE_ONLY_ADVANCED_VARS = frozenset({
     "ENCODER_ROAD_ANGLE_MAX_DEG",
 })
 
-from .auth_api import StreamAuthMixin, register_auth_routes
+from .auth_api import (
+    StreamAuthMixin,
+    StreamSecurityConfigurationError,
+    register_auth_routes,
+)
 from .controls_api import StreamControlsMixin
 from .configuration_api import StreamConfigurationMixin
 from .workspace_api import StreamWorkspaceMixin, register_workspace_routes
@@ -381,6 +385,16 @@ def start_stream(config):
 
     try:
         streamer = WebStreamer(config)
+    except StreamSecurityConfigurationError as exc:
+        config.stream_start_error = f"{type(exc).__name__}: {exc}"
+        ready_event.set()
+        print(
+            "[Stream] SECURITY: dashboard startup was refused.\n"
+            f"{exc}",
+            flush=True,
+        )
+        logger.error("Stream dashboard refused to start: %s", exc)
+        return
     except Exception as exc:
         config.stream_start_error = f"{type(exc).__name__}: {exc}"
         ready_event.set()
@@ -439,6 +453,20 @@ def start_stream(config):
                 "encrypted in transit. Use only on a trusted network or place Stream "
                 "behind an HTTPS reverse proxy."
             )
+    elif streamer.unauthenticated_network_access_allowed:
+        exposure = (
+            "view live telemetry and use dashboard controls"
+            if controls_enabled else "view live telemetry"
+        )
+        warning = (
+            "INSECURE Stream access was explicitly enabled with --stream-insecure "
+            "and no login is configured. Any device that can reach this port can "
+            f"{exposure}. HTTP traffic is not encrypted. Use only on a trusted, "
+            "isolated LAN; --stream-read-only disables dashboard writes but does "
+            "not hide telemetry."
+        )
+        print(f"[Stream] SECURITY WARNING: {warning}", flush=True)
+        logger.warning(warning)
     elif wildcard_bind and controls_enabled:
         logger.warning(
             "Dashboard controls are enabled on all network interfaces without "

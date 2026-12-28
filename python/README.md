@@ -166,11 +166,13 @@ control-mode flags are mutually exclusive.
 
 **Network and safety:** the dashboard binds to `127.0.0.1` by default and is
 available only from the same machine. Binding to a non-loopback address (including
-`0.0.0.0`) is refused unless both `STREAM_USERNAME` and `STREAM_PASSWORD` are set
-in `python/.env` or the process environment. For trusted LAN access, configure
-unique credentials and explicitly pass `--stream-host 0.0.0.0`. The built-in server
-uses HTTP, so login credentials and session cookies are not encrypted in transit
-without an HTTPS reverse proxy. **Force Stop** sets the robot's
+`0.0.0.0`) requires both `STREAM_USERNAME` and `STREAM_PASSWORD`, unless the
+operator explicitly opts into unauthenticated access with `--stream-insecure`.
+For normal trusted-LAN access, configure unique credentials and pass
+`--stream-host 0.0.0.0`. The insecure alternative is shown below and must be used
+only on a trusted, isolated LAN. The built-in server uses HTTP, so login credentials
+and session cookies are not encrypted in transit without an HTTPS reverse proxy.
+**Force Stop** sets the robot's
 `RUN_LVL=STOP` through the active Python mode loop. `Ctrl+Shift+Space` toggles
 motion: when the robot is moving it requests STOP; when already stopped it
 requests MOVE after explicit confirmation that the track is clear. Neither is a
@@ -198,7 +200,17 @@ chmod 600 .env
 python main.py --mode race --stream --stream-host 0.0.0.0
 ~~~
 
-The example explicitly enables LAN access; authentication is required for this non-loopback bind.
+The example explicitly enables authenticated LAN access. For a deliberate
+no-login setup on a trusted, isolated LAN, remove both credential values from
+`.env` (or leave both unset) and explicitly acknowledge the risk:
+
+~~~bash
+python main.py --mode race --stream --stream-host 0.0.0.0 --stream-insecure
+~~~
+
+Add `--stream-read-only` instead of enabling dashboard controls when you only need
+telemetry. Read-only mode disables dashboard write endpoints, but it does not hide
+telemetry from other devices on the network.
 
 Set both variables in `python/.env` (or in the process environment):
 
@@ -208,14 +220,19 @@ STREAM_PASSWORD=use-a-long-unique-password
 ~~~
 
 With both variables absent or empty, no-login access is allowed only when Stream
-is bound to a loopback address (the default). A non-loopback bind fails closed
-until both credentials are configured.
-If only one is set, Stream startup reports a configuration error rather than silently
-disabling authentication. Credentials are not committed: `.env` files are ignored by
-Git, while `.env.example` is only a template. The login is rate-limited, uses a
-server-side-verified signed session cookie, expires after 12 hours of inactivity, and rejects
-cross-origin state-changing requests. Restarting the Stream process invalidates
-existing sessions.
+is bound to a loopback address (the default), unless `--stream-insecure` is
+explicitly supplied. That flag disables login for every client that can reach the
+non-loopback Stream address; do not use it on public Wi-Fi, guest networks, or a
+network exposed to the internet. If dashboard controls are enabled, reachable
+clients can also use those controls. HTTP does not encrypt telemetry or requests.
+When valid credentials are configured, authentication remains enabled even if
+`--stream-insecure` is present. If only one credential is set, startup fails and
+asks you to configure both or remove both; the insecure flag does not override a
+partial login configuration. Credentials are not committed: `.env` files are
+ignored by Git, while `.env.example` is only a template. The login is rate-limited,
+uses a server-side-verified signed session cookie, expires after 12 hours of inactivity,
+and rejects cross-origin state-changing requests. Restarting the Stream process
+invalidates existing sessions.
 
 **Transport warning:** the built-in server uses HTTP, not HTTPS. Login credentials and
 session cookies are therefore not encrypted on the network. Use it only on a trusted

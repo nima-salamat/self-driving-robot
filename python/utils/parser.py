@@ -237,7 +237,16 @@ def parse_args(argv=None):
         "--stream-host",
         default=None,
         help=("Address to bind the dashboard to (default: 127.0.0.1, local-only). "
-              "Non-loopback addresses require STREAM_USERNAME and STREAM_PASSWORD."),
+              "Non-loopback addresses require login credentials or --stream-insecure."),
+    )
+    parser.add_argument(
+        "--stream-insecure",
+        action="store_true",
+        default=False,
+        help=(
+            "Explicitly allow unauthenticated Stream access on a non-loopback bind. "
+            "Use only on a trusted, isolated LAN; HTTP is not encrypted."
+        ),
     )
 
     stream_control_group = parser.add_mutually_exclusive_group()
@@ -520,4 +529,6 @@ def parse_args(argv=None):
     # server because --stream defaults to False.
     if args.stream_control is not None:
         args.stream = True
+    if args.stream_insecure and not args.stream:
+        parser.error("--stream-insecure requires --stream (or --stream-read-only/--stream-control)")
     return args

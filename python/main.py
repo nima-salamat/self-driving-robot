@@ -91,6 +91,9 @@ def _apply_cli_overrides(config, args):
         "MIDDLEWARE_REQUEST_TIMEOUT_MS": getattr(args, "middleware_request_timeout_ms", None),
         "MIDDLEWARE_TELEMETRY_ENABLED": getattr(args, "middleware_telemetry_enabled", None),
         "STREAM_HOST": getattr(args, "stream_host", None),
+        # Unauthenticated network access is a strict CLI opt-in; a saved mode
+        # profile must never silently expose the dashboard without login.
+        "STREAM_INSECURE": bool(getattr(args, "stream_insecure", False)),
         # Request access logs are a strict CLI opt-in. An omitted flag must
         # suppress noisy HTTP polling logs even if stale JSON sets it true.
         "STREAM_REQUEST_LOGS": getattr(args, "stream_request_logs", False),
