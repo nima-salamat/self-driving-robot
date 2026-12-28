@@ -489,7 +489,12 @@ class SignDatasetWorkspaceServer:
             detector.feature_version if detector is not None else None
         )
         state["model_path"] = str(
-            detector.model_file if detector is not None
+            getattr(
+                detector,
+                "model_file",
+                self._default_runtime_model_path(),
+            )
+            if detector is not None
             else self._default_runtime_model_path()
         )
         state["model_load_error"] = self._test_detector_error
