@@ -2382,3 +2382,9 @@
     max-width: 88px !important;
   }
 }
+
+
+/* The app fullscreen glyph pair shares one state rule across desktop and touch layouts. */
+.app-menubar #ext_toggle_fullscreen .app-fullscreen-exit-icon { display: none !important; }
+.app-menubar #ext_toggle_fullscreen.is-fullscreen .app-fullscreen-enter-icon { display: none !important; }
+.app-menubar #ext_toggle_fullscreen.is-fullscreen .app-fullscreen-exit-icon { display: block !important; }
