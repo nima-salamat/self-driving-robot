@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 _SEQ, _CAPTURE_AT, _MEASURED_FPS, _VALID, _FAILURES = range(5)
 _CAPTURE_MS, _PI_MODE, _INITIALIZED, _MIN_FPS, _MAX_FPS = range(5, 10)
+_READ_MS, _UNDISTORT_MS, _RESIZE_MS, _SHARED_COPY_MS = range(10, 14)
 
 
 def _state(metadata):
@@ -30,6 +31,16 @@ def _state(metadata):
         "duration_ms": max(0.0, float(metadata[_CAPTURE_MS])),
         "pi_mode": bool(metadata[_PI_MODE]),
         "initialized": int(metadata[_INITIALIZED]) == 1,
+        "stage_timings_ms": {
+            name: max(0.0, float(metadata[index]))
+            for name, index in (
+                ("camera_read", _READ_MS),
+                ("camera_undistort", _UNDISTORT_MS),
+                ("camera_resize", _RESIZE_MS),
+            )
+            if metadata[index] >= 0
+        },
+        "shared_publish_copy_ms": max(0.0, float(metadata[_SHARED_COPY_MS])),
     }
 
 
@@ -93,7 +104,14 @@ def _capture_process(config_values, shared_name, frame_shape, resized_shape,
             else {}
         )
         capabilities.put(
-            {"camera_controls": supported_controls, "pi_mode": bool(camera.pi_mode)},
+            {
+                "camera_controls": supported_controls,
+                "pi_mode": bool(camera.pi_mode),
+                "opencv_backend_name": getattr(camera, "opencv_backend_name", None),
+                "opencv_fourcc": getattr(camera, "opencv_fourcc", None),
+                "reported_frame_rate": getattr(camera, "reported_frame_rate", None),
+                "requested_frame_rate": getattr(camera, "requested_frame_rate", None),
+            },
             timeout=2.0,
         )
         with lock:
@@ -153,6 +171,7 @@ def _capture_process(config_values, shared_name, frame_shape, resized_shape,
                     f"Resized frame shape changed: expected {resized_shape}, got {tuple(resized.shape)}"
                 )
 
+            shared_copy_started = time.perf_counter()
             with lock:
                 if valid:
                     np.copyto(raw_view, frame)
@@ -169,6 +188,11 @@ def _capture_process(config_values, shared_name, frame_shape, resized_shape,
                 metadata[_FAILURES] = float(camera.consecutive_failures)
                 metadata[_CAPTURE_MS] = float(camera.last_capture_duration_ms or 0.0)
                 metadata[_PI_MODE] = 1.0 if camera.pi_mode else 0.0
+                stage_timings = getattr(camera, "_last_capture_stage_timings_ms", {}) or {}
+                metadata[_READ_MS] = float(stage_timings.get("camera_read", -1.0))
+                metadata[_UNDISTORT_MS] = float(stage_timings.get("camera_undistort", -1.0))
+                metadata[_RESIZE_MS] = float(stage_timings.get("camera_resize", -1.0))
+                metadata[_SHARED_COPY_MS] = (time.perf_counter() - shared_copy_started) * 1000.0
             frame_event.set()
             if not valid:
                 stop_event.wait(0.005)
@@ -210,7 +234,8 @@ class SharedMemoryCapture:
 
     def __init__(self, *, width, height, resize_width, resize_height, mode,
                  camera_index, camera_fallback, camera_fps, apply_calibration,
-                 calibration_file, runtime_mode):
+                 calibration_file, runtime_mode, camera_opencv_backend="auto",
+                 camera_fourcc="", performance=False):
         self.width, self.height = int(width), int(height)
         self.resize_width, self.resize_height = int(resize_width), int(resize_height)
         if min(self.width, self.height, self.resize_width, self.resize_height) <= 0:
@@ -231,7 +256,11 @@ class SharedMemoryCapture:
         self._frame_event = self._context.Event()
         self._ready_event = self._context.Event()
         self._metadata = self._context.Array(
-            "d", [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0],
+            "d", [
+                0.0, 0.0, -1.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, -1.0, -1.0,
+                -1.0, -1.0, -1.0, 0.0,
+            ],
             lock=False,
         )
         self._errors = self._context.Queue(maxsize=1)
@@ -255,6 +284,9 @@ class SharedMemoryCapture:
             "USBCAM_ADDR": int(camera_index),
             "CAMERA_FALLBACK_TO_OPENCV": bool(camera_fallback),
             "CAMERA_FPS": camera_fps,
+            "CAMERA_OPENCV_BACKEND": str(camera_opencv_backend or "auto"),
+            "CAMERA_FOURCC": str(camera_fourcc or ""),
+            "PERFORMANCE": bool(performance),
             "APPLY_CAMERA_CALIBRATION": bool(apply_calibration),
             "CAMERA_CALIBRATION_FILE": str(calibration_file),
             "MULTIPROCESS_CAMERA": False,
@@ -289,8 +321,16 @@ class SharedMemoryCapture:
             try:
                 startup = self._capabilities.get(timeout=2.0)
                 self.camera_controls = startup.get("camera_controls", {})
+                self.opencv_backend_name = startup.get("opencv_backend_name")
+                self.opencv_fourcc = startup.get("opencv_fourcc")
+                self.reported_frame_rate = startup.get("reported_frame_rate")
+                self.requested_frame_rate = startup.get("requested_frame_rate")
             except queue.Empty:
                 self.camera_controls = {}
+                self.opencv_backend_name = None
+                self.opencv_fourcc = None
+                self.reported_frame_rate = None
+                self.requested_frame_rate = None
         except Exception:
             self.close()
             raise
@@ -356,6 +396,7 @@ class SharedMemoryCapture:
 
     def capture_frame(self, with_resize=True):
         deadline = time.monotonic() + self.FRAME_TIMEOUT_S
+        waited_ms = 0.0
         while True:
             with self._lock:
                 sequence = int(self._metadata[_SEQ])
@@ -365,6 +406,7 @@ class SharedMemoryCapture:
                     self.frames_skipped = getattr(self, "frames_skipped", 0) + max(0, sequence - self._last_sequence - 1)
                     self._last_sequence = sequence
                     if state["valid"] and initialized:
+                        copy_started = time.perf_counter()
                         frame = np.ndarray(
                             self.frame_shape, dtype=np.uint8,
                             buffer=self._shared.buf, offset=0,
@@ -381,11 +423,18 @@ class SharedMemoryCapture:
                                     self.resized_shape, dtype=np.uint8,
                                     buffer=self._shared.buf, offset=self._raw_nbytes,
                                 ).copy()
+                        state["handoff_wait_ms"] = waited_ms
+                        state["handoff_copy_ms"] = (time.perf_counter() - copy_started) * 1000.0
                         return frame, resized, state
+                    state["handoff_wait_ms"] = waited_ms
+                    state["handoff_copy_ms"] = 0.0
                     return None, None, state
 
                 if not initialized:
-                    return None, None, _state(self._metadata)
+                    state = _state(self._metadata)
+                    state["handoff_wait_ms"] = waited_ms
+                    state["handoff_copy_ms"] = 0.0
+                    return None, None, state
                 self._frame_event.clear()
                 alive = self._process.is_alive()
 
@@ -393,13 +442,19 @@ class SharedMemoryCapture:
                 state = _state(self._metadata)
                 state["valid"] = False
                 state["initialized"] = False
+                state["handoff_wait_ms"] = waited_ms
+                state["handoff_copy_ms"] = 0.0
                 return None, None, state
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 state = _state(self._metadata)
                 state["valid"] = False
+                state["handoff_wait_ms"] = waited_ms
+                state["handoff_copy_ms"] = 0.0
                 return None, None, state
+            wait_started = time.perf_counter()
             self._frame_event.wait(min(0.25, remaining))
+            waited_ms += (time.perf_counter() - wait_started) * 1000.0
 
     def close(self):
         if self._closed:
