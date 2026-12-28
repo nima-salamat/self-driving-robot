@@ -465,6 +465,60 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
         )
 
     def test_picamera_mode_enables_and_validates_npz_undistortion(self):
+    def test_runtime_detector_loads_bundled_legacy_rtrees_model_without_training(self):
+        model_path = Path(__file__).resolve().parents[1] / "assets" / "svm_model.xml"
+        self.assertTrue(model_path.is_file(), f"Bundled runtime model is missing: {model_path}")
+
+        detector = TrafficSignDetector(model_path=model_path)
+
+        self.assertIsNotNone(detector.model, detector.model_load_error)
+        self.assertEqual(detector.model_type, "rtrees")
+        self.assertEqual(detector.feature_version, LEGACY_FEATURE_VERSION)
+        self.assertIsNone(detector.model_load_error)
+
+    def test_fresh_workspace_reports_existing_runtime_model_as_available(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            try:
+                test_status = workspace.test_status()
+                training_status = workspace.training_status()
+
+                self.assertTrue(test_status["available"], test_status)
+                self.assertTrue(test_status["model_exists"])
+                self.assertEqual(test_status["model_type"], "rtrees")
+                self.assertTrue(training_status["model_available"])
+                self.assertEqual(training_status["model_type"], "rtrees")
+                self.assertEqual(training_status["status"], "idle")
+            finally:
+                workspace.stop()
+
+    def test_test_detector_retries_after_an_initial_model_load_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+
+            class UnavailableDetector:
+                model = None
+                model_load_error = "model file was temporarily unavailable"
+
+            with mock.patch(
+                "traffic_sign_detector.svm_detector.TrafficSignDetector",
+                side_effect=[UnavailableDetector(), FakeDetector()],
+            ) as factory:
+                self.assertIsNone(workspace._get_test_detector())
+                self.assertEqual(
+                    workspace._test_detector_error,
+                    "model file was temporarily unavailable",
+                )
+
+                # Simulate expiry of the short negative-cache window.
+                workspace._test_detector_checked_at = 0.0
+                detector = workspace._get_test_detector()
+
+                self.assertIsNotNone(detector)
+                self.assertIsNone(workspace._test_detector_error)
+                self.assertEqual(factory.call_count, 2)
+            workspace.stop()
+
         with tempfile.TemporaryDirectory() as temporary:
             workspace = SignDatasetWorkspaceServer.from_options(
                 camera_mode="picam",
@@ -727,6 +781,9 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     "Apply renumbers existing images from this number",
                     page,
                 )
+                self.assertIn("Saved model unavailable", page)
+                self.assertIn("Model unavailable", page)
+                self.assertIn("You can use Test Mode without training again.", page)
                 self.assertIn("Renumber all ", page)
                 for marker in (
                     'id="start_index"',
@@ -1152,6 +1209,28 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             workspace.stop()
 
     def test_live_test_mode_returns_annotated_frames_and_detection_metadata(self):
+    def test_test_status_api_exposes_saved_model_without_session_training(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            try:
+                client = workspace.create_app().test_client()
+
+                test_payload = client.get(
+                    "/api/test/status", base_url="http://localhost"
+                ).get_json()["test"]
+                training_payload = client.get(
+                    "/api/train/status", base_url="http://localhost"
+                ).get_json()["training"]
+
+                self.assertTrue(test_payload["available"], test_payload)
+                self.assertTrue(test_payload["model_exists"])
+                self.assertEqual(test_payload["model_type"], "rtrees")
+                self.assertTrue(training_payload["model_available"])
+                self.assertEqual(training_payload["model_type"], "rtrees")
+                self.assertEqual(training_payload["status"], "idle")
+            finally:
+                workspace.stop()
+
         with tempfile.TemporaryDirectory() as temporary:
             workspace = self.create_workspace(temporary)
             workspace.temporal_tracking_enabled = True
