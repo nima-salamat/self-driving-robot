@@ -208,7 +208,7 @@ function installWorkspaceKeyboardShortcuts(){
 (function initializeResponsiveEditorToolbar(){
   const toolbar=document.getElementById('editor_toolbar_overflow');
   if(!toolbar)return;
-  const compact=window.matchMedia('(max-width: 1180px), (orientation: landscape) and (hover: none) and (max-height: 1100px), (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover)');
+  const compact=window.matchMedia('(max-width: 1180px), (orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)');
   function sync(){
     toolbar.open=!compact.matches;
   }
