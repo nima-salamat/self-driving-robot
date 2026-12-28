@@ -70,6 +70,7 @@ async function waitForServer(child){
     });
     const dialog=page.locator('#stream_confirm_dialog');
     await page.waitForFunction(()=>document.querySelector('#stream_confirm_dialog').classList.contains('is-open'),null,{timeout:5000});
+    await page.waitForFunction(()=>document.activeElement.id==='stream_confirm_accept',null,{timeout:3000});
     assert.equal(await page.evaluate(()=>document.activeElement.id),'stream_confirm_accept',
       'The confirmation dialog should move focus to its primary action');
     await page.keyboard.press('Tab');
