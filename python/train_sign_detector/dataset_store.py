@@ -183,8 +183,7 @@ class SignDatasetStore:
                     f"Renumbering would overwrite an existing file: {target_image.name}"
                 )
             if (
-                item["metadata_bytes"] is not None
-                and (target_metadata.exists() or target_metadata.is_symlink())
+                (target_metadata.exists() or target_metadata.is_symlink())
                 and target_metadata not in metadata_sources
             ):
                 raise FileExistsError(
