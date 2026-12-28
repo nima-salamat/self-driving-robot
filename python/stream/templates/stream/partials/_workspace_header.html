@@ -1,8 +1,13 @@
 {% from "stream/partials/_icons.html" import icon %}
     <div class="controls editor-controls" aria-label="Editor controls">
+      <details class="editor-toolbar-overflow" id="editor_toolbar_overflow" open>
+        <summary id="editor_toolbar_trigger" class="editor-toolbar-trigger" aria-label="More toolbar tools" aria-controls="editor_toolbar_popover" title="More toolbar tools">
+          {{ icon('more-horizontal', 'toolbar-icon') }}<span class="sr-only">More tools</span>
+        </summary>
+        <div class="editor-toolbar-popover" id="editor_toolbar_popover">
       <div class="editor-controls-left" role="group" aria-label="Object selection and frame tools">
         <div class="editor-control-group editor-selection-group">
-          <label class="small" for="variable_select">Select Object</label>
+          <label class="small" for="variable_select">{{ icon('pointer', 'toolbar-label-icon') }}<span>Select Object</span></label>
           <select id="variable_select" aria-label="Select logical object">
             <option value="NONE">No object selected</option>
             <option value="RL">Right Lane ROI (RL)</option><option value="LL">Left Lane ROI (LL)</option>
@@ -20,18 +25,23 @@
         </div>
         <span class="editor-control-divider" role="separator" aria-orientation="vertical"></span>
         <div class="editor-control-group editor-settings-group" role="group" aria-label="Overlay and appearance settings">
-          <label class="small editor-overlay-toggle">ROI Overlays <input id="show_rects" type="checkbox" checked></label>
+          <label class="small editor-overlay-toggle">{{ icon('eye', 'toolbar-label-icon') }}<span>ROI Overlays</span><input id="show_rects" type="checkbox" checked></label>
           <button id="roi_settings_open" type="button" class="ghost toolbar-icon-button" title="Grid, snap and ROI appearance">{{ icon('sliders', 'toolbar-icon') }}<span>Settings</span></button>
           {% if encoder_map_enabled %}<a class="encoder-map-link" href="/encoder-map">Odometry Map ↗</a>{% endif %}
         </div>
         <span id="mode_features" class="sr-only" aria-hidden="true"></span>
         <div id="frame_mode" class="small status-line" hidden></div>
       </div>
+        </div>
+      </details>
       <div class="editor-controls-right" role="group" aria-label="Robot safety and panel visibility">
         <div class="editor-safety-controls" id="ext_safety_panel" role="group" aria-label="Robot motion safety controls">
-          <span id="ext_safety_state" class="small status-line" role="status" aria-live="polite">Reading robot motion state…</span>
-          <button type="button" class="btn ext-stop-btn" id="ext_software_stop" aria-label="Force Stop robot motion" title="Request software STOP through RUN_LVL. Not a hardware emergency stop.">STOP</button>
-          <button type="button" class="ghost" id="ext_software_resume" aria-label="Resume robot motion" title="Resume robot motion after confirming the track is clear.">RESUME</button>
+          {{ icon('robot', 'toolbar-icon safety-state-icon') }}
+          <span class="safety-state-tooltip" id="ext_safety_tooltip" tabindex="0" aria-label="Robot motion status. Focus or hover to view the full status." data-full-status="Reading robot motion state…" title="Reading robot motion state…">
+            <span id="ext_safety_state" class="small status-line safety-state-readout" role="status" aria-live="polite">Reading robot motion state…</span>
+          </span>
+          <button type="button" class="btn ext-stop-btn" id="ext_software_stop" aria-label="Force Stop robot motion" title="Request software STOP through RUN_LVL. Not a hardware emergency stop.">{{ icon('stop', 'toolbar-icon') }}<span>STOP</span></button>
+          <button type="button" class="ghost" id="ext_software_resume" aria-label="Resume robot motion" title="Resume robot motion after confirming the track is clear.">{{ icon('play', 'toolbar-icon') }}<span>RESUME</span></button>
         </div>
         <button id="toggle_dock_btn" type="button" class="ghost toolbar-icon-button" aria-expanded="true" aria-label="Hide settings panels" title="Open the left settings menu on mobile or show/hide panels">{{ icon('layers', 'toolbar-icon') }}<span id="toggle_dock_label">Hide Panels</span></button>
       </div>

@@ -575,3 +575,99 @@
 @media (prefers-reduced-motion: reduce) {
   .container .right-panel { transition: none !important; }
 }
+
+
+/* Compact Stream toolbar: retain every action, but disclose secondary tools on narrow screens. */
+.editor-controls{position:relative;align-items:center;flex-wrap:nowrap;min-width:0;overflow:visible}
+.editor-controls-left,.editor-controls-right,.editor-safety-controls{display:flex;align-items:center;gap:6px;min-width:0}
+.editor-controls-left{flex:0 1 auto}
+.editor-controls-right{flex:0 0 auto;margin-left:auto}
+.editor-control-group{display:flex;align-items:center;gap:6px;min-width:0}
+.editor-control-group>.small{display:inline-flex;align-items:center;gap:5px}
+.toolbar-label-icon{width:14px;height:14px;flex:0 0 14px}
+.editor-toolbar-overflow{display:contents}
+.editor-toolbar-overflow>.editor-toolbar-trigger{display:none}
+.editor-toolbar-popover{display:contents}
+.safety-state-icon{width:15px;height:15px;flex:0 0 15px;color:#75d8ef}
+.safety-state-tooltip{position:relative;display:block;flex:0 1 auto;min-width:0;max-width:250px;outline:none}
+.safety-state-readout{display:block;min-width:0;max-width:100%;margin:0!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2}
+.safety-state-tooltip:focus-visible{outline:1px solid #67c8ee;outline-offset:3px;border-radius:3px}
+.safety-state-tooltip::after{
+  content:attr(data-full-status);position:absolute;top:calc(100% + 8px);left:0;z-index:100020;
+  display:block;width:max-content;max-width:min(360px,calc(100vw - 20px));padding:8px 10px;
+  border:1px solid #3e617b;border-radius:8px;color:#e7f2fc;background:#101c29;
+  box-shadow:0 12px 32px rgba(0,0,0,.48);font:11px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+  white-space:normal;overflow-wrap:anywhere;opacity:0;visibility:hidden;transform:translateY(-2px);
+  pointer-events:none;transition:opacity .12s ease,transform .12s ease,visibility .12s ease;
+}
+.safety-state-tooltip:hover::after,.safety-state-tooltip:focus-visible::after{opacity:1;visibility:visible;transform:translateY(0)}
+
+@media(max-width:1180px){
+  .editor-controls{overflow:visible!important}
+  .editor-toolbar-overflow{display:block;position:relative;z-index:100010;flex:0 0 34px;min-width:34px}
+  .editor-toolbar-trigger{
+    display:inline-flex!important;align-items:center;justify-content:center;width:34px;height:29px;min-height:29px;
+    padding:4px;border:1px solid #3a5269;border-radius:7px;color:#c8e9fa;
+    background:linear-gradient(180deg,#1b3145,#122333);cursor:pointer;list-style:none;user-select:none;
+  }
+  .editor-toolbar-trigger::-webkit-details-marker{display:none}
+  .editor-toolbar-trigger::marker{content:""}
+  .editor-toolbar-trigger .toolbar-icon{width:17px;height:17px;flex-basis:17px}
+  .editor-toolbar-overflow[open]>.editor-toolbar-trigger{border-color:#55c7e8;color:#fff;background:#203d54;box-shadow:0 0 0 2px rgba(85,199,232,.12)}
+  .editor-toolbar-popover{
+    display:none;position:fixed;z-index:100000;top:8px;left:8px;width:min(360px,calc(100vw - 16px));
+    max-height:min(65vh,560px);overflow:auto;overscroll-behavior:contain;padding:11px;
+    border:1px solid #3a5b74;border-radius:10px;color:#e6edf5;
+    background:linear-gradient(180deg,#172636,#101a27);box-shadow:0 18px 48px rgba(0,0,0,.58);
+  }
+  .editor-toolbar-overflow[open]>.editor-toolbar-popover{display:grid;gap:9px}
+  .editor-toolbar-popover .editor-controls-left{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;width:100%}
+  .editor-toolbar-popover .editor-control-divider{display:none}
+  .editor-toolbar-popover .editor-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%;padding:3px 0}
+  .editor-toolbar-popover .editor-selection-group{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+  .editor-toolbar-popover .editor-selection-group>label{grid-column:1/-1}
+  .editor-toolbar-popover .editor-selection-group #variable_select{width:100%;min-width:0;max-width:none;height:36px;min-height:36px}
+  .editor-toolbar-popover #clear_selection{height:36px;min-height:36px}
+  .editor-toolbar-popover .editor-view-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .editor-toolbar-popover .editor-view-group button{justify-content:center;min-height:36px}
+  .editor-toolbar-popover .editor-settings-group{justify-content:space-between;border-top:1px solid #30475b;padding-top:9px}
+  .editor-toolbar-popover .editor-overlay-toggle{flex:1 1 100%;min-height:32px}
+  .editor-toolbar-popover #roi_settings_open{flex:1 1 auto;min-height:36px}
+  .safety-state-tooltip{max-width:118px}
+  .safety-state-readout{font-size:10px}
+}
+@media(max-width:900px){.safety-state-tooltip{max-width:52px}.editor-controls-right{gap:5px}}
+@media(max-width:720px){
+  .editor-controls{flex:0 0 31px;width:100%;height:31px;min-height:31px;max-height:31px;margin:0 0 4px;padding:0 0 2px;gap:5px;overflow:visible!important}
+  .editor-toolbar-overflow{flex-basis:32px;min-width:32px;height:29px}
+  .editor-toolbar-trigger{width:30px;height:29px;min-height:29px;padding:3px}
+  .editor-controls-right,.editor-safety-controls{gap:4px}
+  .safety-state-tooltip{max-width:30px}
+  .safety-state-icon{width:13px;height:13px;flex-basis:13px}
+  .editor-controls #ext_software_stop,.editor-controls #ext_software_resume{
+    display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;min-height:28px;padding:3px 7px;font-size:10px;white-space:nowrap;
+  }
+  .editor-controls #toggle_dock_btn{order:0;min-width:72px;height:28px;min-height:28px;margin-left:0;padding:3px 7px}
+  .editor-controls #toggle_dock_label{font-size:10px}
+}
+@media(max-width:560px){
+  .editor-controls #toggle_dock_btn{width:32px;min-width:32px;max-width:32px;padding:3px}
+  .editor-controls #toggle_dock_label{display:none!important}
+  .editor-toolbar-popover{width:min(340px,calc(100vw - 12px))}
+}
+
+/* The pointer/zoom strip is deliberately shorter so the camera gets more height. */
+.workspace-statusbar{min-height:24px;max-height:24px;gap:7px;padding:1px 6px;line-height:1}
+.workspace-stage-column .workspace-statusbar{flex:0 0 24px;min-height:24px;max-height:24px}
+.workspace-statusbar .editor-zoom-label{height:20px;align-items:center}
+.workspace-statusbar .editor-zoom-label input{height:16px;min-height:16px;padding:0 2px}
+.workspace-statusbar .zoom-percent{height:20px;min-height:20px;padding:1px 4px}
+@media(max-width:720px){
+  .workspace-statusbar{flex-basis:24px;min-height:24px;max-height:24px;gap:4px;padding:1px 3px}
+  .workspace-stage-column .workspace-statusbar{flex-basis:24px;min-height:24px;max-height:24px}
+  .workspace-statusbar .editor-zoom-label input{height:15px;min-height:15px}
+  .workspace-statusbar .zoom-percent{height:19px;min-height:19px}
+  .workspace-statusbar #cad_cursor_z{display:none}
+}
+@media(max-width:420px){.workspace-statusbar{gap:4px;padding:1px 2px}.workspace-statusbar #cad_selected_area{max-width:62px;font-size:8px}}
+@media(prefers-reduced-motion:reduce){.safety-state-tooltip::after{transition:none}}

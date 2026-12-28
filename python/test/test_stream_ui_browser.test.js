@@ -50,6 +50,60 @@ async function waitForServer(child){
     assert.ok(await page.locator('.dock-title').count()>=6,
       'Settings dock panels should use the shared icon-and-label component');
 
+    const toolbarMenu=page.locator('#editor_toolbar_overflow');
+    const toolbarTrigger=page.locator('#editor_toolbar_trigger');
+    assert.ok(await toolbarMenu.evaluate(node=>node.open),
+      'Desktop should keep the full editor toolbar expanded');
+    assert.equal(await toolbarTrigger.isVisible(),false,
+      'The overflow trigger should stay hidden on wide screens');
+    assert.equal(await toolbarTrigger.locator('use').getAttribute('href'),'#stream-icon-more-horizontal',
+      'The compact toolbar should use the local three-dot SVG icon');
+    const safetyTooltip=page.locator('#ext_safety_tooltip');
+    assert.ok(await safetyTooltip.getAttribute('title'),
+      'Robot motion status should expose its full text as a tooltip');
+    assert.equal(await safetyTooltip.getAttribute('title'),await safetyTooltip.getAttribute('data-full-status'),
+      'The keyboard/hover tooltip should track the full motion status');
+
+    await page.setViewportSize({width:1024,height:900});
+    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
+    assert.equal(await toolbarTrigger.isVisible(),true,
+      'The overflow trigger should replace the full tool row at tablet widths');
+    await toolbarTrigger.click();
+    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
+    assert.ok(await page.locator('#variable_select').isVisible(),
+      'Select Object should remain available inside the overflow panel');
+    assert.ok(await page.locator('#roi_settings_open').isVisible(),
+      'Settings should remain available inside the overflow panel');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'editor_toolbar_trigger',
+      'Escape should close the overflow panel and restore focus to its trigger');
+
+    for(const width of [720,390]){
+      await page.setViewportSize({width,height:844});
+      await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
+      const compactLayout=await page.evaluate(()=>{
+        const toolbar=document.querySelector('.editor-controls');
+        const statusbar=document.querySelector('.workspace-statusbar');
+        const status=document.querySelector('#ext_safety_state');
+        return {
+          toolbarWidth:toolbar.clientWidth,
+          toolbarScrollWidth:toolbar.scrollWidth,
+          statusbarHeight:statusbar.getBoundingClientRect().height,
+          statusTextOverflow:getComputedStyle(status).textOverflow,
+          statusMaxWidth:getComputedStyle(status).maxWidth
+        };
+      });
+      assert.ok(compactLayout.toolbarScrollWidth<=compactLayout.toolbarWidth+1,
+        'The compact toolbar must not require horizontal scrolling at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.ok(compactLayout.statusbarHeight<=24.5,
+        'The pointer/zoom status strip should remain compact at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.equal(compactLayout.statusTextOverflow,'ellipsis',
+        'Robot motion text should truncate rather than push controls off-screen');
+      assert.ok(await toolbarTrigger.isVisible(),'Overflow trigger should be visible at '+width+'px');
+    }
+    await page.setViewportSize({width:1365,height:900});
+
     const race=await page.request.get(baseURL+'/__test/stream?mode=race');
     assert.equal(race.status(),200,'Race Stream dashboard should render');
     const raceHtml=await race.text();
@@ -94,7 +148,7 @@ async function waitForServer(child){
     assert.equal(await page.locator('#toast use').getAttribute('href'),'#stream-icon-check');
 
     assert.deepEqual(pageErrors,[],'Stream UI should not throw uncaught browser exceptions');
-    console.log('Stream UI design-system smoke test passed: City/Race identity, SVG sprite, shared dock icons, modal focus trap/restoration, Escape cancellation and typed toast.');
+    console.log('Stream UI smoke test passed: responsive toolbar disclosure, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
   }catch(error){
     error.message+='\nFixture server output:\n'+serverOutput;
     throw error;
