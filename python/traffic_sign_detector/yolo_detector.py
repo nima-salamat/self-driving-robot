@@ -203,11 +203,24 @@ class TrafficSignDetector:
                 cv2.putText(debug_frame, text, (x1, y1 - 10),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
 
+        primary_detection = (
+            {
+                "coordinate": best_coordinate,
+                "sign_type": best_sign_type,
+                "confidence": best_conf,
+                "text": text,
+                "area": float(best_score),
+                "bbox_area": float(best_score),
+            }
+            if best_coordinate is not None else None
+        )
         return {
             "coordinate": best_coordinate,
             "binary_mask": full_binary,
             "sign_type": best_sign_type,
             "confidence": best_conf,
             "text": text,
-            "debug_frame": debug_frame 
+            "detections": [primary_detection] if primary_detection is not None else [],
+            "primary_detection": primary_detection,
+            "debug_frame": debug_frame,
         }
