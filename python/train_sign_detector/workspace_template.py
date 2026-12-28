@@ -460,7 +460,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
     <label for="start_index">Start numbering at</label>
     <input id="start_index" type="number" min="0" max="9999999999" step="1" value="1" inputmode="numeric">
     <button id="apply_start_index" type="button">Apply</button>
-    <small id="start_index_hint">New images use this number or the next available number.</small>
+    <small id="start_index_hint">Apply renumbers existing images from this number; new captures continue afterward.</small>
    </div>
    <div class="dataset-management-actions">
     <button id="download_dataset_zip" type="button" title="Download all class folders as a ZIP archive">Download dataset ZIP</button>
@@ -1249,7 +1249,7 @@ async function loadCollectorSettings(){
   const result=await api("/api/collector/settings");
   const value=Number(result.settings?.start_index??1);
   $("start_index").value=String(value);
-  $("start_index_hint").textContent="Next save starts at "+value+" or the next available number.";
+  $("start_index_hint").textContent="Apply renumbers existing images from "+value+"; new captures continue afterward.";
  }catch(error){banner("Could not load image numbering settings: "+error.message,"error");}
 }
 async function applyStartIndex(){
@@ -1264,6 +1264,11 @@ async function applyStartIndex(){
   banner("Image number must be between 0 and 9,999,999,999.","error");
   return;
  }
+ const count=folders.reduce((total,item)=>total+Number(item.count||0),0);
+ if(count>0&&!window.confirm(
+  "Renumber all "+count+" existing images starting at "+value+"? "+
+  "Filenames and metadata filenames will change, but image contents and class folders will stay the same."
+ ))return;
  datasetManagementBusy=true;
  const button=$("apply_start_index");
  button.disabled=true;button.textContent="Applying…";
@@ -1274,8 +1279,16 @@ async function applyStartIndex(){
    body:JSON.stringify({start_index:value})
   });
   $("start_index").value=String(result.settings.start_index);
-  $("start_index_hint").textContent="Next save starts at "+value+" or the next available number.";
-  banner(result.message||"Image numbering updated.","success");
+  $("start_index_hint").textContent=
+   "Renumbered "+Number(result.settings.renumbered_count||0)+
+   " existing images; next capture will use "+Number(result.settings.next_index??value)+".";
+  selectedSamples.clear();selectionAnchorKey=null;selectedAllMatchingKey=null;
+  selectedSample=null;closeModal();closeDeleteReview(true);closeMoveReview(true);
+  activeFolder=null;activeView="folders";pageIndex=0;
+  $("gallery_search").value="";
+  document.querySelectorAll(".view-btn").forEach(item=>item.classList.toggle("active",item.dataset.view==="folders"));
+  await refreshGallery();
+  banner(result.message||"Image numbering applied to the existing dataset.","success");
  }catch(error){banner(error.message,"error");}
  finally{datasetManagementBusy=false;button.disabled=false;button.textContent="Apply";}
 }
