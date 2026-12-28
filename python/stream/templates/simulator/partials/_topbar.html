@@ -5,7 +5,7 @@
   <span class="pill">{{ caps.vision_profile|upper }} VISION</span>
   <span class="sim-spacer"></span>
   <div class="sim-status"><span id="connection-led" class="led"></span><span id="connection-label">Connecting…</span></div>
-  <button type="button" id="sim-settings-toggle" class="sim-settings-toggle" aria-controls="sim-settings-panel" aria-expanded="false" aria-label="Open simulator controls and settings">
+  <button type="button" id="sim-settings-toggle" class="sim-settings-toggle" aria-controls="sim-secondary-stack" aria-expanded="false" aria-label="Open simulator controls and settings">
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg><span>Settings</span>
   </button>
   {% if caps.simulator_backend == 'avis' %}
