@@ -20,14 +20,20 @@ import numpy as np
 
 from train_sign_detector.classification import (
     FEATURE_COUNT,
+    FEATURE_VERSION,
+    IMAGE_SIZE,
     LEGACY_FEATURE_VERSION,
+    V3_COLOR_FEATURE_COUNT,
+    V3_FEATURE_COUNT,
+    V3_FEATURE_VERSION,
+    V4_COLOR_FEATURE_COUNT,
+    V4_HOG_FEATURE_COUNT,
     _compute_hog,
     _lighting_variants,
     _stratified_split,
     extract_features,
     load_dataset,
     train_and_evaluate,
-    V3_COLOR_FEATURE_COUNT,
 )
 from calibration.asset_store import DEFAULT_CALIBRATION_REFERENCE
 
@@ -1888,6 +1894,10 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             report = json.loads(
                 Path(str(model_file) + ".report.json").read_text(encoding="utf-8")
             )
+            self.assertEqual(metadata["feature_version"], FEATURE_VERSION)
+            self.assertEqual(metadata["image_size"], [64, 64])
+            self.assertEqual(metadata["feature_count"], 2084)
+            self.assertIn("64x64 aspect-preserving letterbox", metadata["feature_contract"])
             self.assertEqual(metadata["open_set_rejection"]["algorithm"], "class-prototype-envelope-v2")
             self.assertLessEqual(
                 max(metadata["open_set_rejection"]["prototype_counts"].values()),
@@ -2006,11 +2016,18 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             np.testing.assert_array_equal(left, right)
         self.assertFalse(np.array_equal(first[0], first[1]))
 
-    def test_shared_feature_extractor_returns_fixed_vector(self):
+    def test_shared_feature_extractor_uses_64px_v4_contract(self):
         image = np.zeros((37, 30, 3), dtype=np.uint8)
-        self.assertEqual(extract_features(image).shape, (FEATURE_COUNT,))
+        features = extract_features(image)
 
-    def test_v3_features_preserve_spatial_colour_layout(self):
+        self.assertEqual(FEATURE_VERSION, "hs-spatial-hist-hog-letterbox-v4")
+        self.assertEqual(IMAGE_SIZE, (64, 64))
+        self.assertEqual(V4_HOG_FEATURE_COUNT, 1764)
+        self.assertEqual(V4_COLOR_FEATURE_COUNT, 320)
+        self.assertEqual(FEATURE_COUNT, 2084)
+        self.assertEqual(features.shape, (FEATURE_COUNT,))
+
+    def test_v4_features_preserve_spatial_colour_layout(self):
         first = np.zeros((24, 48, 3), dtype=np.uint8)
         first[:, :24] = (0, 0, 230)
         first[:, 24:] = (230, 40, 0)
@@ -2018,15 +2035,24 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
         second[:, :24] = (230, 40, 0)
         second[:, 24:] = (0, 0, 230)
 
-        first_features = extract_features(first)
-        second_features = extract_features(second)
+        first_features = extract_features(first, FEATURE_VERSION)
+        second_features = extract_features(second, FEATURE_VERSION)
 
         self.assertEqual(first_features.shape, (FEATURE_COUNT,))
-        self.assertEqual(V3_COLOR_FEATURE_COUNT, 320)
         self.assertFalse(np.allclose(
-            first_features[:V3_COLOR_FEATURE_COUNT],
-            second_features[:V3_COLOR_FEATURE_COUNT],
+            first_features[:V4_COLOR_FEATURE_COUNT],
+            second_features[:V4_COLOR_FEATURE_COUNT],
         ))
+
+    def test_v3_feature_contract_remains_48px_and_model_compatible(self):
+        image = np.zeros((37, 30, 3), dtype=np.uint8)
+        features = extract_features(image, V3_FEATURE_VERSION)
+
+        self.assertEqual(V3_FEATURE_VERSION, "hs-spatial-hist-hog-letterbox-v3")
+        self.assertEqual(V3_FEATURE_COUNT, 1220)
+        self.assertEqual(V3_COLOR_FEATURE_COUNT, 320)
+        self.assertEqual(features.shape, (V3_FEATURE_COUNT,))
+        self.assertEqual(features.dtype, np.float32)
 
     def test_legacy_feature_contract_keeps_l2_hsv_histogram(self):
         image = np.full((29, 34, 3), (30, 120, 210), dtype=np.uint8)
