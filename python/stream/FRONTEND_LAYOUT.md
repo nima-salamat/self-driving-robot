@@ -4,10 +4,13 @@ The Stream UI is split by responsibility while preserving the runtime contracts 
 
 ## Main Stream dashboard
 
-- `templates/stream.html` is the document shell. `partials/_workspace.html` composes separate header, camera/canvas and settings-dock partials; each right-dock panel is further isolated under `partials/panels/`.
+- `templates/stream.html` is the document shell. It includes the SVG sprite once, then `partials/_workspace.html` composes separate header, camera/canvas and settings-dock partials; each right-dock panel is further isolated under `partials/panels/`.
+- `templates/stream/partials/_icons.html` owns the shared SVG symbol sprite and the Jinja `icon()` macro. Import the macro into a template partial rather than copying SVG path markup into each control. Keep icons decorative; controls still need their own accessible text or label.
 - `templates/stream/js/` contains focused workspace, modal, PID, maneuver, settings-search, shortcut and command-palette fragments for the Extensions IIFE. These are Jinja partials, not standalone browser scripts: preserve their include order and single shared IIFE in `_scripts.html`.
+- `static/stream-ui.js` loads before the dashboard runtime and exposes `window.StreamUI`: a reusable dialog stack with focus restoration, keyboard focus containment and Escape/backdrop handling, plus toast and async confirmation helpers. Existing Stream functions should call these shared helpers rather than adding new one-off popup implementations.
+- `static/css/stream-ui.css` is the shared visual layer for SVG sizing, City/Race identity, toasts, dialogs and focus-visible states. Page-specific layout remains in the other ordered stylesheets.
 - `static/stream.css` is the compatibility stylesheet manifest. It imports the ordered layers from `static/css/`.
-- The global dashboard runtime is loaded in order: state helpers, core, camera loop, overlays, controls, and runtime. These are classic scripts and intentionally share the page's global lexical environment; do not add `async` or `type="module"` without migrating those contracts first.
+- The global dashboard runtime is loaded in order: state helpers, core, camera loop, overlays, controls, and runtime. These are classic scripts and intentionally share the page's global lexical environment; do not add `async` or `type="module"` without migrating those contracts first. `stream-ui.js` is loaded before them.
 - `stream-auth.js` centralizes the optional 401-to-login redirect. `stream-workbench.js` remains the final dashboard enhancement layer.
 
 ## Simulator workbench
@@ -26,7 +29,7 @@ node --test python/test/test_stream_state.test.js
 node python/test/test_stream_browser.test.js
 ```
 
-The Python test workflow also runs the hardware-free unit suite and checks all static JavaScript files.
+The browser smoke test is configured to run even when the separate hardware-free Python unit suite has known failures, so UI regressions remain independently visible. The Python test workflow also compiles all Python modules and checks all static JavaScript files.
 
 ## Python Stream modules
 
