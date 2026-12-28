@@ -332,6 +332,74 @@ class ArduinoConnectionTests(unittest.TestCase):
             base_config.CONFIG_MODULE = original_config
 
 
+class AprilTagCoordinateAndIdTests(unittest.TestCase):
+    def test_city_and_race_use_current_tag_id_from_crop_local_coordinates(self):
+        import numpy as np
+        from modes.city import city as city_module
+        from modes.race import race as race_module
+
+        for mode_module, config_name in (
+            (city_module, "config_city"),
+            (race_module, "config_race"),
+        ):
+            with self.subTest(mode=mode_module.__name__):
+                config = getattr(mode_module, config_name)
+                robot = mode_module.Robot.__new__(mode_module.Robot)
+                robot.last_tag = 99  # A stale ID from a previously visible marker.
+                robot.last_sign_observation_fresh = False
+                robot.last_sign_observation_at = None
+                robot.metrics = None
+                robot._detect_apriltag = Mock()
+                robot._clear_auxiliary_perception_fault = Mock()
+                robot._trace_auxiliary_decision_consumed = Mock()
+                robot._observe_stop_result = Mock()
+
+                frame = np.full((300, 400, 3), 255, dtype=np.uint8)
+                debug_frame = frame.copy()
+                # These corners are local to the 300x240 ST crop. Their second
+                # corner's local Y is below the old 180px gate, but their
+                # full-frame box is a visible marker at (140, 80)-(180, 110).
+                tag = {
+                    "id": 7,
+                    "corners": np.asarray(
+                        [[40, 20], [80, 20], [80, 50], [40, 50]],
+                        dtype=np.float32,
+                    ),
+                    "center": (60.0, 35.0),
+                    "coordinate": [(40, 20), (80, 50)],
+                    "bbox_area": 1200.0,
+                }
+                with patch.object(config, "WITH_APRILTAG", True), patch.object(
+                    config, "WITH_SIGN", False
+                ), patch.object(config, "ST_LEFT_ROI", 0.25), patch.object(
+                    config, "ST_TOP_ROI", 0.20
+                ), patch.object(config, "ST_RIGHT_ROI", 1.0), patch.object(
+                    config, "ST_BOTTOM_ROI", 1.0
+                ):
+                    robot._detect_apriltag.return_value = (
+                        [tag],
+                        frame[60:300, 100:400].copy(),
+                        tag,
+                        tag["coordinate"],
+                    )
+                    tag_id, stop_seen, rendered, coordinate = (
+                        robot.handle_read_sign_or_tag(frame, debug_frame)
+                    )
+
+                self.assertEqual(tag_id, 7)
+                self.assertFalse(stop_seen)
+                self.assertEqual(robot.last_tag, 7)
+                self.assertIs(rendered, debug_frame)
+                self.assertEqual(coordinate, [(140, 80), (180, 110)])
+                self.assertEqual(tag["coordinate_space"], "full_frame_pixels")
+                robot._detect_apriltag.assert_called_once()
+                detector_input, detector_debug = (
+                    robot._detect_apriltag.call_args.args
+                )
+                self.assertEqual(detector_input.shape[:2], (240, 300))
+                self.assertEqual(detector_debug.shape[:2], (240, 300))
+
+
 class CityCrosswalkMarkerTests(unittest.TestCase):
     def test_crosswalk_status_handles_missing_marker_text(self):
         from modes.city.city import Robot
