@@ -68,6 +68,33 @@ class CityStreamBackpressureTests(unittest.TestCase):
         np.testing.assert_array_equal(payload[0]["debug"]["combined"], frame)
         self.assertEqual(payload[0]["lane_type"], "both")
 
+    def test_auxiliary_detector_debug_frame_is_forwarded_to_stream_snapshot(self):
+        robot = self._robot()
+        lane_frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        sign_debug_frame = np.full((48, 64, 3), 127, dtype=np.uint8)
+        draw_data = {"kind": "classical", "marker": "lane-geometry"}
+        result = {
+            "error": 2.0,
+            "lane_type": "both",
+            "debug": {"combined": lane_frame, "draw_data": draw_data},
+        }
+
+        self.assertTrue(
+            robot._attach_auxiliary_debug_frame(result, sign_debug_frame)
+        )
+        self.assertIs(result["debug"]["draw_data"], draw_data)
+
+        with self._config_patches(viewer_at=time.monotonic()):
+            robot.handle_debug_stream(
+                result, lane_frame, 95, False, "running", "STOP"
+            )
+
+        payload = robot._stream_render_queue.get_nowait()
+        rendered_source = payload[0]["debug"]["combined"]
+        self.assertIsNot(rendered_source, sign_debug_frame)
+        np.testing.assert_array_equal(rendered_source, sign_debug_frame)
+        self.assertIs(payload[0]["debug"]["draw_data"], draw_data)
+
     def test_expired_viewer_is_treated_as_disconnected(self):
         with self._config_patches(viewer_at=10.0):
             with patch.object(city_module.time, "monotonic", return_value=20.0):

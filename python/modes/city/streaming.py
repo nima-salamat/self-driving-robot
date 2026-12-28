@@ -35,6 +35,27 @@ def _measure_stage(stage_name):
 
 class CityStreamingMixin:
     @staticmethod
+    def _attach_auxiliary_debug_frame(result, debug_frame):
+        """Forward annotated auxiliary-detector frames to the Stream renderer.
+
+        Sign and AprilTag workers draw into the debug_frame passed to their
+        asynchronous request. Their returned image used to be kept only in the
+        local mode-loop variable, while _render_debug_stream reads
+        result["debug"]["combined"]. Preserve draw_data so lane geometry is
+        redrawn over this image by the normal presentation layer.
+        """
+        if not isinstance(result, dict) or debug_frame is None:
+            return False
+        if getattr(debug_frame, "size", 1) == 0:
+            return False
+        debug = result.get("debug")
+        if not isinstance(debug, dict):
+            debug = {}
+            result["debug"] = debug
+        debug["combined"] = debug_frame
+        return True
+
+    @staticmethod
     def _stream_viewer_is_active(now=None):
         """Return whether a dashboard client has requested a frame recently."""
         last_request = getattr(

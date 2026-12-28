@@ -72,6 +72,7 @@ class CityDiagnosticsMixin:
             sign_text, _, debug_frame, _ = self.handle_read_sign_or_tag(
                 frame, debug_frame
             )
+            self._attach_auxiliary_debug_frame(result, debug_frame)
         stopped_for_sign = bool(
             getattr(self, "stop_hold", None) and self.stop_hold.active
         )

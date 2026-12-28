@@ -832,6 +832,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                             frame,
                             debug_frame,
                         )
+                        self._attach_auxiliary_debug_frame(result, debug_frame)
                         if self._consume_auxiliary_perception_error():
                             self._pace_control_loop()
                             continue
@@ -1032,6 +1033,7 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         frame,
                         debug_frame,
                     )
+                    self._attach_auxiliary_debug_frame(result, debug_frame)
                     if self._consume_auxiliary_perception_error():
                         if hardcode_in_progress:
                             self._fail_crosswalk_hardcode(
