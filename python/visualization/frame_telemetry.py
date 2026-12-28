@@ -34,7 +34,7 @@ FRAME_OVERLAY_LABELS = {
     "servo_center": "Servo center",
     "crosswalk": "Crosswalk state",
     "sign": "Detected sign",
-    "last_tag": "Last sign/tag",
+    "last_tag": "Last seen sign/tag (sticky)",
     "error": "Lane error",
     "lane_type": "Lane detection type",
     "speed": "Commanded speed",
