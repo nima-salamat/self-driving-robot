@@ -131,6 +131,7 @@ Start the workspace with:
 ~~~bash
 python main.py --mode city --stream
 # Open the URL printed by the runtime, normally http://<robot-ip>:5000
+# Scan the private-LAN QR code printed below the URL to open it on a phone.
 ~~~
 
 The CAD-style workspace includes:
@@ -140,6 +141,7 @@ The CAD-style workspace includes:
 - Runtime-health charts/details, Arduino telemetry, sign-worker status, confidence/obstacle diagnostics, City traffic-light or Race lifecycle status, and an embedded encoder map when `--encoder-map` is enabled.
 - Picamera2-supported exposure/gain/auto-control settings, live processing-cycle FPS limiting, session-only frame snapshots/comparison, console filters/export, runtime log search, workspace profiles, and a command palette (`Ctrl+K`).
 - Runtime Stream JPEG quality (30–100) for smaller or clearer dashboard images; it is separate from browser display FPS, camera sensor FPS, and robot perception/processing.
+- Terminal QR codes for detected private LAN addresses. Each QR encodes the actual dashboard URL, including the server's selected port; loopback and public IP addresses are intentionally not encoded. QR output uses Unicode blocks on UTF-8 terminals and ASCII blocks on legacy Windows terminals.
 - `File → Exit · Stop Stream Server…` opens a custom confirmation dialog and then shuts down only the Stream HTTP server and its serving thread; it does not stop the City/Race runtime loop or robot motion.
 - The robot software STOP and Resume controls stay in the workspace toolbar, independently of the settings dock. STOP requests `RUN_LVL=STOP` through the active Python mode loop; it is not a hardware emergency stop. Resume remains confirmation-gated.
 - `Pause Dashboard Requests` pauses browser-side frame, configuration, health, Arduino and extension status polling. It never changes `RUN_LVL` or pauses the City/Race control loop. Runtime status charts share the core health response instead of polling `/api/health` independently.

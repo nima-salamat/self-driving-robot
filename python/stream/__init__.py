@@ -3,6 +3,7 @@ import cv2
 import json
 import os
 import socket
+import sys
 import ipaddress
 import math
 import re
@@ -359,6 +360,75 @@ def _stream_access_urls(bind_host, port):
     ]
 
 
+def _private_lan_qr_urls(urls):
+    """Return only private LAN URLs; never print QR codes for public IPs."""
+    candidates = []
+    for url in urls:
+        host = urlsplit(url).hostname or ""
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            continue
+        if (
+            address.is_private
+            and not address.is_loopback
+            and not address.is_link_local
+            and not address.is_unspecified
+            and not address.is_multicast
+        ):
+            candidates.append(url)
+    return list(dict.fromkeys(candidates))
+
+
+def _print_stream_qr_codes(urls):
+    """Print scannable terminal QR codes for private LAN dashboard URLs."""
+    lan_urls = _private_lan_qr_urls(urls)
+    if not lan_urls:
+        return
+
+    try:
+        import qrcode
+    except ImportError:
+        print(
+            "[Stream] QR codes are unavailable. Install the project dependencies "
+            "with: python -m pip install -r requirements.txt",
+            flush=True,
+        )
+        logger.warning("Stream LAN QR codes skipped because the 'qrcode' package is not installed")
+        return
+
+    encoding = str(getattr(sys.stdout, "encoding", "") or "").lower()
+    dark = "██" if "utf" in encoding else "##"
+    light = "  "
+
+    print(
+        "\n[Stream] Scan a LAN QR code with your phone to open the dashboard:",
+        flush=True,
+    )
+    for index, url in enumerate(lan_urls, start=1):
+        try:
+            qr = qrcode.QRCode(
+                version=None,
+                error_correction=qrcode.constants.ERROR_CORRECT_M,
+                box_size=1,
+                border=2,
+            )
+            qr.add_data(url)
+            qr.make(fit=True)
+            matrix = qr.get_matrix()
+            print(f"\n[Stream] LAN {index}: {url}", flush=True)
+            for row in matrix:
+                print(
+                    "".join(dark if module else light for module in row),
+                    flush=True,
+                )
+        except Exception:
+            # QR output is an operator convenience and must never prevent the
+            # Stream server from starting or serving its dashboard.
+            logger.warning("Could not render Stream QR code for %s", url, exc_info=True)
+            print(f"[Stream] QR unavailable for {url}", flush=True)
+
+
 def _make_stream_request_handler(log_requests=False):
     """Build a request handler that can suppress high-volume HTTP access logs.
 
@@ -499,6 +569,8 @@ def start_stream(config):
             label = "Dashboard (LAN)"
 
         print(f"[Stream] {label}: {url}", flush=True)
+
+    _print_stream_qr_codes(urls)
 
     if not wildcard_bind:
         print(
