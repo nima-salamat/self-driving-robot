@@ -516,6 +516,7 @@ class PhysicalModeRuntimeMixin:
             return None
 
         from utils.roi_manager import crop_image
+        from vision.apriltag import crop_debug_frame_roi
 
         config = self.runtime_config
         requests = {}
@@ -535,7 +536,17 @@ class PhysicalModeRuntimeMixin:
                 getattr(config, "ST_LEFT_ROI", 0.0),
                 getattr(config, "ST_RIGHT_ROI", 1.0),
             )
-            requests["apriltag"] = (tag_frame, debug_frame)
+            # ApriltagDetector draws marker IDs in coordinates relative to
+            # the cropped tag image. Give its worker the matching ROI-sized
+            # debug canvas; the mode merges that canvas back into the full frame
+            # after consuming this same FrameKey's result.
+            tag_debug_frame, _tag_debug_bounds = crop_debug_frame_roi(
+                debug_frame,
+                raw_frame,
+                config,
+                prefix="ST",
+            )
+            requests["apriltag"] = (tag_frame, tag_debug_frame)
 
         # Traffic-light inference is only relevant while a confirmed crosswalk
         # hold is active. It is intentionally not run on ordinary road frames.
