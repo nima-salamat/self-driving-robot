@@ -269,7 +269,7 @@ class PhysicalLanePolicy:
             else:
                 state = "LANE_GUARD_DISABLED"
                 reason = (
-                    "Lane-loss STOP/automatic resume is disabled; "
+                    "lane-loss STOP/automatic resume is disabled; "
                     "retaining the last acknowledged steering angle"
                 )
 
