@@ -159,7 +159,7 @@ class SignDatasetStoreTests(unittest.TestCase):
 
             self.assertEqual(store.count(), 3)
             next_sample = store.save(image, 5, {"note": "new capture"})
-            self.assertEqual(next_sample["filename"], "002003_YIELD.png")
+            self.assertEqual(next_sample["filename"], "002003_PARK.png")
             self.assertEqual(store.start_index, 2000)
 
     def test_apply_start_index_refuses_orphan_metadata_collision_without_changes(self):
