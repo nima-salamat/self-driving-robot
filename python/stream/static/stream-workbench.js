@@ -52,7 +52,7 @@ function hydrateAdvancedSettings(response){
   ['ext_motion_speed','SPEED'],['ext_motion_hardcode_speed','HARDCODE_SPEED'],['ext_motion_hardcode_speed_legacy','HARDCODE_SPEED'],
   ['ext_lane_loss_recovery_pulses','LANE_LOSS_RECOVERY_PULSES'],['ext_lane_loss_recovery_speed','LANE_LOSS_RECOVERY_SPEED'],
   ['ext_lane_loss_recovery_no_progress','LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S'],['ext_lane_loss_recovery_max_duration','LANE_LOSS_RECOVERY_MAX_DURATION_S'],
-  ['ext_servo_center','SERVO_CENTER'],['ext_servo_direction_legacy','SERVO_DIRECTION'],['maneuver_hardcode_speed','HARDCODE_SPEED']
+  ['ext_servo_center','SERVO_CENTER'],['ext_servo_direction','SERVO_DIRECTION'],['ext_servo_direction_legacy','SERVO_DIRECTION'],['maneuver_hardcode_speed','HARDCODE_SPEED']
  ];
  fields.forEach(function(pair){const input=$(pair[0]);if(input&&a[pair[1]]!=null)input.value=String(a[pair[1]]);});
  if($('crosswalk_old_method'))$('crosswalk_old_method').checked=!!a.CW_OLD_METHOD;
@@ -291,6 +291,7 @@ async function applyAllRobotSettings(){
    else if(result.sign_detector_pending)messages.push('Selected sign detector will be used when sign vision is enabled.');
    if(result.live_hough_settings)messages.push('Classical/Hough lane settings are live.');
    if(result.live_line_tracking_settings)messages.push('Hall association settings are live.');
+   if((result.inactive_settings||[]).indexOf('SVM_TEMPORAL_TRACKING_ENABLED')>=0)messages.push('SVM temporal tracking is saved but inactive while the YOLO detector is selected; it is used only when SIGN_DETECTOR_METHOD is svm.');
    if(!messages.length)messages.push('Lane detection, line tracking and sign-filter settings saved.');
    msg(statusId,'Vision settings saved. '+messages.join(' '));
   }catch(error){failed.push('Vision / tracking: '+error.message);}
@@ -454,7 +455,7 @@ async function applyAllRobotSettings(){
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
    if(!result)throw new Error('The server rejected the motion settings. Check the value ranges and active-mode validation.');
    markSaved(motionGroups);
-   if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
+   if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. SPEED changes are accepted only in STOP; the new PWM is used after an explicit Resume.';
    if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center and direction saved. Direction changes require STOP; no movement command was issued.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
  }

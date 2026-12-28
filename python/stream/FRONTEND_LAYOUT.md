@@ -42,3 +42,12 @@ The dedicated Stream UI design-system smoke test and the broader Stream/simulato
 ## Python Stream modules
 
 - `workspace_api.py` owns layout and workspace-profile persistence separately from runtime configuration snapshots and validation.
+
+## Settings and persistence contracts
+
+- The Settings Center tracks editable controls by their persistence group; controls that affect the same runtime configuration must be mapped to the same group consumed by applyAllRobotSettings(). Keep form IDs, hydration IDs, dirty tracking and the save payload synchronized when adding a control.
+- Workspace-only preferences (camera view, grid, snap, selected panels and browser stream request FPS) are saved to the workspace file. JPEG quality, layer colors/visibility/opacity and frame-text overlays are display preferences saved to the active mode's <mode>_ui.json; these presentation-only choices remain editable in a read-only robot dashboard.
+- Robot configuration and hardware/runtime controls remain on the guarded configuration APIs. The normal motor SPEED and steering SERVO_CENTER/SERVO_DIRECTION may only be changed when RUN_LVL=STOP; use the explicit safety-resume action afterwards. HARDCODE_SPEED changes only the default assigned to newly created maneuver steps, not the PWM saved in existing steps.
+- Explain effect timing at each control: live on the next processed frame, active after STOP/explicit resume, applied after restart, or used only for newly created route steps. Do not mark an unsaved control as Saved and do not describe a restart-gated option as live.
+- The mode JSON validator is the authoritative boundary for types, finite values, enum values, numeric limits and cross-field constraints. HTML min/max/step attributes are hints for the browser, not a substitute for server validation.
+- Camera exposure/gain/auto-exposure controls require a compatible Picamera2 device and a successful runtime response; calibration upload validates a file but does not activate it until the separate Apply action succeeds. Runtime backend topology is saved for the next application startup and does not replace active workers in-place.

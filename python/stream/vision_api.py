@@ -270,13 +270,24 @@ class StreamVisionMixin:
         current = self._vision_tuning_snapshot()
         active = current.get("CITY_LANE_DETECTOR", "default") if self._mode_slug() == "city" else ("ml" if current.get("USE_ML_LANE_DETECTOR") else "default")
         changed = [key for key, value in clean.items() if old.get(key) != value]
-        restart = [key for key in changed if key in RESTART_ONLY]
+        sign_method = str(current.get("SIGN_DETECTOR_METHOD", "yolo")).lower()
+        restart = [
+            key for key in changed
+            if key in RESTART_ONLY
+            and not (key == "SVM_TEMPORAL_TRACKING_ENABLED" and sign_method != "svm")
+        ]
+        inactive = (
+            ["SVM_TEMPORAL_TRACKING_ENABLED"]
+            if "SVM_TEMPORAL_TRACKING_ENABLED" in changed and sign_method != "svm"
+            else []
+        )
         if active == "blsf-beta":
             restart.extend(key for key in changed if key in BLSF_DEFAULTS)
         return {
             "settings": current,
             "changed": changed,
             "restart_required": sorted(set(restart)),
+            "inactive_settings": inactive,
             "live_hough_settings": active == "default" and any(key in changed for key in ("OLD_METHOD","LANE_THRESHOLD","HOUGH_THRESHOLD","HOUGH_MIN_LINE_LENGTH","HOUGH_MAX_LINE_GAP","HOUGH_BLUR_KERNEL","HOUGH_MORPH_CLOSE")),
             "live_line_tracking_settings": any(key in changed for key in ("HALL_LINE_TRACKING_ENABLED", "HALL_LINE_TRACKING_MAX_MISSED", "HALL_LINE_TRACKING_REACQUIRE_FRAMES")),
             "live_sign_detector": live_sign_detector,

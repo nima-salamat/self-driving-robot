@@ -45,5 +45,5 @@
         <label><input type="checkbox" id="ext_overlay_candidate_labels" {% if ui.get('frame_overlay', {}).get('candidate_labels', true) %}checked{% endif %}> Lane candidate labels</label>
         <label><input type="checkbox" id="ext_overlay_hide_reject_error" {% if ui.get('frame_overlay', {}).get('hide_reject_error', false) %}checked{% endif %}> Hide REJECT / ERROR sign candidates in Debug</label>
       </div>
-      <div class="form-row"><button type="button" class="btn" id="ext_overlay_apply" {% if not stream_control %}disabled{% endif %}>Apply Frame Overlay</button><span id="ext_overlay_status" class="small-muted" role="status" aria-live="polite">Saved per mode.</span></div>
+      <div class="form-row"><button type="button" class="btn" id="ext_overlay_apply">Apply Frame Overlay</button><span id="ext_overlay_status" class="small-muted" role="status" aria-live="polite">Saved per mode.</span></div>
     </div></details>

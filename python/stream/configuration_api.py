@@ -379,6 +379,65 @@ class StreamConfigurationMixin:
                 calibration_path_from_reference(normalized, require_exists=True)
             advanced[key] = normalized
 
+        # Reuse the same schema as the live Vision endpoint for every
+        # perception field so Import/Undo/Profile and Settings Center agree.
+        vision_names = set(self._vision_setting_names())
+        vision_payload = {key: value for key, value in raw_advanced.items() if key in vision_names}
+        if vision_payload:
+            advanced.update(self._normalize_vision_settings(vision_payload))
+
+        current_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+        # A saved profile/configuration may contain RUN_LVL from the moment it
+        # was exported. Run state is not a restorable preference: never resume
+        # or stop the robot as a side effect of Import, Undo, or Profile loading.
+        if "RUN_LVL" in advanced:
+            advanced["RUN_LVL"] = current_run_level
+
+        for key in ("CROSSWALK_SLEEP", "CROSSWALK_THRESH_SPEND"):
+            if key in advanced and advanced[key] < 0:
+                raise ValueError(f"{key} must be non-negative")
+        if "READ_SIGN_THRESHOLD" in advanced and advanced["READ_SIGN_THRESHOLD"] < 0:
+            raise ValueError("READ_SIGN_THRESHOLD must be non-negative")
+        for key in ("TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP"):
+            value = advanced.get(key, getattr(self.config, key, ADVANCED_VARS[key]))
+            if value < 0:
+                raise ValueError(f"{key} AprilTag ID must be non-negative")
+        if bool(advanced.get("WITH_APRILTAG", getattr(self.config, "WITH_APRILTAG", False))):
+            tag_ids = [
+                advanced.get(key, getattr(self.config, key, ADVANCED_VARS[key]))
+                for key in ("TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP")
+            ]
+            if len(set(tag_ids)) != len(tag_ids):
+                raise ValueError("AprilTag route IDs (TURN_RIGHT, TURN_LEFT, STRAIGHT, STOP) must be unique")
+
+        if "SERVO_CENTER" in advanced:
+            minimum = float(getattr(self.config, "MIN_SERVO_ANGLE", 55))
+            maximum = float(getattr(self.config, "MAX_SERVO_ANGLE", 125))
+            if not minimum < advanced["SERVO_CENTER"] < maximum:
+                raise ValueError(f"SERVO_CENTER must be strictly between {minimum:g} and {maximum:g}")
+
+        if "SPEED" in advanced and advanced["SPEED"] != getattr(self.config, "SPEED", ADVANCED_VARS["SPEED"]):
+            if current_run_level != "STOP":
+                raise ValueError("SPEED may only be changed while RUN_LVL=STOP")
+        if "SERVO_CENTER" in advanced and advanced["SERVO_CENTER"] != getattr(self.config, "SERVO_CENTER", ADVANCED_VARS["SERVO_CENTER"]):
+            if current_run_level != "STOP":
+                raise ValueError("SERVO_CENTER may only be changed while RUN_LVL=STOP")
+        if "SERVO_DIRECTION" in advanced and advanced["SERVO_DIRECTION"] != getattr(self.config, "SERVO_DIRECTION", ADVANCED_VARS["SERVO_DIRECTION"]):
+            if current_run_level != "STOP":
+                raise ValueError("SERVO_DIRECTION may only be changed while RUN_LVL=STOP")
+
+        lane_policy_tuning_keys = {
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+            "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+        }
+        if any(
+            key in advanced and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in lane_policy_tuning_keys
+        ) and current_run_level != "STOP":
+            raise ValueError("Lane-policy tuning may only be changed while RUN_LVL=STOP")
+
         canny_low = advanced.get(
             "CROSSWALK_CANNY_LOW_THRESHOLD",
             getattr(self.config, "CROSSWALK_CANNY_LOW_THRESHOLD", ADVANCED_VARS["CROSSWALK_CANNY_LOW_THRESHOLD"]),
@@ -488,6 +547,20 @@ class StreamConfigurationMixin:
                 raise ValueError("Safety-system and steering-orientation settings may only be changed while RUN_LVL=STOP")
 
         ui = json.loads(json.dumps(self.ui_settings))
+        stream_preferences = raw_ui.get("stream", ui.get("stream", {}))
+        if not isinstance(stream_preferences, dict):
+            raise ValueError("ui.stream must be an object")
+        raw_quality = stream_preferences.get(
+            "jpeg_quality",
+            ui.get("stream", {}).get("jpeg_quality", getattr(self.config, "STREAM_JPEG_QUALITY", 85)),
+        )
+        if (
+            isinstance(raw_quality, bool)
+            or not isinstance(raw_quality, int)
+            or not 30 <= raw_quality <= 100
+        ):
+            raise ValueError("ui.stream.jpeg_quality must be an integer between 30 and 100")
+        ui["stream"] = {"jpeg_quality": raw_quality}
         # Backfill the maneuver layers for UI profiles saved before these ROIs existed.
         ui.setdefault("colors", {}).setdefault("ML", "#38bdf8")
         ui.setdefault("colors", {}).setdefault("MR", "#f59e0b")
@@ -610,10 +683,7 @@ class StreamConfigurationMixin:
                 != bool(getattr(self.config, "REVERSE_BRAKING_ENABLED", False))
         )
         if reverse_braking_changed:
-            target_run_level = str(
-                advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
-            ).upper()
-            if target_run_level != "STOP":
+            if current_run_level != "STOP":
                 raise ValueError(
                     "REVERSE_BRAKING_ENABLED may only be changed while RUN_LVL=STOP"
                 )
@@ -636,10 +706,7 @@ class StreamConfigurationMixin:
             for key in recovery_keys
         )
         if changed_recovery_settings:
-            target_run_level = str(
-                advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
-            ).upper()
-            if target_run_level != "STOP":
+            if current_run_level != "STOP":
                 raise ValueError(
                     "Lane-loss pulse recovery settings may only be changed while RUN_LVL=STOP"
                 )
@@ -833,6 +900,14 @@ class StreamConfigurationMixin:
                 )
             self.ui_settings = normalized["ui"]
             setattr(self.config, "stream_ui_settings", self.ui_settings)
+            imported_quality = int(self.ui_settings.get("stream", {}).get("jpeg_quality", 85))
+            setattr(self.config, "STREAM_JPEG_QUALITY", imported_quality)
+            jpeg_lock = getattr(self, "_jpeg_cache_lock", None)
+            if jpeg_lock is not None:
+                with jpeg_lock:
+                    self._jpeg_cache = None
+                    self._jpeg_cache_frame_id = None
+                    self._jpeg_cache_quality = None
             if not self.save_ui_settings():
                 raise RuntimeError("failed to persist UI settings")
             if "target_processing_fps" in normalized["runtime"]:
@@ -884,6 +959,14 @@ class StreamConfigurationMixin:
                     logger.exception("Could not roll back automatic Arduino command policy")
             self.ui_settings = before.get("ui", self.ui_settings)
             setattr(self.config, "stream_ui_settings", self.ui_settings)
+            previous_quality = int(self.ui_settings.get("stream", {}).get("jpeg_quality", 85))
+            setattr(self.config, "STREAM_JPEG_QUALITY", previous_quality)
+            jpeg_lock = getattr(self, "_jpeg_cache_lock", None)
+            if jpeg_lock is not None:
+                with jpeg_lock:
+                    self._jpeg_cache = None
+                    self._jpeg_cache_frame_id = None
+                    self._jpeg_cache_quality = None
             try:
                 set_marker_mode(self.config, "sign" if before["advanced"].get("WITH_SIGN") else "apriltag" if before["advanced"].get("WITH_APRILTAG") else "none")
             except Exception:

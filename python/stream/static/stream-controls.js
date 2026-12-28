@@ -279,7 +279,9 @@ function loadAdvanced(){
                 ['ext_lane_loss_recovery_no_progress', 'LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S'],
                 ['ext_lane_loss_recovery_max_duration', 'LANE_LOSS_RECOVERY_MAX_DURATION_S'],
                 ['ext_motion_hardcode_speed_legacy', 'HARDCODE_SPEED'],
-                ['ext_servo_center', 'SERVO_CENTER']
+                ['ext_servo_center', 'SERVO_CENTER'],
+                ['ext_servo_direction', 'SERVO_DIRECTION'],
+                ['ext_servo_direction_legacy', 'SERVO_DIRECTION']
             ];
             motionFields.forEach(function (pair) {
                 const input = document.getElementById(pair[0]);
@@ -306,8 +308,8 @@ function loadAdvanced(){
     document.getElementById(id).addEventListener('change', (e) => {
         let key = id.replace('vis_', '').toUpperCase();
         ui.visible[key] = e.target.checked;
-        if(syncActive) {
-            fetch('/set_ui',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({visible: ui.visible})});
+        if(syncActive && typeof saveUILayers === 'function') {
+            saveUILayers().catch(err => showToast('Layer visibility could not be saved: ' + err.message));
         }
         drawOverlays();
     });
@@ -316,8 +318,8 @@ function loadAdvanced(){
     document.getElementById(id).addEventListener('change', (e) => {
         let key = id.replace('color_', '').toUpperCase();
         ui.colors[key] = e.target.value;
-        if(syncActive) {
-            fetch('/set_ui',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({colors: ui.colors})});
+        if(syncActive && typeof saveUILayers === 'function') {
+            saveUILayers().catch(err => showToast('Layer color could not be saved: ' + err.message));
         }
         drawOverlays();
     });

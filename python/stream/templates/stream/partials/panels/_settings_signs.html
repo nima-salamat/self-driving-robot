@@ -6,14 +6,15 @@
 <label class="robot-settings-field">Minimum detector box area · px²<input id="wb_sign_min_area" type="number" min="0" max="10000000" step="25" data-settings-search-terms="sign area minimum detector box pixel filtering"><small>This is detector-box area in pixels, not estimated real-world size.</small></label>
 </div></section>
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN RECOGNITION</span><h3>Recognition thresholds</h3><p>These sign-recognition values are stored in the active mode configuration. Crosswalk detection has its own card beside Lane Detection.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN RECOGNITION</span><h3>Recognition cadence and AprilTag IDs</h3><p>These values are stored in the active mode configuration. The cadence limits sign-inference submissions in the normal thread pipeline; the AprilTag IDs map numeric markers to route actions and are not YOLO/SVM class labels.</p></header>
 <div class="robot-settings-fields">
-<label class="robot-settings-field">Read sign threshold<input id="read_sign_threshold" type="number" min="0" step="1"></label>
-<label class="robot-settings-field">Turn right level<input id="turn_right" type="number" min="0" step="1"></label>
-<label class="robot-settings-field">Turn left level<input id="turn_left" type="number" min="0" step="1"></label>
-<label class="robot-settings-field">Straight level<input id="straight" type="number" min="0" step="1"></label>
-<label class="robot-settings-field">Stop level<input id="stop_lvl" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">Sign inference cadence · frames<input id="read_sign_threshold" type="number" min="0" step="1"><small>0 submits every control-loop frame; larger values reduce submission frequency. Process-isolated sign inference bypasses this cadence gate.</small></label>
+<label class="robot-settings-field">AprilTag ID · Turn right<input id="turn_right" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">AprilTag ID · Turn left<input id="turn_left" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">AprilTag ID · Straight<input id="straight" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">AprilTag ID · Stop<input id="stop_lvl" type="number" min="0" step="1"></label>
 </div>
+<p class="robot-settings-info">AprilTag IDs must be non-negative and unique when AprilTag detection is enabled. Switching sign vision and AprilTag detection is mutually exclusive; the marker detector mode is synchronized by the configuration API.</p>
 <div class="robot-settings-switches"><label class="robot-settings-check"><input type="checkbox" id="with_sign"> Enable sign vision</label><label class="robot-settings-check"><input type="checkbox" id="with_apriltag"> Enable AprilTag detection</label></div>
 <div class="robot-settings-fields" id="wb_sign_detector_method_container" hidden>
 <label class="robot-settings-field">Traffic sign detector<select id="wb_sign_detector_method" data-settings-search-terms="traffic sign detector model SVM YOLO switch live"><option value="yolo">YOLO · ONNX</option><option value="svm">SVM · classical</option></select><small>Apply to switch the active City sign detector. The current detector keeps running while the replacement model initializes.</small></label>

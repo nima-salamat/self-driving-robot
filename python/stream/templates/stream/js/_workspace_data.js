@@ -133,12 +133,34 @@ function syncLayerControls(){
   root.appendChild(annotationRow);
 }
 let uiLayerSaveTimer=null;
+let uiLayerSaveChain=Promise.resolve();
 function scheduleUILayerSave(){if(uiLayerSaveTimer)clearTimeout(uiLayerSaveTimer);uiLayerSaveTimer=setTimeout(function(){saveUILayers().catch(function(err){showToast('Layer save failed: '+err.message);});},250);}
-async function saveUILayers(){
-  const before=currentConfig?jsonClone(currentConfig):await readConfig();
-  const response=await nativeFetch('/set_ui',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({colors:ui.colors,visible:ui.visible,opacity:ui.opacity||{}})});
-  const data=await response.json().catch(function(){return {};});if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
-  const after=await readConfig().catch(function(){return currentConfig;});rememberUndo(before,after);currentConfig=after;drawPrecisionOverlay();scheduleWorkspaceSave();return data;
+function saveUILayers(){
+  // Snapshot at invocation, then serialize writes so a slower earlier request
+  // cannot overwrite a newer colour/visibility/opacity selection.
+  const body=JSON.stringify({
+    colors:jsonClone(ui.colors||{}),
+    visible:jsonClone(ui.visible||{}),
+    opacity:jsonClone(ui.opacity||{})
+  });
+  const operation=uiLayerSaveChain.catch(function(){}).then(async function(){
+    const before=currentConfig?jsonClone(currentConfig):await readConfig();
+    const response=await nativeFetch('/set_ui',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:body
+    });
+    const data=await response.json().catch(function(){return {};});
+    if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
+    const after=await readConfig().catch(function(){return currentConfig;});
+    rememberUndo(before,after);
+    currentConfig=after;
+    drawPrecisionOverlay();
+    scheduleWorkspaceSave();
+    return data;
+  });
+  uiLayerSaveChain=operation.then(function(){},function(){});
+  return operation;
 }
 function applyConfigToUI(snapshot,settingsOptions){
   const cfg=normalizedConfig(snapshot);if(!cfg)return;

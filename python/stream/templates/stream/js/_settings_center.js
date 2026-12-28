@@ -4,7 +4,7 @@ const CATEGORIES=[
  {id:'lane',label:'Lane & Crosswalk Detection',description:'Choose and tune the lane and crosswalk detection systems.'},
  {id:'tracking',label:'Line Tracking',description:'Configure temporal line identity and reacquisition between processed frames.'},
  {id:'signs',label:'Signs & Tags',description:'Configure traffic-sign and AprilTag filtering and recognition thresholds.'},
- {id:'motion',label:'Motion & Steering',description:'Configure motor speed and steering calibration. Use the header shortcuts for PID tuning and maneuver routes.'},
+ {id:'motion',label:'Motion & Steering',description:'Normal motor speed and servo calibration require STOP; hardcode speed only sets the default for new route steps. PID and maneuver routes have separate editors.'},
  {id:'safety',label:'Safety Systems',description:'Enable or disable optional lane, perception, obstacle and hardware safety policies for this mode.'},
  {id:'runtime',label:'Runtime & Execution',description:'Select worker execution backends and inspect active runtime health. Saved backend changes require a restart.'}
 ];
@@ -95,7 +95,8 @@ const SETTINGS_GROUP_BY_ID={
  wb_hall_tracking_enabled:'tracking',wb_hall_tracking_max_missed:'tracking',wb_hall_tracking_reacquire_frames:'tracking',
  wb_sign_area_enabled:'sign-vision',wb_sign_targets:'sign-vision',wb_sign_min_area:'sign-vision',
  wb_sign_detector_method:'sign-vision',wb_svm_temporal_tracking_enabled:'sign-vision',
- ext_motion_speed:'motion-speed',ext_servo_center:'motion-servo',ext_servo_direction:'motion-servo',
+ ext_motion_speed:'motion-speed',ext_motion_hardcode_speed:'motion-hardcode',
+ ext_servo_center:'motion-servo',ext_servo_direction:'motion-servo',
  ext_lane_tune_frame_age:'safety-lane-tuning',ext_lane_tune_loss_grace:'safety-lane-tuning',
  ext_lane_tune_single_factor:'safety-lane-tuning',ext_lane_tune_loss_factor:'safety-lane-tuning',
  ext_lane_tune_recovery_step:'safety-lane-tuning',ext_lane_tune_resume_full:'safety-lane-tuning',
@@ -399,6 +400,23 @@ function initialize(){
   if(isOpen)closeSettingsCenter();else openSettingsCenter();
  },true);
  installSettingsDirtyTracking(root);updateSaveState();
+ // Sign vision and AprilTag detection share one marker pipeline. Keep the
+ // two controls mutually exclusive before the Apply request reaches the API.
+ const signToggle=$('with_sign'),tagToggle=$('with_apriltag');
+ if(signToggle&&tagToggle){
+  signToggle.addEventListener('change',function(){
+   if(this.checked&&tagToggle.checked){
+    tagToggle.checked=false;
+    tagToggle.dispatchEvent(new Event('change',{bubbles:true}));
+   }
+  });
+  tagToggle.addEventListener('change',function(){
+   if(this.checked&&signToggle.checked){
+    signToggle.checked=false;
+    signToggle.dispatchEvent(new Event('change',{bubbles:true}));
+   }
+  });
+ }
  window.markRobotSettingsDirty=markSettingsDirty;
  window.syncRobotSettingsSavedControl=syncSettingsControlSavedValue;
  window.markRobotSettingsSaved=markSettingsSaved;

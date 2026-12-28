@@ -336,6 +336,37 @@ class StreamControlsMixin:
                 unsupported=unsupported,
             ), 409
 
+        # Run-level transitions have a dedicated safety endpoint which also
+        # synchronizes the stop/resume command and runtime state. A generic
+        # configuration write must never manufacture its own STOP precondition.
+        current_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+        if "RUN_LVL" in data:
+            requested_run_level = str(data["RUN_LVL"]).strip().upper()
+            if requested_run_level not in {"MOVE", "STOP"}:
+                return jsonify(success=False, message="RUN_LVL must be MOVE or STOP"), 400
+            if requested_run_level != current_run_level:
+                return jsonify(
+                    success=False,
+                    message="Run-level transitions must use the explicit /api/safety stop/resume action.",
+                ), 409
+
+        # Normal motor PWM changes the active City/Race loop immediately.
+        # Apply a new speed only after the actual runtime has reached STOP.
+        if "SPEED" in data:
+            try:
+                requested_speed = float(data["SPEED"])
+                current_speed = float(getattr(self.config, "SPEED", 0))
+                speed_changed = not math.isclose(
+                    requested_speed, current_speed, rel_tol=0.0, abs_tol=1e-9
+                )
+            except (TypeError, ValueError, OverflowError):
+                speed_changed = True
+            if speed_changed and current_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="SPEED may only be changed while RUN_LVL=STOP. Stop the robot, apply the new speed, then resume explicitly.",
+                ), 409
+
         # These changes have dedicated, guarded workflows. Keep them out of
         # the generic settings endpoint so they cannot bypass the safety gates.
         if any(key in data for key in ("CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION")):
@@ -345,9 +376,7 @@ class StreamControlsMixin:
             ), 409
         reverse_braking_keys = {"REVERSE_BRAKING_ENABLED"}
         if any(key in data for key in reverse_braking_keys):
-            target_run_level = str(
-                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
-            ).upper()
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
             if target_run_level != "STOP":
                 return jsonify(
                     success=False,
@@ -372,9 +401,7 @@ class StreamControlsMixin:
             "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
         }
         if any(key in data for key in lane_policy_tuning_keys):
-            target_run_level = str(
-                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
-            ).upper()
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
             if target_run_level != "STOP":
                 return jsonify(
                     success=False,
@@ -384,9 +411,7 @@ class StreamControlsMixin:
         if "SERVO_DIRECTION" in data and (
             data["SERVO_DIRECTION"] != getattr(self.config, "SERVO_DIRECTION", ADVANCED_VARS["SERVO_DIRECTION"])
         ):
-            target_run_level = str(
-                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
-            ).upper()
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
             if target_run_level != "STOP":
                 return jsonify(
                     success=False,
@@ -401,9 +426,7 @@ class StreamControlsMixin:
             "LANE_LOSS_RECOVERY_MAX_DURATION_S",
         }
         if any(key in data for key in lane_loss_recovery_keys):
-            target_run_level = str(
-                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
-            ).upper()
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
             if target_run_level != "STOP":
                 return jsonify(
                     success=False,
@@ -447,6 +470,15 @@ class StreamControlsMixin:
                     success=False,
                     message=f"SERVO_CENTER must be strictly between {minimum:g} and {maximum:g}",
                 ), 400
+            current_center = float(getattr(self.config, "SERVO_CENTER", 95))
+            if (
+                not math.isclose(center, current_center, rel_tol=0.0, abs_tol=1e-9)
+                and current_run_level != "STOP"
+            ):
+                return jsonify(
+                    success=False,
+                    message="SERVO_CENTER may only be changed while RUN_LVL=STOP. Stop the robot before changing steering calibration.",
+                ), 409
         # Validate through the same schema used by full-config imports before
         # mutating runtime state or writing a file. This also rejects unknown
         # keys, non-finite numbers, invalid pulse sequences and cross-field
@@ -476,8 +508,8 @@ class StreamControlsMixin:
 
     @_config_transaction
     def set_ui(self):
-        if not self._control_allowed():
-            return self._control_denied()
+        # Layer visibility, colours, opacity and telemetry text are dashboard
+        # presentation preferences. They do not alter robot or camera control.
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify(success=False, message="request body must be a JSON object"), 400

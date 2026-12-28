@@ -567,7 +567,6 @@ async function applyCameraCalibrationSelection(){
   await refreshCameraCalibrations();
 }
 async function saveFrameOverlaySettings(){
-  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
   const keys=['fps','realfps','status','applied_angle','vision_angle','servo_center','crosswalk','sign','last_tag','error','lane_type','speed','confidence','obstacle','servo_guide','candidate_labels','hide_reject_error'];
   const frame_overlay={};
   keys.forEach(function(key){

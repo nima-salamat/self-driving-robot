@@ -4,7 +4,7 @@
 <label class="robot-settings-field">Normal driving speed · SPEED (PWM)<input type="number" id="ext_motion_speed" min="-255" max="255" step="1" class="counter" value="{{ advanced.get('SPEED', 175) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="speed motor pwm throttle driving forward reverse"></label>
 <label class="robot-settings-field">Hardcode maneuver default speed · HARDCODE_SPEED (PWM)<input type="number" id="ext_motion_hardcode_speed" min="0" max="255" step="1" class="counter" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="hardcode speed maneuver sequence default pwm step vehicle"></label>
 </div>
-<p class="robot-settings-status" id="ext_motion_speed_status" role="status" aria-live="polite">Changes are saved to the active mode and consumed by the City/Race control loop.</p>
+<p class="robot-settings-status" id="ext_motion_speed_status" role="status" aria-live="polite">STOP required before changing this value. After saving, the new PWM is used when you explicitly resume the City/Race control loop.</p>
 <p class="robot-settings-status" id="ext_motion_hardcode_speed_status" role="status" aria-live="polite">HARDCODE_SPEED is the default for newly added hardcode steps; existing steps keep their saved PWM.</p>
 </section>
 <section class="robot-settings-card">
