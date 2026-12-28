@@ -159,3 +159,24 @@
   .console-tools-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
   .console-tools-actions button{min-height:40px}
 }
+
+
+/* Pin the console identity and tools button; only the tab strip scrolls on phones. */
+.console-tabs{display:contents}
+@media(max-width:720px){
+  .console-titlebar{display:flex;align-items:center;gap:5px;overflow:visible!important}
+  .console-toggle{flex:0 0 auto}
+  .console-tabs{
+    display:flex;flex:1 1 auto;align-items:center;gap:3px;
+    min-width:0;overflow-x:auto;overflow-y:hidden;
+    overscroll-behavior-x:contain;scrollbar-width:thin;
+    -webkit-overflow-scrolling:touch;
+  }
+  .console-tabs .console-tab{flex:0 0 auto}
+  .console-tools-overflow{flex:0 0 36px;margin-left:auto}
+}
+@media(max-width:420px){
+  .console-toggle>span{display:none}
+  .console-toggle{width:32px;min-width:32px;justify-content:center}
+  .console-tabs .console-tab{padding:0 5px;font-size:9px}
+}
