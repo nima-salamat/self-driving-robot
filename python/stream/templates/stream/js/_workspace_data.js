@@ -164,6 +164,19 @@ function applyConfigToUI(snapshot,settingsOptions){
   if($('ext_race_lane_safety_stop_enabled'))$('ext_race_lane_safety_stop_enabled').checked=!!advanced.RACE_LANE_SAFETY_STOP_ENABLED;
   if($('ext_confidence_aware_enabled'))$('ext_confidence_aware_enabled').checked=!!advanced.CONFIDENCE_AWARE_ENABLED;
   if($('ext_adaptive_obstacle_avoidance_enabled'))$('ext_adaptive_obstacle_avoidance_enabled').checked=!!advanced.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED;
+  const featureTuningControls={
+    ext_confidence_slow_threshold:'CONFIDENCE_SLOW_THRESHOLD',
+    ext_confidence_stop_threshold:'CONFIDENCE_STOP_THRESHOLD',
+    ext_adaptive_trigger_distance:'OBSTACLE_TRIGGER_DISTANCE_CM',
+    ext_adaptive_stop_distance:'OBSTACLE_STOP_DISTANCE_CM',
+    ext_adaptive_lane_width:'OBSTACLE_LANE_WIDTH_CM',
+    ext_adaptive_robot_width:'OBSTACLE_ROBOT_WIDTH_CM',
+    ext_adaptive_clearance:'OBSTACLE_CLEARANCE_CM'
+  };
+  Object.keys(featureTuningControls).forEach(function(id){
+    const control=$(id),key=featureTuningControls[id];
+    if(control)control.value=advanced[key]==null?'':String(advanced[key]);
+  });
   if($('ext_city_front_sensor_guard_enabled'))$('ext_city_front_sensor_guard_enabled').checked=!!advanced.CITY_FRONT_SENSOR_GUARD_ENABLED;
   if($('ext_race_front_sensor_guard_enabled'))$('ext_race_front_sensor_guard_enabled').checked=!!advanced.RACE_FRONT_SENSOR_GUARD_ENABLED;
   if($('ext_reverse_braking_enabled'))$('ext_reverse_braking_enabled').checked=!!advanced.REVERSE_BRAKING_ENABLED;

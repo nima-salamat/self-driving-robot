@@ -259,6 +259,14 @@ async function applyAllRobotSettings(){
   if(!Number.isFinite(value)||(integer&&!Number.isInteger(value)))throw new Error(label+' must be a valid '+(integer?'integer':'number')+'.');
   return value;
  }
+ function optionalPositiveNumberValue(id,label){
+  const input=$(id);if(!input)throw new Error(label+' control is unavailable.');
+  const raw=String(input.value==null?'':input.value).trim();
+  if(!raw)return null;
+  const value=Number(raw);
+  if(!Number.isFinite(value)||value<=0)throw new Error(label+' must be a positive finite number or left blank.');
+  return value;
+ }
  const visionGroups=initialGroups.filter(function(group){return ['perception','tracking','sign-vision'].indexOf(group)>=0;});
  if(visionGroups.length){
   try{
@@ -351,8 +359,33 @@ async function applyAllRobotSettings(){
     if(mode==='city')payload.CITY_LANE_SAFETY_STOP_ENABLED=$('ext_city_lane_safety_stop_enabled').checked;
     else payload.RACE_LANE_SAFETY_STOP_ENABLED=$('ext_race_lane_safety_stop_enabled').checked;
    }
-   if(safetyGroups.indexOf('safety-confidence')>=0)payload.CONFIDENCE_AWARE_ENABLED=$('ext_confidence_aware_enabled').checked;
-   if(safetyGroups.indexOf('safety-adaptive')>=0)payload.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=$('ext_adaptive_obstacle_avoidance_enabled').checked;
+   if(safetyGroups.indexOf('safety-confidence')>=0){
+    payload.CONFIDENCE_AWARE_ENABLED=$('ext_confidence_aware_enabled').checked;
+    payload.CONFIDENCE_SLOW_THRESHOLD=numberValue('ext_confidence_slow_threshold','Confidence slow threshold',false);
+    payload.CONFIDENCE_STOP_THRESHOLD=numberValue('ext_confidence_stop_threshold','Confidence stop threshold',false);
+    if(!(payload.CONFIDENCE_STOP_THRESHOLD>=0&&payload.CONFIDENCE_STOP_THRESHOLD<payload.CONFIDENCE_SLOW_THRESHOLD&&payload.CONFIDENCE_SLOW_THRESHOLD<=1)){
+     throw new Error('Confidence thresholds must satisfy 0 ≤ STOP < SLOW ≤ 1.');
+    }
+   }
+   if(safetyGroups.indexOf('safety-adaptive')>=0){
+    payload.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=$('ext_adaptive_obstacle_avoidance_enabled').checked;
+    payload.OBSTACLE_TRIGGER_DISTANCE_CM=numberValue('ext_adaptive_trigger_distance','Obstacle assessment distance',false);
+    payload.OBSTACLE_STOP_DISTANCE_CM=numberValue('ext_adaptive_stop_distance','Firmware emergency stop threshold',false);
+    payload.OBSTACLE_LANE_WIDTH_CM=optionalPositiveNumberValue('ext_adaptive_lane_width','Measured lane width');
+    payload.OBSTACLE_ROBOT_WIDTH_CM=optionalPositiveNumberValue('ext_adaptive_robot_width','Measured robot width');
+    payload.OBSTACLE_CLEARANCE_CM=optionalPositiveNumberValue('ext_adaptive_clearance','Required side clearance');
+    if(payload.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED){
+     if(payload.OBSTACLE_LANE_WIDTH_CM==null||payload.OBSTACLE_ROBOT_WIDTH_CM==null||payload.OBSTACLE_CLEARANCE_CM==null){
+      throw new Error('Measure and enter lane width, robot width and side clearance before enabling Adaptive obstacle avoidance.');
+     }
+     if(payload.OBSTACLE_LANE_WIDTH_CM<=payload.OBSTACLE_ROBOT_WIDTH_CM+2*payload.OBSTACLE_CLEARANCE_CM){
+      throw new Error('Measured lane width must exceed robot width plus twice the required side clearance.');
+     }
+     if(payload.OBSTACLE_STOP_DISTANCE_CM>=payload.OBSTACLE_TRIGGER_DISTANCE_CM){
+      throw new Error('Emergency stop distance must be smaller than obstacle trigger distance.');
+     }
+    }
+   }
    if(safetyGroups.indexOf('safety-front-sensor')>=0){
     if(mode==='city')payload.CITY_FRONT_SENSOR_GUARD_ENABLED=$('ext_city_front_sensor_guard_enabled').checked;
     else payload.RACE_FRONT_SENSOR_GUARD_ENABLED=$('ext_race_front_sensor_guard_enabled').checked;

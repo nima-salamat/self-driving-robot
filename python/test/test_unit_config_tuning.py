@@ -214,6 +214,37 @@ class ConfigTuningTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 _validate(key, value)
 
+    def test_confidence_and_adaptive_settings_are_mode_json_backed_and_measured(self):
+        city = json.loads((PYTHON_ROOT / "city.json").read_text(encoding="utf-8"))
+        race = json.loads((PYTHON_ROOT / "race.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(config_city.CONFIDENCE_SLOW_THRESHOLD, city["CONFIDENCE_SLOW_THRESHOLD"])
+        self.assertEqual(config_city.CONFIDENCE_STOP_THRESHOLD, city["CONFIDENCE_STOP_THRESHOLD"])
+        self.assertEqual(config_race.CONFIDENCE_SLOW_THRESHOLD, race["CONFIDENCE_SLOW_THRESHOLD"])
+        self.assertEqual(config_race.CONFIDENCE_STOP_THRESHOLD, race["CONFIDENCE_STOP_THRESHOLD"])
+        self.assertEqual(config_race.OBSTACLE_TRIGGER_DISTANCE_CM, race["OBSTACLE_TRIGGER_DISTANCE_CM"])
+        self.assertEqual(config_race.OBSTACLE_STOP_DISTANCE_CM, race["OBSTACLE_STOP_DISTANCE_CM"])
+        for key in ("OBSTACLE_LANE_WIDTH_CM", "OBSTACLE_ROBOT_WIDTH_CM", "OBSTACLE_CLEARANCE_CM"):
+            with self.subTest(key=key):
+                self.assertIsNone(getattr(config_race, key))
+                self.assertIsNone(race[key])
+                self.assertIsNone(_validate(key, None))
+                with self.assertRaises(ValueError):
+                    _validate(key, 0)
+
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as handle:
+            json.dump({
+                "CONFIDENCE_SLOW_THRESHOLD": 0.2,
+                "CONFIDENCE_STOP_THRESHOLD": 0.4,
+            }, handle)
+            handle.flush()
+            invalid = types.SimpleNamespace(
+                CONFIDENCE_SLOW_THRESHOLD=0.65,
+                CONFIDENCE_STOP_THRESHOLD=0.30,
+            )
+            with self.assertRaisesRegex(ValueError, "confidence thresholds"):
+                _load_into(invalid, handle.name)
+
     def test_safety_policy_defaults_are_mode_specific_and_json_backed(self):
         city = json.loads((PYTHON_ROOT / "city.json").read_text(encoding="utf-8"))
         race = json.loads((PYTHON_ROOT / "race.json").read_text(encoding="utf-8"))

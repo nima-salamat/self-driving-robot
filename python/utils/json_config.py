@@ -27,6 +27,10 @@ RANGES = {
     "LANE_RESUME_FULL_FRAMES": (1, 30),
     "LANE_RESUME_SINGLE_FRAMES": (1, 30),
     "LANE_STARTUP_MIN_SPEED": (0, 160),
+    "CONFIDENCE_SLOW_THRESHOLD": (0.0, 1.0),
+    "CONFIDENCE_STOP_THRESHOLD": (0.0, 1.0),
+    "OBSTACLE_TRIGGER_DISTANCE_CM": (0.1, 10000.0),
+    "OBSTACLE_STOP_DISTANCE_CM": (0.1, 10000.0),
     "LANE_LOSS_RECOVERY_PULSES": (1, 10000),
     "LANE_LOSS_RECOVERY_SPEED": (1, 255),
     "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": (0.5, 20.0),
@@ -107,6 +111,12 @@ INT_KEYS = {
     "YOLO_INTRA_OP_THREADS",
 }
 
+NULLABLE_POSITIVE_NUMERIC_KEYS = frozenset({
+    "OBSTACLE_LANE_WIDTH_CM",
+    "OBSTACLE_ROBOT_WIDTH_CM",
+    "OBSTACLE_CLEARANCE_CM",
+})
+
 PULSE_SEQUENCE_KEYS = frozenset({
     "OBSTACLE_LANE_LEFT_SEQUENCE", "OBSTACLE_LANE_RIGHT_SEQUENCE",
     "CITY_CROSSWALK_TURN_RIGHT_SEQUENCE", "CITY_CROSSWALK_TURN_LEFT_SEQUENCE",
@@ -185,12 +195,13 @@ def _validate(name, value):
         return value
     if name in PULSE_SEQUENCE_KEYS:
         return validate_pulse_sequence(name, value)
-    if name in {"ENCODER_PULSE_DISTANCE_CM", "ENCODER_WHEELBASE_CM"}:
+    if name in {"ENCODER_PULSE_DISTANCE_CM", "ENCODER_WHEELBASE_CM"} | NULLABLE_POSITIVE_NUMERIC_KEYS:
         if value is None:
             return value
         if (not isinstance(value, (int, float)) or isinstance(value, bool)
                 or not math.isfinite(value) or value <= 0):
             raise ValueError(f"{name} must be null or a positive finite number")
+        return float(value)
 
     if name in {"ENCODER_ROAD_ANGLE_MIN_DEG", "ENCODER_ROAD_ANGLE_MAX_DEG"}:
         if value is None:
@@ -361,6 +372,11 @@ def _load_into(config_module, filename):
     pid_max_dt = effective("PID_MAX_DT", 0.2)
     if pid_max_dt < pid_min_dt:
         raise ValueError("PID_MAX_DT must be greater than or equal to PID_MIN_DT")
+
+    confidence_slow = effective("CONFIDENCE_SLOW_THRESHOLD", 0.65)
+    confidence_stop = effective("CONFIDENCE_STOP_THRESHOLD", 0.30)
+    if not 0.0 <= confidence_stop < confidence_slow <= 1.0:
+        raise ValueError("confidence thresholds must satisfy 0 <= stop < slow <= 1")
 
     # Apply only after type/range/cross-field checks succeed.
     for name, value in validated.items():

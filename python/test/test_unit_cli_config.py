@@ -28,6 +28,88 @@ class CliConfigPrecedenceTests(unittest.TestCase):
             _apply_cli_overrides(config, args)
             self.assertEqual(config.TARGET_PROCESSING_FPS, float(target))
 
+    def test_settings_owned_features_and_thresholds_survive_absent_cli_overrides(self):
+        args = parse_args(["--mode", "race"])
+        self.assertIsNone(args.confidence_aware)
+        self.assertIsNone(args.adaptive_obstacle_avoidance)
+        self.assertIsNone(args.confidence_slow_threshold)
+        self.assertIsNone(args.confidence_stop_threshold)
+        self.assertIsNone(args.obstacle_trigger_distance_cm)
+        self.assertIsNone(args.obstacle_stop_distance_cm)
+
+        config = types.SimpleNamespace(
+            STREAM=True,
+            CONFIDENCE_AWARE_ENABLED=True,
+            CONFIDENCE_SLOW_THRESHOLD=0.72,
+            CONFIDENCE_STOP_THRESHOLD=0.24,
+            ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=True,
+            OBSTACLE_TRIGGER_DISTANCE_CM=42.0,
+            OBSTACLE_STOP_DISTANCE_CM=5.0,
+            OBSTACLE_LANE_WIDTH_CM=52.0,
+            OBSTACLE_ROBOT_WIDTH_CM=24.0,
+            OBSTACLE_CLEARANCE_CM=6.0,
+        )
+        _apply_cli_overrides(config, args)
+
+        self.assertTrue(config.CONFIDENCE_AWARE_ENABLED)
+        self.assertEqual(config.CONFIDENCE_SLOW_THRESHOLD, 0.72)
+        self.assertEqual(config.CONFIDENCE_STOP_THRESHOLD, 0.24)
+        self.assertTrue(config.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        self.assertEqual(config.OBSTACLE_TRIGGER_DISTANCE_CM, 42.0)
+        self.assertEqual(config.OBSTACLE_STOP_DISTANCE_CM, 5.0)
+        self.assertEqual(config.OBSTACLE_LANE_WIDTH_CM, 52.0)
+        self.assertEqual(config.OBSTACLE_ROBOT_WIDTH_CM, 24.0)
+        self.assertEqual(config.OBSTACLE_CLEARANCE_CM, 6.0)
+
+        explicit = parse_args([
+            "--mode", "race", "--confidence-aware", "--adaptive-obstacle-avoidance",
+            "--confidence-slow-threshold", "0.8", "--confidence-stop-threshold", "0.2",
+            "--obstacle-trigger-distance-cm", "48", "--obstacle-stop-distance-cm", "6",
+            "--obstacle-lane-width-cm", "60", "--obstacle-robot-width-cm", "26",
+            "--obstacle-clearance-cm", "7",
+        ])
+        _apply_cli_overrides(config, explicit)
+        self.assertTrue(config.CONFIDENCE_AWARE_ENABLED)
+        self.assertTrue(config.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        self.assertEqual(config.CONFIDENCE_SLOW_THRESHOLD, 0.8)
+        self.assertEqual(config.CONFIDENCE_STOP_THRESHOLD, 0.2)
+        self.assertEqual(config.OBSTACLE_TRIGGER_DISTANCE_CM, 48.0)
+        self.assertEqual(config.OBSTACLE_STOP_DISTANCE_CM, 6.0)
+        self.assertEqual(config.OBSTACLE_LANE_WIDTH_CM, 60.0)
+        self.assertEqual(config.OBSTACLE_ROBOT_WIDTH_CM, 26.0)
+        self.assertEqual(config.OBSTACLE_CLEARANCE_CM, 7.0)
+
+    def test_adaptive_obstacle_validation_uses_persisted_settings(self):
+        from main import _validate_opt_in_features
+
+        config = types.SimpleNamespace(
+            MIDDLEWARE_ENABLED=True,
+            WITHOUT_ARDUINO=False,
+            STREAM=True,
+            USE_ML_LANE_DETECTOR=False,
+            ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=True,
+            CONFIDENCE_AWARE_ENABLED=True,
+            CONFIDENCE_SLOW_THRESHOLD=0.7,
+            CONFIDENCE_STOP_THRESHOLD=0.25,
+            ENCODER_PULSE_DISTANCE_CM=0.4,
+            ENCODER_WHEELBASE_CM=25.0,
+            ENCODER_ROAD_ANGLE_MIN_DEG=-25.0,
+            ENCODER_ROAD_ANGLE_MAX_DEG=25.0,
+            MIN_SERVO_ANGLE=55.0,
+            MAX_SERVO_ANGLE=125.0,
+            SERVO_CENTER=95,
+            OBSTACLE_TRIGGER_DISTANCE_CM=40.0,
+            OBSTACLE_STOP_DISTANCE_CM=5.0,
+            OBSTACLE_LANE_WIDTH_CM=55.0,
+            OBSTACLE_ROBOT_WIDTH_CM=25.0,
+            OBSTACLE_CLEARANCE_CM=5.0,
+        )
+        _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
+        config.OBSTACLE_LANE_WIDTH_CM = None
+        with self.assertRaisesRegex(SystemExit, "OBSTACLE_LANE_WIDTH_CM"):
+            _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
     def test_race_stop_start_and_finish_require_an_enabled_marker_detector(self):
         from main import _validate_opt_in_features
 

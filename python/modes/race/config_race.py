@@ -136,7 +136,14 @@ ENCODER_WHEELBASE_CM = 25.0
 ENCODER_MAX_WHEEL_ANGLE_DEG = 25.0
 
 CONFIDENCE_AWARE_ENABLED = False  # [JSON] enable the startup-created confidence-aware speed limiter
+CONFIDENCE_SLOW_THRESHOLD = 0.65  # [JSON] speed reduction confidence threshold
+CONFIDENCE_STOP_THRESHOLD = 0.30  # [JSON] confirmed stop confidence threshold
 ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False  # [JSON] Race host-adaptive obstacle planner; requires ODOM2-capable Arduino
+OBSTACLE_TRIGGER_DISTANCE_CM = 35.0  # [JSON] begin host obstacle assessment at this front range
+OBSTACLE_STOP_DISTANCE_CM = 4.0  # [JSON] MCU emergency stop threshold; not a measured stopping-distance guarantee
+OBSTACLE_LANE_WIDTH_CM = None  # [JSON] measured traversable lane width; required for adaptive planner
+OBSTACLE_ROBOT_WIDTH_CM = None  # [JSON] measured robot width; required for adaptive planner
+OBSTACLE_CLEARANCE_CM = None  # [JSON] required measured side clearance; required for adaptive planner
 debug_frames_list = [] # global stream frame variable
 
 # tack snapshot and video of camera

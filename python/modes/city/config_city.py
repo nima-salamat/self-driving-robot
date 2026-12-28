@@ -154,6 +154,8 @@ ENCODER_WHEELBASE_CM = 25.0
 ENCODER_MAX_WHEEL_ANGLE_DEG = 25.0
 
 CONFIDENCE_AWARE_ENABLED = False  # [JSON] enable the startup-created confidence-aware speed limiter
+CONFIDENCE_SLOW_THRESHOLD = 0.65  # [JSON] speed reduction confidence threshold
+CONFIDENCE_STOP_THRESHOLD = 0.30  # [JSON] confirmed stop confidence threshold
 ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False  # Not exposed in City; Race owns adaptive obstacle motion
 debug_frames_list = [] # global stream frame variable
 

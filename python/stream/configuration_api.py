@@ -268,6 +268,18 @@ class StreamConfigurationMixin:
                     raise ValueError("OUTPUT_LIMITS must be ordered and within -255..255")
             elif key in PULSE_SEQUENCE_KEYS:
                 normalized = validate_pulse_sequence(key, value)
+            elif key in NULLABLE_NUMERIC_ADVANCED_VARS:
+                if value is None:
+                    normalized = None
+                else:
+                    if isinstance(value, bool):
+                        raise ValueError(f"{key} must be null or a positive finite number")
+                    try:
+                        normalized = float(value)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{key} must be null or a positive finite number") from None
+                    if not math.isfinite(normalized) or normalized <= 0:
+                        raise ValueError(f"{key} must be null or a positive finite number")
             elif type(default) is bool:
                 if not isinstance(value, bool):
                     raise ValueError(f"{key} must be boolean")
@@ -308,6 +320,13 @@ class StreamConfigurationMixin:
                 "LANE_RESUME_FULL_FRAMES": (1.0, 30.0),
                 "LANE_RESUME_SINGLE_FRAMES": (1.0, 30.0),
                 "LANE_STARTUP_MIN_SPEED": (0.0, 160.0),
+                "CONFIDENCE_SLOW_THRESHOLD": (0.0, 1.0),
+                "CONFIDENCE_STOP_THRESHOLD": (0.0, 1.0),
+                "OBSTACLE_TRIGGER_DISTANCE_CM": (0.1, 10000.0),
+                "OBSTACLE_STOP_DISTANCE_CM": (0.1, 10000.0),
+                "OBSTACLE_LANE_WIDTH_CM": (0.1, 10000.0),
+                "OBSTACLE_ROBOT_WIDTH_CM": (0.1, 10000.0),
+                "OBSTACLE_CLEARANCE_CM": (0.1, 10000.0),
                 "KP": (-100.0, 100.0), "KI": (-100.0, 100.0),
                 "KD": (-100.0, 100.0), "KT": (0.0, 10.0),
                 "PID_MIN_DT": (0.0001, 1.0), "PID_MAX_DT": (0.001, 5.0),
@@ -325,7 +344,7 @@ class StreamConfigurationMixin:
                 "CROSSWALK_MIN_LINE_LENGTH_PX": (1.0, 500.0),
                 "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": (0.0, 1.0),
             }
-            if key in numeric_ranges and not numeric_ranges[key][0] <= normalized <= numeric_ranges[key][1]:
+            if key in numeric_ranges and normalized is not None and not numeric_ranges[key][0] <= normalized <= numeric_ranges[key][1]:
                 raise ValueError(f"{key} must be between {numeric_ranges[key][0]} and {numeric_ranges[key][1]}")
             if key in {"CROSSWALK_VERTICAL_MIN_LINES", "CROSSWALK_HORIZONTAL_MIN_LINES"} and not 0 <= normalized <= 1000:
                 raise ValueError(f"{key} must be between 0 and 1000")
@@ -380,6 +399,31 @@ class StreamConfigurationMixin:
         if advanced.get("WITH_SIGN", getattr(self.config, "WITH_SIGN", False)) and advanced.get("WITH_APRILTAG", getattr(self.config, "WITH_APRILTAG", False)):
             raise ValueError("WITH_SIGN and WITH_APRILTAG cannot both be enabled")
 
+        confidence_slow = float(advanced.get(
+            "CONFIDENCE_SLOW_THRESHOLD", getattr(self.config, "CONFIDENCE_SLOW_THRESHOLD", 0.65)
+        ))
+        confidence_stop = float(advanced.get(
+            "CONFIDENCE_STOP_THRESHOLD", getattr(self.config, "CONFIDENCE_STOP_THRESHOLD", 0.30)
+        ))
+        if not 0.0 <= confidence_stop < confidence_slow <= 1.0:
+            raise ValueError("confidence thresholds must satisfy 0 <= stop < slow <= 1")
+
+        if bool(advanced.get(
+            "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False),
+        )):
+            trigger = float(advanced.get("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(self.config, "OBSTACLE_TRIGGER_DISTANCE_CM", 35.0)))
+            emergency = float(advanced.get("OBSTACLE_STOP_DISTANCE_CM", getattr(self.config, "OBSTACLE_STOP_DISTANCE_CM", 4.0)))
+            lane_width = advanced.get("OBSTACLE_LANE_WIDTH_CM", getattr(self.config, "OBSTACLE_LANE_WIDTH_CM", None))
+            robot_width = advanced.get("OBSTACLE_ROBOT_WIDTH_CM", getattr(self.config, "OBSTACLE_ROBOT_WIDTH_CM", None))
+            clearance = advanced.get("OBSTACLE_CLEARANCE_CM", getattr(self.config, "OBSTACLE_CLEARANCE_CM", None))
+            if not (math.isfinite(trigger) and math.isfinite(emergency) and 0 < emergency < trigger):
+                raise ValueError("adaptive obstacle distances must satisfy 0 < emergency stop < trigger distance")
+            if None in (lane_width, robot_width, clearance):
+                raise ValueError("adaptive obstacle avoidance requires measured lane width, robot width and side clearance")
+            if float(lane_width) <= float(robot_width) + 2.0 * float(clearance):
+                raise ValueError("measured lane width must exceed robot width plus required clearance on both sides")
+
         # Optional safety policies, hardware interlocks and startup-owned
         # planners may only be changed when the active mode is stopped. This
         # also covers imports, presets, undo and redo.
@@ -387,6 +431,10 @@ class StreamConfigurationMixin:
             "CITY_LANE_SAFETY_STOP_ENABLED", "RACE_LANE_SAFETY_STOP_ENABLED",
             "CITY_FRONT_SENSOR_GUARD_ENABLED", "RACE_FRONT_SENSOR_GUARD_ENABLED",
             "CONFIDENCE_AWARE_ENABLED", "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            "CONFIDENCE_SLOW_THRESHOLD", "CONFIDENCE_STOP_THRESHOLD",
+            "OBSTACLE_TRIGGER_DISTANCE_CM", "OBSTACLE_STOP_DISTANCE_CM",
+            "OBSTACLE_LANE_WIDTH_CM", "OBSTACLE_ROBOT_WIDTH_CM",
+            "OBSTACLE_CLEARANCE_CM",
             "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
             "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
             "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",

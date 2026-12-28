@@ -167,13 +167,17 @@ def _apply_cli_overrides(config, args):
     config.TRAFFIC_LIGHTS_ENABLED = bool(getattr(args, "traffic_lights", False))
     config.TRAFFIC_LIGHT_WAIT_BEFORE_CHECK = bool(getattr(args, "traffic_light_wait_before_check", False))
 
-    # Feature enablement is a strict CLI opt-in; JSON values cannot turn these
-    # capabilities on. Calibration values by themselves never enable them.
+    # Encoder-map UI remains a strict CLI opt-in. Confidence and adaptive
+    # obstacle policies are persisted mode settings; explicit CLI flags still
+    # take precedence when supplied.
     config.ENCODER_MAP_ENABLED = bool(getattr(args, "encoder_map", False))
-    config.CONFIDENCE_AWARE_ENABLED = bool(getattr(args, "confidence_aware", False))
-    config.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = bool(
-        getattr(args, "adaptive_obstacle_avoidance", False)
-    )
+    for name, argument in (
+        ("CONFIDENCE_AWARE_ENABLED", "confidence_aware"),
+        ("ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", "adaptive_obstacle_avoidance"),
+    ):
+        override = getattr(args, argument, None)
+        if override is not None:
+            setattr(config, name, bool(override))
     # Optional physical calibration values follow the normal precedence:
     # mode defaults -> mode JSON -> explicit CLI override. An omitted CLI
     # argument must not erase a calibration already set for this mode.
@@ -187,15 +191,16 @@ def _apply_cli_overrides(config, args):
             setattr(config, name, value)
 
     for name, value in (
-        ("CONFIDENCE_SLOW_THRESHOLD", getattr(args, "confidence_slow_threshold", 0.65)),
-        ("CONFIDENCE_STOP_THRESHOLD", getattr(args, "confidence_stop_threshold", 0.30)),
-        ("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(args, "obstacle_trigger_distance_cm", 35.0)),
-        ("OBSTACLE_STOP_DISTANCE_CM", getattr(args, "obstacle_stop_distance_cm", 4.0)),
+        ("CONFIDENCE_SLOW_THRESHOLD", getattr(args, "confidence_slow_threshold", None)),
+        ("CONFIDENCE_STOP_THRESHOLD", getattr(args, "confidence_stop_threshold", None)),
+        ("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(args, "obstacle_trigger_distance_cm", None)),
+        ("OBSTACLE_STOP_DISTANCE_CM", getattr(args, "obstacle_stop_distance_cm", None)),
         ("OBSTACLE_LANE_WIDTH_CM", getattr(args, "obstacle_lane_width_cm", None)),
         ("OBSTACLE_ROBOT_WIDTH_CM", getattr(args, "obstacle_robot_width_cm", None)),
         ("OBSTACLE_CLEARANCE_CM", getattr(args, "obstacle_clearance_cm", None)),
     ):
-        setattr(config, name, value)
+        if value is not None:
+            setattr(config, name, value)
 
     if getattr(args, "ml_lane_model", None) is not None:
         config.USE_ML_LANE_DETECTOR = True
@@ -318,30 +323,36 @@ def _validate_opt_in_features(config, args):
             center_wheel_angle = road_min + (center - low) / (high - low) * (road_max - road_min)
             if abs(center_wheel_angle) > 5.0:
                 raise SystemExit("steering calibration must map the active calibrated servo center to within 5 degrees of zero road-wheel angle")
-    if args.confidence_aware:
-        slow, stop = args.confidence_slow_threshold, args.confidence_stop_threshold
+    if bool(getattr(config, "CONFIDENCE_AWARE_ENABLED", False)):
+        slow = float(getattr(config, "CONFIDENCE_SLOW_THRESHOLD", 0.65))
+        stop = float(getattr(config, "CONFIDENCE_STOP_THRESHOLD", 0.30))
         if not (math.isfinite(slow) and math.isfinite(stop) and 0 <= stop < slow <= 1):
             raise SystemExit("confidence thresholds must satisfy 0 <= stop < slow <= 1")
-    if args.adaptive_obstacle_avoidance:
+
+    if bool(getattr(config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)):
         if args.mode != "race":
-            raise SystemExit("--adaptive-obstacle-avoidance is currently supported only in race mode")
-        if args.without_arduino or getattr(config, "WITHOUT_ARDUINO", False):
-            raise SystemExit("--adaptive-obstacle-avoidance requires an active Arduino connection")
-        positive(encoder_pulse_distance, "--encoder-pulse-distance-cm or active mode ENCODER_PULSE_DISTANCE_CM")
-        if not args.stream:
-            raise SystemExit("--adaptive-obstacle-avoidance currently requires --stream for live diagnostics")
+            raise SystemExit("adaptive obstacle avoidance is currently supported only in Race mode")
+        if bool(getattr(config, "WITHOUT_ARDUINO", False)):
+            raise SystemExit("adaptive obstacle avoidance requires an active physical Arduino connection")
+        positive(encoder_pulse_distance, "ENCODER_PULSE_DISTANCE_CM in the active mode profile")
+        if not bool(getattr(config, "STREAM", False)):
+            raise SystemExit("adaptive obstacle avoidance requires --stream for live diagnostics")
         if getattr(config, "USE_ML_LANE_DETECTOR", False):
-            raise SystemExit("--adaptive-obstacle-avoidance requires the default Race lane detector; ML geometry is not calibrated for corridor assessment")
-        for value, name in ((args.obstacle_lane_width_cm, "--obstacle-lane-width-cm"),
-                            (args.obstacle_robot_width_cm, "--obstacle-robot-width-cm"),
-                            (args.obstacle_clearance_cm, "--obstacle-clearance-cm")):
-            positive(value, name)
-        if not (math.isfinite(args.obstacle_trigger_distance_cm) and
-                math.isfinite(args.obstacle_stop_distance_cm) and
-                0 < args.obstacle_stop_distance_cm < args.obstacle_trigger_distance_cm):
+            raise SystemExit("adaptive obstacle avoidance requires the default Race lane detector; ML geometry is not calibrated for corridor assessment")
+        trigger = getattr(config, "OBSTACLE_TRIGGER_DISTANCE_CM", None)
+        emergency = getattr(config, "OBSTACLE_STOP_DISTANCE_CM", None)
+        lane_width = getattr(config, "OBSTACLE_LANE_WIDTH_CM", None)
+        robot_width = getattr(config, "OBSTACLE_ROBOT_WIDTH_CM", None)
+        clearance = getattr(config, "OBSTACLE_CLEARANCE_CM", None)
+        positive(trigger, "OBSTACLE_TRIGGER_DISTANCE_CM")
+        positive(emergency, "OBSTACLE_STOP_DISTANCE_CM")
+        positive(lane_width, "measured OBSTACLE_LANE_WIDTH_CM")
+        positive(robot_width, "measured OBSTACLE_ROBOT_WIDTH_CM")
+        positive(clearance, "measured OBSTACLE_CLEARANCE_CM")
+        if emergency >= trigger:
             raise SystemExit("obstacle distances must satisfy 0 < emergency stop < trigger distance")
-        if args.obstacle_lane_width_cm <= args.obstacle_robot_width_cm + 2 * args.obstacle_clearance_cm:
-            raise SystemExit("lane width must exceed robot width plus required clearance on both sides")
+        if lane_width <= robot_width + 2 * clearance:
+            raise SystemExit("measured lane width must exceed robot width plus required clearance on both sides")
         if encoder_wheelbase is None or encoder_road_min is None or encoder_road_max is None:
             raise SystemExit("adaptive obstacle avoidance requires calibrated steering geometry in the active mode config or via --encoder-wheelbase-cm and both road-wheel-angle-at-servo-limit options")
         low = float(getattr(config, "MIN_SERVO_ANGLE", 55))

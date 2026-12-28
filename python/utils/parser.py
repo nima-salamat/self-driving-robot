@@ -213,18 +213,18 @@ def parse_args(argv=None):
     parser.add_argument("--encoder-road-wheel-angle-at-servo-max-deg", type=float, default=None, metavar="FLOAT",
                         help="Measured signed road-wheel angle at configured maximum servo command; overrides active mode config.")
 
-    parser.add_argument("--confidence-aware", action="store_true", default=False,
+    parser.add_argument("--confidence-aware", action="store_true", default=None,
                         help="Enable heuristic confidence-aware speed limiting.")
-    parser.add_argument("--confidence-slow-threshold", type=float, default=0.65, metavar="FLOAT",
+    parser.add_argument("--confidence-slow-threshold", type=float, default=None, metavar="FLOAT",
                         help="Confidence score below which speed is limited (default: 0.65).")
-    parser.add_argument("--confidence-stop-threshold", type=float, default=0.30, metavar="FLOAT",
+    parser.add_argument("--confidence-stop-threshold", type=float, default=None, metavar="FLOAT",
                         help="Confidence score at/below which speed is stopped (default: 0.30).")
 
-    parser.add_argument("--adaptive-obstacle-avoidance", action="store_true", default=False,
+    parser.add_argument("--adaptive-obstacle-avoidance", action="store_true", default=None,
                         help="Explicitly request host-adaptive obstacle handling (Race only).")
-    parser.add_argument("--obstacle-trigger-distance-cm", type=float, default=35.0, metavar="FLOAT",
+    parser.add_argument("--obstacle-trigger-distance-cm", type=float, default=None, metavar="FLOAT",
                         help="Begin obstacle assessment at this front range (default: 35 cm).")
-    parser.add_argument("--obstacle-stop-distance-cm", type=float, default=4.0, metavar="FLOAT",
+    parser.add_argument("--obstacle-stop-distance-cm", type=float, default=None, metavar="FLOAT",
                         help="Firmware emergency stop threshold (default: 4 cm; not a proven safe stopping distance).")
     parser.add_argument("--obstacle-lane-width-cm", type=float, default=None, metavar="FLOAT",
                         help="Measured traversable lane width in cm.")

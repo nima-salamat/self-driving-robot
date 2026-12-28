@@ -3098,6 +3098,94 @@ class StreamApiTests(unittest.TestCase):
         self.assertFalse(persisted["RACE_LANE_SAFETY_STOP_ENABLED"])
         self.assertFalse(persisted["RACE_FRONT_SENSOR_GUARD_ENABLED"])
 
+    def test_confidence_and_adaptive_settings_are_saved_with_measured_geometry(self):
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "MOVE"
+        race.WITHOUT_ARDUINO = False
+        race.CONFIDENCE_AWARE_ENABLED = False
+        race.CONFIDENCE_SLOW_THRESHOLD = 0.65
+        race.CONFIDENCE_STOP_THRESHOLD = 0.30
+        race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+        race.OBSTACLE_TRIGGER_DISTANCE_CM = 35.0
+        race.OBSTACLE_STOP_DISTANCE_CM = 4.0
+        race.OBSTACLE_LANE_WIDTH_CM = None
+        race.OBSTACLE_ROBOT_WIDTH_CM = None
+        race.OBSTACLE_CLEARANCE_CM = None
+        race.LANE_LOSS_PULSE_RECOVERY_ENABLED = False
+        client = WebStreamer(race).app.test_client()
+
+        settings = client.get("/get_advanced").get_json()["advanced"]
+        self.assertIsNone(settings["OBSTACLE_LANE_WIDTH_CM"])
+        self.assertEqual(settings["CONFIDENCE_SLOW_THRESHOLD"], 0.65)
+
+        moving = client.post(
+            "/set_advanced",
+            json={"CONFIDENCE_SLOW_THRESHOLD": 0.75},
+        )
+        self.assertEqual(moving.status_code, 400, moving.get_json())
+        self.assertEqual(race.CONFIDENCE_SLOW_THRESHOLD, 0.65)
+
+        race.RUN_LVL = "STOP"
+        tuned = client.post(
+            "/set_advanced",
+            json={
+                "CONFIDENCE_AWARE_ENABLED": True,
+                "CONFIDENCE_SLOW_THRESHOLD": 0.78,
+                "CONFIDENCE_STOP_THRESHOLD": 0.24,
+                "OBSTACLE_TRIGGER_DISTANCE_CM": 45.0,
+                "OBSTACLE_STOP_DISTANCE_CM": 6.0,
+                "OBSTACLE_LANE_WIDTH_CM": 60.0,
+                "OBSTACLE_ROBOT_WIDTH_CM": 28.0,
+                "OBSTACLE_CLEARANCE_CM": 6.0,
+            },
+        )
+        self.assertEqual(tuned.status_code, 200, tuned.get_json())
+        self.assertTrue(race.CONFIDENCE_AWARE_ENABLED)
+        self.assertEqual(race.CONFIDENCE_SLOW_THRESHOLD, 0.78)
+        self.assertEqual(race.CONFIDENCE_STOP_THRESHOLD, 0.24)
+        self.assertEqual(race.OBSTACLE_LANE_WIDTH_CM, 60.0)
+
+        bad_geometry = client.post(
+            "/set_advanced",
+            json={
+                "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED": True,
+                "OBSTACLE_LANE_WIDTH_CM": None,
+            },
+        )
+        self.assertEqual(bad_geometry.status_code, 400, bad_geometry.get_json())
+        self.assertIn("measured lane width", bad_geometry.get_json()["message"])
+        self.assertFalse(race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+
+        enabled = client.post(
+            "/set_advanced",
+            json={"ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED": True},
+        )
+        self.assertEqual(enabled.status_code, 200, enabled.get_json())
+        self.assertTrue(race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "race.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted["CONFIDENCE_SLOW_THRESHOLD"], 0.78)
+        self.assertEqual(persisted["OBSTACLE_TRIGGER_DISTANCE_CM"], 45.0)
+        self.assertEqual(persisted["OBSTACLE_LANE_WIDTH_CM"], 60.0)
+        self.assertTrue(persisted["ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED"])
+
+    def test_settings_panel_contains_advanced_confidence_and_obstacle_tuning(self):
+        template = self.read_stream_template_source()
+        for control_id in (
+            "ext_confidence_slow_threshold",
+            "ext_confidence_stop_threshold",
+            "ext_adaptive_trigger_distance",
+            "ext_adaptive_stop_distance",
+            "ext_adaptive_lane_width",
+            "ext_adaptive_robot_width",
+            "ext_adaptive_clearance",
+        ):
+            with self.subTest(control_id=control_id):
+                self.assertIn(f'id="{control_id}"', template)
+
     def test_safety_settings_cannot_be_changed_while_moving(self):
         city = self.make_config()
         city.STREAM_ALLOW_CONTROL = True
