@@ -185,6 +185,35 @@ class ConfigTuningTests(unittest.TestCase):
         self.assertIn("count>99?'+99':String(count)", stream_core)
 
 
+    def test_lane_policy_tuning_is_exposed_and_json_backed_per_mode(self):
+        city = json.loads((PYTHON_ROOT / "city.json").read_text(encoding="utf-8"))
+        race = json.loads((PYTHON_ROOT / "race.json").read_text(encoding="utf-8"))
+
+        shared = (
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP",
+        )
+        for key in shared:
+            with self.subTest(key=key):
+                self.assertEqual(city[key], getattr(config_city, key))
+                self.assertEqual(race[key], getattr(config_race, key))
+
+        self.assertEqual(config_city.LANE_RESUME_FULL_FRAMES, city["LANE_RESUME_FULL_FRAMES"])
+        self.assertEqual(config_city.LANE_RESUME_SINGLE_FRAMES, city["LANE_RESUME_SINGLE_FRAMES"])
+        self.assertEqual(config_city.LANE_STARTUP_MIN_SPEED, city["LANE_STARTUP_MIN_SPEED"])
+        self.assertEqual(config_race.LANE_RESUME_FULL_FRAMES, race["LANE_RESUME_FULL_FRAMES"])
+        self.assertEqual(config_race.LANE_RESUME_SINGLE_FRAMES, race["LANE_RESUME_SINGLE_FRAMES"])
+        self.assertEqual(config_race.LANE_STARTUP_MIN_SPEED, race["LANE_STARTUP_MIN_SPEED"])
+
+        for key, value in (
+            ("LANE_RESUME_FULL_FRAMES", 0),
+            ("LANE_RESUME_SINGLE_FRAMES", 31),
+            ("LANE_STARTUP_MIN_SPEED", 161),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                _validate(key, value)
+
     def test_safety_policy_defaults_are_mode_specific_and_json_backed(self):
         city = json.loads((PYTHON_ROOT / "city.json").read_text(encoding="utf-8"))
         race = json.loads((PYTHON_ROOT / "race.json").read_text(encoding="utf-8"))

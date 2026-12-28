@@ -9,6 +9,12 @@
 </section>
 <section class="robot-settings-card">
 <header class="robot-settings-card-header"><span class="robot-settings-kicker">08 · STEERING CALIBRATION</span><h3>Servo center</h3><p>Calibrate the straight-ahead servo command independently for City and Race. The new center is applied to the live controller without sending a separate servo movement command.</p></header>
-<div class="robot-settings-fields single"><label class="robot-settings-field">SERVO_CENTER · degrees<input type="number" id="ext_servo_center" min="{{ servo_min_angle }}" max="{{ servo_max_angle }}" step="1" value="{{ advanced.get('SERVO_CENTER', 95) }}" aria-describedby="ext_servo_center_status" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="servo angle center steering calibration straight ahead"></label></div>
-<p class="robot-settings-status" id="ext_servo_center_status" role="status" aria-live="polite">Allowed range: strictly between {{ servo_min_angle }}° and {{ servo_max_angle }}°. Saved calibration is applied to the active controller.</p>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">SERVO_CENTER · degrees<input type="number" id="ext_servo_center" min="{{ servo_min_angle }}" max="{{ servo_max_angle }}" step="1" value="{{ advanced.get('SERVO_CENTER', 95) }}" aria-describedby="ext_servo_center_status" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="servo angle center steering calibration straight ahead"></label>
+<label class="robot-settings-field">Servo direction<select id="ext_servo_direction" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="servo direction steering invert reverse left to right right to left LTR RTL">
+<option value="ltr" {% if advanced.get('SERVO_DIRECTION', 'ltr') == 'ltr' %}selected{% endif %}>Left-to-right (LTR)</option>
+<option value="rtl" {% if advanced.get('SERVO_DIRECTION', 'ltr') == 'rtl' %}selected{% endif %}>Right-to-left (RTL / inverted)</option>
+</select></label>
+</div>
+<p class="robot-settings-status" id="ext_servo_center_status" role="status" aria-live="polite">Center and direction are saved to the active mode. Changing direction requires STOP and does not issue a servo movement command.</p>
 </section>

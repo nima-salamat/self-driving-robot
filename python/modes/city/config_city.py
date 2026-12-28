@@ -217,18 +217,18 @@ SERIAL_REBOOT_WAIT = 2.0
 SERIAL_RECONNECT_INTERVAL = 0.5
 SERIAL_RECONNECT_TIMEOUT = 0.5
 SERIAL_COMMAND_WRITE_TIMEOUT = 0.1
-LANE_FRAME_MAX_AGE = 0.25
-LANE_LOSS_MAX_SECONDS = 0.2  # Legacy short-dropout grace when pulse recovery is disabled
-LANE_SINGLE_SPEED_FACTOR = 0.5
-LANE_LOSS_SPEED_FACTOR = 0.25
-LANE_RECOVERY_SPEED_STEP = 10
+LANE_FRAME_MAX_AGE = 0.25  # [JSON] maximum age of a camera frame accepted for motion
+LANE_LOSS_MAX_SECONDS = 0.2  # [JSON] short lane-dropout grace before STOP when pulse recovery is off
+LANE_SINGLE_SPEED_FACTOR = 0.5  # [JSON] configured-speed fraction when only one boundary is visible
+LANE_LOSS_SPEED_FACTOR = 0.25  # [JSON] configured-speed fraction during a brief lane dropout
+LANE_RECOVERY_SPEED_STEP = 10  # [JSON] maximum PWM increase per distinct fresh lane frame
 # Require independent fresh observations before automatically releasing a
 # perception STOP. A one-sided line requires a longer confirmation window.
-LANE_RESUME_FULL_FRAMES = 4
-LANE_RESUME_SINGLE_FRAMES = 8
+LANE_RESUME_FULL_FRAMES = 4  # [JSON] distinct full-pair frames required to resume
+LANE_RESUME_SINGLE_FRAMES = 8  # [JSON] distinct one-sided frames required to resume
 # Give the MCU encoder-based direct-start controller a useful initial PWM floor
 # after a confirmed recovery; firmware still performs its own stall check.
-LANE_STARTUP_MIN_SPEED = 80
+LANE_STARTUP_MIN_SPEED = 80  # [JSON] initial PWM floor after confirmed lane recovery
 # Opt-in encoder-distance recovery after a previously observed lane is lost.
 # Enabling requires ODOM1-capable Arduino firmware and a mode restart.
 LANE_LOSS_PULSE_RECOVERY_ENABLED = False

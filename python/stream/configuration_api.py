@@ -300,6 +300,14 @@ class StreamConfigurationMixin:
                 "LANE_LOSS_RECOVERY_SPEED": (1.0, 255.0),
                 "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": (0.5, 20.0),
                 "LANE_LOSS_RECOVERY_MAX_DURATION_S": (1.0, 120.0),
+                "LANE_FRAME_MAX_AGE": (0.05, 1.0),
+                "LANE_LOSS_MAX_SECONDS": (0.0, 1.0),
+                "LANE_SINGLE_SPEED_FACTOR": (0.0, 1.0),
+                "LANE_LOSS_SPEED_FACTOR": (0.0, 1.0),
+                "LANE_RECOVERY_SPEED_STEP": (1.0, 255.0),
+                "LANE_RESUME_FULL_FRAMES": (1.0, 30.0),
+                "LANE_RESUME_SINGLE_FRAMES": (1.0, 30.0),
+                "LANE_STARTUP_MIN_SPEED": (0.0, 160.0),
                 "KP": (-100.0, 100.0), "KI": (-100.0, 100.0),
                 "KD": (-100.0, 100.0), "KT": (0.0, 10.0),
                 "PID_MIN_DT": (0.0001, 1.0), "PID_MAX_DT": (0.001, 5.0),
@@ -379,6 +387,11 @@ class StreamConfigurationMixin:
             "CITY_LANE_SAFETY_STOP_ENABLED", "RACE_LANE_SAFETY_STOP_ENABLED",
             "CITY_FRONT_SENSOR_GUARD_ENABLED", "RACE_FRONT_SENSOR_GUARD_ENABLED",
             "CONFIDENCE_AWARE_ENABLED", "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+            "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+            "SERVO_DIRECTION",
         }
         changed_safety_policy = any(
             key in advanced
@@ -390,7 +403,7 @@ class StreamConfigurationMixin:
                 advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
             ).upper()
             if target_run_level != "STOP":
-                raise ValueError("Safety-system settings may only be changed while RUN_LVL=STOP")
+                raise ValueError("Safety-system and steering-orientation settings may only be changed while RUN_LVL=STOP")
 
         ui = json.loads(json.dumps(self.ui_settings))
         # Backfill the maneuver layers for UI profiles saved before these ROIs existed.

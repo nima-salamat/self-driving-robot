@@ -157,6 +157,7 @@ function applyConfigToUI(snapshot,settingsOptions){
   if($("ext_motion_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($("ext_motion_hardcode_speed_legacy")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed_legacy").value=String(advanced.HARDCODE_SPEED);
   if($("ext_servo_direction_legacy")&&advanced.SERVO_DIRECTION!=null)$("ext_servo_direction_legacy").value=String(advanced.SERVO_DIRECTION);
+  if($("ext_servo_direction")&&advanced.SERVO_DIRECTION!=null)$("ext_servo_direction").value=String(advanced.SERVO_DIRECTION);
   if($("maneuver_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("maneuver_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($('with_sign'))$('with_sign').checked=!!advanced.WITH_SIGN;if($('with_apriltag'))$('with_apriltag').checked=!!advanced.WITH_APRILTAG;
   if($('ext_city_lane_safety_stop_enabled'))$('ext_city_lane_safety_stop_enabled').checked=!!advanced.CITY_LANE_SAFETY_STOP_ENABLED;
@@ -167,6 +168,20 @@ function applyConfigToUI(snapshot,settingsOptions){
   if($('ext_race_front_sensor_guard_enabled'))$('ext_race_front_sensor_guard_enabled').checked=!!advanced.RACE_FRONT_SENSOR_GUARD_ENABLED;
   if($('ext_reverse_braking_enabled'))$('ext_reverse_braking_enabled').checked=!!advanced.REVERSE_BRAKING_ENABLED;
   if($('ext_lane_loss_recovery_enabled'))$('ext_lane_loss_recovery_enabled').checked=!!advanced.LANE_LOSS_PULSE_RECOVERY_ENABLED;
+  const laneTuningControls={
+    ext_lane_tune_frame_age:'LANE_FRAME_MAX_AGE',
+    ext_lane_tune_loss_grace:'LANE_LOSS_MAX_SECONDS',
+    ext_lane_tune_single_factor:'LANE_SINGLE_SPEED_FACTOR',
+    ext_lane_tune_loss_factor:'LANE_LOSS_SPEED_FACTOR',
+    ext_lane_tune_recovery_step:'LANE_RECOVERY_SPEED_STEP',
+    ext_lane_tune_resume_full:'LANE_RESUME_FULL_FRAMES',
+    ext_lane_tune_resume_single:'LANE_RESUME_SINGLE_FRAMES',
+    ext_lane_tune_startup_floor:'LANE_STARTUP_MIN_SPEED'
+  };
+  Object.keys(laneTuningControls).forEach(function(id){
+    const control=$(id),key=laneTuningControls[id];
+    if(control&&advanced[key]!=null)control.value=String(advanced[key]);
+  });
   if(typeof updateInputsFromValues==='function')updateInputsFromValues();
   if(typeof updateShapeUIFromData==='function')updateShapeUIFromData();
   const runtime=cfg.runtime||{};if(runtime.target_processing_fps!=null&&$('ext_target_fps'))$('ext_target_fps').value=String(runtime.target_processing_fps);

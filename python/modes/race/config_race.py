@@ -191,11 +191,14 @@ SERIAL_REBOOT_WAIT = 2.0
 SERIAL_RECONNECT_INTERVAL = 0.5
 SERIAL_RECONNECT_TIMEOUT = 0.5
 SERIAL_COMMAND_WRITE_TIMEOUT = 0.1
-LANE_FRAME_MAX_AGE = 0.25
-LANE_LOSS_MAX_SECONDS = 0.2  # Legacy short-dropout grace when pulse recovery is disabled
-LANE_SINGLE_SPEED_FACTOR = 0.5
-LANE_LOSS_SPEED_FACTOR = 0.25
-LANE_RECOVERY_SPEED_STEP = 10
+LANE_FRAME_MAX_AGE = 0.25  # [JSON] maximum age of a camera frame accepted for motion
+LANE_LOSS_MAX_SECONDS = 0.2  # [JSON] short lane-dropout grace before STOP when pulse recovery is off
+LANE_SINGLE_SPEED_FACTOR = 0.5  # [JSON] configured-speed fraction when only one boundary is visible
+LANE_LOSS_SPEED_FACTOR = 0.25  # [JSON] configured-speed fraction during a brief lane dropout
+LANE_RECOVERY_SPEED_STEP = 10  # [JSON] maximum PWM increase per distinct fresh lane frame
+LANE_RESUME_FULL_FRAMES = 1  # [JSON] distinct full-pair frames required to resume (historic Race default)
+LANE_RESUME_SINGLE_FRAMES = 1  # [JSON] distinct one-sided frames required to resume (historic Race default)
+LANE_STARTUP_MIN_SPEED = 0  # [JSON] zero keeps the incremental recovery ramp
 # Opt-in encoder-distance recovery after a previously observed lane is lost.
 # Enabling requires ODOM1-capable Arduino firmware and a mode restart.
 LANE_LOSS_PULSE_RECOVERY_ENABLED = False

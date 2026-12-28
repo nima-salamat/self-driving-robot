@@ -49,14 +49,29 @@
 <p class="robot-settings-status" id="ext_lane_loss_recovery_status" role="status" aria-live="polite">Disabled by default. Restart required after changing.</p>
 </section>
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · STOP BEHAVIOR</span><h3>Reverse-PWM braking</h3><p>Experimental counter-torque for a normal stop. It does not replace emergency power cutoffs.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · LANE POLICY TUNING</span><h3>Lane-loss and recovery response</h3><p>Fine-tune when a lane observation is considered stale, how the robot responds to partial or temporarily missing lines, and how quickly speed may recover after the lane returns.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Maximum camera-frame age · seconds<input type="number" id="ext_lane_tune_frame_age" min="0.05" max="1" step="0.01" value="{{ advanced.get('LANE_FRAME_MAX_AGE', 0.25) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="frame freshness stale camera age timeout perception"></label>
+<label class="robot-settings-field">Lane-dropout grace · seconds<input type="number" id="ext_lane_tune_loss_grace" min="0" max="1" step="0.01" value="{{ advanced.get('LANE_LOSS_MAX_SECONDS', 0.2) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="lane lost missing boundary dropout grace short temporary loss timeout"></label>
+<label class="robot-settings-field">Speed with one lane boundary · fraction<input type="number" id="ext_lane_tune_single_factor" min="0" max="1" step="0.05" value="{{ advanced.get('LANE_SINGLE_SPEED_FACTOR', 0.5) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="single boundary speed factor one line detected reduced pwm"></label>
+<label class="robot-settings-field">Speed during brief lane loss · fraction<input type="number" id="ext_lane_tune_loss_factor" min="0" max="1" step="0.05" value="{{ advanced.get('LANE_LOSS_SPEED_FACTOR', 0.25) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="lane loss dropout speed factor reduced pwm"></label>
+<label class="robot-settings-field">PWM recovery increment per fresh frame<input type="number" id="ext_lane_tune_recovery_step" min="1" max="255" step="1" value="{{ advanced.get('LANE_RECOVERY_SPEED_STEP', 10) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="recovery ramp speed increment gradual pwm per frame"></label>
+<label class="robot-settings-field">Full-lane frames required to resume<input type="number" id="ext_lane_tune_resume_full" min="1" max="30" step="1" value="{{ advanced.get('LANE_RESUME_FULL_FRAMES', 4 if mode == 'city' else 1) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="resume confirmation full lane pair frames reacquire"></label>
+<label class="robot-settings-field">Single-boundary frames required to resume<input type="number" id="ext_lane_tune_resume_single" min="1" max="30" step="1" value="{{ advanced.get('LANE_RESUME_SINGLE_FRAMES', 8 if mode == 'city' else 1) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="resume confirmation one line boundary frames reacquire"></label>
+<label class="robot-settings-field">Initial recovery PWM floor<input type="number" id="ext_lane_tune_startup_floor" min="0" max="160" step="1" value="{{ advanced.get('LANE_STARTUP_MIN_SPEED', 80 if mode == 'city' else 0) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="startup recovery speed floor initial pwm after reacquisition"></label>
+</div>
+<p class="robot-settings-info">These values are consumed by the active lane-policy loop without restarting. Changes are accepted only while RUN_LVL=STOP. A zero startup floor keeps the gradual PWM increment ramp; a non-zero value allows recovery to start at that capped floor.</p>
+<p class="robot-settings-status" id="ext_lane_tuning_status" role="status" aria-live="polite">Current values are loaded from the active City/Race profile.</p>
+</section>
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">07 · STOP BEHAVIOR</span><h3>Reverse-PWM braking</h3><p>Experimental counter-torque for a normal stop. It does not replace emergency power cutoffs.</p></header>
 <label class="robot-settings-check"><input type="checkbox" id="ext_reverse_braking_enabled" {% if advanced.get('REVERSE_BRAKING_ENABLED', False) %}checked{% endif %} {% if not stream_control %}disabled{% endif %} data-settings-search-terms="reverse braking counter torque opposite direction negative pwm stop motor">Enable reverse-PWM braking</label>
 <p class="small-muted">When enabled, a normal STOP or PWM 0 briefly applies limited counter-torque and uses encoder/RPM feedback to estimate when wheels have stopped. Emergency stops, watchdogs and sensor-fault stops still cut motor power immediately.</p>
 <p class="robot-settings-info">Requires a physical Arduino and firmware ACK. Change only while RUN_LVL=STOP. Stored independently for City and Race.</p>
 <p class="robot-settings-status" id="ext_reverse_braking_status" role="status" aria-live="polite">Disabled by default. Firmware synchronization is required.</p>
 </section>
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">07 · NON-DISABLEABLE PROTECTIONS</span><h3>Always-on safety layer</h3><p>These are intentionally not exposed as settings because turning them off could allow stale, malformed or unauthorized commands to reach the motors.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">08 · NON-DISABLEABLE PROTECTIONS</span><h3>Always-on safety layer</h3><p>These are intentionally not exposed as settings because turning them off could allow stale, malformed or unauthorized commands to reach the motors.</p></header>
 <div class="robot-settings-info">
 <strong>Always active in City and Race:</strong>
 <ul>

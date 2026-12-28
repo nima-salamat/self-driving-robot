@@ -342,7 +342,7 @@ async function applyAllRobotSettings(){
  }
  const safetyGroups=initialGroups.filter(function(group){return [
   'safety-lane-policy','safety-confidence','safety-adaptive','safety-front-sensor',
-  'safety-reverse-braking','safety-lane-loss'
+  'safety-reverse-braking','safety-lane-loss','safety-lane-tuning'
  ].indexOf(group)>=0;});
  if(safetyGroups.length){
   try{
@@ -365,6 +365,16 @@ async function applyAllRobotSettings(){
     payload.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S=numberValue('ext_lane_loss_recovery_no_progress','Encoder no-progress timeout',false);
     payload.LANE_LOSS_RECOVERY_MAX_DURATION_S=numberValue('ext_lane_loss_recovery_max_duration','Maximum recovery duration',false);
    }
+   if(safetyGroups.indexOf('safety-lane-tuning')>=0){
+    payload.LANE_FRAME_MAX_AGE=numberValue('ext_lane_tune_frame_age','Maximum accepted camera-frame age',false);
+    payload.LANE_LOSS_MAX_SECONDS=numberValue('ext_lane_tune_loss_grace','Lane-dropout grace',false);
+    payload.LANE_SINGLE_SPEED_FACTOR=numberValue('ext_lane_tune_single_factor','Single-boundary speed fraction',false);
+    payload.LANE_LOSS_SPEED_FACTOR=numberValue('ext_lane_tune_loss_factor','Temporary lane-loss speed fraction',false);
+    payload.LANE_RECOVERY_SPEED_STEP=numberValue('ext_lane_tune_recovery_step','Recovery PWM increment',true);
+    payload.LANE_RESUME_FULL_FRAMES=numberValue('ext_lane_tune_resume_full','Full-lane resume frames',true);
+    payload.LANE_RESUME_SINGLE_FRAMES=numberValue('ext_lane_tune_resume_single','Single-boundary resume frames',true);
+    payload.LANE_STARTUP_MIN_SPEED=numberValue('ext_lane_tune_startup_floor','Initial recovery PWM floor',true);
+   }
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
    if(!result)throw new Error('The server rejected the safety settings. Keep the robot in STOP and check hardware/telemetry requirements.');
    markSaved(safetyGroups);
@@ -377,6 +387,7 @@ async function applyAllRobotSettings(){
    if(safetyGroups.indexOf('safety-front-sensor')>=0&&$('ext_front_sensor_guard_status'))$('ext_front_sensor_guard_status').textContent='Saved. Arduino acknowledged the active mode front-sensor guard.';
    if(safetyGroups.indexOf('safety-reverse-braking')>=0&&$('ext_reverse_braking_status'))$('ext_reverse_braking_status').textContent='Saved and acknowledged by Arduino. The option will be synchronized again at startup.';
    if(safetyGroups.indexOf('safety-lane-loss')>=0&&$('ext_lane_loss_recovery_status'))$('ext_lane_loss_recovery_status').textContent='Saved. Restart '+mode.toUpperCase()+' to initialize ODOM1.';
+   if(safetyGroups.indexOf('safety-lane-tuning')>=0&&$('ext_lane_tuning_status'))$('ext_lane_tuning_status').textContent='Saved. Lane-policy tuning is active immediately in the current '+mode.toUpperCase()+' loop.';
   }catch(error){failed.push('Safety systems: '+error.message);}
  }
  const motionGroups=initialGroups.filter(function(group){return ['motion-speed','motion-servo'].indexOf(group)>=0;});
@@ -384,12 +395,15 @@ async function applyAllRobotSettings(){
   try{
    const payload={};
    if(motionGroups.indexOf('motion-speed')>=0)payload.SPEED=numberValue('ext_motion_speed','SPEED',true);
-   if(motionGroups.indexOf('motion-servo')>=0)payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
+   if(motionGroups.indexOf('motion-servo')>=0){
+    payload.SERVO_CENTER=numberValue('ext_servo_center','SERVO_CENTER',true);
+    payload.SERVO_DIRECTION=$('ext_servo_direction').value;
+   }
    const result=await window.sendAdvancedSettings(payload,{allowWhileSettingsOpen:true,silent:true});
    if(!result)throw new Error('The server rejected the motion settings. Check the value ranges and active-mode validation.');
    markSaved(motionGroups);
    if(motionGroups.indexOf('motion-speed')>=0&&$('ext_motion_speed_status'))$('ext_motion_speed_status').textContent='Saved. The active City/Race control loop will use the new speed value.';
-   if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center saved. No movement command was issued.';
+   if(motionGroups.indexOf('motion-servo')>=0&&$('ext_servo_center_status'))$('ext_servo_center_status').textContent='Servo center and direction saved. Direction changes require STOP; no movement command was issued.';
   }catch(error){failed.push('Motion safety settings: '+error.message);}
  }
  if(typeof window.refreshRobotSettingsDirtyState==='function')window.refreshRobotSettingsDirtyState();

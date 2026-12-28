@@ -347,6 +347,34 @@ class StreamControlsMixin:
                     message="Reverse braking requires a physical Arduino.",
                 ), 409
 
+        lane_policy_tuning_keys = {
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+            "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+        }
+        if any(key in data for key in lane_policy_tuning_keys):
+            target_run_level = str(
+                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="Lane-policy tuning may only be changed while RUN_LVL=STOP.",
+                ), 409
+
+        if "SERVO_DIRECTION" in data and (
+            data["SERVO_DIRECTION"] != getattr(self.config, "SERVO_DIRECTION", ADVANCED_VARS["SERVO_DIRECTION"])
+        ):
+            target_run_level = str(
+                data.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="SERVO_DIRECTION may only be changed while RUN_LVL=STOP.",
+                ), 409
+
         lane_loss_recovery_keys = {
             "LANE_LOSS_PULSE_RECOVERY_ENABLED",
             "LANE_LOSS_RECOVERY_PULSES",

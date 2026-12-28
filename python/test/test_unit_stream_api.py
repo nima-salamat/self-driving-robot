@@ -559,6 +559,84 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(persisted["LANE_LOSS_RECOVERY_PULSES"], 35)
         self.assertEqual(persisted["LANE_LOSS_RECOVERY_SPEED"], 90)
 
+    def test_lane_policy_tuning_is_stopped_only_bounded_and_persisted(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.LANE_FRAME_MAX_AGE = 0.25
+        config.LANE_LOSS_MAX_SECONDS = 0.2
+        config.LANE_SINGLE_SPEED_FACTOR = 0.5
+        config.LANE_LOSS_SPEED_FACTOR = 0.25
+        config.LANE_RECOVERY_SPEED_STEP = 10
+        config.LANE_RESUME_FULL_FRAMES = 4
+        config.LANE_RESUME_SINGLE_FRAMES = 8
+        config.LANE_STARTUP_MIN_SPEED = 80
+        client = WebStreamer(config).app.test_client()
+
+        settings = client.get("/get_advanced").get_json()["advanced"]
+        self.assertEqual(settings["LANE_FRAME_MAX_AGE"], 0.25)
+        self.assertEqual(settings["LANE_RESUME_FULL_FRAMES"], 4)
+        self.assertEqual(settings["LANE_STARTUP_MIN_SPEED"], 80)
+
+        moving_edit = client.post(
+            "/set_advanced", json={"LANE_SINGLE_SPEED_FACTOR": 0.8}
+        )
+        self.assertEqual(moving_edit.status_code, 409)
+        self.assertEqual(config.LANE_SINGLE_SPEED_FACTOR, 0.5)
+
+        config.RUN_LVL = "STOP"
+        accepted = client.post(
+            "/set_advanced",
+            json={
+                "LANE_FRAME_MAX_AGE": 0.3,
+                "LANE_LOSS_MAX_SECONDS": 0.15,
+                "LANE_SINGLE_SPEED_FACTOR": 0.6,
+                "LANE_LOSS_SPEED_FACTOR": 0.2,
+                "LANE_RECOVERY_SPEED_STEP": 14,
+                "LANE_RESUME_FULL_FRAMES": 5,
+                "LANE_RESUME_SINGLE_FRAMES": 9,
+                "LANE_STARTUP_MIN_SPEED": 70,
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.get_json())
+        self.assertEqual(config.LANE_FRAME_MAX_AGE, 0.3)
+        self.assertEqual(config.LANE_RESUME_FULL_FRAMES, 5)
+        self.assertEqual(config.LANE_STARTUP_MIN_SPEED, 70)
+
+        invalid = client.post(
+            "/set_advanced",
+            json={"LANE_LOSS_SPEED_FACTOR": 1.1},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(config.LANE_LOSS_SPEED_FACTOR, 0.2)
+
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted["LANE_FRAME_MAX_AGE"], 0.3)
+        self.assertEqual(persisted["LANE_RESUME_FULL_FRAMES"], 5)
+        self.assertEqual(persisted["LANE_STARTUP_MIN_SPEED"], 70)
+
+    def test_servo_direction_is_stopped_only_and_updates_live_controller(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.SERVO_DIRECTION = "ltr"
+        controller = types.SimpleNamespace(servo_direction="ltr", pid=None)
+        config.robot_controller = controller
+        client = WebStreamer(config).app.test_client()
+
+        rejected = client.post("/set_advanced", json={"SERVO_DIRECTION": "rtl"})
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(config.SERVO_DIRECTION, "ltr")
+        self.assertEqual(controller.servo_direction, "ltr")
+
+        config.RUN_LVL = "STOP"
+        applied = client.post("/set_advanced", json={"SERVO_DIRECTION": "rtl"})
+        self.assertEqual(applied.status_code, 200, applied.get_json())
+        self.assertEqual(config.SERVO_DIRECTION, "rtl")
+        self.assertEqual(controller.servo_direction, "rtl")
+
     def test_reverse_braking_is_mode_specific_stopped_only_and_synced(self):
         config = self.make_config()
         config.STREAM_ALLOW_CONTROL = True
