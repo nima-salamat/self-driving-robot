@@ -260,7 +260,10 @@ function fitWorkspaceView(log=true){
 }
 function updateZoomStatus(){
   const el=document.getElementById('menu_live_status');
-  if(el)el.textContent=(isFrozen?'FROZEN':'LIVE')+' · '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase();
+  const label=el&&el.querySelector('[data-mode-label]');
+  const modeText=(isFrozen?'FROZEN':'LIVE')+' · '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase();
+  if(label)label.textContent=modeText;
+  else if(el)el.textContent=modeText;
   const pct=document.getElementById('workspace_zoom_percent');
   // Preserve an in-progress edit while other UI events refresh the zoom state.
   if(pct&&document.activeElement!==pct)pct.value=Math.round(workspaceZoom*100)+'%';

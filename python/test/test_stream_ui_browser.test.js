@@ -41,7 +41,10 @@ async function waitForServer(child){
     assert.equal(response.status(),200,'City Stream dashboard should render');
     await page.waitForFunction(()=>window.StreamUI&&document.querySelector('#menu_live_status'));
     assert.equal(await page.locator('#menu_live_status').getAttribute('data-mode'),'city');
-    assert.equal(await page.locator('#menu_live_status use').getAttribute('href'),'#stream-icon-city');
+    await page.evaluate(()=>window.updateZoomStatus());
+    assert.equal(await page.locator('#menu_live_status use').getAttribute('href'),'#stream-icon-city',
+      'Updating the mode label must preserve the reusable mode icon');
+    assert.equal(await page.locator('#menu_live_status [data-mode-label]').textContent(),'LIVE · CITY');
     assert.ok(await page.locator('.stream-icon-defs symbol').count()>=20,
       'The dashboard should render the shared SVG sprite');
     assert.ok(await page.locator('.dock-title').count()>=6,
