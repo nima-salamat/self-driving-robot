@@ -122,7 +122,9 @@ def build_frame_telemetry(
     if enabled["sign"] and sign not in (None, "", "None"):
         tokens.append("Sign:" + _safe_text(sign, 18))
     if enabled["last_tag"] and last_tag not in (None, "", "None"):
-        tokens.append("Tag:" + _safe_text(last_tag, 18))
+        # This value is intentionally sticky between marker observations. Make
+        # that explicit so it is not confused with the ID drawn on this frame.
+        tokens.append("LastTag:" + _safe_text(last_tag, 18))
     if enabled["error"]:
         tokens.append("Error:" + _format_number(error))
     if enabled["lane_type"] and lane_type not in (None, ""):
