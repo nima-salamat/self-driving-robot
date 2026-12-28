@@ -128,6 +128,62 @@ class SignDatasetStoreTests(unittest.TestCase):
             third = reopened.save(image, 3, {})
             self.assertEqual(third["filename"], "001002_TURN_LEFT.png")
 
+    def test_apply_start_index_renumbers_existing_samples_and_updates_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+            first = store.save(image, 1, {"note": "first sample"})
+            second = store.save(image + 20, 2, {"note": "second sample"})
+            third = store.save(image + 40, 1, {"note": "third sample"})
+            original_paths = [
+                store.resolve(item["class_id"], item["filename"])
+                for item in (first, second, third)
+            ]
+
+            start_index, renamed_count = store.apply_start_index(2000)
+
+            self.assertEqual(start_index, 2000)
+            self.assertEqual(renamed_count, 3)
+            expected = (
+                (1, "002000_STOP.png", "first sample"),
+                (2, "002001_TURN_RIGHT.png", "second sample"),
+                (1, "002002_STOP.png", "third sample"),
+            )
+            for (class_id, filename, note), old_path in zip(expected, original_paths):
+                new_path = store.resolve(class_id, filename)
+                self.assertTrue(new_path.is_file())
+                self.assertFalse(old_path.exists())
+                metadata = store.load_metadata(new_path)
+                self.assertEqual(metadata["note"], note)
+                self.assertEqual(metadata["filename"], filename)
+
+            self.assertEqual(store.count(), 3)
+            next_sample = store.save(image, 5, {"note": "new capture"})
+            self.assertEqual(next_sample["filename"], "002003_YIELD.png")
+            self.assertEqual(store.start_index, 2000)
+
+    def test_apply_start_index_refuses_orphan_metadata_collision_without_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            sample = store.save(
+                np.full((24, 28, 3), 127, dtype=np.uint8),
+                1,
+                {"note": "keep me"},
+            )
+            original_path = store.resolve(1, sample["filename"])
+            original_metadata = original_path.with_suffix(".json").read_bytes()
+            orphan_metadata = store.dataset_dir / "1" / "000050_STOP.json"
+            orphan_metadata.write_text('{"note":"unrelated"}', encoding="utf-8")
+
+            with self.assertRaises(FileExistsError):
+                store.apply_start_index(50)
+
+            self.assertTrue(original_path.is_file())
+            self.assertEqual(original_path.with_suffix(".json").read_bytes(), original_metadata)
+            self.assertEqual(orphan_metadata.read_text(encoding="utf-8"), '{"note":"unrelated"}')
+            self.assertEqual(store.start_index, 1)
+            self.assertFalse(any(store.dataset_dir.glob(".renumber-*")))
+
     def test_delete_all_removes_images_and_sidecars_but_preserves_settings(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = SignDatasetStore(Path(temporary) / "dataset")
@@ -661,6 +717,11 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     page.index('id="test_diagnostics"'),
                     "Rejected-candidate filter must be visible outside hidden diagnostics.",
                 )
+                self.assertIn(
+                    "Apply renumbers existing images from this number",
+                    page,
+                )
+                self.assertIn("Renumber all ", page)
                 for marker in (
                     'id="start_index"',
                     'id="apply_start_index"',
@@ -753,9 +814,15 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             finally:
                 workspace.stop()
 
-    def test_collector_settings_api_persists_start_index_and_rejects_invalid_values(self):
+    def test_collector_settings_api_renumbers_existing_images_and_rejects_invalid_values(self):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8),
+                1,
+                {"note": "existing sample"},
+            )
+            old_path = workspace.store.resolve(1, sample["filename"])
             client = workspace.create_app().test_client()
 
             response = client.put(
@@ -764,7 +831,17 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 base_url="http://localhost",
             )
             self.assertEqual(response.status_code, 200, response.get_json())
-            self.assertEqual(response.get_json()["settings"]["start_index"], 1000)
+            payload = response.get_json()
+            self.assertEqual(payload["settings"]["start_index"], 1000)
+            self.assertEqual(payload["settings"]["renumbered_count"], 1)
+            self.assertEqual(payload["settings"]["next_index"], 1001)
+            new_path = workspace.store.resolve(1, "001000_STOP.png")
+            self.assertTrue(new_path.is_file())
+            self.assertFalse(old_path.exists())
+            self.assertEqual(
+                workspace.store.load_metadata(new_path)["filename"],
+                "001000_STOP.png",
+            )
             self.assertEqual(SignDatasetStore(temporary).start_index, 1000)
 
             invalid = client.put(
