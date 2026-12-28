@@ -84,7 +84,7 @@ function initializeConsoleResize(){
   function isOpen(){return consoleDock.classList.contains('console-open');}
   const workspaceMain=consoleDock.parentElement;
   const quickToolbar=workspaceMain&&workspaceMain.querySelector(':scope > .left-toolbar');
-  const landscapeToolbarLayout=window.matchMedia('(orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)');
+  const landscapeToolbarLayout=window.matchMedia('(orientation: landscape) and (hover: none) and (max-height: 1100px), (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover)');
   const compactHorizontalToolbar=window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)');
   function syncQuickToolbarHeight(){
     if(!quickToolbar)return;

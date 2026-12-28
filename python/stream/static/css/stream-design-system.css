@@ -3514,8 +3514,8 @@ select[multiple] {
    The quick-access rail occupies its own grid track; anchoring the console to
    the workspace and offsetting it by that track prevents the overlay from
    painting over the tool buttons while the resize grip is dragged. */
-@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
-       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
+@media screen and (orientation: landscape) and (hover: none) and (max-height: 1100px),
+       screen and (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover) {
   .workspace-main {
     position: relative !important;
   }
@@ -3536,8 +3536,8 @@ select[multiple] {
 /* Shortened quick-access rail: keep every tool button inside its frame.
    The rail becomes its own vertical scroll area; children keep their target
    size and continue below the visible edge instead of painting outside it. */
-@media screen and (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
-       screen and (orientation: landscape) and (hover: none) and (max-height: 1100px) {
+@media screen and (orientation: landscape) and (hover: none) and (max-height: 1100px),
+       screen and (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover) {
   .workspace-main > .left-toolbar {
     box-sizing: border-box !important;
     align-self: stretch !important;

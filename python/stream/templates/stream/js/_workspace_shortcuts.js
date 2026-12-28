@@ -56,7 +56,7 @@ function consoleResizeLimits(){
   const viewportHeight=Math.max(1,window.innerHeight||document.documentElement.clientHeight||1);
   const reservedHeight=(landscape||mobile)?80:120;
   const workspaceMain=dock.parentElement;
-  const verticalToolbar=window.matchMedia('(orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)').matches
+  const verticalToolbar=window.matchMedia('(orientation: landscape) and (hover: none) and (max-height: 1100px), (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover)').matches
     && !window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)').matches;
   const bottomGap=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--landscape-console-height'))||(shortLandscape?34:38);
   const workspaceLimit=verticalToolbar&&workspaceMain?workspaceMain.clientHeight-40-bottomGap-8:Number.POSITIVE_INFINITY;
@@ -208,7 +208,7 @@ function installWorkspaceKeyboardShortcuts(){
 (function initializeResponsiveEditorToolbar(){
   const toolbar=document.getElementById('editor_toolbar_overflow');
   if(!toolbar)return;
-  const compact=window.matchMedia('(max-width: 1180px), (orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)');
+  const compact=window.matchMedia('(max-width: 1180px), (orientation: landscape) and (hover: none) and (max-height: 1100px), (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover)');
   function sync(){
     toolbar.open=!compact.matches;
   }
