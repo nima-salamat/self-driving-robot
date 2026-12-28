@@ -71,11 +71,40 @@ function initializeConsoleResize(){
     const reservedHeight=(landscape||mobile)?80:120;
     /* Let the console use roughly two thirds of the available viewport.
        Keep the small-screen reserve for the workspace controls/status area. */
-    const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight));
+    const verticalToolbar=landscapeToolbarLayout.matches&&!compactHorizontalToolbar.matches;
+    const rootStyle=getComputedStyle(document.documentElement);
+    const bottomGap=parseFloat(rootStyle.getPropertyValue('--landscape-console-height'))||(shortLandscape?34:38);
+    const workspaceLimit=verticalToolbar&&workspaceMain
+      ?workspaceMain.clientHeight-40-bottomGap-8
+      :Number.POSITIVE_INFINITY;
+    const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight,workspaceLimit));
     return {minimum:minimum,maximum:maximum,mobile:mobile,landscape:landscape,shortLandscape:shortLandscape};
   }
   function closedHeight(bounds){return bounds.shortLandscape?34:(bounds.landscape?38:(bounds.mobile?56:52));}
   function isOpen(){return consoleDock.classList.contains('console-open');}
+  const workspaceMain=consoleDock.parentElement;
+  const quickToolbar=workspaceMain&&workspaceMain.querySelector(':scope > .left-toolbar');
+  const landscapeToolbarLayout=window.matchMedia('(orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)');
+  const compactHorizontalToolbar=window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)');
+  function syncQuickToolbarHeight(){
+    if(!quickToolbar)return;
+    if(!landscapeToolbarLayout.matches||compactHorizontalToolbar.matches||!isOpen()){
+      quickToolbar.style.removeProperty('--quick-toolbar-available-height');
+      return;
+    }
+    const bounds=limits();
+    const panelHeight=consoleDock.getBoundingClientRect().height||parseFloat(consoleDock.style.getPropertyValue('--console-resize-height'))||bounds.minimum;
+    const rootStyle=getComputedStyle(document.documentElement);
+    const bottomGap=parseFloat(rootStyle.getPropertyValue('--landscape-console-height'))||(bounds.shortLandscape?34:38);
+    const available=Math.max(36,workspaceMain.clientHeight-panelHeight-bottomGap-4);
+    quickToolbar.style.setProperty('--quick-toolbar-available-height',Math.round(available)+'px');
+  }
+  if(quickToolbar){
+    const resizeObserver=new MutationObserver(syncQuickToolbarHeight);
+    resizeObserver.observe(consoleDock,{attributes:true,attributeFilter:['class','style']});
+    window.addEventListener('resize',syncQuickToolbarHeight,{passive:true});
+    syncQuickToolbarHeight();
+  }
   function toggleOpen(open){
     if(isOpen()!==open)toggle.click();
   }

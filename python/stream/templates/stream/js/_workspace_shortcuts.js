@@ -55,7 +55,12 @@ function consoleResizeLimits(){
   const minimum=shortLandscape?72:(landscape?84:(mobile?84:96));
   const viewportHeight=Math.max(1,window.innerHeight||document.documentElement.clientHeight||1);
   const reservedHeight=(landscape||mobile)?80:120;
-  const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight));
+  const workspaceMain=dock.parentElement;
+  const verticalToolbar=window.matchMedia('(orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)').matches
+    && !window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)').matches;
+  const bottomGap=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--landscape-console-height'))||(shortLandscape?34:38);
+  const workspaceLimit=verticalToolbar&&workspaceMain?workspaceMain.clientHeight-40-bottomGap-8:Number.POSITIVE_INFINITY;
+  const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight,workspaceLimit));
   return {minimum:minimum,maximum:maximum};
 }
 function changeConsoleHeight(direction){

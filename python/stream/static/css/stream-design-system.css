@@ -3521,7 +3521,7 @@ select[multiple] {
   }
   .workspace-main > .left-toolbar {
     position: relative !important;
-    z-index: 91 !important;
+    z-index: auto !important;
   }
   .workspace-main > .bottom-console.console-open {
     left: calc(var(--landscape-toolbar-width, 38px) + 4px) !important;
@@ -3541,9 +3541,10 @@ select[multiple] {
   .workspace-main > .left-toolbar {
     box-sizing: border-box !important;
     align-self: stretch !important;
-    height: 100% !important;
+    height: var(--quick-toolbar-available-height, 100%) !important;
     min-height: 0 !important;
-    max-height: 100% !important;
+    max-height: var(--quick-toolbar-available-height, 100%) !important;
+    align-self: start !important;
     flex-wrap: nowrap !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
