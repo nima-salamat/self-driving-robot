@@ -374,12 +374,15 @@ if(cameraStage&&typeof ResizeObserver!=='undefined'){
 function clamp01(v){ return Math.max(0, Math.min(1, v)); }
 function round01(v){ return Math.round(v*1000)/1000; }
 function roundPixelNormalized(v){return Math.round(Number(v)*1000000)/1000000;} 
-function showToast(text, timeout=2500){
-    const t = document.getElementById('toast');
-    t.textContent = text;
-    t.style.display = 'block';
-    if(typeof noteWorkspaceEvent==='function')noteWorkspaceEvent('info',text);
-    setTimeout(()=> t.style.display='none', timeout);
+function showToast(text, timeout=2500, tone='info'){
+    const message = String(text == null ? '' : text);
+    if(window.StreamUI&&typeof window.StreamUI.toast==='function'){
+        window.StreamUI.toast(message,{duration:timeout,tone:tone});
+    }else{
+        const t = document.getElementById('toast');
+        if(t){t.textContent=message;t.style.display='block';setTimeout(()=>t.style.display='none',timeout);}
+    }
+    if(typeof noteWorkspaceEvent==='function')noteWorkspaceEvent('info',message);
 }
 function varColorByKey(key){
   let hex = key==='RL' ? ui.colors.RL : key==='LL' ? ui.colors.LL : key==='CW' ? ui.colors.CW :

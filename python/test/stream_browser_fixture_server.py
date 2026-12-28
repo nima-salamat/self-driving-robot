@@ -46,6 +46,18 @@ def main():
     streamer = WebStreamer(config)
     app = streamer.app
 
+    @app.get("/__test/stream")
+    def stream_mode_fixture():
+        mode = request.args.get("mode", "city").strip().lower()
+        if mode not in ("city", "race"):
+            return "Unsupported mode", 400
+        previous_mode = config.MODE
+        try:
+            config.MODE = mode
+            return streamer.index()
+        finally:
+            config.MODE = previous_mode
+
     @app.get("/__test/simulator-editor")
     def simulator_editor_fixture():
         backend = request.args.get("backend", "avis")

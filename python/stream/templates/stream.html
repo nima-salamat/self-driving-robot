@@ -14,6 +14,7 @@ window.STREAM_BOOTSTRAP = { values: {{ values|tojson }}, ui: {{ ui|tojson }}, ad
 <link rel="stylesheet" href="{{ url_for('static', filename='stream.css') }}">
 </head>
 <body>
+{% include "stream/partials/_icons.html" %}
 {% include "stream/partials/_menubar.html" %}
 {% include "stream/partials/_workspace.html" %}
 {% include "stream/partials/_dialogs.html" %}

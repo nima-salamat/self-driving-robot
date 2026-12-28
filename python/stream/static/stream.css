@@ -1,5 +1,6 @@
 /* Stream stylesheet manifest. Keep import order aligned with the workspace cascade. */
 @import url("css/stream-base.css");
+@import url("css/stream-ui.css");
 @import url("css/stream-workspace.css");
 @import url("css/stream-command-terminal.css");
 @import url("css/stream-responsive.css");

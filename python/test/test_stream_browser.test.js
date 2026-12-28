@@ -161,6 +161,35 @@ async function waitForServer(child){
     const response=await page.goto(baseURL,{waitUntil:'domcontentloaded',timeout:20000});
     await workspaceLoaded;
     assert.equal(response.status(),200,'Stream dashboard should render');
+    await page.waitForFunction(()=>window.StreamUI&&document.querySelector('#menu_live_status'));
+    assert.equal(await page.locator('#menu_live_status').getAttribute('data-mode'),'city',
+      'City dashboard should expose its explicit mode identity');
+    assert.equal(await page.locator('#menu_live_status use').getAttribute('href'),'#stream-icon-city',
+      'City dashboard should use the City SVG icon');
+    assert.ok(await page.locator('.stream-icon-defs symbol').count()>=20,
+      'The shared SVG sprite should expose the reusable dashboard icon set');
+
+    const raceResponse=await fetch(baseURL+'/__test/stream?mode=race');
+    assert.equal(raceResponse.status,200,'Race dashboard should render');
+    const raceHtml=await raceResponse.text();
+    assert.match(raceHtml,/id="menu_live_status" data-mode="race"/,
+      'Race dashboard should expose its explicit mode identity');
+    assert.match(raceHtml,/href="#stream-icon-flag"/,
+      'Race dashboard should use its racing flag SVG icon');
+    assert.ok(raceHtml.includes('id="stream_confirm_dialog"'),
+      'Both modes should receive the shared custom confirmation dialog');
+
+    await page.evaluate(()=>{
+      window.__streamConfirmResult='pending';
+      window.StreamUI.confirm({
+        title:'UI confirmation smoke test',
+        message:'This dialog should be accessible and dismissible.',
+        confirmLabel:'Continue'
+      }).then(result=>{window.__streamConfirmResult=result;});
+    });
+    await page.waitForFunction(()=>document.querySelector('#stream_confirm_dialog').classList.contains('is-open'));
+    await page.locator('#stream_confirm_cancel').click();
+    await page.waitForFunction(()=>window.__streamConfirmResult===false,null,{timeout:3000});
 
     // History entries fill the input only; selecting one does not submit a command.
     await page.locator('#console_toggle_btn').click();

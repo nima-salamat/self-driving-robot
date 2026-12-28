@@ -330,14 +330,15 @@ function openStreamExitDialog(){
   confirmButton.disabled=!STREAM_CONTROL_ALLOWED;
   $('ext_stream_exit_cancel').hidden=false;
   $('ext_stream_exit_close').disabled=false;
-  dialog.classList.add('is-open');dialog.setAttribute('aria-hidden','false');
-  $('ext_stream_exit_cancel').focus();
+  if(window.StreamUI&&window.StreamUI.dialog)window.StreamUI.dialog.open(dialog,{initialFocus:$('ext_stream_exit_cancel')});
+  else{dialog.classList.add('is-open');dialog.setAttribute('aria-hidden','false');$('ext_stream_exit_cancel').focus();}
 }
 window.openStreamExitDialog=openStreamExitDialog;
 function closeStreamExitDialog(){
   if(streamShutdownRequestedLocally)return;
   const dialog=$('ext_stream_exit_dialog');
-  dialog.classList.remove('is-open');dialog.setAttribute('aria-hidden','true');
+  if(window.StreamUI&&window.StreamUI.dialog)window.StreamUI.dialog.close(dialog);
+  else{dialog.classList.remove('is-open');dialog.setAttribute('aria-hidden','true');}
 }
 async function requestStreamShutdown(){
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Stream shutdown is disabled in read-only mode.');

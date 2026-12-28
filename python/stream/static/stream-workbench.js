@@ -549,7 +549,7 @@ async function saveProfile(){
 }
 async function loadProfile(){
  if(!writable)throw new Error('Stream is read-only.');const name=$('wb_profile_select').value||$('wb_profile_name').value.trim();if(!name)throw new Error('Choose a profile.');
- if(!window.confirm('Load "'+name+'"? Settings will be applied to the active mode. Loading a profile does not issue a movement command or resume motion from STOP.'))return;
+ if(!await window.StreamUI.confirm({title:'Load profile "'+name+'"?',message:'Settings will be applied to the active mode. Loading a profile does not issue a movement command or resume motion from STOP.',confirmLabel:'Load profile'}))return;
  const d=await api('/api/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'load',name})});
  if(typeof window.applyStreamWorkspace==='function')window.applyStreamWorkspace(d.workspace||{});
  await refreshVision();await refreshProfiles();
@@ -560,7 +560,7 @@ async function loadProfile(){
 }
 async function deleteProfile(){
  if(!writable)throw new Error('Stream is read-only.');const name=$('wb_profile_select').value||$('wb_profile_name').value.trim();if(!name)throw new Error('Choose a profile.');
- if(!window.confirm('Delete profile "'+name+'"?'))return;
+ if(!await window.StreamUI.confirm({title:'Delete profile "'+name+'"?',message:'This removes the saved profile. The active robot settings are not changed by deleting a profile.',confirmLabel:'Delete profile',tone:'danger'}))return;
  await api('/api/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',name})});await refreshProfiles();msg('wb_profile_status','Deleted "'+name+'".');
 }
 async function exportProfile(){

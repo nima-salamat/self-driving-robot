@@ -1,4 +1,5 @@
-<div id="ext_stream_exit_dialog" class="settings-modal" aria-hidden="true">
+{% from "stream/partials/_icons.html" import icon %}
+<div id="ext_stream_exit_dialog" class="settings-modal" data-backdrop-close="false" data-escape-close="false" aria-hidden="true">
   <section class="settings-card stream-exit-card" role="dialog" aria-modal="true" aria-labelledby="ext_stream_exit_title" aria-describedby="ext_stream_exit_message">
     <header class="settings-header"><div><h2 id="ext_stream_exit_title">Exit Stream?</h2><p>Stop the web dashboard server</p></div><button type="button" class="ghost" id="ext_stream_exit_close" aria-label="Close dialog">×</button></header>
     <div class="settings-section">
@@ -7,6 +8,23 @@
       <p id="ext_stream_exit_error" class="stream-exit-error" role="alert" hidden></p>
     </div>
     <footer class="settings-footer"><span class="settings-footer-spacer"></span><button type="button" class="ghost" id="ext_stream_exit_cancel">Cancel</button><button type="button" class="btn stream-exit-danger" id="ext_stream_exit_confirm">Stop Stream</button></footer>
+  </section>
+</div>
+
+<div id="stream_confirm_dialog" class="settings-modal" data-backdrop-close="true" aria-hidden="true">
+  <section class="settings-card stream-confirm-card" role="dialog" aria-modal="true" aria-labelledby="stream_confirm_title" aria-describedby="stream_confirm_message">
+    <header class="settings-header">
+      <div class="stream-confirm-heading">
+        <span class="stream-confirm-icon" id="stream_confirm_icon">{{ icon('help') }}</span>
+        <div><h2 id="stream_confirm_title">Confirm action</h2><p>Review this action before continuing.</p></div>
+      </div>
+    </header>
+    <p id="stream_confirm_message" class="stream-confirm-message">Are you sure you want to continue?</p>
+    <footer class="settings-footer">
+      <span class="settings-footer-spacer"></span>
+      <button type="button" class="ghost" id="stream_confirm_cancel">Cancel</button>
+      <button type="button" class="btn" id="stream_confirm_accept">Continue</button>
+    </footer>
   </section>
 </div>
 
@@ -94,5 +112,5 @@
   </section>
 </div>
 <input id="ext_config_file" type="file" accept=".json,application/json" hidden aria-label="Import full configuration JSON">
-<div id="toast" class="toast" style="display:none"></div>
+<div id="toast" class="toast" style="display:none" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true"></div>
 {% include "stream/partials/_command_terminal.html" %}

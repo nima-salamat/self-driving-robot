@@ -1,14 +1,15 @@
+{% from "stream/partials/_icons.html" import icon %}
 <button type="button" class="settings-drawer-backdrop" id="settings_drawer_backdrop" aria-label="Close settings menu" hidden></button>
 <div class="panel-resize-handle" id="panel_resize_handle" role="separator" aria-orientation="vertical" aria-label="Resize Settings Panel" aria-valuemin="250" aria-valuemax="700" aria-valuenow="315" aria-valuetext="315 pixels wide" tabindex="0" title="Drag to resize the settings panel. Use left/right arrow keys to adjust width."><span aria-hidden="true"></span></div>
 <div class="right-panel">
-<details class="dock-panel properties-panel" open><summary class="dock-summary"><span>Properties</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+<details class="dock-panel properties-panel" open><summary class="dock-summary"><span class="dock-title">{{ icon('sliders') }}<span>Properties</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
 <div class="properties-mode" id="properties_mode">RL · ROI bounds</div>
 <label class="property-field" style="margin-bottom:8px;">Object / Point<select id="prop_target"><option value="NONE">No object selected</option><option value="RL">Right Lane ROI (RL)</option><option value="LL">Left Lane ROI (LL)</option><option value="CW">Crosswalk ROI (CW)</option><option value="ST">Sign / Tag ROI (ST)</option><option value="OBJ">Object ROI (OBJ)</option><option value="ML">Maneuver Left ROI (ML)</option><option value="MR">Maneuver Right ROI (MR)</option><option value="BEV_TL">BEV · Top Left</option><option value="BEV_TR">BEV · Top Right</option><option value="BEV_BR">BEV · Bottom Right</option><option value="BEV_BL">BEV · Bottom Left</option></select></label>
 <div class="properties-grid" id="prop_roi_fields"><label class="property-field">Left (U) <input id="prop_left" type="number" min="0" max="1" step="0.001"></label><label class="property-field">Top (V) <input id="prop_top" type="number" min="0" max="1" step="0.001"></label><label class="property-field">Right (U) <input id="prop_right" type="number" min="0" max="1" step="0.001"></label><label class="property-field">Bottom (V) <input id="prop_bottom" type="number" min="0" max="1" step="0.001"></label></div>
 <div class="properties-grid" id="prop_point_fields" hidden><label class="property-field">X / U <input id="prop_point_x" type="number" min="-5" max="5" step="0.001"></label><label class="property-field">Y / V <input id="prop_point_y" type="number" min="-5" max="5" step="0.001"></label></div>
 <div class="property-actions"><button type="button" class="btn" id="prop_apply_btn">Apply</button><button type="button" class="ghost" id="prop_revert_btn">Reload</button></div><div class="mirror-actions" id="roi_mirror_actions" hidden><button type="button" class="ghost mirror-button" id="mirror_selected_to_opposite" title="Mirror the selected lane ROI to the opposite lane" aria-label="Mirror the selected lane ROI to the opposite lane"><svg class="mirror-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18" stroke-dasharray="2 2"></path><path d="M8 7H4m0 0 3-3M4 7l3 3M16 7h4m0 0-3-3m3 3-3 3M8 17H4m0 0 3-3m-3 3 3 3M16 17h4m0 0-3-3m3 3-3 3"></path></svg><span>Mirror opposite ROI</span></button></div><div class="property-hint" id="prop_hint">Normalized camera coordinates (0–1). Select a region to inspect or edit.</div>
 </div></details>
-    <details class="dock-panel"><summary class="dock-summary"><span>Arduino Telemetry</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+    <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('cpu') }}<span>Arduino Telemetry</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
       <div id="control_notice" class="notice" style="margin-bottom:10px;"></div>
       <div class="section-title">Arduino Telemetry</div>
       <div id="arduino_status" class="small status-line">Waiting for serial state...</div>
@@ -25,14 +26,14 @@
     </div></details>
 
   
-      <details class="dock-panel"><summary class="dock-summary"><span>Runtime Health</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+      <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('activity') }}<span>Runtime Health</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
         <div class="section-title">Runtime Health</div>
         <div id="health_state" class="status-line">State: UNKNOWN</div>
         <div id="health_faults" class="small">Faults: none</div>
         <div id="health_metrics" class="small" style="margin-top:6px;"></div>
       </div></details>
 
-    <details class="dock-panel"><summary class="dock-summary"><span>Bird's Eye View (BEV) Config</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+    <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('eye') }}<span>Bird's Eye View (BEV) Config</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
       <div class="section-title">Bird's Eye View (BEV) Config</div>
       <div class="form-row" style="margin-bottom: 10px;">
         <label class="label" style="color:var(--txt); font-weight:bold;">Enable BEV System</label>
@@ -54,7 +55,7 @@
       </div>
     </div></details>
 
-    <details class="dock-panel"><summary class="dock-summary"><span>ROI Shape & Factors</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+    <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('layers') }}<span>ROI Shape & Factors</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
       <div class="section-title">ROI Shape & Factors</div>
       <div class="form-row"><label class="label">Lane Mode</label>
         <select id="lane_roi_mode" style="width: 140px;">
@@ -75,7 +76,7 @@
       <div style="margin-top:10px"><button id="confirm_shape" class="btn">Save Shapes to System</button></div>
     </div></details>
 
-    <details class="dock-panel"><summary class="dock-summary"><span>Bounding Box Adjustments</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+    <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('box') }}<span>Bounding Box Adjustments</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
       <div class="section-title">Bounding Box Adjustments</div>
       <div class="inputs" id="inputs_container">
         {% for var in variables %}
@@ -89,7 +90,7 @@
       </div>
     </div></details>
 
-    <details class="dock-panel"><summary class="dock-summary"><span>Display & Colors</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content"> <div class="section-title">Display & Colors</div>
+    <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('palette') }}<span>Display & Colors</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content"> <div class="section-title">Display & Colors</div>
       <div class="toggle-row"><label><input type="checkbox" id="vis_rl" checked> Right Lane</label><input type="color" id="color_rl" value="{{ ui.colors.RL }}"></div>
       <div class="toggle-row"><label><input type="checkbox" id="vis_ll" checked> Left Lane</label><input type="color" id="color_ll" value="{{ ui.colors.LL }}"></div>
       <div class="toggle-row"><label><input type="checkbox" id="vis_cw" checked> Crosswalk</label><input type="color" id="color_cw" value="{{ ui.colors.CW }}"></div>
@@ -100,9 +101,9 @@
       <div class="toggle-row"><label><input type="checkbox" id="vis_bev" checked> BEV Area</label><input type="color" id="color_bev" value="{{ ui.colors.BEV }}"></div>
     </div></details>
 
-    <input type="hidden" id="lane_threshold" aria-hidden="true"><details class="dock-panel"><summary class="dock-summary"><span>Vision Advanced Limits</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content"><div class="notice">Robot sign, crosswalk and recognition thresholds have moved to <strong>File → Settings → Signs &amp; Crosswalk</strong>.</div></div></details>
+    <input type="hidden" id="lane_threshold" aria-hidden="true"><details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('settings') }}<span>Vision Advanced Limits</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content"><div class="notice">Robot sign, crosswalk and recognition thresholds have moved to <strong>File → Settings → Signs &amp; Crosswalk</strong>.</div></div></details>
 
-    <details class="dock-panel"><summary class="dock-summary"><span>Stream Controls</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+    <details class="dock-panel"><summary class="dock-summary"><span class="dock-title">{{ icon('sliders') }}<span>Stream Controls</span></span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
       <div class="section-title">Stream Controls</div>
       <div class="form-row">
         <button id="take_picture_btn" class="btn">Take Picture</button>

@@ -1,7 +1,11 @@
 function setConfigDialogOpen(id,open){
   const modal=$(id);if(!modal)return;
-  modal.classList.toggle('is-open',!!open);
-  modal.setAttribute('aria-hidden',open?'false':'true');
+  if(window.StreamUI&&window.StreamUI.dialog){
+    window.StreamUI.dialog.setOpen(modal,open);
+  }else{
+    modal.classList.toggle('is-open',!!open);
+    modal.setAttribute('aria-hidden',open?'false':'true');
+  }
   if(open){
     modal.querySelectorAll('input,textarea,select').forEach(function(control){
       if(control.id==='pid_auto_update_kp'){control.disabled=true;return;}

@@ -1,0 +1,48 @@
+/* Shared Stream UI primitives: icons, mode identity, dialogs and notices. */
+.stream-icon-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.ui-icon{display:inline-block;width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.ui-icon--small{width:13px;height:13px;flex-basis:13px}
+.ui-icon--large{width:22px;height:22px;flex-basis:22px}
+.toolbar-icon.ui-icon{width:15px;height:15px;flex-basis:15px}
+.tool-button .tool-icon{width:20px;height:20px;flex-basis:20px;pointer-events:none}
+.dock-title{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.dock-title>.ui-icon{color:var(--accent);opacity:.9}
+.app-brand{display:inline-flex;align-items:center;gap:9px;min-width:0;white-space:nowrap;font-weight:650;letter-spacing:.01em}
+.app-brand-icon-shell{display:inline-grid;place-items:center;width:28px;height:28px;border:1px solid rgba(115,211,224,.35);border-radius:8px;background:linear-gradient(145deg,rgba(49,134,150,.22),rgba(17,35,48,.65));color:#9fe6ec}
+.app-brand-icon{width:19px;height:19px}
+.app-brand-product{color:var(--muted);font-size:.86em;font-weight:500}
+.menu-live{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border:1px solid var(--border);border-radius:999px;background:rgba(14,26,38,.78);white-space:nowrap}
+.menu-live .mode-live-icon{width:14px;height:14px;flex-basis:14px}
+.menu-live[data-mode="city"]{border-color:rgba(72,187,154,.35);color:#9ae6c5}
+.menu-live[data-mode="race"]{border-color:rgba(246,180,90,.38);color:#f5d09b}
+.mode-live-dot{width:6px;height:6px;border-radius:50%;background:#56d39a;box-shadow:0 0 0 3px rgba(86,211,154,.13)}
+.toast{display:flex;align-items:flex-start;gap:10px;right:16px;bottom:16px;max-width:min(440px,calc(100vw - 32px));padding:12px 15px;border-radius:10px;border:1px solid var(--border);background:rgba(13,23,35,.97);color:var(--txt);box-shadow:0 14px 42px rgba(0,0,0,.42);backdrop-filter:blur(14px);z-index:120000;font-size:12px;line-height:1.55;opacity:1;transform:translateY(0);transition:opacity .16s ease,transform .16s ease}
+.toast[data-visible="false"]{opacity:0;transform:translateY(8px);pointer-events:none}
+.toast[data-tone="success"]{border-left:3px solid #45c98b}
+.toast[data-tone="warning"]{border-left:3px solid #e8ad4c}
+.toast[data-tone="error"]{border-left:3px solid #ef737d}
+.toast[data-tone="info"]{border-left:3px solid var(--accent)}
+.toast .toast-icon{margin-top:1px;color:var(--accent)}
+.toast[data-tone="success"] .toast-icon{color:#65dca0}
+.toast[data-tone="warning"] .toast-icon{color:#f1bf69}
+.toast[data-tone="error"] .toast-icon{color:#ff8790}
+.toast .toast-message{min-width:0;overflow-wrap:anywhere}
+body.stream-dialog-open{overflow:hidden}
+.settings-modal{padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));overscroll-behavior:contain}
+.settings-modal.is-open{animation:stream-dialog-fade .14s ease-out}
+.settings-modal .settings-card{box-shadow:0 24px 80px rgba(0,0,0,.56),0 0 0 1px rgba(150,185,210,.035);animation:stream-dialog-rise .16s ease-out}
+.stream-confirm-card{width:min(460px,94vw);padding:19px}
+.stream-confirm-heading{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.stream-confirm-icon{display:grid;place-items:center;width:37px;height:37px;flex:0 0 37px;border:1px solid rgba(125,190,210,.3);border-radius:11px;background:rgba(73,153,180,.12);color:#9bdce9}
+#stream_confirm_dialog[data-tone="warning"] .stream-confirm-icon{border-color:rgba(232,173,76,.38);background:rgba(140,90,20,.16);color:#f3c675}
+#stream_confirm_dialog[data-tone="danger"] .stream-confirm-icon{border-color:rgba(239,115,125,.4);background:rgba(130,35,48,.17);color:#ff9aa1}
+.stream-confirm-heading h2{margin:0;font-size:16px}
+.stream-confirm-message{margin:13px 0 4px;color:var(--txt);font-size:13px;line-height:1.65;white-space:pre-line}
+.stream-confirm-card .settings-footer{margin-top:18px}
+.stream-confirm-danger{background:#be4652!important;color:#fff!important;border-color:#e87982!important}
+.stream-confirm-danger:hover{background:#d45a66!important}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@keyframes stream-dialog-fade{from{opacity:0}to{opacity:1}}
+@keyframes stream-dialog-rise{from{opacity:.7;transform:translateY(7px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media(max-width:720px){.app-brand-product{display:none}.menu-live{padding:4px 7px;font-size:10px}.menu-live .mode-live-icon{width:12px;height:12px;flex-basis:12px}.stream-confirm-card{width:100%;padding:14px}}
+@media(prefers-reduced-motion:reduce){.settings-modal.is-open,.settings-modal .settings-card{animation:none}.toast{transition:none}}
