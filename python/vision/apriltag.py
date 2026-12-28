@@ -149,7 +149,7 @@ class ApriltagDetector:
                         (int(max_x), int(max_y)),
                     ],
                     "bbox_area": bbox_area,
-                    "coordinate_space": "frame_pixels",
+                    "coordinate_space": "input_frame_pixels",
                 }
                 detected_tags.append(tag)
 
