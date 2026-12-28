@@ -61,26 +61,215 @@ class SignDatasetStore:
     def start_index(self):
         return self._start_index
 
+    def _persist_start_index_locked(self, index):
+        temporary_path = self._settings_path.with_name(
+            f".{self._settings_path.name}.{time.time_ns()}.tmp"
+        )
+        try:
+            temporary_path.write_text(
+                json.dumps({"start_index": index}, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            temporary_path.replace(self._settings_path)
+        except Exception:
+            try:
+                temporary_path.unlink()
+            except OSError:
+                pass
+            raise
+
     def set_start_index(self, value):
+        """Set the starting number for future captures without renaming samples."""
         index = self._normalize_start_index(value)
         with self._write_lock:
-            temporary_path = self._settings_path.with_name(
-                f".{self._settings_path.name}.{time.time_ns()}.tmp"
-            )
-            try:
-                temporary_path.write_text(
-                    json.dumps({"start_index": index}, separators=(",", ":")),
-                    encoding="utf-8",
-                )
-                temporary_path.replace(self._settings_path)
-            except Exception:
-                try:
-                    temporary_path.unlink()
-                except OSError:
-                    pass
-                raise
+            self._persist_start_index_locked(index)
             self._start_index = index
         return index
+
+    def apply_start_index(self, value):
+        """Renumber every existing sample from value, then persist the setting."""
+        index = self._normalize_start_index(value)
+        with self._write_lock:
+            renamed_count = self._renumber_existing_locked(index)
+            self._start_index = index
+        return index, renamed_count
+
+    def _renumber_existing_locked(self, start_index):
+        """Transactionally renumber images and their JSON sidecars across classes."""
+        self._invalidate_path_index()
+        samples = []
+        for class_id in sorted(SIGN_LABELS):
+            for path in self._image_paths(class_id):
+                match = _SAMPLE_PREFIX.match(path.stem)
+                old_index = int(match.group(1)) if match else -1
+                samples.append((old_index, class_id, path.name.casefold(), path))
+
+        samples.sort(key=lambda item: (item[0], item[1], item[2]))
+        sample_count = len(samples)
+        if sample_count and start_index + sample_count - 1 > 9_999_999_999:
+            raise ValueError(
+                "The selected starting number leaves insufficient numbering space "
+                "for all existing images."
+            )
+
+        if not samples:
+            self._persist_start_index_locked(start_index)
+            self._invalidate_path_index()
+            return 0
+
+        image_sources = {path.resolve() for _old, _class_id, _name, path in samples}
+        metadata_sources = set()
+        plan = []
+        for offset, (_old_index, class_id, _name, path) in enumerate(samples):
+            new_index = start_index + offset
+            label_suffix = label_name(class_id).replace(" ", "_")
+            target_image = path.parent / (
+                f"{new_index:06d}_{label_suffix}{path.suffix.lower()}"
+            )
+            target_metadata = self._metadata_path(target_image)
+            metadata_path = self._metadata_path(path)
+            metadata_bytes = None
+
+            if metadata_path.is_file():
+                resolved_metadata = metadata_path.resolve()
+                if resolved_metadata.parent != path.parent.resolve():
+                    raise ValueError(
+                        f"Metadata sidecar escapes its class folder: {metadata_path.name}"
+                    )
+                if resolved_metadata in metadata_sources:
+                    raise ValueError(
+                        f"Multiple images share one metadata sidecar: {metadata_path.name}"
+                    )
+                metadata_sources.add(resolved_metadata)
+                raw_metadata = metadata_path.read_bytes()
+                try:
+                    payload = json.loads(raw_metadata)
+                except (UnicodeDecodeError, ValueError, TypeError):
+                    payload = None
+                if isinstance(payload, dict):
+                    payload["filename"] = target_image.name
+                    metadata_bytes = json.dumps(
+                        payload,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                else:
+                    metadata_bytes = raw_metadata
+
+            plan.append({
+                "source_image": path.resolve(),
+                "source_metadata": metadata_path if metadata_bytes is not None else None,
+                "target_image": target_image.resolve(),
+                "target_metadata": target_metadata.resolve(),
+                "metadata_bytes": metadata_bytes,
+                "staged_image": None,
+                "staged_metadata": None,
+                "installed_image": False,
+                "installed_metadata": False,
+            })
+
+        # Do not overwrite unrelated files. Existing dataset images and their
+        # sidecars are safe because every source is staged before any target is
+        # installed, including when a new name equals another sample's old name.
+        for item in plan:
+            target_image = item["target_image"]
+            target_metadata = item["target_metadata"]
+            if (
+                (target_image.exists() or target_image.is_symlink())
+                and target_image not in image_sources
+            ):
+                raise FileExistsError(
+                    f"Renumbering would overwrite an existing file: {target_image.name}"
+                )
+            if (
+                item["metadata_bytes"] is not None
+                and (target_metadata.exists() or target_metadata.is_symlink())
+                and target_metadata not in metadata_sources
+            ):
+                raise FileExistsError(
+                    f"Renumbering would overwrite an existing metadata file: "
+                    f"{target_metadata.name}"
+                )
+
+        staging = self.dataset_dir / f".renumber-{time.time_ns()}"
+        staging.mkdir()
+        settings_temp = self._settings_path.with_name(
+            f".{self._settings_path.name}.{time.time_ns()}.tmp"
+        )
+        try:
+            settings_temp.write_text(
+                json.dumps({"start_index": start_index}, separators=(",", ":")),
+                encoding="utf-8",
+            )
+
+            # Phase one: move all original files out of their numbered folders.
+            for offset, item in enumerate(plan):
+                staged_image = staging / f"{offset:010d}.image"
+                item["staged_image"] = staged_image
+                item["source_image"].replace(staged_image)
+
+                if item["source_metadata"] is not None:
+                    staged_metadata = staging / f"{offset:010d}.metadata"
+                    item["staged_metadata"] = staged_metadata
+                    item["source_metadata"].replace(staged_metadata)
+
+            # Phase two: install new image names and rewritten sidecars.
+            for offset, item in enumerate(plan):
+                item["staged_image"].replace(item["target_image"])
+                item["installed_image"] = True
+
+                if item["metadata_bytes"] is not None:
+                    staged_new_metadata = staging / f"{offset:010d}.metadata.new"
+                    staged_new_metadata.write_bytes(item["metadata_bytes"])
+                    staged_new_metadata.replace(item["target_metadata"])
+                    item["installed_metadata"] = True
+
+            # Persist the setting last. A settings-write failure rolls the file
+            # renames back instead of leaving the dataset half-applied.
+            settings_temp.replace(self._settings_path)
+        except Exception as operation_error:
+            rollback_errors = []
+            for item in reversed(plan):
+                if item["installed_metadata"]:
+                    try:
+                        item["target_metadata"].unlink(missing_ok=True)
+                    except OSError as exc:
+                        rollback_errors.append(exc)
+                if item["installed_image"] and item["target_image"].exists():
+                    try:
+                        item["target_image"].replace(item["staged_image"])
+                    except OSError as exc:
+                        rollback_errors.append(exc)
+
+            for item in reversed(plan):
+                if item["staged_metadata"] is not None and item["staged_metadata"].exists():
+                    try:
+                        item["staged_metadata"].replace(item["source_metadata"])
+                    except OSError as exc:
+                        rollback_errors.append(exc)
+                if item["staged_image"] is not None and item["staged_image"].exists():
+                    try:
+                        item["staged_image"].replace(item["source_image"])
+                    except OSError as exc:
+                        rollback_errors.append(exc)
+
+            try:
+                settings_temp.unlink()
+            except OSError:
+                pass
+            self._invalidate_path_index()
+            if rollback_errors:
+                raise OSError(
+                    "Renumbering failed and automatic rollback was incomplete. "
+                    f"Original files were retained in staging directory: {staging}"
+                ) from operation_error
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+        shutil.rmtree(staging, ignore_errors=True)
+        self._invalidate_path_index()
+        return sample_count
 
     def _class_dir(self, class_id):
         if isinstance(class_id, bool):
