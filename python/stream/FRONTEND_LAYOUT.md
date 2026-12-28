@@ -11,6 +11,7 @@ The Stream UI is split by responsibility while preserving the runtime contracts 
 - `static/css/stream-ui.css` is the shared visual layer for SVG sizing, City/Race identity, toasts, dialogs and focus-visible states. Page-specific layout remains in the other ordered stylesheets.
 - `static/stream.css` is the compatibility stylesheet manifest. It imports the ordered layers from `static/css/`.
 - `static/css/stream-responsive-panels.css` owns tablet/mobile drawer behavior, touch sizing, settings-center navigation and shared panel/dialog refinements; keep these rules out of the core component styles.
+- `static/css/stream-quick-tools.css` owns the left quick-tool rail, its fixed hit targets, and the short-viewport layout that keeps the Event Console from covering the final tool button.
 - The Stream settings drawer breakpoint is shared by `static/stream-runtime.js` and `templates/stream/js/_docks.js`; update both when the tablet breakpoint changes.
 - The global dashboard runtime is loaded in order: state helpers, core, camera loop, overlays, controls, and runtime. These are classic scripts and intentionally share the page's global lexical environment; do not add `async` or `type="module"` without migrating those contracts first. `stream-ui.js` is loaded before them.
 - `stream-auth.js` centralizes the optional 401-to-login redirect. `stream-workbench.js` remains the final dashboard enhancement layer.
