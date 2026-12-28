@@ -658,8 +658,12 @@ class SignDatasetWorkspaceServer:
         detector = self._get_test_detector()
         with self._test_lock:
             result = dict(self._test_result or {})
-            model_path = (
-                Path(detector.model_file)
+            model_path = Path(
+                getattr(
+                    detector,
+                    "model_file",
+                    self._default_runtime_model_path(),
+                )
                 if detector is not None
                 else self._default_runtime_model_path()
             )
