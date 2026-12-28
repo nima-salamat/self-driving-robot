@@ -1065,3 +1065,25 @@
     max-height:44px!important;
   }
 }
+
+
+/* Desktop menu groups stay on one horizontal row, separate from workspace tools. */
+@media (min-width: 721px) {
+  .app-menubar > .app-menu-groups {
+    display: flex !important;
+    flex: 0 0 auto;
+    align-items: center;
+    align-self: stretch;
+    gap: 2px;
+    min-width: 0;
+    height: 100%;
+    white-space: nowrap;
+  }
+  .app-menubar > .app-menu-groups > .menu-group {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    align-self: stretch;
+    height: 100%;
+  }
+}

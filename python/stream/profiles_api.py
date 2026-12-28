@@ -3,6 +3,7 @@ import logging
 import re
 import time
 from flask import jsonify,request
+from . import _state_file_lock
 
 logger=logging.getLogger(__name__)
 
