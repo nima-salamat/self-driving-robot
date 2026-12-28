@@ -277,6 +277,9 @@ class SignDatasetWorkspaceServer:
         self._test_thread = None
         self._test_detector = None
         self._test_detector_checked = False
+        self._test_detector_checked_at = 0.0
+        self._test_detector_retry_interval_s = 2.0
+        self._test_detector_error = None
         self._test_enabled = False
         self._test_hide_reject_error = False
         self._test_jpeg = None
@@ -473,7 +476,29 @@ class SignDatasetWorkspaceServer:
         with self._training_state_lock:
             state = dict(self._training_state)
         state["sample_count"] = self.store.count()
+
+        # Training status is session-scoped, but a usable model may have been
+        # trained and saved by an earlier run. Report the persisted runtime
+        # model independently from this session's training history.
+        detector = self._get_test_detector()
+        state["model_available"] = detector is not None
+        state["model_type"] = (
+            detector.model_type if detector is not None else None
+        )
+        state["model_feature_version"] = (
+            detector.feature_version if detector is not None else None
+        )
+        state["model_path"] = str(
+            detector.model_file if detector is not None
+            else self._default_runtime_model_path()
+        )
+        state["model_load_error"] = self._test_detector_error
         return state
+
+    @staticmethod
+    def _default_runtime_model_path():
+        from train_sign_detector.classification import MODEL_FILE
+        return Path(MODEL_FILE)
 
     def start_training(self):
         """Start training without blocking the browser request thread."""
@@ -542,6 +567,8 @@ class SignDatasetWorkspaceServer:
             with self._test_lock:
                 self._test_detector = detector
                 self._test_detector_checked = True
+                self._test_detector_checked_at = time.monotonic()
+                self._test_detector_error = None
                 self._test_jpeg = None
                 self._test_sequence = None
                 self._test_result = None
@@ -587,35 +614,60 @@ class SignDatasetWorkspaceServer:
 
     def _get_test_detector(self):
         with self._test_lock:
-            if self._test_detector_checked:
-                return (
-                    self._test_detector
-                    if self._test_detector is not None
-                    and self._test_detector.model is not None
-                    else None
-                )
+            if (
+                self._test_detector is not None
+                and getattr(self._test_detector, "model", None) is not None
+            ):
+                return self._test_detector
+
+            now = time.monotonic()
+            if (
+                self._test_detector_checked
+                and now - self._test_detector_checked_at
+                < self._test_detector_retry_interval_s
+            ):
+                return None
+
+            self._test_detector_checked = True
+            self._test_detector_checked_at = now
             try:
                 from traffic_sign_detector.svm_detector import TrafficSignDetector
 
                 detector = TrafficSignDetector()
                 self._configure_test_detector(detector)
-            except Exception:
+            except Exception as exc:
                 logger.exception("Could not initialize traffic-sign test detector")
-                self._test_detector_checked = True
-                return None
-            self._test_detector_checked = True
-            if detector.model is None:
                 self._test_detector = None
+                self._test_detector_error = str(exc)
                 return None
+
+            if getattr(detector, "model", None) is None:
+                self._test_detector = None
+                self._test_detector_error = getattr(
+                    detector,
+                    "model_load_error",
+                    None,
+                ) or "The model loader returned no trained model."
+                return None
+
             self._test_detector = detector
+            self._test_detector_error = None
             return detector
 
     def test_status(self):
         detector = self._get_test_detector()
         with self._test_lock:
             result = dict(self._test_result or {})
+            model_path = (
+                Path(detector.model_file)
+                if detector is not None
+                else self._default_runtime_model_path()
+            )
             return {
                 "available": detector is not None,
+                "model_path": str(model_path),
+                "model_exists": model_path.is_file(),
+                "model_load_error": self._test_detector_error,
                 "enabled": self._test_enabled,
                 "hide_reject_error": self._test_hide_reject_error,
                 "temporal_tracking_enabled": self.temporal_tracking_enabled,
@@ -669,7 +721,14 @@ class SignDatasetWorkspaceServer:
             return False, "Wait for training to finish before starting Test Mode."
         detector = self._get_test_detector()
         if detector is None:
-            return False, "No compatible traffic-sign model is available. Train a model first."
+            detail = self._test_detector_error or (
+                f"No trained model was found at {self._default_runtime_model_path()}."
+            )
+            return (
+                False,
+                "Could not load an existing traffic-sign model. "
+                f"{detail} Train a new model only if you want to replace it.",
+            )
         with self._test_lock:
             if self._test_thread is not None and self._test_thread.is_alive():
                 if self._test_enabled:
