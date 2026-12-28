@@ -131,8 +131,10 @@ STREAM = False
 ENCODER_MAP_ENABLED = False
 # Physical geometry and initial effective steering model for the encoder map.
 # 25 degrees is a tunable starting estimate, not a measured wheel angle.
-ENCODER_PULSE_DISTANCE_CM = 0.4
-ENCODER_WHEELBASE_CM = 25.0
+# Race has no assumed physical encoder calibration. Fill these from measurements
+# before enabling the encoder map or adaptive obstacle planner.
+ENCODER_PULSE_DISTANCE_CM = None
+ENCODER_WHEELBASE_CM = None
 ENCODER_ROAD_ANGLE_MIN_DEG = None  # Measured signed road-wheel angle at MIN_SERVO_ANGLE
 ENCODER_ROAD_ANGLE_MAX_DEG = None  # Measured signed road-wheel angle at MAX_SERVO_ANGLE
 ENCODER_MAX_WHEEL_ANGLE_DEG = 25.0

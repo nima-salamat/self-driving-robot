@@ -234,8 +234,10 @@ class ConfigTuningTests(unittest.TestCase):
 
         self.assertIsNone(config_race.ENCODER_ROAD_ANGLE_MIN_DEG)
         self.assertIsNone(config_race.ENCODER_ROAD_ANGLE_MAX_DEG)
-        self.assertEqual(config_race.ENCODER_PULSE_DISTANCE_CM, 0.4)
-        self.assertEqual(config_race.ENCODER_WHEELBASE_CM, 25.0)
+        self.assertIsNone(config_race.ENCODER_PULSE_DISTANCE_CM)
+        self.assertIsNone(config_race.ENCODER_WHEELBASE_CM)
+        self.assertIsNone(race["ENCODER_PULSE_DISTANCE_CM"])
+        self.assertIsNone(race["ENCODER_WHEELBASE_CM"])
         self.assertIsNone(race["ENCODER_ROAD_ANGLE_MIN_DEG"])
         self.assertIsNone(race["ENCODER_ROAD_ANGLE_MAX_DEG"])
 

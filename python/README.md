@@ -456,7 +456,7 @@ Calibration may be configured independently for each active mode in `modes/city/
 - `ENCODER_WHEELBASE_CM`: measured wheelbase.
 - `ENCODER_ROAD_ANGLE_MIN_DEG` and `ENCODER_ROAD_ANGLE_MAX_DEG`: measured road-wheel angles at that mode's minimum and maximum servo commands.
 
-The pulse-distance value is required. Wheelbase and both road-angle values are needed for 2D path estimation; without them, the map can still show pulse/distance telemetry but does not fabricate X/Y coordinates. No generic values are pre-filled because these measurements depend on the physical robot. Explicit `--encoder-*` CLI values override the active mode's JSON/config values.
+The pulse-distance value is required. Wheelbase and both road-angle values are needed for 2D path estimation; without them, the map can still show pulse/distance telemetry but does not fabricate X/Y coordinates. Race intentionally leaves pulse distance, wheelbase and road-angle calibration blank: Adaptive obstacle avoidance cannot start until these are measured and saved. The City profile retains its existing pulse-distance and wheelbase starting values for compatibility, but they must be checked against the physical robot and must not be assumed to be measurements. Explicit `--encoder-*` CLI values override the active mode's JSON/config values.
 
 Enable the map and Stream server with:
 
