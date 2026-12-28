@@ -31,6 +31,7 @@
 <div id="roi_settings_dialog" class="settings-modal" aria-hidden="true">
   <section class="settings-card" role="dialog" aria-modal="true" aria-labelledby="roi_settings_title">
     <header class="settings-header"><div><h2 id="roi_settings_title">Editor Settings</h2><p>Grid, snapping, stream display rate, and ROI appearance</p></div><button type="button" class="ghost" id="roi_settings_close" aria-label="Close settings">×</button></header>
+    <div class="settings-body">
     <div class="settings-section"><h3>Grid & Snap</h3>
       <label>Overlay mode<select id="roi_setting_grid_mode"><option value="off">Off</option><option value="grid">Grid</option><option value="dots">Dots</option></select></label>
       <label>Cell height <span id="roi_setting_grid_spacing_value">5% of frame height</span><input id="roi_setting_grid_spacing" type="range" min="0.025" max="0.25" step="0.025" value="0.05"></label>
@@ -65,6 +66,7 @@
       <label>Outline thickness<input id="roi_setting_outline_thickness" type="range" min="0.5" max="6" step="0.5" value="2"></label>
       <label>Corner / handle size<input id="roi_setting_handle_size" type="range" min="4" max="24" step="1" value="10"></label>
       <p class="settings-note">Appearance values are base sizes at 100% zoom; overlays scale with the camera image.</p>
+    </div>
     </div>
     <footer class="settings-footer"><button type="button" class="ghost" id="roi_settings_reset">Reset defaults</button><span class="settings-footer-spacer"></span><button type="button" class="ghost" id="roi_settings_cancel">Cancel</button><button type="button" class="btn" id="roi_settings_apply">Apply &amp; Save</button></footer>
   </section>

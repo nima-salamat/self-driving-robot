@@ -1747,3 +1747,52 @@
     .workspace-stage-column .workspace-statusbar #cad_selected_area { display: none !important; }
   }
 }
+
+
+/* Editor Settings: scroll only the settings list; keep title and actions reachable. */
+#roi_settings_dialog .settings-card {
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+#roi_settings_dialog .settings-body {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: #47647c transparent;
+  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+}
+#roi_settings_dialog .settings-body > .settings-section {
+  flex: 0 0 auto;
+}
+#roi_settings_dialog .settings-header,
+#roi_settings_dialog .settings-footer {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+}
+@media (max-height: 620px) {
+  #roi_settings_dialog .settings-card {
+    max-height: calc(100dvh - 12px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+  }
+  #roi_settings_dialog .settings-header {
+    min-height: 48px;
+    padding: 8px 12px;
+  }
+  #roi_settings_dialog .settings-header p { display: none; }
+  #roi_settings_dialog .settings-section {
+    padding-top: 9px;
+    padding-bottom: 10px;
+  }
+  #roi_settings_dialog .settings-footer {
+    padding: 8px 10px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  }
+}
