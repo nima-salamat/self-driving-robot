@@ -101,6 +101,14 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .toast.info{color:#c4edfa;border-color:rgba(65,201,232,.34);background:rgba(13,34,49,.94)}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 .gallery-panel{margin-top:18px}
+.dataset-management{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:rgba(7,13,23,.2)}
+.dataset-numbering{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dataset-numbering label{margin:0;white-space:nowrap}
+.dataset-numbering input{width:126px;min-height:33px;padding:6px 9px;font-size:12px;font-variant-numeric:tabular-nums}
+.dataset-numbering button,.dataset-management-actions button{min-height:33px;padding:6px 10px;font-size:11px}
+.dataset-numbering small{color:var(--muted);font-size:10px}
+.dataset-management-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+@media(max-width:620px){.dataset-numbering{width:100%}.dataset-numbering small{flex-basis:100%}.dataset-management-actions{width:100%}.dataset-management-actions button{flex:1}}
 .gallery-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:17px 18px;border-bottom:1px solid var(--line)}
 .gallery-heading{display:flex;align-items:center;gap:10px}
 .gallery-heading .folder-glyph{font-size:20px}
@@ -447,6 +455,18 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
     <button class="view-btn" data-view="list" title="Filename list">List</button>
    </div>
   </div>
+  <div class="dataset-management">
+   <div class="dataset-numbering">
+    <label for="start_index">Start numbering at</label>
+    <input id="start_index" type="number" min="0" max="9999999999" step="1" value="1" inputmode="numeric">
+    <button id="apply_start_index" type="button">Apply</button>
+    <small id="start_index_hint">New images use this number or the next available number.</small>
+   </div>
+   <div class="dataset-management-actions">
+    <button id="download_dataset_zip" type="button" title="Download all class folders as a ZIP archive">Download dataset ZIP</button>
+    <button id="delete_all_samples" class="danger" type="button" title="Permanently delete all collected images">Delete all samples</button>
+   </div>
+  </div>
   <div class="gallery-layout">
    <aside class="folder-rail">
     <div class="rail-caption">Dataset folders</div>
@@ -548,7 +568,7 @@ let framePollIntervalMs = 125, gallerySearchTimer = null, galleryRequestId = 0;
 let selectedLabel = 1, activeView = "folders", activeFolder = null, samples = [], folders = [];
 let pageIndex = 0, pageSize = 48, sampleTotal = 0, selectedSample = null, galleryLoading = false;
 let selectedSamples = new Map(), selectionAnchorKey = null, selectedAllMatchingKey = null;
-let bulkDeleteBusy = false, bulkMoveBusy = false;
+let bulkDeleteBusy = false, bulkMoveBusy = false, datasetManagementBusy = false;
 let testMode = false, trainingPollTimer = null, modelStatusBusy = false;
 
 function banner(message, kind="info"){
@@ -1224,6 +1244,73 @@ async function refreshGallery(){
  } 
 }
 $("refresh_gallery").onclick=refreshGallery;
+async function loadCollectorSettings(){
+ try{
+  const result=await api("/api/collector/settings");
+  const value=Number(result.settings?.start_index??1);
+  $("start_index").value=String(value);
+  $("start_index_hint").textContent="Next save starts at "+value+" or the next available number.";
+ }catch(error){banner("Could not load image numbering settings: "+error.message,"error");}
+}
+async function applyStartIndex(){
+ if(datasetManagementBusy)return;
+ const raw=$("start_index").value.trim();
+ if(!/^\d+$/.test(raw)){
+  banner("Enter a non-negative whole number for image numbering.","error");
+  return;
+ }
+ const value=Number(raw);
+ if(!Number.isSafeInteger(value)||value<0||value>9999999999){
+  banner("Image number must be between 0 and 9,999,999,999.","error");
+  return;
+ }
+ datasetManagementBusy=true;
+ const button=$("apply_start_index");
+ button.disabled=true;button.textContent="Applying…";
+ try{
+  const result=await api("/api/collector/settings",{
+   method:"PUT",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({start_index:value})
+  });
+  $("start_index").value=String(result.settings.start_index);
+  $("start_index_hint").textContent="Next save starts at "+value+" or the next available number.";
+  banner(result.message||"Image numbering updated.","success");
+ }catch(error){banner(error.message,"error");}
+ finally{datasetManagementBusy=false;button.disabled=false;button.textContent="Apply";}
+}
+function downloadDatasetZip(){
+ const link=document.createElement("a");
+ link.href="/api/dataset/export.zip";
+ link.download="traffic-sign-dataset.zip";
+ link.style.display="none";
+ document.body.appendChild(link);link.click();link.remove();
+}
+async function deleteAllDatasetSamples(){
+ if(datasetManagementBusy)return;
+ const count=folders.reduce((total,item)=>total+Number(item.count||0),0);
+ if(count===0){banner("The dataset is already empty.","info");return;}
+ if(!window.confirm("Permanently delete all "+count+" collected images and their metadata? This cannot be undone."))return;
+ datasetManagementBusy=true;
+ const button=$("delete_all_samples");
+ button.disabled=true;button.textContent="Deleting…";
+ try{
+  const result=await post("/api/samples/delete-all",{confirm:true});
+  selectedSamples.clear();selectionAnchorKey=null;selectedAllMatchingKey=null;
+  selectedSample=null;closeModal();closeDeleteReview(true);closeMoveReview(true);
+  activeFolder=null;activeView="folders";pageIndex=0;
+  $("gallery_search").value="";
+  document.querySelectorAll(".view-btn").forEach(item=>item.classList.toggle("active",item.dataset.view==="folders"));
+  await refreshGallery();
+  banner(result.message||("Deleted "+Number(result.deleted_count||0)+" samples."),"success");
+ }catch(error){banner(error.message,"error");}
+ finally{datasetManagementBusy=false;button.disabled=false;button.textContent="Delete all samples";}
+}
+$("apply_start_index").onclick=applyStartIndex;
+$("start_index").addEventListener("keydown",event=>{if(event.key==="Enter")applyStartIndex();});
+$("download_dataset_zip").onclick=downloadDatasetZip;
+$("delete_all_samples").onclick=deleteAllDatasetSamples;
+
 function goDatasetHome(){
  activeFolder=null;activeView="folders";pageIndex=0;
  $("gallery_search").value="";
@@ -1465,7 +1552,7 @@ document.addEventListener("visibilitychange",()=>{
  if(!document.hidden){syncCanvasRect();pollFrame();refreshStatus();refreshGallery();}
  else clearTimeout(frameTimer);
 });
-pollFrame();refreshStatus();refreshGallery();
+pollFrame();refreshStatus();refreshGallery();loadCollectorSettings();
 setInterval(refreshStatus,1800);
 </script>
 </body>

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import cv2
@@ -14,7 +16,7 @@ from .labels import SIGN_LABELS, label_name
 
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
-_SAMPLE_PREFIX = re.compile(r"^(\d{6})_")
+_SAMPLE_PREFIX = re.compile(r"^(\d+)_")
 
 
 class SignDatasetStore:
@@ -28,8 +30,57 @@ class SignDatasetStore:
         self._path_index_ttl_s = 1.0
         self._search_text_cache = {}
         self._search_text_ttl_s = 10.0
+        self._write_lock = threading.RLock()
+        self._settings_path = self.dataset_dir / ".collector_settings.json"
+        self._start_index = self._read_start_index()
         for class_id in SIGN_LABELS:
             (self.dataset_dir / str(class_id)).mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _normalize_start_index(value):
+        if isinstance(value, str):
+            if not value.isascii() or not value.isdigit():
+                raise ValueError("Starting image number must be a non-negative integer.")
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("Starting image number must be a non-negative integer.")
+        if not 0 <= value <= 9_999_999_999:
+            raise ValueError("Starting image number must be between 0 and 9,999,999,999.")
+        return value
+
+    def _read_start_index(self):
+        try:
+            payload = json.loads(self._settings_path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                return self._normalize_start_index(payload.get("start_index", 1))
+        except (OSError, ValueError, TypeError):
+            pass
+        return 1
+
+    @property
+    def start_index(self):
+        return self._start_index
+
+    def set_start_index(self, value):
+        index = self._normalize_start_index(value)
+        with self._write_lock:
+            temporary_path = self._settings_path.with_name(
+                f".{self._settings_path.name}.{time.time_ns()}.tmp"
+            )
+            try:
+                temporary_path.write_text(
+                    json.dumps({"start_index": index}, separators=(",", ":")),
+                    encoding="utf-8",
+                )
+                temporary_path.replace(self._settings_path)
+            except Exception:
+                try:
+                    temporary_path.unlink()
+                except OSError:
+                    pass
+                raise
+            self._start_index = index
+        return index
 
     def _class_dir(self, class_id):
         if isinstance(class_id, bool):
@@ -106,19 +157,30 @@ class SignDatasetStore:
 
     def next_path(self, class_id):
         class_id, directory = self._class_dir(class_id)
-        indices = []
-        for path in self._image_paths(class_id):
-            match = _SAMPLE_PREFIX.match(path.stem)
-            if match:
-                indices.append(int(match.group(1)))
-        index = max(indices, default=0) + 1
+        highest_index = self._start_index - 1
+        # One counter across all classes avoids filename collisions when
+        # class folders are merged or datasets are transferred between machines.
+        for current_class_id in SIGN_LABELS:
+            _current_id, current_directory = self._class_dir(current_class_id)
+            for candidate in current_directory.iterdir():
+                if not candidate.is_file():
+                    continue
+                match = _SAMPLE_PREFIX.match(candidate.stem)
+                if match:
+                    highest_index = max(highest_index, int(match.group(1)))
+        index = max(self._start_index, highest_index + 1)
+        label_suffix = label_name(class_id).replace(" ", "_")
         while True:
-            path = directory / f"{index:06d}_{label_name(class_id).replace(' ', '_')}.png"
+            path = directory / f"{index:06d}_{label_suffix}.png"
             if not path.exists() and not self._metadata_path(path).exists():
                 return path
             index += 1
 
     def save(self, image, class_id, metadata):
+        with self._write_lock:
+            return self._save_locked(image, class_id, metadata)
+
+    def _save_locked(self, image, class_id, metadata):
         class_id, _ = self._class_dir(class_id)
         if image is None or getattr(image, "size", 0) == 0:
             raise ValueError("Cannot save an empty traffic-sign crop.")
@@ -398,6 +460,78 @@ class SignDatasetStore:
             {"class_id": class_id, "filename": path.name}
             for class_id, path in targets
         ]
+
+    def delete_all(self):
+        """Remove all labelled crops and sidecars while preserving folders/settings."""
+        with self._write_lock:
+            self._invalidate_path_index()
+            targets = [
+                (class_id, path)
+                for class_id in sorted(SIGN_LABELS)
+                for path in self._image_paths(class_id)
+                if path.is_file()
+            ]
+            if not targets:
+                self._invalidate_path_index()
+                return 0
+
+            staging = self.dataset_dir / f".delete-all-{time.time_ns()}"
+            staging.mkdir()
+            moved = []
+            try:
+                for index, (class_id, path) in enumerate(targets):
+                    staged_dir = staging / str(class_id)
+                    staged_dir.mkdir(parents=True, exist_ok=True)
+                    staged_image = staged_dir / f"{index:010d}.image"
+                    path.replace(staged_image)
+                    moved.append((staged_image, path))
+
+                    metadata_path = self._metadata_path(path)
+                    if metadata_path.exists():
+                        staged_metadata = staged_dir / f"{index:010d}.metadata"
+                        metadata_path.replace(staged_metadata)
+                        moved.append((staged_metadata, metadata_path))
+            except Exception:
+                for staged_path, original_path in reversed(moved):
+                    if staged_path.exists():
+                        original_path.parent.mkdir(parents=True, exist_ok=True)
+                        staged_path.replace(original_path)
+                shutil.rmtree(staging, ignore_errors=True)
+                self._invalidate_path_index()
+                raise
+
+            shutil.rmtree(staging, ignore_errors=True)
+            self._invalidate_path_index()
+            return len(targets)
+
+    def write_archive(self, archive_path):
+        """Write numeric class folders, crops and JSON sidecars to a ZIP archive."""
+        archive_path = Path(archive_path)
+        with self._write_lock:
+            self._invalidate_path_index()
+            sample_count = 0
+            with zipfile.ZipFile(
+                archive_path,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+                compresslevel=6,
+                allowZip64=True,
+            ) as archive:
+                for class_id in sorted(SIGN_LABELS):
+                    prefix = f"{class_id}/"
+                    archive.writestr(prefix, b"")
+                    for path in self._image_paths(class_id):
+                        if not path.is_file():
+                            continue
+                        archive.write(path, arcname=prefix + path.name)
+                        sample_count += 1
+                        metadata_path = self._metadata_path(path)
+                        if (
+                            metadata_path.is_file()
+                            and metadata_path.resolve().parent == path.parent.resolve()
+                        ):
+                            archive.write(metadata_path, arcname=prefix + metadata_path.name)
+            return sample_count
 
     def move_many(self, samples, target_class_id):
         """Move a validated batch into one class and update its label metadata.

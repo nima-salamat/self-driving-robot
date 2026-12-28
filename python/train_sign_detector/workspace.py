@@ -7,7 +7,9 @@ import collections
 import ipaddress
 import json
 import logging
+import shutil
 import socket
+import tempfile
 import threading
 import time
 import uuid
@@ -1107,6 +1109,63 @@ class SignDatasetWorkspaceServer:
         def api_status():
             return jsonify(self.status())
 
+        @app.get("/api/collector/settings")
+        def api_get_collector_settings():
+            return jsonify(settings={"start_index": self.store.start_index})
+
+        @app.put("/api/collector/settings")
+        def api_update_collector_settings():
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict) or "start_index" not in payload:
+                return jsonify(
+                    success=False,
+                    message="start_index must be supplied as a non-negative integer.",
+                ), 400
+            try:
+                with self._training_lock:
+                    start_index = self.store.set_start_index(payload["start_index"])
+            except ValueError as exc:
+                return jsonify(success=False, message=str(exc)), 400
+            except OSError as exc:
+                logger.exception("Could not save traffic-sign collector settings")
+                return jsonify(
+                    success=False,
+                    message=f"Could not save collector settings: {exc}",
+                ), 500
+            return jsonify(
+                success=True,
+                message=f"New image numbering will start at {start_index} or the next available number.",
+                settings={"start_index": start_index},
+            )
+
+        @app.get("/api/dataset/export.zip")
+        def api_export_dataset():
+            temporary_dir = Path(tempfile.mkdtemp(prefix="traffic-sign-dataset-"))
+            archive_path = temporary_dir / "traffic-sign-dataset.zip"
+            try:
+                with self._training_lock:
+                    sample_count = self.store.write_archive(archive_path)
+                response = send_file(
+                    archive_path,
+                    mimetype="application/zip",
+                    as_attachment=True,
+                    download_name="traffic-sign-dataset.zip",
+                    conditional=False,
+                )
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["X-Dataset-Sample-Count"] = str(sample_count)
+                response.call_on_close(
+                    lambda: shutil.rmtree(temporary_dir, ignore_errors=True)
+                )
+                return response
+            except OSError as exc:
+                shutil.rmtree(temporary_dir, ignore_errors=True)
+                logger.exception("Could not export traffic-sign dataset")
+                return jsonify(
+                    success=False,
+                    message=f"Could not create dataset ZIP: {exc}",
+                ), 500
+
         @app.delete("/api/frame/<int:sequence>/pin")
         def api_release_frame_pin(sequence):
             self.release_pinned_frame(sequence)
@@ -1595,6 +1654,36 @@ class SignDatasetWorkspaceServer:
                 message=f"Deleted {len(deleted)} samples.",
                 deleted=deleted,
                 deleted_count=len(deleted),
+            )
+
+        @app.post("/api/samples/delete-all")
+        def api_delete_all_samples():
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict) or payload.get("confirm") is not True:
+                return jsonify(
+                    success=False,
+                    message="Explicit confirmation is required to delete the complete dataset.",
+                ), 400
+            try:
+                with self._training_lock:
+                    training_thread = self._training_thread
+                    if training_thread is not None and training_thread.is_alive():
+                        return jsonify(
+                            success=False,
+                            message="Samples cannot be deleted while SVM training is running.",
+                        ), 409
+                    deleted_count = self.store.delete_all()
+                    self._invalidate_folder_snapshot()
+            except OSError as exc:
+                logger.exception("Could not clear the traffic-sign dataset")
+                return jsonify(
+                    success=False,
+                    message=f"Could not delete the complete dataset: {exc}",
+                ), 500
+            return jsonify(
+                success=True,
+                message=f"Deleted all {deleted_count} samples.",
+                deleted_count=deleted_count,
             )
 
         @app.post("/api/samples/bulk-move")

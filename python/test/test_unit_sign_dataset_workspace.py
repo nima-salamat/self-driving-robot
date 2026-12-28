@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,6 +111,62 @@ class SignDatasetStoreTests(unittest.TestCase):
             self.assertEqual(store.count(), 1)
             self.assertEqual(store.folders()[1]["count"], 1)
             self.assertEqual(store.folders()[1]["label"], "STOP")
+
+    def test_start_index_is_persistent_and_global_across_classes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(temporary)
+            store.set_start_index(1000)
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+
+            first = store.save(image, 1, {})
+            second = store.save(image, 2, {})
+            self.assertEqual(first["filename"], "001000_STOP.png")
+            self.assertEqual(second["filename"], "001001_TURN_RIGHT.png")
+
+            reopened = SignDatasetStore(temporary)
+            self.assertEqual(reopened.start_index, 1000)
+            third = reopened.save(image, 3, {})
+            self.assertEqual(third["filename"], "001002_TURN_LEFT.png")
+
+    def test_delete_all_removes_images_and_sidecars_but_preserves_settings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SignDatasetStore(Path(temporary) / "dataset")
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+            first = store.save(image, 1, {"note": "first"})
+            second = store.save(image, 5, {"note": "second"})
+            keep_file = store.dataset_dir / "1" / "keep.txt"
+            keep_file.write_text("not a dataset image", encoding="utf-8")
+            store.set_start_index(1500)
+
+            deleted_count = store.delete_all()
+
+            self.assertEqual(deleted_count, 2)
+            self.assertEqual(store.count(), 0)
+            self.assertFalse(store.resolve(1, first["filename"]).exists())
+            self.assertFalse(store.resolve(5, second["filename"]).with_suffix(".json").exists())
+            self.assertTrue(keep_file.is_file())
+            self.assertEqual(SignDatasetStore(store.dataset_dir).start_index, 1500)
+            self.assertTrue((store.dataset_dir / "0").is_dir())
+            self.assertTrue((store.dataset_dir / "5").is_dir())
+
+    def test_write_archive_contains_numeric_class_folders_images_and_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset_dir = Path(temporary) / "dataset"
+            store = SignDatasetStore(dataset_dir)
+            image = np.full((24, 28, 3), 127, dtype=np.uint8)
+            sample = store.save(image, 1, {"note": "archive metadata"})
+            store.set_start_index(1000)
+            archive_path = Path(temporary) / "dataset-export.zip"
+
+            count = store.write_archive(archive_path)
+
+            self.assertEqual(count, 1)
+            with zipfile.ZipFile(archive_path) as archive:
+                names = set(archive.namelist())
+                self.assertTrue({f"{class_id}/" for class_id in range(6)}.issubset(names))
+                self.assertIn(f"1/{sample['filename']}", names)
+                self.assertIn(f"1/{Path(sample['filename']).with_suffix('.json').name}", names)
+                self.assertNotIn(".collector_settings.json", names)
 
     def test_server_pagination_search_and_lightweight_refs(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -605,6 +662,10 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                     "Rejected-candidate filter must be visible outside hidden diagnostics.",
                 )
                 for marker in (
+                    'id="start_index"',
+                    'id="apply_start_index"',
+                    'id="download_dataset_zip"',
+                    'id="delete_all_samples"',
                     'id="selection_canvas"',
                     'id="label_grid"',
                     'id="cancel_crop"',
@@ -643,6 +704,10 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 self.assertIn('post("/api/test/stop",{})', scripts[0])
                 self.assertIn('$("gallery_home").onclick=goDatasetHome;', scripts[0])
                 self.assertIn('"/api/samples/bulk-delete"', scripts[0])
+                self.assertIn('"/api/collector/settings"', scripts[0])
+                self.assertIn('"/api/samples/delete-all"', scripts[0])
+                self.assertIn('"/api/dataset/export.zip"', scripts[0])
+                self.assertIn("deleteAllDatasetSamples", scripts[0])
                 self.assertIn('event.shiftKey', scripts[0])
                 self.assertIn('event.ctrlKey||event.metaKey', scripts[0])
                 self.assertIn('selectAllFilteredSamples()', scripts[0])
@@ -687,6 +752,92 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
                 )
             finally:
                 workspace.stop()
+
+    def test_collector_settings_api_persists_start_index_and_rejects_invalid_values(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            client = workspace.create_app().test_client()
+
+            response = client.put(
+                "/api/collector/settings",
+                json={"start_index": 1000},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(response.get_json()["settings"]["start_index"], 1000)
+            self.assertEqual(SignDatasetStore(temporary).start_index, 1000)
+
+            invalid = client.put(
+                "/api/collector/settings",
+                json={"start_index": -1},
+                base_url="http://localhost",
+            )
+            self.assertEqual(invalid.status_code, 400)
+            self.assertEqual(workspace.store.start_index, 1000)
+            workspace.stop()
+
+    def test_delete_all_api_requires_confirmation_and_removes_all_samples(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            first = workspace.store.save(np.full((24, 28, 3), 90, dtype=np.uint8), 1, {})
+            second = workspace.store.save(np.full((24, 28, 3), 150, dtype=np.uint8), 2, {})
+            client = workspace.create_app().test_client()
+
+            denied = client.post("/api/samples/delete-all", json={}, base_url="http://localhost")
+            self.assertEqual(denied.status_code, 400)
+            self.assertEqual(workspace.store.count(), 2)
+
+            response = client.post(
+                "/api/samples/delete-all",
+                json={"confirm": True},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(response.get_json()["deleted_count"], 2)
+            self.assertEqual(workspace.store.count(), 0)
+            self.assertFalse(workspace.store.resolve(1, first["filename"]).exists())
+            self.assertFalse(workspace.store.resolve(2, second["filename"]).exists())
+            workspace.stop()
+
+    def test_delete_all_api_refuses_to_mutate_during_training(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(np.full((24, 28, 3), 90, dtype=np.uint8), 1, {})
+            workspace._training_thread = mock.Mock()
+            workspace._training_thread.is_alive.return_value = True
+            client = workspace.create_app().test_client()
+
+            response = client.post(
+                "/api/samples/delete-all",
+                json={"confirm": True},
+                base_url="http://localhost",
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertTrue(workspace.store.resolve(1, sample["filename"]).is_file())
+            workspace._training_thread = None
+            workspace.stop()
+
+    def test_dataset_export_api_returns_zip_with_class_folders(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            sample = workspace.store.save(
+                np.full((24, 28, 3), 90, dtype=np.uint8), 3, {"note": "zip test"}
+            )
+            client = workspace.create_app().test_client()
+
+            response = client.get("/api/dataset/export.zip", base_url="http://localhost")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "application/zip")
+            self.assertIn("traffic-sign-dataset.zip", response.headers["Content-Disposition"])
+            self.assertEqual(response.headers["X-Dataset-Sample-Count"], "1")
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                names = set(archive.namelist())
+                self.assertTrue({f"{class_id}/" for class_id in range(6)}.issubset(names))
+                self.assertIn(f"3/{sample['filename']}", names)
+                self.assertIn(f"3/{Path(sample['filename']).with_suffix('.json').name}", names)
+            response.close()
+            workspace.stop()
 
     def test_bulk_delete_api_removes_selected_samples_and_returns_deleted_items(self):
         with tempfile.TemporaryDirectory() as temporary:
