@@ -16,8 +16,9 @@ def roi_bounds(frame_shape, config, prefix="ST"):
     right = max(0, min(width, right))
     top = max(0, min(height, top))
     bottom = max(0, min(height, bottom))
-    if right <= left or bottom <= top:
-        raise ValueError(f"{prefix} ROI is empty for a {width}x{height} frame")
+    # Invalid/empty configured regions are represented as empty bounds.
+    # The detector's normal empty-input path then reports no marker; a bad
+    # optional ROI must not crash the City/Race control loop.
     return left, top, right, bottom
 
 
