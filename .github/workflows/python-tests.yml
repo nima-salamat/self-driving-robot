@@ -54,6 +54,9 @@ jobs:
         id: install_chromium
         if: ${{ always() && steps.install_playwright.outcome == 'success' }}
         run: npx playwright install --with-deps chromium
-      - name: Run Stream browser smoke test
+      - name: Run Stream UI design system browser smoke test
+        if: ${{ always() && steps.install_playwright.outcome == 'success' && steps.install_chromium.outcome == 'success' }}
+        run: node python/test/test_stream_ui_browser.test.js
+      - name: Run Stream and simulator browser smoke test
         if: ${{ always() && steps.install_playwright.outcome == 'success' && steps.install_chromium.outcome == 'success' }}
         run: node python/test/test_stream_browser.test.js

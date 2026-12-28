@@ -29,7 +29,7 @@ node --test python/test/test_stream_state.test.js
 node python/test/test_stream_browser.test.js
 ```
 
-The browser smoke test is configured to run even when the separate hardware-free Python unit suite has known failures, so UI regressions remain independently visible. The Python test workflow also compiles all Python modules and checks all static JavaScript files.
+The dedicated Stream UI design-system smoke test and the broader Stream/simulator smoke test are configured to run even when the separate hardware-free Python unit suite has known failures, so UI regressions remain independently visible. The Python test workflow also compiles all Python modules and checks all static JavaScript files.
 
 ## Python Stream modules
 
