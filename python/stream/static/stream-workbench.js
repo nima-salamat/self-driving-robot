@@ -267,6 +267,14 @@ async function applyAllRobotSettings(){
   if(!Number.isFinite(value)||value<=0)throw new Error(label+' must be a positive finite number or left blank.');
   return value;
  }
+ function optionalNumericValue(id,label){
+  const input=$(id);if(!input)throw new Error(label+' control is unavailable.');
+  const raw=String(input.value==null?'':input.value).trim();
+  if(!raw)return null;
+  const value=Number(raw);
+  if(!Number.isFinite(value))throw new Error(label+' must be a finite number or left blank.');
+  return value;
+ }
  const visionGroups=initialGroups.filter(function(group){return ['perception','tracking','sign-vision'].indexOf(group)>=0;});
  if(visionGroups.length){
   try{
@@ -374,6 +382,10 @@ async function applyAllRobotSettings(){
     payload.OBSTACLE_LANE_WIDTH_CM=optionalPositiveNumberValue('ext_adaptive_lane_width','Measured lane width');
     payload.OBSTACLE_ROBOT_WIDTH_CM=optionalPositiveNumberValue('ext_adaptive_robot_width','Measured robot width');
     payload.OBSTACLE_CLEARANCE_CM=optionalPositiveNumberValue('ext_adaptive_clearance','Required side clearance');
+    payload.ENCODER_PULSE_DISTANCE_CM=optionalPositiveNumberValue('ext_adaptive_pulse_distance','Measured encoder pulse distance');
+    payload.ENCODER_WHEELBASE_CM=optionalPositiveNumberValue('ext_adaptive_wheelbase','Measured wheelbase');
+    payload.ENCODER_ROAD_ANGLE_MIN_DEG=optionalNumericValue('ext_adaptive_road_angle_min','Road-wheel angle at servo minimum');
+    payload.ENCODER_ROAD_ANGLE_MAX_DEG=optionalNumericValue('ext_adaptive_road_angle_max','Road-wheel angle at servo maximum');
     if(payload.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED){
      if(payload.OBSTACLE_LANE_WIDTH_CM==null||payload.OBSTACLE_ROBOT_WIDTH_CM==null||payload.OBSTACLE_CLEARANCE_CM==null){
       throw new Error('Measure and enter lane width, robot width and side clearance before enabling Adaptive obstacle avoidance.');
@@ -383,6 +395,13 @@ async function applyAllRobotSettings(){
      }
      if(payload.OBSTACLE_STOP_DISTANCE_CM>=payload.OBSTACLE_TRIGGER_DISTANCE_CM){
       throw new Error('Emergency stop distance must be smaller than obstacle trigger distance.');
+     }
+     if(payload.ENCODER_PULSE_DISTANCE_CM==null||payload.ENCODER_WHEELBASE_CM==null||
+        payload.ENCODER_ROAD_ANGLE_MIN_DEG==null||payload.ENCODER_ROAD_ANGLE_MAX_DEG==null){
+      throw new Error('Measure and enter encoder pulse distance, wheelbase and both road-wheel angles before enabling Adaptive obstacle avoidance.');
+     }
+     if(!(payload.ENCODER_ROAD_ANGLE_MIN_DEG<0&&payload.ENCODER_ROAD_ANGLE_MAX_DEG>0)){
+      throw new Error('Measured road-wheel angles must straddle zero degrees.');
      }
     }
    }

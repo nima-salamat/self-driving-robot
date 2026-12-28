@@ -232,6 +232,13 @@ class ConfigTuningTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     _validate(key, 0)
 
+        self.assertIsNone(config_race.ENCODER_ROAD_ANGLE_MIN_DEG)
+        self.assertIsNone(config_race.ENCODER_ROAD_ANGLE_MAX_DEG)
+        self.assertEqual(config_race.ENCODER_PULSE_DISTANCE_CM, 0.4)
+        self.assertEqual(config_race.ENCODER_WHEELBASE_CM, 25.0)
+        self.assertIsNone(race["ENCODER_ROAD_ANGLE_MIN_DEG"])
+        self.assertIsNone(race["ENCODER_ROAD_ANGLE_MAX_DEG"])
+
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as handle:
             json.dump({
                 "CONFIDENCE_SLOW_THRESHOLD": 0.2,

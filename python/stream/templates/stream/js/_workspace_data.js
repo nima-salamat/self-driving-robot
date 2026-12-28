@@ -171,7 +171,11 @@ function applyConfigToUI(snapshot,settingsOptions){
     ext_adaptive_stop_distance:'OBSTACLE_STOP_DISTANCE_CM',
     ext_adaptive_lane_width:'OBSTACLE_LANE_WIDTH_CM',
     ext_adaptive_robot_width:'OBSTACLE_ROBOT_WIDTH_CM',
-    ext_adaptive_clearance:'OBSTACLE_CLEARANCE_CM'
+    ext_adaptive_clearance:'OBSTACLE_CLEARANCE_CM',
+    ext_adaptive_pulse_distance:'ENCODER_PULSE_DISTANCE_CM',
+    ext_adaptive_wheelbase:'ENCODER_WHEELBASE_CM',
+    ext_adaptive_road_angle_min:'ENCODER_ROAD_ANGLE_MIN_DEG',
+    ext_adaptive_road_angle_max:'ENCODER_ROAD_ANGLE_MAX_DEG'
   };
   Object.keys(featureTuningControls).forEach(function(id){
     const control=$(id),key=featureTuningControls[id];

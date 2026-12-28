@@ -110,6 +110,16 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "OBSTACLE_LANE_WIDTH_CM"):
             _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
 
+        config.OBSTACLE_LANE_WIDTH_CM = 55.0
+        config.ENCODER_WHEELBASE_CM = -1.0
+        with self.assertRaisesRegex(SystemExit, "ENCODER_WHEELBASE_CM"):
+            _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
+        config.ENCODER_WHEELBASE_CM = 24.0
+        config.ENCODER_ROAD_ANGLE_MIN_DEG = float("nan")
+        with self.assertRaisesRegex(SystemExit, "road-wheel calibration"):
+            _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
     def test_race_stop_start_and_finish_require_an_enabled_marker_detector(self):
         from main import _validate_opt_in_features
 

@@ -3113,6 +3113,13 @@ class StreamApiTests(unittest.TestCase):
         race.OBSTACLE_LANE_WIDTH_CM = None
         race.OBSTACLE_ROBOT_WIDTH_CM = None
         race.OBSTACLE_CLEARANCE_CM = None
+        race.ENCODER_PULSE_DISTANCE_CM = 0.42
+        race.ENCODER_WHEELBASE_CM = 24.0
+        race.ENCODER_ROAD_ANGLE_MIN_DEG = -18.0
+        race.ENCODER_ROAD_ANGLE_MAX_DEG = 18.0
+        race.MIN_SERVO_ANGLE = 55.0
+        race.MAX_SERVO_ANGLE = 125.0
+        race.SERVO_CENTER = 95.0
         race.LANE_LOSS_PULSE_RECOVERY_ENABLED = False
         client = WebStreamer(race).app.test_client()
 
@@ -3139,6 +3146,10 @@ class StreamApiTests(unittest.TestCase):
                 "OBSTACLE_LANE_WIDTH_CM": 60.0,
                 "OBSTACLE_ROBOT_WIDTH_CM": 28.0,
                 "OBSTACLE_CLEARANCE_CM": 6.0,
+                "ENCODER_PULSE_DISTANCE_CM": 0.43,
+                "ENCODER_WHEELBASE_CM": 25.0,
+                "ENCODER_ROAD_ANGLE_MIN_DEG": -19.0,
+                "ENCODER_ROAD_ANGLE_MAX_DEG": 19.0,
             },
         )
         self.assertEqual(tuned.status_code, 200, tuned.get_json())
@@ -3170,6 +3181,10 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(persisted["CONFIDENCE_SLOW_THRESHOLD"], 0.78)
         self.assertEqual(persisted["OBSTACLE_TRIGGER_DISTANCE_CM"], 45.0)
         self.assertEqual(persisted["OBSTACLE_LANE_WIDTH_CM"], 60.0)
+        self.assertEqual(persisted["ENCODER_PULSE_DISTANCE_CM"], 0.43)
+        self.assertEqual(persisted["ENCODER_WHEELBASE_CM"], 25.0)
+        self.assertEqual(persisted["ENCODER_ROAD_ANGLE_MIN_DEG"], -19.0)
+        self.assertEqual(persisted["ENCODER_ROAD_ANGLE_MAX_DEG"], 19.0)
         self.assertTrue(persisted["ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED"])
 
     def test_settings_panel_contains_advanced_confidence_and_obstacle_tuning(self):
@@ -3181,7 +3196,9 @@ class StreamApiTests(unittest.TestCase):
             "ext_adaptive_stop_distance",
             "ext_adaptive_lane_width",
             "ext_adaptive_robot_width",
-            "ext_adaptive_clearance",
+            "ext_adaptive_clearance", "ext_adaptive_pulse_distance",
+            "ext_adaptive_wheelbase", "ext_adaptive_road_angle_min",
+            "ext_adaptive_road_angle_max",
         ):
             with self.subTest(control_id=control_id):
                 self.assertIn(f'id="{control_id}"', template)

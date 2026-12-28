@@ -29,7 +29,7 @@ class StreamControlsMixin:
                 if not isinstance(val, (tuple, list)) or len(val) != 2:
                     val = default_v
                 res[k] = [float(val[0]), float(val[1])]
-            elif k in NULLABLE_NUMERIC_ADVANCED_VARS:
+            elif k in NULLABLE_NUMERIC_ADVANCED_VARS or k in NULLABLE_SIGNED_NUMERIC_ADVANCED_VARS:
                 res[k] = None if val is None else float(val)
             elif type(default_v) == bool: res[k] = bool(val)
             elif type(default_v) == int: res[k] = int(val)

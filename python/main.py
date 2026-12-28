@@ -355,10 +355,19 @@ def _validate_opt_in_features(config, args):
             raise SystemExit("measured lane width must exceed robot width plus required clearance on both sides")
         if encoder_wheelbase is None or encoder_road_min is None or encoder_road_max is None:
             raise SystemExit("adaptive obstacle avoidance requires calibrated steering geometry in the active mode config or via --encoder-wheelbase-cm and both road-wheel-angle-at-servo-limit options")
+        positive(encoder_wheelbase, "ENCODER_WHEELBASE_CM")
+        if not (
+            math.isfinite(float(encoder_road_min))
+            and math.isfinite(float(encoder_road_max))
+            and -45.0 <= float(encoder_road_min) < 0.0 < float(encoder_road_max) <= 45.0
+        ):
+            raise SystemExit("road-wheel calibration must be finite, measured, and satisfy -45 <= min < 0 < max <= 45 degrees")
         low = float(getattr(config, "MIN_SERVO_ANGLE", 55))
         high = float(getattr(config, "MAX_SERVO_ANGLE", 125))
         center = float(getattr(config, "SERVO_CENTER", 95))
-        angle_at_center = encoder_road_min + (center - low) / (high - low) * (encoder_road_max - encoder_road_min)
+        if high <= low:
+            raise SystemExit("active servo limits must define a positive range")
+        angle_at_center = float(encoder_road_min) + (center - low) / (high - low) * (float(encoder_road_max) - float(encoder_road_min))
         if abs(angle_at_center) > 5.0:
             raise SystemExit("steering calibration must map SERVO_CENTER to approximately zero road-wheel angle")
 

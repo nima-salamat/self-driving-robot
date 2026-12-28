@@ -268,6 +268,18 @@ class StreamConfigurationMixin:
                     raise ValueError("OUTPUT_LIMITS must be ordered and within -255..255")
             elif key in PULSE_SEQUENCE_KEYS:
                 normalized = validate_pulse_sequence(key, value)
+            elif key in NULLABLE_SIGNED_NUMERIC_ADVANCED_VARS:
+                if value is None:
+                    normalized = None
+                else:
+                    if isinstance(value, bool):
+                        raise ValueError(f"{key} must be null or a finite angle between -45 and 45 degrees")
+                    try:
+                        normalized = float(value)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{key} must be null or a finite angle between -45 and 45 degrees") from None
+                    if not math.isfinite(normalized) or not -45.0 <= normalized <= 45.0:
+                        raise ValueError(f"{key} must be null or a finite angle between -45 and 45 degrees")
             elif key in NULLABLE_NUMERIC_ADVANCED_VARS:
                 if value is None:
                     normalized = None
@@ -333,6 +345,7 @@ class StreamConfigurationMixin:
                 "PID_DERIVATIVE_FILTER": (0.0, 1.0),
                 "SPEED": (-255.0, 255.0), "HARDCODE_SPEED": (0.0, 255.0),
                 "ENCODER_PULSE_DISTANCE_CM": (0.0001, 100.0),
+                "ENCODER_WHEELBASE_CM": (0.0001, 1000.0),
                 "CROSSWALK_CANNY_LOW_THRESHOLD": (0.0, 254.0),
                 "CROSSWALK_CANNY_HIGH_THRESHOLD": (1.0, 255.0),
                 "CROSSWALK_HOUGH_THRESHOLD": (1.0, 255.0),
@@ -408,10 +421,13 @@ class StreamConfigurationMixin:
         if not 0.0 <= confidence_stop < confidence_slow <= 1.0:
             raise ValueError("confidence thresholds must satisfy 0 <= stop < slow <= 1")
 
-        if bool(advanced.get(
+        adaptive_obstacle_enabled_for_validation = bool(advanced.get(
             "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
             getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False),
-        )):
+        ))
+        if adaptive_obstacle_enabled_for_validation and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError("ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED requires a physical Arduino with ODOM2 telemetry")
+        if adaptive_obstacle_enabled_for_validation:
             trigger = float(advanced.get("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(self.config, "OBSTACLE_TRIGGER_DISTANCE_CM", 35.0)))
             emergency = float(advanced.get("OBSTACLE_STOP_DISTANCE_CM", getattr(self.config, "OBSTACLE_STOP_DISTANCE_CM", 4.0)))
             lane_width = advanced.get("OBSTACLE_LANE_WIDTH_CM", getattr(self.config, "OBSTACLE_LANE_WIDTH_CM", None))
@@ -423,6 +439,22 @@ class StreamConfigurationMixin:
                 raise ValueError("adaptive obstacle avoidance requires measured lane width, robot width and side clearance")
             if float(lane_width) <= float(robot_width) + 2.0 * float(clearance):
                 raise ValueError("measured lane width must exceed robot width plus required clearance on both sides")
+            pulse_distance = advanced.get("ENCODER_PULSE_DISTANCE_CM", getattr(self.config, "ENCODER_PULSE_DISTANCE_CM", None))
+            wheelbase = advanced.get("ENCODER_WHEELBASE_CM", getattr(self.config, "ENCODER_WHEELBASE_CM", None))
+            road_min = advanced.get("ENCODER_ROAD_ANGLE_MIN_DEG", getattr(self.config, "ENCODER_ROAD_ANGLE_MIN_DEG", None))
+            road_max = advanced.get("ENCODER_ROAD_ANGLE_MAX_DEG", getattr(self.config, "ENCODER_ROAD_ANGLE_MAX_DEG", None))
+            if None in (pulse_distance, wheelbase, road_min, road_max):
+                raise ValueError("adaptive obstacle avoidance requires calibrated encoder pulse distance, wheelbase and both road-wheel angles")
+            if not float(road_min) < 0.0 < float(road_max):
+                raise ValueError("road-wheel calibration must have a negative minimum and positive maximum angle")
+            servo_min = float(getattr(self.config, "MIN_SERVO_ANGLE", 55))
+            servo_max = float(getattr(self.config, "MAX_SERVO_ANGLE", 125))
+            servo_center = float(advanced.get("SERVO_CENTER", getattr(self.config, "SERVO_CENTER", 95)))
+            if servo_max <= servo_min:
+                raise ValueError("servo limits must define a positive range")
+            center_angle = float(road_min) + (servo_center - servo_min) / (servo_max - servo_min) * (float(road_max) - float(road_min))
+            if abs(center_angle) > 5.0:
+                raise ValueError("road-wheel calibration must map SERVO_CENTER to approximately zero degrees")
 
         # Optional safety policies, hardware interlocks and startup-owned
         # planners may only be changed when the active mode is stopped. This
@@ -434,7 +466,9 @@ class StreamConfigurationMixin:
             "CONFIDENCE_SLOW_THRESHOLD", "CONFIDENCE_STOP_THRESHOLD",
             "OBSTACLE_TRIGGER_DISTANCE_CM", "OBSTACLE_STOP_DISTANCE_CM",
             "OBSTACLE_LANE_WIDTH_CM", "OBSTACLE_ROBOT_WIDTH_CM",
-            "OBSTACLE_CLEARANCE_CM",
+            "OBSTACLE_CLEARANCE_CM", "ENCODER_PULSE_DISTANCE_CM",
+            "ENCODER_WHEELBASE_CM", "ENCODER_ROAD_ANGLE_MIN_DEG",
+            "ENCODER_ROAD_ANGLE_MAX_DEG",
             "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
             "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
             "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
