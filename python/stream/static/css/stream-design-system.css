@@ -2542,3 +2542,81 @@
     min-height: 32px !important;
   }
 }
+
+
+/* The RUN_LVL status tooltip is portalled to body; keep it above fixed drawers,
+   overflow-clipped workspace cards, and all in-app overlays. */
+.editor-controls .safety-state-tooltip::after {
+  content: none !important;
+  display: none !important;
+}
+.safety-status-portal[hidden] { display: none !important; }
+.safety-status-portal {
+  position: fixed !important;
+  z-index: 2147483000 !important;
+  box-sizing: border-box !important;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 20px));
+  max-height: min(48dvh, 240px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 9px 11px;
+  border: 1px solid #47708b;
+  border-radius: 9px;
+  color: #e8f4fb;
+  background: linear-gradient(155deg, #1a3043, #0d1925 82%);
+  box-shadow: 0 16px 42px rgba(0,0,0,.68), 0 0 0 1px rgba(114,174,205,.08);
+  font: 11px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 120ms ease, transform 140ms ease;
+}
+.safety-status-portal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .safety-status-portal { transition: none !important; }
+}
+
+/* Align every Event Console action to one shared vertical control size.
+   The 1px breathing room is derived from the actual console titlebar height,
+   including the compressed landscape variant. */
+.bottom-console .console-titlebar {
+  --console-action-height: min(32px, calc(100% - 2px));
+  align-items: center !important;
+}
+.bottom-console .console-titlebar > .console-toggle,
+.bottom-console .console-titlebar .console-tabs .console-tab,
+.bottom-console .console-titlebar > .console-tools-overflow,
+.bottom-console .console-titlebar > .console-tools-overflow > summary {
+  box-sizing: border-box !important;
+  height: var(--console-action-height) !important;
+  min-height: var(--console-action-height) !important;
+  max-height: var(--console-action-height) !important;
+  align-self: center !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  line-height: 1 !important;
+  vertical-align: middle !important;
+}
+.bottom-console .console-titlebar > .console-tools-overflow {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 0 !important;
+}
+.bottom-console .console-titlebar > .console-tools-overflow > summary {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+.bottom-console .console-titlebar .console-tabs {
+  align-items: center !important;
+}
