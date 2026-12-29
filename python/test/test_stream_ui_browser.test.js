@@ -58,11 +58,58 @@ async function waitForServer(child){
       'The overflow trigger should stay hidden on wide screens');
     assert.equal(await toolbarTrigger.locator('use').getAttribute('href'),'#stream-icon-menu',
       'The compact toolbar should use the local three-dot SVG icon');
+    await page.waitForFunction(()=>document.querySelector('#stream_global_tooltip'));
     const safetyTooltip=page.locator('#ext_safety_tooltip');
-    assert.ok(await safetyTooltip.getAttribute('title'),
-      'Robot motion status should expose its full text as a tooltip');
-    assert.equal(await safetyTooltip.getAttribute('title'),await safetyTooltip.getAttribute('data-full-status'),
-      'The keyboard/hover tooltip should track the full motion status');
+    assert.equal(await safetyTooltip.getAttribute('title'),null,
+      'Robot motion status should use the shared custom tooltip instead of the native browser title');
+    assert.equal(await safetyTooltip.getAttribute('data-stream-tooltip'),await safetyTooltip.getAttribute('data-full-status'),
+      'The shared tooltip should track the complete robot motion status');
+
+    await safetyTooltip.focus();
+    await page.waitForFunction(()=>{
+      const popup=document.querySelector('#stream_global_tooltip');
+      return popup&&!popup.hidden&&popup.classList.contains('is-visible')
+        &&popup.textContent.includes('Robot motion status');
+    });
+    const tooltipVisual=await page.locator('#stream_global_tooltip').evaluate(node=>{
+      const style=getComputedStyle(node);
+      return {role:node.getAttribute('role'),radius:style.borderTopLeftRadius,
+        background:style.backgroundImage,zIndex:style.zIndex};
+    });
+    assert.equal(tooltipVisual.role,'tooltip');
+    assert.equal(tooltipVisual.radius,'11px');
+    assert.ok(tooltipVisual.background.includes('linear-gradient'),
+      'The global tooltip should use the shared layered navy surface');
+    assert.equal(tooltipVisual.zIndex,'2147483000',
+      'The tooltip portal must render above drawers and clipped workspace panels');
+
+    const stopButton=page.locator('#ext_software_stop');
+    assert.equal(await stopButton.getAttribute('title'),null,
+      'Buttons with native title text should be migrated to the shared tooltip');
+    assert.equal(await stopButton.getAttribute('data-stream-tooltip'),
+      'Request software STOP through RUN_LVL. Not a hardware emergency stop.');
+    await stopButton.hover();
+    await page.waitForFunction(()=>document.querySelector('#stream_global_tooltip')
+      ?.textContent.includes('Request software STOP through RUN_LVL'));
+    assert.equal(await page.locator('#stream_global_tooltip .stream-tooltip-text').textContent(),
+      'Request software STOP through RUN_LVL. Not a hardware emergency stop.');
+
+    const selectTool=page.locator('.left-toolbar .tool-button[data-tool="select"]');
+    await selectTool.hover();
+    await page.waitForFunction(()=>document.querySelector('#stream_global_tooltip')
+      ?.textContent.includes('Select / Edit ROI'));
+    assert.equal(await page.locator('#stream_global_tooltip .stream-tooltip-text').textContent(),
+      'Select / Edit ROI · V',
+      'Legacy toolbar tool-tip labels should be routed through the same shared popup');
+
+    await page.evaluate(()=>{
+      document.getElementById('ext_software_stop').setAttribute('title','Dynamic tooltip update test');
+    });
+    await page.waitForFunction(()=>{
+      const button=document.getElementById('ext_software_stop');
+      return button.getAttribute('title')===null
+        &&button.dataset.streamTooltip==='Dynamic tooltip update test';
+    });
 
     await page.setViewportSize({width:1024,height:681});
     const pointerRailStyle=await page.locator('.left-toolbar').evaluate(toolbar=>({

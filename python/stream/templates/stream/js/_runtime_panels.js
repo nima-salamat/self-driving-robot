@@ -12,7 +12,8 @@ function setRobotMotionStatus(message){
   const tooltip=$('ext_safety_tooltip');
   if(tooltip){
     tooltip.dataset.fullStatus=text;
-    tooltip.title=text;
+    tooltip.dataset.streamTooltip=text;
+    tooltip.removeAttribute('title');
   }
 }
 

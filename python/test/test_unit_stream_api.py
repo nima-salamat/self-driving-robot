@@ -3086,6 +3086,25 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('aria-label="Open Event Console" aria-pressed="false"', toolbar)
         self.assertIn('id="frame_mode" class="small status-line" hidden></div>', template)
 
+    def test_project_uses_one_custom_tooltip_system(self):
+        stream_dir = PYTHON_ROOT / "stream"
+        tooltip_js = (stream_dir / "static" / "stream-tooltips.js").read_text(encoding="utf-8")
+        tooltip_css = (stream_dir / "static" / "css" / "stream-tooltips.css").read_text(encoding="utf-8")
+        manifest = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        scripts = (stream_dir / "templates" / "stream" / "partials" / "_scripts.html").read_text(encoding="utf-8")
+        simulator = (stream_dir / "templates" / "simulator_editor.html").read_text(encoding="utf-8")
+        runtime_panels = (stream_dir / "templates" / "stream" / "js" / "_runtime_panels.js").read_text(encoding="utf-8")
+
+        self.assertIn('css/stream-tooltips.css', manifest)
+        self.assertIn("filename='stream-tooltips.js'", scripts)
+        self.assertIn("filename='stream-tooltips.js'", simulator)
+        for behavior in ("MutationObserver", "pointerover", "focusin", "aria-describedby", "aria-description"):
+            self.assertIn(behavior, tooltip_js)
+        self.assertIn("stream-global-tooltip", tooltip_css)
+        self.assertIn("linear-gradient", tooltip_css)
+        self.assertIn("data-stream-tooltip=text", runtime_panels)
+        self.assertIn("removeAttribute('title')", runtime_panels)
+
 
     def test_header_controls_stay_left_while_panel_toggle_is_pinned_right(self):
         stream_dir = PYTHON_ROOT / "stream"

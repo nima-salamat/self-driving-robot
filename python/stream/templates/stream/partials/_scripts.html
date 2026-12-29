@@ -1,5 +1,6 @@
 {% if auth_enabled %}<script src="{{ url_for('static', filename='stream-auth.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='stream-ui.js') }}"></script>
+<script src="{{ url_for('static', filename='stream-tooltips.js') }}"></script>
 <script src="{{ url_for('static', filename='stream-selects.js') }}"></script>
 {% for filename in ['stream-state.js', 'stream-core.js', 'stream-camera.js', 'stream-overlays.js', 'stream-controls.js', 'stream-runtime.js'] %}
 <script src="{{ url_for('static', filename=filename) }}"></script>
