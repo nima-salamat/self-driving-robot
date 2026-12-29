@@ -117,7 +117,10 @@ async function waitForServer(child){
         resumeDisplay:getComputedStyle(document.querySelector('#ext_software_resume')).display,
         motionTextDisplay:getComputedStyle(document.querySelector('#ext_safety_state')).display,
         motionTooltipDisplay:getComputedStyle(document.querySelector('#ext_safety_tooltip')).display,
-        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width
+        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width,
+        toolbarRect:toolbar.getBoundingClientRect().toJSON(),
+        safetyRect:document.querySelector('.editor-safety-controls').getBoundingClientRect().toJSON(),
+        panelRect:document.querySelector('#toggle_dock_btn').getBoundingClientRect().toJSON()
       };
     });
     assert.ok(compactTrack.contentWidth<=520,'The compact test card must cross the measured toolbar-width breakpoint: '+JSON.stringify(compactTrack));
