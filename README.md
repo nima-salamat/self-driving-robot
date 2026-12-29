@@ -8,11 +8,9 @@ A small autonomous-robot platform built with Python, Arduino, and computer visio
 
 ## Screenshots
 
-A dashboard screenshot can be added here when ready.
 
-<!-- Save the image as docs/images/dashboard.png, then uncomment:
 ![Stream dashboard](docs/images/dashboard.png)
--->
+
 
 ## Features
 
