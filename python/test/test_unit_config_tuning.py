@@ -64,6 +64,18 @@ class ConfigTuningTests(unittest.TestCase):
                     config.LANE_LOSS_RECOVERY_MAX_DURATION_S,
                 )
 
+    def test_sign_detector_threshold_defaults_are_json_backed_per_mode(self):
+        for config, filename in (
+            (config_city, "city.json"),
+            (config_race, "race.json"),
+        ):
+            saved = json.loads((PYTHON_ROOT / filename).read_text(encoding="utf-8"))
+            with self.subTest(mode=config.MODE):
+                self.assertEqual(config.YOLO_CONFIDENCE_THRESHOLD, 0.2)
+                self.assertEqual(config.SVM_REJECTION_THRESHOLD, 1.0)
+                self.assertEqual(saved["YOLO_CONFIDENCE_THRESHOLD"], 0.2)
+                self.assertEqual(saved["SVM_REJECTION_THRESHOLD"], 1.0)
+
     def test_default_sequences_are_valid_for_each_mode(self):
         city_sequences = (
             config_city.OBSTACLE_LANE_LEFT_SEQUENCE,

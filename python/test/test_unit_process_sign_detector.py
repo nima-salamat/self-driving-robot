@@ -29,10 +29,14 @@ class _FakeSvmSignDetector:
     def set_temporal_tracking_enabled(self, enabled):
         self.temporal_tracking_enabled = bool(enabled)
 
-    def process_frame(self, original_image, debug_frame=None, **_kwargs):
+    def process_frame(
+        self, original_image, debug_frame=None,
+        svm_rejection_threshold=None, **_kwargs
+    ):
         return {
             "text": "STOP",
             "temporal_tracking_enabled": self.temporal_tracking_enabled,
+            "svm_rejection_threshold": svm_rejection_threshold,
         }
 
 
@@ -187,6 +191,29 @@ class ProcessSignDetectorTests(unittest.TestCase):
             self.assertIsNotNone(result)
             self.assertEqual(result[0], fresh)
             self.assertEqual(result[1]["text"], "9")
+        finally:
+            detector.close()
+
+    def test_svm_rejection_threshold_reaches_process_worker(self):
+        detector = ProcessSignDetector(
+            "svm", detector_factory=_FakeSvmSignDetector
+        )
+        try:
+            request_id = detector.submit(
+                np.zeros((16, 20, 3), dtype=np.uint8),
+                svm_rejection_threshold=0.65,
+                frame_captured_at=time.monotonic(),
+            )
+            self.assertIsNotNone(request_id)
+            deadline = time.monotonic() + 5.0
+            result = None
+            while time.monotonic() < deadline:
+                result = detector.latest()
+                if result is not None and result[0] == request_id:
+                    break
+                time.sleep(0.01)
+            self.assertIsNotNone(result)
+            self.assertEqual(result[1]["svm_rejection_threshold"], 0.65)
         finally:
             detector.close()
 

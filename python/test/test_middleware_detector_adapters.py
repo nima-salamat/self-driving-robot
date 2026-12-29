@@ -95,7 +95,8 @@ class FakeSignWorker:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        target_sign_types=None, frame_captured_at=None,
+        svm_rejection_threshold=None, target_sign_types=None,
+        frame_captured_at=None,
     ):
         if self.closed or self.paused or not self.requests_enabled:
             return None
@@ -110,6 +111,7 @@ class FakeSignWorker:
                 "coordinate": [(1, 2), (9, 10)],
                 "debug_frame": debug_frame,
                 "threshold": confidence_threshold,
+                "svm_rejection_threshold": svm_rejection_threshold,
                 "target_sign_types": target_sign_types,
             },
             now,
@@ -635,6 +637,7 @@ class DetectorAdapterTests(unittest.TestCase):
             frame,
             frame_captured_at=time.monotonic(),
             source_frame_key=frame_key,
+            svm_rejection_threshold=0.7,
         )
         result = pipeline.sign_client.latest()
 
@@ -642,6 +645,7 @@ class DetectorAdapterTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result[0], request_id)
         self.assertEqual(result[1]["text"], "STOP")
+        self.assertEqual(result[1]["svm_rejection_threshold"], 0.7)
         self.assertEqual(
             pipeline.sign_client.source_frame_key_for_request(request_id),
             frame_key.as_dict(),

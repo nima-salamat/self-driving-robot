@@ -492,6 +492,54 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(persisted["SPEED"], 184)
         self.assertEqual(persisted["HARDCODE_SPEED"], 205)
 
+    def test_sign_detector_thresholds_are_independent_live_and_persisted(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        client = WebStreamer(config).app.test_client()
+
+        defaults = client.get("/get_advanced").get_json()["advanced"]
+        self.assertEqual(defaults["YOLO_CONFIDENCE_THRESHOLD"], 0.2)
+        self.assertEqual(defaults["SVM_REJECTION_THRESHOLD"], 1.0)
+
+        response = client.post(
+            "/set_advanced",
+            json={
+                "YOLO_CONFIDENCE_THRESHOLD": 0.67,
+                "SVM_REJECTION_THRESHOLD": 0.75,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(config.YOLO_CONFIDENCE_THRESHOLD, 0.67)
+        self.assertEqual(config.SVM_REJECTION_THRESHOLD, 0.75)
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted["YOLO_CONFIDENCE_THRESHOLD"], 0.67)
+        self.assertEqual(persisted["SVM_REJECTION_THRESHOLD"], 0.75)
+
+        invalid_yolo = client.post(
+            "/set_advanced", json={"YOLO_CONFIDENCE_THRESHOLD": 1.01}
+        )
+        self.assertEqual(invalid_yolo.status_code, 400)
+        self.assertEqual(config.YOLO_CONFIDENCE_THRESHOLD, 0.67)
+        invalid_svm = client.post(
+            "/set_advanced", json={"SVM_REJECTION_THRESHOLD": 2.01}
+        )
+        self.assertEqual(invalid_svm.status_code, 400)
+        self.assertEqual(config.SVM_REJECTION_THRESHOLD, 0.75)
+
+        template = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_signs.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn('id="yolo_confidence_threshold"', template)
+        self.assertIn('id="svm_rejection_threshold"', template)
+        workbench = (
+            PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("payload.YOLO_CONFIDENCE_THRESHOLD", workbench)
+        self.assertIn("payload.SVM_REJECTION_THRESHOLD", workbench)
+
     def test_lane_loss_pulse_recovery_settings_are_stopped_only_and_bounded(self):
         config = self.make_config()
         config.STREAM_ALLOW_CONTROL = True
