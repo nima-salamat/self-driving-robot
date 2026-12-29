@@ -8,9 +8,11 @@ A Python- and Arduino-based autonomous robot project with computer vision, physi
 
 ## Screenshots
 
+<!-- Add the dashboard image as docs/images/dashboard.png, then uncomment:
+![City and Race dashboard](docs/images/dashboard.png)
+-->
 
-![Stream dashboard](docs/images/dashboard.png)
-
+The **City and Race control panel** lets you edit camera regions of interest (ROIs), tune lane-detection parameters, adjust other runtime settings, and monitor the live stream and diagnostics.
 
 ## Features
 
