@@ -120,6 +120,7 @@ async function waitForServer(child){
     await page.setViewportSize({width:1365,height:900});
 
     await page.setViewportSize({width:1024,height:681});
+    await page.evaluate(()=>document.documentElement.style.setProperty('--landscape-console-height','120px'));
     await page.locator('#console_toggle_btn').click();
     await page.waitForFunction(()=>document.querySelector('#bottom_console')?.classList.contains('console-open'));
     await page.evaluate(()=>document.querySelector('#bottom_console').style.setProperty('--console-resize-height','220px'));
@@ -161,6 +162,7 @@ async function waitForServer(child){
       'The final quick-access tool must remain inside its scroll frame after scrolling: '+JSON.stringify(lastQuickTool));
     await page.locator('#console_toggle_btn').click();
     await page.waitForFunction(()=>!document.querySelector('#bottom_console')?.classList.contains('console-open'));
+    await page.evaluate(()=>document.documentElement.style.removeProperty('--landscape-console-height'));
 
     await page.setViewportSize({width:240,height:240});
     const watchButtons=await page.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>({

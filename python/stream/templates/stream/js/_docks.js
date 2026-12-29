@@ -88,7 +88,9 @@ function initializeConsoleResize(){
   const compactHorizontalToolbar=window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)');
   function syncQuickToolbarHeight(){
     if(!quickToolbar)return;
-    if(!landscapeToolbarLayout.matches||compactHorizontalToolbar.matches||!isOpen()){
+    const verticalToolbar=getComputedStyle(quickToolbar).flexDirection==='column';
+    const consoleOverlaysWorkspace=getComputedStyle(consoleDock).position==='absolute';
+    if(!verticalToolbar||!consoleOverlaysWorkspace||!isOpen()){
       quickToolbar.style.removeProperty('--quick-toolbar-available-height');
       return;
     }

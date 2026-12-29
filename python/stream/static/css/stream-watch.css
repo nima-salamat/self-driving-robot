@@ -310,3 +310,41 @@
     min-height: 56px !important;
   }
 }
+
+
+/* Compact vertical quick-access rails must clip and scroll their children.
+   This applies to touch tablets as well as desktops; the horizontal short-height
+   desktop layout below keeps its intentional left-to-right scroll direction. */
+@media (min-width: 721px) {
+  .workspace-main > .left-toolbar {
+    box-sizing: border-box !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain !important;
+    scrollbar-width: thin !important;
+  }
+  .workspace-main > .left-toolbar > * {
+    flex-shrink: 0 !important;
+  }
+}
+@media (min-width: 721px) and (max-height: 680px) and (hover: hover) {
+  .workspace-main > .left-toolbar {
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain !important;
+  }
+}
+@media (max-width: 720px) and (orientation: landscape) and (max-height: 820px) {
+  .workspace-main > .left-toolbar {
+    box-sizing: border-box !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .workspace-main > .left-toolbar > * {
+    flex-shrink: 0 !important;
+  }
+}
