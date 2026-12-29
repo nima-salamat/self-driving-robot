@@ -2174,7 +2174,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
             store = SignDatasetStore(root)
             rng = np.random.default_rng(2026)
 
-            for class_id in (0, 1):
+            for class_id in (0, 1, 4):
                 for frame_sequence in range(8):
                     image = np.zeros((40, 40, 3), dtype=np.uint8)
                     if class_id == 1:
@@ -2185,6 +2185,14 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
                         )
                         cv2.fillPoly(image, [points], (0, 0, 225))
                         cv2.rectangle(image, (8, 17), (32, 23), (245, 245, 245), -1)
+                    elif class_id == 4:
+                        image[:] = (24, 24, 24)
+                        straight_arrow = np.asarray(
+                            [[20, 3], [31, 15], [24, 15], [24, 35],
+                             [16, 35], [16, 15], [9, 15]],
+                            dtype=np.int32,
+                        )
+                        cv2.fillPoly(image, [straight_arrow], (245, 245, 245))
                     else:
                         image[:] = (35, 75, 120)
                         cv2.rectangle(image, (3, 5), (18, 30), (15, 25, 235), -1)
@@ -2205,6 +2213,7 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
                 retrain=True,
                 dataset_path=root,
                 model_file=model_file,
+                directional_rotation_augmentation=True,
             )
             self.assertIsNotNone(trained)
             self.assertTrue(model_file.is_file())
@@ -2225,8 +2234,17 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
                 24,
             )
             self.assertTrue(metadata["open_set_rejection"]["fingerprint"])
-            self.assertEqual(report["validation_groups"], 4)
-            self.assertEqual(report["training_groups"], 12)
+            self.assertTrue(metadata["directional_rotation_augmentation"]["enabled"])
+            self.assertEqual(
+                set(metadata["open_set_rejection"]["class_counts"]),
+                {"0", "1", "2", "3", "4"},
+            )
+            self.assertEqual(
+                report["directional_rotation_augmentation"]["generated_samples"],
+                16,
+            )
+            self.assertEqual(report["validation_groups"], 6)
+            self.assertEqual(report["training_groups"], 18)
             self.assertIn("open_set", report)
 
             detector = TrafficSignDetector(model_path=model_file)
