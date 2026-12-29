@@ -197,18 +197,7 @@ document.getElementById('clear_selection').addEventListener('click',()=>{select.
 const stopAllBtn = document.getElementById('stop_all_btn');
 function setDashboardRequestsActive(enabled, options) {
     const settings = options || {};
-    const wasActive = !!syncActive;
     syncActive = !!enabled;
-    if(syncActive && !wasActive) {
-        // A manual pause stops all probes. Clear the old result and bypass any
-        // pre-pause retry delay so resume performs a fresh connection check.
-        dashboardApiOnline = true;
-        dashboardApiFailureCount = 0;
-        dashboardApiRetryAt = 0;
-        dashboardApiProbeInFlight = false;
-        dashboardApiLastSuccessAt = 0;
-    }
-    updateDashboardConnectionBadge();
     if (!syncActive) {
         clearInterval(fetchFrameTimer);fetchFrameTimer = null;
         clearInterval(valUpdateTimer);valUpdateTimer = null;

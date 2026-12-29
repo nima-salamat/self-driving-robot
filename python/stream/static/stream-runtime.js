@@ -678,6 +678,10 @@ noteWorkspaceEvent('info','Workspace initialized; middle mouse pans and wheel zo
 
 function initApp(){
     setupCadWorkspace();
+    updateDashboardConnectionBadge();
+    if(!dashboardConnectionStatusTimer) {
+        dashboardConnectionStatusTimer = setInterval(updateDashboardConnectionBadge, 1000);
+    }
     updateInputsFromValues();
     loadModeFeatures(); 
     document.getElementById('vis_rl').checked = ui.visible.RL;

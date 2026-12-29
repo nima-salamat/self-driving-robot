@@ -16,16 +16,6 @@
 .menu-live[data-mode="city"]{border-color:rgba(72,187,154,.35);color:#9ae6c5}
 .menu-live[data-mode="race"]{border-color:rgba(246,180,90,.38);color:#f5d09b}
 .mode-live-dot{width:6px;height:6px;border-radius:50%;background:#56d39a;box-shadow:0 0 0 3px rgba(86,211,154,.13)}
-/* This badge reports dashboard API reachability, not the robot's motion state. */
-.menu-live[data-connection-state="online"]{border-color:rgba(72,187,154,.48);color:#9ae6c5}
-.menu-live[data-connection-state="checking"],
-.menu-live[data-connection-state="stale"]{border-color:rgba(232,173,76,.48);color:#f3cc83}
-.menu-live[data-connection-state="offline"]{border-color:rgba(239,93,105,.55);color:#ffabb2}
-.menu-live[data-connection-state="paused"]{border-color:rgba(129,149,169,.35);color:#aab8c6}
-.menu-live[data-connection-state="checking"] .mode-live-dot,
-.menu-live[data-connection-state="stale"] .mode-live-dot{background:#e8ad4c;box-shadow:0 0 0 3px rgba(232,173,76,.15)}
-.menu-live[data-connection-state="offline"] .mode-live-dot{background:#ef6571;box-shadow:0 0 0 3px rgba(239,101,113,.16)}
-.menu-live[data-connection-state="paused"] .mode-live-dot{background:#8195a9;box-shadow:0 0 0 3px rgba(129,149,169,.14)}
 .toast{display:flex;align-items:flex-start;gap:10px;right:16px;bottom:16px;max-width:min(440px,calc(100vw - 32px));padding:12px 15px;border-radius:10px;border:1px solid var(--border);background:rgba(13,23,35,.97);color:var(--txt);box-shadow:0 14px 42px rgba(0,0,0,.42);backdrop-filter:blur(14px);z-index:120000;font-size:12px;line-height:1.55;opacity:1;transform:translateY(0);transition:opacity .16s ease,transform .16s ease}
 .toast[data-visible="false"]{opacity:0;transform:translateY(8px);pointer-events:none}
 .toast[data-tone="success"]{border-left:3px solid #45c98b}
