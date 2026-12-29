@@ -317,6 +317,7 @@ function initializeEditorToolbarResponsive(){
 
   function measureLayout(){
     frame=0;
+    const wasOpenBeforeMeasure=menu.open;
     const width=toolbar.getBoundingClientRect().width;
     if(!Number.isFinite(width)||width<=0)return;
 
@@ -336,11 +337,10 @@ function initializeEditorToolbarResponsive(){
     toolbar.dataset.toolbarLayout=selected;
     toolbar.dataset.toolbarWidth=String(Math.round(toolbar.getBoundingClientRect().width));
     if(selected==='overflow'){
-      /* Preserve an already-open menu through harmless observer callbacks, but
-         never open the popover automatically on first entering overflow mode. */
-      if(currentLayout!=='overflow')setExpanded(false);
-      else trigger.setAttribute('aria-expanded',menu.open?'true':'false');
-      if(menu.open)positionPopover();
+      /* Candidate layouts are measured with the disclosure temporarily open.
+         Restore exactly the state the user had before measurement. */
+      setExpanded(wasOpenBeforeMeasure);
+      if(wasOpenBeforeMeasure)positionPopover();
     }else{
       setExpanded(true);
       clearPopoverPosition();
