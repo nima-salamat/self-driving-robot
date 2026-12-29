@@ -33,6 +33,55 @@ class _DebugPreferenceDetector:
 
 
 class AsyncSignDetectorShutdownTests(unittest.TestCase):
+    def test_worker_forwards_yolo_and_svm_thresholds_to_thread_detector(self):
+        class OptionRecordingDetector:
+            def __init__(self):
+                self.options = []
+                self.changed = threading.Condition()
+
+            def process_frame(
+                self, frame, debug_frame=None, confidence_threshold=None,
+                svm_rejection_threshold=None, target_sign_types=None,
+            ):
+                with self.changed:
+                    self.options.append((
+                        confidence_threshold,
+                        svm_rejection_threshold,
+                        target_sign_types,
+                    ))
+                    self.changed.notify_all()
+                return {"text": "STOP"}
+
+        detector_impl = OptionRecordingDetector()
+        worker = AsyncSignDetector(detector_impl)
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        try:
+            yolo_id = worker.submit(frame, confidence_threshold=0.43)
+            self.assertIsNotNone(yolo_id)
+            with detector_impl.changed:
+                self.assertTrue(
+                    detector_impl.changed.wait_for(
+                        lambda: len(detector_impl.options) >= 1, timeout=1.0
+                    )
+                )
+
+            svm_id = worker.submit(frame, svm_rejection_threshold=0.8)
+            self.assertIsNotNone(svm_id)
+            with detector_impl.changed:
+                self.assertTrue(
+                    detector_impl.changed.wait_for(
+                        lambda: len(detector_impl.options) >= 2, timeout=1.0
+                    )
+                )
+
+            self.assertEqual(
+                detector_impl.options,
+                [(0.43, None, None), (None, 0.8, None)],
+            )
+        finally:
+            self.assertTrue(worker.close(timeout_s=1.0))
+
+
     def test_debug_overlay_preference_is_applied_per_worker_request(self):
         detector_impl = _DebugPreferenceDetector()
         worker = AsyncSignDetector(detector_impl)
