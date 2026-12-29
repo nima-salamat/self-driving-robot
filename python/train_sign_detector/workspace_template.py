@@ -337,6 +337,7 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .test-candidate-row{display:grid;grid-template-columns:46px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:rgba(148,163,184,.045);font-size:9px}
 .test-candidate-row.accepted{border-left:2px solid var(--green)}
 .test-candidate-row.rejected{border-left:2px solid var(--amber)}
+.test-candidate-row.suppressed{border-left:2px solid #94a3b8}
 .test-candidate-thumb{width:44px;height:40px;object-fit:contain;background:rgba(0,0,0,.24);border-radius:5px;border:1px solid var(--line)}
 .test-candidate-main{min-width:0;display:grid;gap:2px}
 .test-candidate-main strong{font-size:9px;color:var(--text);overflow-wrap:anywhere}
@@ -605,11 +606,12 @@ function renderTestCandidateDiagnostics(test){
  const visibleCandidates=hideRejected?candidates.filter(candidate=>!!candidate.accepted):candidates;
  const total=Number(test.candidate_count||candidates.length);
  const rejected=Number(test.rejected_count||0);
- const accepted=Math.max(0,total-rejected);
+ const suppressed=Number(test.suppressed_count||candidates.filter(candidate=>candidate.suppressed_by_error_container).length);
+ const accepted=Math.max(0,total-rejected-suppressed);
  const gate=test.rejection_enabled?"open-set gate active":"open-set gate unavailable · retrain required";
  $("test_diagnostics_summary").textContent=hideRejected
-  ?total+" candidates · "+accepted+" accepted · hidden from debug · "+gate
-  :total+" candidates · "+accepted+" accepted · "+rejected+" rejected · "+gate;
+  ?total+" candidates · "+accepted+" accepted · "+suppressed+" inside ERROR · "+(rejected+suppressed)+" hidden · "+gate
+  :total+" candidates · "+accepted+" accepted · "+rejected+" rejected · "+suppressed+" inside ERROR · "+gate;
  if(!candidates.length){
   list.innerHTML='<div class="test-candidate-empty">No colour candidates in this frame. Red/blue proposal mask is empty.</div>';
   return;
@@ -617,7 +619,7 @@ function renderTestCandidateDiagnostics(test){
  if(!visibleCandidates.length){
   list.innerHTML='<div class="test-candidate-empty">'+
    (hideRejected
-    ?rejected+" candidate(s) hidden. Turn off the filter to inspect or save them."
+    ?(rejected+suppressed)+" candidate(s) hidden. Turn off the filter to inspect them."
     :"No candidates to display.")+
    '</div>';
   return;
@@ -640,11 +642,14 @@ function renderTestCandidateDiagnostics(test){
   const saturation=Number(candidate.mean_saturation||0).toFixed(0);
   const value=Number(candidate.mean_value||0).toFixed(0);
   const acceptedFlag=!!candidate.accepted;
+  const suppressed=!!candidate.suppressed_by_error_container;
+  const rowState=acceptedFlag?"accepted":(suppressed?"suppressed":"rejected");
+  const rowLabel=acceptedFlag?"ACCEPT ": (suppressed?"SUPPRESSED ":"REJECT ");
   const canSave=Number(candidate.predicted_label||0)>0;
   const saved=!!candidate.saved_as_error;
-  return '<div class="test-candidate-row '+(acceptedFlag?"accepted":"rejected")+'">'+
+  return '<div class="test-candidate-row '+rowState+'">'+
    '<img class="test-candidate-thumb" loading="lazy" src="/api/test/candidate/'+sequence+'/'+index+'.jpg" alt="Candidate crop '+index+'">'+
-   '<div class="test-candidate-main"><strong>#'+index+' · '+(acceptedFlag?"ACCEPT ":"REJECT ")+label+
+   '<div class="test-candidate-main"><strong>#'+index+' · '+rowLabel+label+
    ' · '+color+' · area '+Math.round(area)+'</strong><small>'+reason+nearest+ratio+
    ' · shape AR/solidity/fill '+aspect+'/'+solidity+'/'+fill+' · red '+red+'% / blue '+blue+'% · S '+saturation+' V '+value+'</small></div>'+
    (canSave?'<button type="button" class="test-candidate-action" data-save-negative="'+index+
@@ -1480,6 +1485,7 @@ async function refreshTestStatus(){
   if(testMode){
    const labels=(test.detections||[]).map(item=>item.label).filter(Boolean);
    $("test_summary").innerHTML="Test <b>"+Number(test.detection_count||0)+" accepted · "+
+    Number(test.suppressed_count||0)+" inside ERROR · "+
     (test.hide_reject_error?"candidates hidden":Number(test.rejected_count||0)+" rejected")+"</b>";
    const gateStatus=test.rejection_enabled
     ?"Open-set rejection is active. "
