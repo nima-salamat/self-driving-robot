@@ -288,6 +288,7 @@ function initializeEditorToolbarResponsive(){
   }
   window.addEventListener('scroll',positionPopover,true);
   menu.addEventListener('toggle',function(){
+    trigger.setAttribute('aria-expanded',menu.open?'true':'false');
     if(menu.open)window.requestAnimationFrame(positionPopover);
     else{
       popover.style.removeProperty('left');
@@ -308,6 +309,7 @@ function initializeEditorToolbarResponsive(){
     menu.open=false;
     trigger.focus({preventScroll:true});
   },true);
+  trigger.setAttribute('aria-expanded',menu.open?'true':'false');
   measureLayout();
 }
 
