@@ -1326,8 +1326,8 @@ class SignDetectionNode(Node):
 
     def submit_frame(
         self, frame, debug_frame=None, confidence_threshold=None,
-        svm_rejection_threshold=None, target_sign_types=None,
-        frame_captured_at=None,
+        target_sign_types=None, frame_captured_at=None,
+        svm_rejection_threshold=None,
     ):
         """Submit to the async sign worker without waiting for Executor dispatch.
 
@@ -1823,8 +1823,8 @@ class SignDetectionClient:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        svm_rejection_threshold=None, target_sign_types=None,
-        frame_captured_at=None, source_frame_key=None,
+        target_sign_types=None, frame_captured_at=None, source_frame_key=None,
+        svm_rejection_threshold=None,
     ):
         if frame is None:
             return None

@@ -348,8 +348,8 @@ class ProcessSignDetector:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        svm_rejection_threshold=None, target_sign_types=None,
-        frame_captured_at=None,
+        target_sign_types=None, frame_captured_at=None,
+        svm_rejection_threshold=None,
     ):
         if frame is None or self._closed:
             return None

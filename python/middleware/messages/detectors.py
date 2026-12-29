@@ -218,10 +218,10 @@ class SignDetectionCommand:
     frame: object = field(default=None, repr=False, compare=False)
     debug_frame: object = field(default=None, repr=False, compare=False)
     confidence_threshold: float | None = None
-    svm_rejection_threshold: float | None = None
     target_sign_types: tuple | None = None
     frame_captured_at: float | None = None
     max_age_s: float | None = None
+    svm_rejection_threshold: float | None = None
 
     def __post_init__(self):
         if not isinstance(self.header, MessageHeader):
