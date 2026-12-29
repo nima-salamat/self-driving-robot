@@ -150,7 +150,8 @@ def _sign_worker(method, detector_factory, intra_op_num_threads,
                     idle_event.clear()
                     (
                         request_id, request_generation, frame_shape, submitted_at,
-                        frame_captured_at, confidence_threshold, target_sign_types,
+                        frame_captured_at, confidence_threshold,
+                        svm_rejection_threshold, target_sign_types,
                     ) = request
 
                     request_is_current = (
@@ -186,7 +187,10 @@ def _sign_worker(method, detector_factory, intra_op_num_threads,
             started = time.monotonic()
             try:
                 if str(method).lower() == "svm":
-                    result = detector.process_frame(frame, debug_frame=None)
+                    options = {}
+                    if svm_rejection_threshold is not None:
+                        options["svm_rejection_threshold"] = svm_rejection_threshold
+                    result = detector.process_frame(frame, debug_frame=None, **options)
                 else:
                     options = {}
                     if confidence_threshold is not None:
@@ -342,8 +346,11 @@ class ProcessSignDetector:
             self.method, self.intra_op_num_threads,
         )
 
-    def submit(self, frame, debug_frame=None, confidence_threshold=None,
-               target_sign_types=None, frame_captured_at=None):
+    def submit(
+        self, frame, debug_frame=None, confidence_threshold=None,
+        svm_rejection_threshold=None, target_sign_types=None,
+        frame_captured_at=None,
+    ):
         if frame is None or self._closed:
             return None
         if self._paused.is_set() or not self._requests_enabled.is_set() or self._stop.is_set():
@@ -399,6 +406,7 @@ class ProcessSignDetector:
                     submitted_at,
                     frame_captured_at,
                     confidence_threshold,
+                    svm_rejection_threshold,
                     tuple(target_sign_types) if target_sign_types is not None else None,
                 )
                 self._idle.clear()

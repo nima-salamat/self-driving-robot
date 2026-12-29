@@ -800,6 +800,7 @@ class TrafficSignDetector:
         debug_frame=None,
         confidence_threshold=None,
         target_sign_types=None,
+        svm_rejection_threshold=None,
     ):
         """Classify proposals, reject novelties, and optionally confirm tracks.
 
@@ -887,7 +888,15 @@ class TrafficSignDetector:
             )
 
             if getattr(self, "rejection_enabled", False) and features is not None:
-                decision = classify_with_envelope(features, raw_label, self.rejection_calibration)
+                decision = classify_with_envelope(
+                    features,
+                    raw_label,
+                    self.rejection_calibration,
+                    threshold_multiplier=(
+                        1.0 if svm_rejection_threshold is None
+                        else svm_rejection_threshold
+                    ),
+                )
             else:
                 decision = {
                     "accepted": raw_label > 0, "reason": "calibration_unavailable",

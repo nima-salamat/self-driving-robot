@@ -158,8 +158,23 @@ def _decision_result(accepted, reason, nearest_label=None, distance=None, thresh
     }
 
 
-def classify_with_envelope(feature, predicted_label, calibration):
-    """Return a reject/accept decision and transparent novelty diagnostics."""
+def classify_with_envelope(
+    feature, predicted_label, calibration, *, threshold_multiplier=1.0
+):
+    """Return a reject/accept decision and transparent novelty diagnostics.
+
+    The multiplier scales the learned per-class distance envelope. Values below
+    1.0 are stricter; values above 1.0 are more permissive. It is not a
+    probability or confidence score.
+    """
+    if isinstance(threshold_multiplier, bool):
+        raise ValueError("threshold_multiplier must be a positive finite number")
+    try:
+        threshold_multiplier = float(threshold_multiplier)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("threshold_multiplier must be a positive finite number") from None
+    if not np.isfinite(threshold_multiplier) or threshold_multiplier <= 0:
+        raise ValueError("threshold_multiplier must be a positive finite number")
     if not calibration:
         return _decision_result(True, "calibration_unavailable")
     algorithm = calibration.get("algorithm")
@@ -204,6 +219,8 @@ def classify_with_envelope(feature, predicted_label, calibration):
         threshold = None
     if threshold is not None and (not np.isfinite(threshold) or threshold <= 0):
         threshold = None
+    if threshold is not None:
+        threshold *= threshold_multiplier
     predicted_distance = class_scores.get(predicted_label)
 
     if predicted_distance is None or threshold is None:

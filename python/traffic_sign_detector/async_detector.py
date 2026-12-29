@@ -40,7 +40,7 @@ class AsyncSignDetector:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        target_sign_types=None,
+        svm_rejection_threshold=None, target_sign_types=None,
         frame_captured_at=None,
     ):
         if frame is None:
@@ -60,7 +60,8 @@ class AsyncSignDetector:
             self._last_submit_at = submitted_at
             request = (
                 request_id, frame, debug_frame, submitted_at,
-                confidence_threshold, target_sign_types, frame_captured_at,
+                confidence_threshold, svm_rejection_threshold,
+                target_sign_types, frame_captured_at,
             )
             try:
                 self._requests.put_nowait(request)
@@ -145,7 +146,7 @@ class AsyncSignDetector:
         while not self._stop.is_set():
             try:
                 (request_id, frame, debug_frame, submitted_at,
-                 confidence_threshold, target_sign_types,
+                 confidence_threshold, svm_rejection_threshold, target_sign_types,
                  frame_captured_at) = self._requests.get(timeout=0.1)
             except queue.Empty:
                 continue
@@ -172,12 +173,18 @@ class AsyncSignDetector:
                 if callable(overlay_setter):
                     overlay_setter(hide_rejected=hide_rejected_debug)
 
-                if confidence_threshold is None and target_sign_types is None:
+                if (
+                    confidence_threshold is None
+                    and svm_rejection_threshold is None
+                    and target_sign_types is None
+                ):
                     result = self.detector.process_frame(frame, debug_frame=debug_frame)
                 else:
                     options = {}
                     if confidence_threshold is not None:
                         options["confidence_threshold"] = confidence_threshold
+                    if svm_rejection_threshold is not None:
+                        options["svm_rejection_threshold"] = svm_rejection_threshold
                     if target_sign_types is not None:
                         options["target_sign_types"] = target_sign_types
                     result = self.detector.process_frame(
