@@ -671,28 +671,41 @@ label.settings-check.settings-field-modified::after{top:13px}
 }
 
 /* Settings Center control sizing.
-   Text, numeric and select controls share one comfortable 430px maximum width.
-   Checkbox options use the same width as a field row, while the actual checkbox
-   remains a compact, accessible square control. Scoped only to File > Settings. */
-#stream_settings_center .robot-settings-fields > .settings-field-shell:has(.robot-settings-field select),
-#stream_settings_center .robot-settings-fields > .robot-settings-field:has(select) {
-  grid-column: 1 / -1;
-  width: 100% !important;
+   Constrain the generated field shell itself, not just the native control.
+   The dropdown shell must not span both grid columns: all controls share the
+   same 430px maximum field width, while narrow columns shrink naturally. */
+#stream_settings_center .robot-settings-fields > .settings-field-shell:not(.is-check-field) {
+  box-sizing: border-box !important;
+  grid-column: auto !important;
+  justify-self: start !important;
+  width: min(100%, 430px) !important;
   min-width: 0 !important;
+  max-width: 430px !important;
+  flex: 0 1 430px !important;
 }
 
+#stream_settings_center .robot-settings-fields > .settings-field-shell:has(> .robot-settings-field select) {
+  grid-column: auto !important;
+  justify-self: start !important;
+  width: min(100%, 430px) !important;
+  max-width: 430px !important;
+}
+
+#stream_settings_center .settings-field-shell > .robot-settings-field {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+#stream_settings_center .robot-settings-field input:not([type="checkbox"]),
 #stream_settings_center .robot-settings-field select,
-#stream_settings_center .robot-settings-field input[type="text"],
-#stream_settings_center .robot-settings-field input[type="search"],
-#stream_settings_center .robot-settings-field input[type="email"],
-#stream_settings_center .robot-settings-field input[type="url"],
-#stream_settings_center .robot-settings-field input:not([type]),
 #stream_settings_center .robot-settings-field textarea {
   display: block !important;
   box-sizing: border-box !important;
-  width: min(100%, 430px) !important;
-  min-width: min(100%, 280px) !important;
-  max-width: 430px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
 }
 
 #stream_settings_center .robot-settings-field select {
@@ -703,11 +716,12 @@ label.settings-check.settings-field-modified::after{top:13px}
   font: 550 12px/1.35 Inter, "Segoe UI", Arial, sans-serif !important;
 }
 
-#stream_settings_center .robot-settings-field input[type="number"] {
-  box-sizing: border-box !important;
-  width: min(100%, 430px) !important;
-  max-width: 430px !important;
-  min-width: min(100%, 280px) !important;
+#stream_settings_center .robot-settings-field input[type="number"],
+#stream_settings_center .robot-settings-field input[type="text"],
+#stream_settings_center .robot-settings-field input[type="search"],
+#stream_settings_center .robot-settings-field input[type="email"],
+#stream_settings_center .robot-settings-field input[type="url"],
+#stream_settings_center .robot-settings-field input:not([type]) {
   height: 38px !important;
   min-height: 38px !important;
   padding: 7px 10px !important;
@@ -728,9 +742,9 @@ label.settings-check.settings-field-modified::after{top:13px}
   display: flex !important;
   align-items: center !important;
   gap: 10px !important;
-  width: min(100%, 430px) !important;
+  width: 100% !important;
   min-width: 0 !important;
-  max-width: 430px !important;
+  max-width: 100% !important;
   min-height: 38px !important;
   margin: 2px 0 10px !important;
   padding: 8px 11px !important;
@@ -754,8 +768,4 @@ label.settings-check.settings-field-modified::after{top:13px}
 
 #stream_settings_center .robot-settings-switches {
   align-items: flex-start !important;
-}
-
-#stream_settings_center .robot-settings-switches > .settings-field-shell.is-check-field {
-  flex: 0 1 430px !important;
 }
