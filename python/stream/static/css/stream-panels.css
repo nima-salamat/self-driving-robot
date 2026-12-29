@@ -314,7 +314,7 @@
   .console-resize-handle { flex-basis: 10px; height: 10px; min-height: 10px; }
 }
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
-  .bottom-console.console-open { max-height: min(42dvh, 200px); }
+  .bottom-console.console-open { max-height: min(62dvh, 360px); }
 }
 
 /* Keep the settings resize grip visible on desktop. This must follow the
