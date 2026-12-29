@@ -497,7 +497,6 @@ async function waitForServer(child){
       'Lane detection select button should fill the expanded shell: '+JSON.stringify(laneDetectorLayout));
     // Change the card track while keeping the viewport fixed. The measured
     // toolbar should move into More only when its own controls no longer fit.
-    const card=page.locator('.container > .card');
     await card.evaluate(node=>node.style.setProperty('width','500px','important'));
     await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='overflow');
     const narrowTrack=await page.evaluate(()=>{
