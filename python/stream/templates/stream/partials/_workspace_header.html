@@ -32,14 +32,16 @@
         <span id="mode_features" class="sr-only" aria-hidden="true"></span>
         <div id="frame_mode" class="small status-line" hidden></div>
       </div>
+          <div class="editor-safety-status" id="ext_safety_status_group" role="group" aria-label="Robot motion status">
+            {{ icon('robot', 'toolbar-icon safety-state-icon') }}
+            <span class="safety-state-tooltip" id="ext_safety_tooltip" tabindex="0" aria-label="Robot motion status. Focus or hover to view the full status." data-full-status="Reading robot motion state…" title="Reading robot motion state…">
+              <span id="ext_safety_state" class="small status-line safety-state-readout" role="status" aria-live="polite">Reading robot motion state…</span>
+            </span>
+          </div>
         </div>
       </details>
       <div class="editor-controls-right" role="group" aria-label="Robot safety and panel visibility">
         <div class="editor-safety-controls" id="ext_safety_panel" data-watch-controls="true" role="group" aria-label="Robot motion safety controls">
-          {{ icon('robot', 'toolbar-icon safety-state-icon') }}
-          <span class="safety-state-tooltip" id="ext_safety_tooltip" tabindex="0" aria-label="Robot motion status. Focus or hover to view the full status." data-full-status="Reading robot motion state…" title="Reading robot motion state…">
-            <span id="ext_safety_state" class="small status-line safety-state-readout" role="status" aria-live="polite">Reading robot motion state…</span>
-          </span>
           <button type="button" class="btn ext-stop-btn" id="ext_software_stop" data-watch-action="stop" aria-label="Force Stop robot motion" title="Request software STOP through RUN_LVL. Not a hardware emergency stop.">{{ icon('stop', 'toolbar-icon') }}<span>STOP</span></button>
           <button type="button" class="ghost" id="ext_software_resume" data-watch-action="resume" aria-label="Resume robot motion" title="Resume robot motion after confirming the track is clear.">{{ icon('play', 'toolbar-icon') }}<span>RESUME</span></button>
         </div>

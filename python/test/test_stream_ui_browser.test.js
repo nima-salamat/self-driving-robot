@@ -308,8 +308,8 @@ async function waitForServer(child){
       const narrowTrack={
         width:card.getBoundingClientRect().width,
         flexWrap:getComputedStyle(controls).flexWrap,
-        statusWhiteSpace:getComputedStyle(status).whiteSpace,
-        statusOverflow:getComputedStyle(status).textOverflow
+        statusDisplay:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
+        overflowTrigger:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display
       };
       container.style.setProperty('--right-pane-width','315px');
       const wideTrack={
@@ -327,8 +327,10 @@ async function waitForServer(child){
     });
     assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'wrap',
       'A narrow workspace track should reflow its top controls into two rows');
-    assert.equal(adaptiveWorkspace.narrowTrack.statusWhiteSpace,'normal',
-      'Robot Motion should use the new row to show its complete status');
+    assert.notEqual(adaptiveWorkspace.narrowTrack.statusDisplay,'none',
+      'Robot Motion status remains available as a toolbar item before its overflow menu opens');
+    assert.notEqual(adaptiveWorkspace.narrowTrack.overflowTrigger,'none',
+      'Growing Side Settings should activate the toolbar overflow trigger from the actual workspace width');
     assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
       'Restoring Side Settings to its default width should return workspace width');
     assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('320px')
@@ -501,6 +503,16 @@ async function waitForServer(child){
       'Select Object should remain available inside the overflow panel');
     assert.ok(await page.locator('#roi_settings_open').isVisible(),
       'Settings should remain available inside the overflow panel');
+    assert.ok(await page.locator('#ext_safety_tooltip').isVisible(),
+      'Robot Motion status should move into the overflow menu when the workspace card is narrow');
+    const menuStatusLayout=await page.locator('#ext_safety_state').evaluate(node=>({
+      whiteSpace:getComputedStyle(node).whiteSpace,
+      overflow:getComputedStyle(node).overflow,
+      width:node.getBoundingClientRect().width
+    }));
+    assert.equal(menuStatusLayout.whiteSpace,'normal',
+      'Robot Motion should show its complete status inside the overflow menu');
+    assert.ok(menuStatusLayout.width>0,'Robot Motion status must remain readable inside the menu');
 
     const menuOpenSafetyLayout=await page.evaluate(()=>{
       const toolbar=document.querySelector('.editor-controls').getBoundingClientRect();

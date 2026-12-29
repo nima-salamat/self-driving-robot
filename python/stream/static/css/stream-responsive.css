@@ -578,9 +578,11 @@
 
 
 /* Compact Stream toolbar: retain every action, but disclose secondary tools on narrow screens. */
+.container > .card{container-name:workspace-card;container-type:inline-size}
 .editor-controls{position:relative;align-items:center;flex-wrap:nowrap;min-width:0;overflow:visible}
-.editor-controls-left,.editor-controls-right,.editor-safety-controls{display:flex;align-items:center;gap:6px;min-width:0}
+.editor-controls-left,.editor-controls-right,.editor-safety-controls,.editor-safety-status{display:flex;align-items:center;gap:6px;min-width:0}
 .editor-controls-left{flex:0 1 auto}
+.editor-safety-status{flex:0 1 auto;max-width:320px}
 .editor-controls-right{flex:0 0 auto;margin-left:auto}
 .editor-control-group{display:flex;align-items:center;gap:6px;min-width:0}
 .editor-control-group>.small{display:inline-flex;align-items:center;gap:5px}
@@ -633,8 +635,51 @@
   .editor-toolbar-popover .editor-settings-group{justify-content:space-between;border-top:1px solid #30475b;padding-top:9px}
   .editor-toolbar-popover .editor-overlay-toggle{flex:1 1 100%;min-height:32px}
   .editor-toolbar-popover #roi_settings_open{flex:1 1 auto;min-height:36px}
+  .editor-toolbar-popover .editor-safety-status{
+    display:flex;align-items:flex-start;gap:9px;width:100%;max-width:none;
+    padding:9px 2px 3px;border-top:1px solid #30475b;
+  }
+  .editor-toolbar-popover .safety-state-tooltip{flex:1 1 auto;max-width:none;min-width:0}
+  .editor-toolbar-popover .safety-state-readout{
+    max-width:none;white-space:normal;overflow:visible;text-overflow:clip;
+    overflow-wrap:anywhere;font-size:11px;line-height:1.45;
+  }
   .safety-state-tooltip{max-width:118px}
   .safety-state-readout{font-size:10px}
+}
+/* Use the actual workspace card width so enlarging Side Settings also activates the overflow menu. */
+@container workspace-card (max-width:900px){
+  .editor-controls{overflow:visible!important}
+  .editor-toolbar-overflow{display:block;position:relative;z-index:100010;flex:0 0 34px;min-width:34px}
+  .editor-toolbar-trigger{
+    display:inline-flex!important;align-items:center;justify-content:center;width:34px;height:29px;min-height:29px;
+    padding:4px;border:1px solid #3a5269;border-radius:7px;color:#c8e9fa;
+    background:linear-gradient(180deg,#1b3145,#122333);cursor:pointer;list-style:none;user-select:none;
+  }
+  .editor-toolbar-trigger::-webkit-details-marker{display:none}
+  .editor-toolbar-trigger::marker{content:""}
+  .editor-toolbar-trigger .toolbar-icon{width:17px;height:17px;flex-basis:17px}
+  .editor-toolbar-overflow[open]>.editor-toolbar-trigger{border-color:#55c7e8;color:#fff;background:#203d54;box-shadow:0 0 0 2px rgba(85,199,232,.12)}
+  .editor-toolbar-popover{
+    display:none;position:fixed;z-index:100000;top:8px;left:8px;width:min(360px,calc(100vw - 16px));
+    max-height:min(65vh,560px);overflow:auto;overscroll-behavior:contain;padding:11px;
+    border:1px solid #3a5b74;border-radius:10px;color:#e6edf5;
+    background:linear-gradient(180deg,#172636,#101a27);box-shadow:0 18px 48px rgba(0,0,0,.58);
+  }
+  .editor-toolbar-overflow[open]>.editor-toolbar-popover{display:grid;gap:9px}
+  .editor-toolbar-popover .editor-controls-left{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;width:100%}
+  .editor-toolbar-popover .editor-control-divider{display:none}
+  .editor-toolbar-popover .editor-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%;padding:3px 0}
+  .editor-toolbar-popover .editor-selection-group{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+  .editor-toolbar-popover .editor-selection-group>label{grid-column:1/-1}
+  .editor-toolbar-popover .editor-selection-group #variable_select{width:100%;min-width:0;max-width:none;height:36px;min-height:36px}
+  .editor-toolbar-popover #clear_selection{height:36px;min-height:36px}
+  .editor-toolbar-popover .editor-view-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .editor-toolbar-popover .editor-view-group button{justify-content:center;min-height:36px}
+  .editor-toolbar-popover .editor-settings-group{justify-content:space-between;border-top:1px solid #30475b;padding-top:9px}
+  .editor-toolbar-popover .editor-overlay-toggle{flex:1 1 100%;min-height:32px}
+  .editor-toolbar-popover #roi_settings_open{flex:1 1 auto;min-height:36px}
+  .editor-toolbar-popover .editor-safety-status{display:flex}
 }
 @media(max-width:900px){.safety-state-tooltip{max-width:52px}.editor-controls-right{gap:5px}}
 @media(max-width:720px){
