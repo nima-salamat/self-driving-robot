@@ -323,6 +323,10 @@
     gap: 11px !important;
   }
 
+  .controls.editor-controls > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
+    display: grid !important;
+  }
+
   .editor-toolbar-popover::before {
     content: "EDITOR TOOLS";
     display: block;
@@ -569,74 +573,5 @@
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
-  }
-}
-
-/* Narrow Side Settings: stack coordinate fields and let rows wrap cleanly. */
-@container settings-pane (max-width: 270px) {
-  .right-panel > .properties-panel[open] .properties-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-auto-rows: auto !important;
-  }
-
-  .right-panel > .properties-panel[open] .property-field {
-    height: auto !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-    white-space: normal !important;
-  }
-
-  .right-panel .form-row {
-    align-items: stretch !important;
-    flex-wrap: wrap !important;
-  }
-
-  .right-panel .form-row > * {
-    min-width: 0 !important;
-    max-width: 100% !important;
-  }
-
-  .right-panel .toggle-row {
-    align-items: flex-start !important;
-    flex-wrap: wrap !important;
-  }
-}
-
-/* Wide Side Settings: use its own available width for coordinate fields,
-   status galleries and action rows. */
-@container settings-pane (min-width: 520px) {
-  .right-panel > .properties-panel[open] .properties-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    grid-auto-rows: auto !important;
-  }
-
-  .right-panel > .properties-panel[open] .property-field {
-    height: auto !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-    white-space: normal !important;
-  }
-
-  .right-panel > .properties-panel[open] .property-field input,
-  .right-panel > .properties-panel[open] .property-field select {
-    box-sizing: border-box !important;
-    width: 100% !important;
-    min-width: 0 !important;
-  }
-
-  .right-panel .ext-gallery {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  }
-
-  .right-panel .form-row {
-    flex-wrap: wrap !important;
-  }
-
-  .right-panel .form-row > button {
-    flex: 1 1 120px;
-  }
-
-  .right-panel .dock-content {
-    padding-inline: 16px !important;
   }
 }
