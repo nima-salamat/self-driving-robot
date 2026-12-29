@@ -626,6 +626,46 @@ class SignDatasetWorkspaceTests(unittest.TestCase):
             self.assertEqual(blocked.status_code, 403, blocked.get_json())
             workspace.stop()
 
+    def test_train_api_passes_directional_rotation_option_to_training_worker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            client = workspace.create_app().test_client()
+            try:
+                with mock.patch.object(
+                    workspace,
+                    "start_training",
+                    return_value=(True, "Training started."),
+                ) as start_training:
+                    response = client.post(
+                        "/api/train",
+                        json={"directional_rotation_augmentation": True},
+                    )
+
+                self.assertEqual(response.status_code, 202, response.get_json())
+                start_training.assert_called_once_with(
+                    directional_rotation_augmentation=True
+                )
+            finally:
+                workspace.stop()
+
+    def test_train_api_rejects_non_boolean_directional_rotation_option(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = self.create_workspace(temporary)
+            client = workspace.create_app().test_client()
+            try:
+                response = client.post(
+                    "/api/train",
+                    json={"directional_rotation_augmentation": "true"},
+                )
+
+                self.assertEqual(response.status_code, 400, response.get_json())
+                self.assertIn(
+                    "must be a boolean",
+                    response.get_json()["message"],
+                )
+            finally:
+                workspace.stop()
+
     def test_wildcard_bind_lists_loopback_and_lan_access_urls(self):
         class RouteProbe:
             def connect(self, _target):
