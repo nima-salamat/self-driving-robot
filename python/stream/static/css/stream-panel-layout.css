@@ -1,149 +1,586 @@
-/* Adaptive workspace and settings-panel layout.
-   Toolbar decisions use the content width of the camera/workspace card.
-   Viewport width is intentionally not used for toolbar breakpoints. */
-
-.container > .card {
-  container-name: workspace-card;
-  container-type: inline-size;
-  min-width: 0;
-}
+/* Final Stream layout layer.
+   Toolbar modes come from ResizeObserver on the toolbar's own rendered box,
+   not from viewport media queries or the width of the whole page. */
 
 .container > .right-panel {
   container-name: settings-pane;
   container-type: inline-size;
 }
 
-/* The workspace track is the actual available width for the editor toolbar.
-   CSS container queries on this parent match the toolbar's containing box. */
-.controls.editor-controls {
+/* Shared one-row action strip. These rules also neutralize the old mobile
+   grid, absolute-centering and flex-wrap overrides loaded earlier. */
+body .container > .card .controls.editor-controls {
+  position: relative !important;
+  display: flex !important;
+  flex-flow: row nowrap !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  width: 100% !important;
   min-width: 0 !important;
-  flex-wrap: nowrap !important;
+  flex: 0 0 var(--landscape-controls-height, 38px) !important;
+  height: var(--landscape-controls-height, 38px) !important;
+  min-height: var(--landscape-controls-height, 38px) !important;
+  max-height: var(--landscape-controls-height, 38px) !important;
+  grid-template-columns: none !important;
+  grid-template-rows: none !important;
+  gap: 6px !important;
+  margin: 0 0 4px !important;
+  padding: 2px 3px !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
   row-gap: 0 !important;
 }
 
-/* Wide enough workspace: undo the old viewport-based tablet grid. The normal
-   row remains active until the workspace card itself becomes constrained. */
-@container workspace-card (min-width: 641px) {
-  .controls.editor-controls {
-    position: relative !important;
-    display: flex !important;
-    flex-flow: row nowrap !important;
-    align-items: center !important;
-    flex: 0 0 var(--landscape-controls-height, 36px) !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    height: var(--landscape-controls-height, 36px) !important;
-    min-height: var(--landscape-controls-height, 36px) !important;
-    max-height: var(--landscape-controls-height, 36px) !important;
-    grid-template-columns: none !important;
-    grid-template-rows: none !important;
-    gap: 5px !important;
-    overflow: visible !important;
-    box-sizing: border-box !important;
+body .container > .card .controls.editor-controls > .editor-toolbar-overflow {
+  display: contents !important;
+  position: static !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
+  display: none !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover {
+  display: contents !important;
+  position: static !important;
+  inset: auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: visible !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  color: inherit !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover > .editor-controls-left {
+  display: flex !important;
+  position: static !important;
+  flex: 1 1 auto !important;
+  align-items: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  grid-column: auto !important;
+  grid-row: auto !important;
+  gap: 6px !important;
+  overflow: visible !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-safety-status {
+  position: static !important;
+  display: flex !important;
+  flex: 0 1 220px !important;
+  align-items: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 220px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  border: 0 !important;
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-controls-right {
+  position: static !important;
+  inset: auto !important;
+  display: flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 0 0 auto !important;
+  padding: 0 !important;
+  transform: none !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-controls-right > .editor-safety-controls {
+  position: static !important;
+  display: flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-wrap: nowrap !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  grid-column: auto !important;
+  grid-row: auto !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+
+body .container > .card .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
+  position: static !important;
+  display: inline-flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 34px !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding-inline: 8px !important;
+  transform: none !important;
+  grid-column: auto !important;
+  grid-row: auto !important;
+}
+
+/* Layout 1: full labels. */
+.controls.editor-controls[data-toolbar-layout="full"] {
+  --toolbar-button-height: 32px;
+}
+
+/* Layout 2: reclaim space without hiding Select Object or moving anything. */
+.controls.editor-controls[data-toolbar-layout="tight"] {
+  gap: 5px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="tight"] .editor-controls-left,
+.controls.editor-controls[data-toolbar-layout="tight"] .editor-controls-right,
+.controls.editor-controls[data-toolbar-layout="tight"] .editor-control-group,
+.controls.editor-controls[data-toolbar-layout="tight"] .editor-safety-controls {
+  gap: 4px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="tight"] #variable_select {
+  width: clamp(150px, 21%, 190px) !important;
+  min-width: 132px !important;
+  max-width: 190px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="tight"] #clear_selection > span,
+.controls.editor-controls[data-toolbar-layout="tight"] #center_reset > span,
+.controls.editor-controls[data-toolbar-layout="tight"] #roi_settings_open > span,
+.controls.editor-controls[data-toolbar-layout="tight"] .editor-overlay-toggle > span,
+.controls.editor-controls[data-toolbar-layout="tight"] #toggle_dock_label {
+  display: none !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="tight"] #clear_selection,
+.controls.editor-controls[data-toolbar-layout="tight"] #center_reset,
+.controls.editor-controls[data-toolbar-layout="tight"] #roi_settings_open,
+.controls.editor-controls[data-toolbar-layout="tight"] #toggle_dock_btn {
+  flex: 0 0 30px !important;
+  width: 30px !important;
+  min-width: 30px !important;
+  max-width: 30px !important;
+  padding: 0 5px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="tight"] .editor-safety-status {
+  flex-basis: 145px !important;
+  max-width: 145px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="tight"] .safety-state-tooltip {
+  max-width: 120px !important;
+}
+
+/* Layout 3: compact icons, but still no hamburger. */
+.controls.editor-controls[data-toolbar-layout="compact"] {
+  gap: 4px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-controls-left,
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-controls-right,
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-control-group,
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-safety-controls {
+  gap: 3px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] #variable_select {
+  width: 126px !important;
+  min-width: 112px !important;
+  max-width: 126px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] #clear_selection,
+.controls.editor-controls[data-toolbar-layout="compact"] #center_reset,
+.controls.editor-controls[data-toolbar-layout="compact"] #roi_settings_open,
+.controls.editor-controls[data-toolbar-layout="compact"] #toggle_dock_btn {
+  flex: 0 0 30px !important;
+  width: 30px !important;
+  min-width: 30px !important;
+  max-width: 30px !important;
+  padding: 0 4px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-safety-status {
+  flex-basis: 88px !important;
+  max-width: 88px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] .safety-state-tooltip {
+  max-width: 64px !important;
+}
+
+/* Layout 4: only when the toolbar box itself is <=520px, disclose More.
+   All primary robot controls stay in the same row; only editor tools move. */
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] {
+  --toolbar-button-height: 36px;
+  flex: 0 0 42px !important;
+  height: 42px !important;
+  min-height: 42px !important;
+  max-height: 42px !important;
+  gap: 6px !important;
+  padding: 2px 3px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-toolbar-overflow {
+  display: block !important;
+  position: relative !important;
+  z-index: 100010 !important;
+  flex: 0 0 36px !important;
+  width: 36px !important;
+  min-width: 36px !important;
+  max-width: 36px !important;
+  height: 36px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-toolbar-overflow > .editor-toolbar-trigger {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 36px !important;
+  min-width: 36px !important;
+  max-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  max-height: 36px !important;
+  padding: 0 !important;
+  border: 1px solid #456780 !important;
+  border-radius: 9px !important;
+  color: #dff5ff !important;
+  background: linear-gradient(180deg, #1d3b52, #12283a) !important;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, .2), inset 0 1px rgba(255, 255, 255, .05) !important;
+  cursor: pointer !important;
+  list-style: none !important;
+  transition: border-color .14s ease, background .14s ease, box-shadow .14s ease !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-trigger::-webkit-details-marker {
+  display: none !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-trigger::marker {
+  content: "" !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-trigger .toolbar-icon {
+  display: block !important;
+  flex: 0 0 18px !important;
+  width: 18px !important;
+  height: 18px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-overflow[open] > .editor-toolbar-trigger {
+  border-color: #58cbe1 !important;
+  color: #fff !important;
+  background: linear-gradient(180deg, #28546e, #193a50) !important;
+  box-shadow: 0 0 0 2px rgba(88, 203, 225, .14), 0 4px 10px rgba(0, 0, 0, .24) !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-trigger:focus-visible {
+  outline: 2px solid rgba(88, 203, 225, .82) !important;
+  outline-offset: 2px !important;
+}
+
+/* Compact floating menu, positioned from the actual More button by JS. */
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-toolbar-overflow > .editor-toolbar-popover {
+  display: none !important;
+  position: fixed !important;
+  z-index: 100200 !important;
+  top: 50px !important;
+  left: 10px !important;
+  right: auto !important;
+  width: min(320px, calc(100vw - 20px)) !important;
+  min-width: 0 !important;
+  max-width: 320px !important;
+  max-height: min(62dvh, 460px) !important;
+  margin: 0 !important;
+  padding: 12px !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  border: 1px solid rgba(83, 119, 148, .72) !important;
+  border-radius: 11px !important;
+  color: #e6edf5 !important;
+  background: linear-gradient(155deg, #192e42, #101c2a 88%) !important;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .46), inset 0 1px rgba(255, 255, 255, .035) !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 10px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover::before {
+  content: "EDITOR TOOLS";
+  display: block;
+  padding: 1px 2px 8px;
+  border-bottom: 1px solid rgba(111, 145, 170, .2);
+  color: #79cbd8;
+  font: 800 9px/1.2 Inter, "Segoe UI", sans-serif;
+  letter-spacing: .14em;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-controls-left {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  align-items: start !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  gap: 10px 12px !important;
+  overflow: visible !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-control-divider {
+  display: none !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-control-group {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  gap: 7px !important;
+  padding: 0 !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-selection-group {
+  display: grid !important;
+  grid-column: 1 / -1 !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  gap: 7px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-selection-group > label {
+  grid-column: 1 / -1 !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-selection-group #variable_select {
+  grid-column: 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  font-size: 12px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover #clear_selection {
+  grid-column: 2 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 72px !important;
+  max-width: none !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  padding: 0 9px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover #clear_selection > span,
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover #center_reset > span,
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover #roi_settings_open > span,
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-overlay-toggle > span {
+  display: inline !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-view-group {
+  display: grid !important;
+  grid-column: 1 !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  align-content: start !important;
+  gap: 6px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-view-group button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 38px !important;
+  height: 38px !important;
+  padding: 0 5px !important;
+  gap: 5px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group {
+  display: grid !important;
+  grid-column: 2 !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-content: start !important;
+  gap: 7px !important;
+  padding: 0 0 0 10px !important;
+  border: 0 !important;
+  border-left: 1px solid rgba(111, 145, 170, .2) !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-overlay-toggle {
+  display: flex !important;
+  align-items: center !important;
+  min-height: 34px !important;
+  white-space: normal !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover #roi_settings_open {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 38px !important;
+  height: 38px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .encoder-map-link {
+  grid-column: 1 / -1 !important;
+}
+
+/* Keep STOP / RESUME and the panel toggle in the normal flow. This prevents
+   collisions at 320–520px and avoids the floating/overlapped middle group. */
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-safety-status {
+  flex: 0 1 58px !important;
+  max-width: 58px !important;
+  gap: 4px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .safety-state-icon {
+  display: block !important;
+  flex: 0 0 14px !important;
+  width: 14px !important;
+  height: 14px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .safety-state-tooltip {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: 38px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .safety-state-readout {
+  display: block !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  font-size: 8px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right {
+  position: static !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 5px !important;
+  width: auto !important;
+  min-width: 0 !important;
+  margin-left: auto !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls {
+  position: static !important;
+  display: flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  gap: 5px !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_stop,
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+  display: inline-flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  max-height: 34px !important;
+  margin: 0 !important;
+  padding: 0 8px !important;
+  border-radius: 8px !important;
+  white-space: nowrap !important;
+  font-size: 10px !important;
+  gap: 4px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > #toggle_dock_btn {
+  display: inline-flex !important;
+  flex: 0 0 34px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  max-height: 34px !important;
+  padding: 0 !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] #toggle_dock_label {
+  display: none !important;
+}
+
+@media (max-width: 380px) {
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] {
+    gap: 4px !important;
+    padding-inline: 2px !important;
   }
 
-  .controls.editor-controls > .editor-toolbar-overflow {
-    display: contents !important;
-    position: static !important;
-    flex: 0 0 auto !important;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    height: auto !important;
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-safety-status {
+    flex-basis: 42px !important;
+    max-width: 42px !important;
   }
 
-  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
-    display: none !important;
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_stop {
+    padding-inline: 6px !important;
   }
 
-  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover {
-    display: contents !important;
-    position: static !important;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    max-height: none !important;
-    padding: 0 !important;
-    overflow: visible !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-  }
-
-  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover > .editor-controls-left {
-    display: flex !important;
-    position: static !important;
-    flex: 1 1 auto !important;
-    width: auto !important;
-    min-width: 0 !important;
-    grid-column: auto !important;
-    grid-row: auto !important;
-    gap: 5px !important;
-    overflow: visible !important;
-  }
-
-  .controls.editor-controls > .editor-safety-status {
-    position: static !important;
-    display: flex !important;
-    flex: 0 1 auto !important;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: 220px !important;
-    margin: 0 !important;
-    transform: none !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right {
-    position: static !important;
-    inset: auto !important;
-    display: flex !important;
-    flex: 0 0 auto !important;
-    align-items: center !important;
-    justify-content: flex-end !important;
-    width: auto !important;
-    height: auto !important;
-    min-width: 0 !important;
-    margin: 0 0 0 auto !important;
-    padding: 0 !important;
-    transform: none !important;
-    overflow: visible !important;
-    pointer-events: auto !important;
-    background: transparent !important;
-    border: 0 !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls {
-    position: static !important;
-    display: flex !important;
-    flex: 0 0 auto !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: auto !important;
-    max-width: none !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    transform: none !important;
-    grid-column: auto !important;
-    grid-row: auto !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
-    position: static !important;
-    flex: 0 0 auto !important;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    margin: 0 !important;
-    transform: none !important;
-    grid-column: auto !important;
-    grid-row: auto !important;
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+    padding-inline: 6px !important;
   }
 }
 
-/* Narrow Side Settings: stack coordinate fields and let rows wrap cleanly
-   instead of squeezing labels and inputs into unusable columns. */
+/* Narrow Side Settings: stack coordinate fields based on the panel's own width. */
 @container settings-pane (max-width: 270px) {
   .right-panel > .properties-panel[open] .properties-grid {
     grid-template-columns: minmax(0, 1fr) !important;
@@ -173,8 +610,7 @@
   }
 }
 
-/* Wide Side Settings: use the extra horizontal room for the coordinate editor,
-   status galleries and action rows instead of leaving a narrow fixed layout. */
+/* Wide Side Settings: use extra panel width for the coordinate editor and galleries. */
 @container settings-pane (min-width: 520px) {
   .right-panel > .properties-panel[open] .properties-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
@@ -212,362 +648,19 @@
   }
 }
 
-/* A compact anchored More menu appears only when the workspace card itself
-   is <=640px. It never stretches across the whole screen. */
-@container workspace-card (max-width: 640px) {
-  .controls.editor-controls {
-    position: relative !important;
-    display: flex !important;
-    flex-flow: row nowrap !important;
-    align-items: center !important;
-    flex: 0 0 var(--landscape-controls-height, 42px) !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    height: var(--landscape-controls-height, 42px) !important;
-    min-height: var(--landscape-controls-height, 42px) !important;
-    max-height: var(--landscape-controls-height, 42px) !important;
-    grid-template-columns: none !important;
-    grid-template-rows: none !important;
-    gap: 5px !important;
-    margin-bottom: 4px !important;
-    padding: 2px 3px !important;
-    overflow: visible !important;
-    box-sizing: border-box !important;
-  }
-
-  .controls.editor-controls > .editor-toolbar-overflow {
-    display: block !important;
-    position: relative !important;
-    z-index: 100010 !important;
-    flex: 0 0 36px !important;
-    width: 36px !important;
-    min-width: 36px !important;
-    max-width: 36px !important;
-    height: 36px !important;
-  }
-
-  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 36px !important;
-    min-width: 36px !important;
-    max-width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    max-height: 36px !important;
-    padding: 0 !important;
-    border: 1px solid #456780 !important;
-    border-radius: 9px !important;
-    color: #dff5ff !important;
-    background: linear-gradient(180deg, #1d3b52, #12283a) !important;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, .22), inset 0 1px rgba(255, 255, 255, .05) !important;
-    cursor: pointer !important;
-    list-style: none !important;
-    transition: border-color .14s ease, background .14s ease, box-shadow .14s ease !important;
-  }
-
-  .editor-toolbar-trigger::-webkit-details-marker {
-    display: none !important;
-  }
-
-  .editor-toolbar-trigger::marker {
-    content: "" !important;
-  }
-
-  .editor-toolbar-trigger .toolbar-icon {
-    display: block !important;
-    flex: 0 0 18px !important;
-    width: 18px !important;
-    height: 18px !important;
-  }
-
-  .editor-toolbar-overflow[open] > .editor-toolbar-trigger {
-    border-color: #58cbe1 !important;
-    color: #ffffff !important;
-    background: linear-gradient(180deg, #28546e, #193a50) !important;
-    box-shadow: 0 0 0 2px rgba(88, 203, 225, .14), 0 5px 14px rgba(0, 0, 0, .28) !important;
-  }
-
-  .editor-toolbar-trigger:focus-visible {
-    outline: 2px solid rgba(88, 203, 225, .82) !important;
-    outline-offset: 2px !important;
-  }
-
-  /* Keep the popover compact and aligned with the More trigger's left edge. */
-  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover {
-    display: none !important;
-    position: fixed !important;
-    z-index: 100200 !important;
-    top: calc(var(--landscape-header-height, 32px) + var(--landscape-controls-height, 42px) + 8px + env(safe-area-inset-top, 0px)) !important;
-    left: max(8px, env(safe-area-inset-left, 0px)) !important;
-    right: auto !important;
-    width: min(360px, calc(100vw - 20px)) !important;
-    max-width: 360px !important;
-    max-height: min(62dvh, 460px) !important;
-    padding: 13px !important;
-    overflow-x: hidden !important;
-    overflow-y: auto !important;
-    overscroll-behavior: contain !important;
-    border: 1px solid rgba(83, 119, 148, .82) !important;
-    border-radius: 12px !important;
-    color: #e6edf5 !important;
-    background: linear-gradient(155deg, rgba(24, 42, 60, .98), rgba(12, 23, 35, .985)) !important;
-    box-shadow: 0 16px 38px rgba(0, 0, 0, .48), inset 0 1px rgba(255, 255, 255, .035) !important;
-    -webkit-backdrop-filter: blur(14px) !important;
-    backdrop-filter: blur(14px) !important;
-  }
-
-  .controls.editor-controls > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
-    display: grid !important;
-    gap: 11px !important;
-  }
-
-  .editor-toolbar-popover::before {
-    content: "EDITOR TOOLS";
-    display: block;
-    padding: 1px 2px 9px;
-    border-bottom: 1px solid rgba(111, 145, 170, .22);
-    color: #79cbd8;
-    font: 800 9px/1.2 Inter, "Segoe UI", sans-serif;
-    letter-spacing: .16em;
-  }
-
-  .editor-toolbar-popover .editor-controls-left {
-    display: grid !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    align-items: start !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    gap: 10px 12px !important;
-    overflow: visible !important;
-  }
-
-  .editor-toolbar-popover .editor-control-divider {
-    display: none !important;
-  }
-
-  .editor-toolbar-popover .editor-control-group {
-    display: flex !important;
-    align-items: center !important;
-    flex-wrap: wrap !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    gap: 7px !important;
-    padding: 0 !important;
-  }
-
-  .editor-toolbar-popover .editor-selection-group {
-    grid-column: 1 / -1 !important;
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) auto !important;
-    align-items: center !important;
-    gap: 7px !important;
-  }
-
-  .editor-toolbar-popover .editor-selection-group > label {
-    grid-column: 1 / -1 !important;
-  }
-
-  .editor-toolbar-popover .editor-selection-group #variable_select {
-    grid-column: 1 !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    height: 38px !important;
-    min-height: 38px !important;
-    font-size: 12px !important;
-  }
-
-  .editor-toolbar-popover #clear_selection {
-    grid-column: 2 !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: auto !important;
-    min-width: 76px !important;
-    max-width: none !important;
-    height: 38px !important;
-    min-height: 38px !important;
-    padding: 0 9px !important;
-  }
-
-  .editor-toolbar-popover #clear_selection > span,
-  .editor-toolbar-popover #center_reset > span,
-  .editor-toolbar-popover #roi_settings_open > span,
-  .editor-toolbar-popover .editor-overlay-toggle > span {
-    display: inline !important;
-  }
-
-  .editor-toolbar-popover .editor-view-group {
-    display: grid !important;
-    grid-column: 1 !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    align-content: start !important;
-  }
-
-  .editor-toolbar-popover .editor-view-group button {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    min-height: 38px !important;
-    height: 38px !important;
-    padding: 0 6px !important;
-    gap: 5px !important;
-  }
-
-  .editor-toolbar-popover .editor-settings-group {
-    display: grid !important;
-    grid-column: 2 !important;
-    grid-template-columns: minmax(0, 1fr) !important;
-    align-content: start !important;
-    gap: 7px !important;
-    padding: 0 0 0 10px !important;
-    border: 0 !important;
-    border-left: 1px solid rgba(111, 145, 170, .22) !important;
-  }
-
-  .editor-toolbar-popover .editor-overlay-toggle {
-    display: flex !important;
-    align-items: center !important;
-    min-height: 34px !important;
-    white-space: normal !important;
-  }
-
-  .editor-toolbar-popover #roi_settings_open {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    min-height: 38px !important;
-    height: 38px !important;
-  }
-
-  .editor-toolbar-popover .encoder-map-link {
-    grid-column: 1 / -1 !important;
-  }
-
-  /* In the compact track, the safety pair is centered independently of the
-     left-hand status/More button and the right-hand panel toggle. */
-  .controls.editor-controls > .editor-safety-status {
-    display: flex !important;
-    flex: 0 1 52px !important;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: 52px !important;
-    gap: 4px !important;
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-
-  .editor-safety-status .safety-state-icon {
-    display: block !important;
-    flex: 0 0 14px !important;
-    width: 14px !important;
-    height: 14px !important;
-  }
-
-  .editor-safety-status .safety-state-tooltip {
-    display: block !important;
-    flex: 1 1 auto !important;
-    min-width: 0 !important;
-    max-width: 34px !important;
-  }
-
-  .editor-safety-status .safety-state-readout {
-    display: block !important;
-    max-width: 100% !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    white-space: nowrap !important;
-    font-size: 8px !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right {
-    position: absolute !important;
-    inset: 0 !important;
-    z-index: 4 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 100% !important;
-    height: 100% !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-    pointer-events: none !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls,
-  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
-    pointer-events: auto !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls {
-    position: absolute !important;
-    top: 50% !important;
-    left: 50% !important;
-    z-index: 1 !important;
-    display: flex !important;
-    flex: 0 0 auto !important;
-    align-items: center !important;
-    justify-content: center !important;
-    flex-wrap: nowrap !important;
-    width: max-content !important;
-    max-width: calc(100% - 82px) !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    transform: translate(-50%, -50%) !important;
-    white-space: nowrap !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_stop,
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_resume,
-  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
-    display: inline-flex !important;
-    flex: 0 0 36px !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 36px !important;
-    min-width: 36px !important;
-    max-width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    max-height: 36px !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    border-radius: 8px !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_stop > span,
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_resume > span,
-  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn > #toggle_dock_label {
-    display: none !important;
-  }
-
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_stop .toolbar-icon,
-  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_resume .toolbar-icon,
-  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn .toolbar-icon {
-    display: block !important;
-    flex: 0 0 15px !important;
-    width: 15px !important;
-    height: 15px !important;
-  }
-}
-
-/* The wearable sheet intentionally replaces the normal toolbar with two
-   large actions. Let its higher-specificity rules own the compact surface. */
+/* The wearable view intentionally reduces the surface to its two safety actions. */
 @media (max-width: 300px) and (max-height: 560px) {
   body > .container > .card > .editor-controls {
     flex: 0 0 auto !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-toolbar-trigger,
+  .editor-toolbar-popover {
+    transition: none !important;
   }
 }
