@@ -549,35 +549,44 @@ async function waitForServer(child){
     const settingsHeader=page.locator('#stream_settings_center .settings-center-header');
     assert.ok(await settingsHeader.evaluate(node=>node.getBoundingClientRect().height<=60),
       'Settings toolbar should remain a compact single row');
-    const laneDetectorField=page.locator('#wb_detector').locator('xpath=..');
-    const laneDetectorShell=laneDetectorField.locator('xpath=..');
-    const laneDetectorLayout=await laneDetectorShell.evaluate(shell=>{
-      const field=shell.querySelector('.robot-settings-field');
-      const select=field?.querySelector('select');
+    const laneDetectorLayout=await page.evaluate(()=>{
+      const nativeSelect=document.querySelector('#wb_detector');
+      const field=nativeSelect?.closest('.robot-settings-field');
+      const fieldShell=field?.parentElement;
+      const selectShell=nativeSelect?.closest('.stream-select-shell');
+      const trigger=selectShell?.querySelector('.stream-select-trigger');
       const numericInput=document.querySelector('#wb_lane_threshold');
       const checkInput=document.querySelector('#wb_hough_morph');
       const checkLabel=checkInput?.closest('label');
+      const rect=node=>node?node.getBoundingClientRect():{width:0,height:0};
       return {
-        gridColumnStart:getComputedStyle(shell).gridColumnStart,
-        gridColumnEnd:getComputedStyle(shell).gridColumnEnd,
-        shellWidth:shell.getBoundingClientRect().width,
-        gridWidth:shell.parentElement.getBoundingClientRect().width,
-        fieldWidth:field?.getBoundingClientRect().width||0,
-        selectWidth:select?.getBoundingClientRect().width||0,
-        selectHeight:select?.getBoundingClientRect().height||0,
-        numericWidth:numericInput?.getBoundingClientRect().width||0,
-        numericHeight:numericInput?.getBoundingClientRect().height||0,
-        checkboxRowWidth:checkLabel?.getBoundingClientRect().width||0,
-        checkboxWidth:checkInput?.getBoundingClientRect().width||0,
-        checkboxHeight:checkInput?.getBoundingClientRect().height||0
+        enhanced:nativeSelect?.dataset.streamSelectEnhanced==='true',
+        gridColumnStart:fieldShell?getComputedStyle(fieldShell).gridColumnStart:'',
+        gridColumnEnd:fieldShell?getComputedStyle(fieldShell).gridColumnEnd:'',
+        shellWidth:rect(fieldShell).width,
+        gridWidth:rect(fieldShell?.parentElement).width,
+        fieldWidth:rect(field).width,
+        selectShellWidth:rect(selectShell).width,
+        triggerWidth:rect(trigger).width,
+        triggerHeight:rect(trigger).height,
+        nativeSelectWidth:rect(nativeSelect).width,
+        numericWidth:rect(numericInput).width,
+        numericHeight:rect(numericInput).height,
+        checkboxRowWidth:rect(checkLabel).width,
+        checkboxWidth:rect(checkInput).width,
+        checkboxHeight:rect(checkInput).height
       };
     });
+    assert.equal(laneDetectorLayout.enhanced,true,
+      'Settings select should be represented by the generated Stream trigger: '+JSON.stringify(laneDetectorLayout));
     assert.ok(laneDetectorLayout.shellWidth>=420&&laneDetectorLayout.shellWidth<=431
       &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-1,
       'The dropdown wrapper itself must be capped to the same 430px field width: '+JSON.stringify(laneDetectorLayout));
-    assert.ok(laneDetectorLayout.selectWidth>=420&&laneDetectorLayout.selectWidth<=431
-      &&laneDetectorLayout.selectHeight>=43&&laneDetectorLayout.selectHeight<=45,
-      'Settings dropdowns should share the same 430px target width as numeric fields: '+JSON.stringify(laneDetectorLayout));
+    assert.ok(laneDetectorLayout.selectShellWidth>=420&&laneDetectorLayout.selectShellWidth<=431
+      &&laneDetectorLayout.triggerWidth>=420&&laneDetectorLayout.triggerWidth<=431
+      &&laneDetectorLayout.triggerHeight>=43&&laneDetectorLayout.triggerHeight<=45
+      &&laneDetectorLayout.nativeSelectWidth<=2,
+      'The visible dropdown trigger must use the shared 430px field width while the source select stays hidden: '+JSON.stringify(laneDetectorLayout));
     assert.ok(laneDetectorLayout.numericWidth>=420&&laneDetectorLayout.numericWidth<=431
       &&laneDetectorLayout.numericHeight>=37&&laneDetectorLayout.numericHeight<=39,
       'Numeric tuning fields should use the shared 430px control width: '+JSON.stringify(laneDetectorLayout));
