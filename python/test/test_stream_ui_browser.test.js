@@ -615,16 +615,54 @@ async function waitForServer(child){
     const missedFrames=page.locator('#wb_hall_tracking_max_missed');
     const savedMissedFrames=await missedFrames.inputValue();
     await missedFrames.fill(String(Number(savedMissedFrames)+1));
-    await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===false,
+    const trackingCategory=page.locator('[data-settings-category="tracking"]');
+    await page.waitForFunction(()=>document.querySelector('[data-settings-category="tracking"]')?.dataset.categoryModified==='true',
       {timeout:3000});
+    const categoryCount=trackingCategory.locator('.settings-center-nav-count');
+    const categoryCountBefore=await categoryCount.evaluate(node=>{
+      const style=getComputedStyle(node);
+      const marker=getComputedStyle(node,'::after');
+      return {text:node.textContent,color:style.color,background:style.backgroundColor,border:style.borderColor,markerContent:marker.content};
+    });
+    const categoryCountAfterEdit=await categoryCount.evaluate(node=>{
+      const style=getComputedStyle(node);
+      const marker=getComputedStyle(node,'::after');
+      return {
+        text:node.textContent,color:style.color,background:style.backgroundColor,border:style.borderColor,
+        markerContent:marker.content,markerDisplay:marker.display,markerBackground:marker.backgroundColor,
+        markerShadow:marker.boxShadow
+      };
+    });
+    assert.equal(categoryCountAfterEdit.markerContent,'""',
+      'A changed category should show a dot, not a checkmark or text badge');
+    assert.equal(categoryCountAfterEdit.markerDisplay,'block',
+      'The category dirty dot should render at the count badge corner');
+    assert.equal(categoryCountAfterEdit.markerBackground,'rgb(50, 211, 111)',
+      'The category dot should use the same green as the modified-field glow');
+    assert.ok(categoryCountAfterEdit.markerShadow.includes('rgba(34, 197, 94'),
+      'The category dot should reuse the green outer glow used by modified fields');
+    assert.equal(categoryCountAfterEdit.text,categoryCountBefore.text,
+      'Changing a setting must not change its category count');
+    assert.equal(categoryCountAfterEdit.color,categoryCountBefore.color,
+      'The category count text must keep its normal color when dirty');
+    assert.equal(categoryCountAfterEdit.background,categoryCountBefore.background,
+      'The category count background must keep its normal color when dirty');
+    assert.equal(categoryCountAfterEdit.border,categoryCountBefore.border,
+      'The category count border must keep its normal color when dirty');
+    assert.equal(categoryCountBefore.markerContent,'none',
+      'An unchanged category must not show a green dot');
+    assert.equal(await trackingCategory.locator('.settings-center-nav-dirty').count(),0,
+      'The old tick indicator must be removed from category markup');
     const missedReset=page.locator('.settings-field-shell').filter({has:missedFrames}).locator('.settings-field-reset');
     assert.equal(await missedReset.isVisible(),true,
       'A modified setting should expose its own Reset action beside the green status light');
     await missedReset.click();
     assert.equal(await missedFrames.inputValue(),savedMissedFrames,
       'Reset should restore the field value captured from the last successful load/save');
-    await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===true,
+    await page.waitForFunction(()=>document.querySelector('[data-settings-category="tracking"]')?.dataset.categoryModified==='false',
       {timeout:3000});
+    assert.equal(await categoryCount.evaluate(node=>getComputedStyle(node,'::after').content),'none',
+      'Resetting the last changed setting must remove the category glow dot');
     await page.locator('.settings-center-main').evaluate(node=>{
       node.style.height='380px';
       node.style.flex='0 0 380px';
