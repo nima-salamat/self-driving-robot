@@ -17,8 +17,8 @@ jobs:
     steps:
       - name: Create tag and publish source release
         env:
-          GH_TOKEN: \${{ github.token }}
-          GH_REPO: \${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: v1.0.0
           RELEASE_TITLE: '🤖 Self-Driving Robot v1.0.0'
         shell: bash
