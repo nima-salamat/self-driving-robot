@@ -119,6 +119,49 @@ async function waitForServer(child){
     }
     await page.setViewportSize({width:1365,height:900});
 
+    await page.setViewportSize({width:1024,height:681});
+    await page.locator('#console_toggle_btn').click();
+    await page.waitForFunction(()=>document.querySelector('#bottom_console')?.classList.contains('console-open'));
+    await page.evaluate(()=>document.querySelector('#bottom_console').style.setProperty('--console-resize-height','220px'));
+    await page.waitForFunction(()=>{
+      const toolbar=document.querySelector('.left-toolbar');
+      return !!toolbar?.style.getPropertyValue('--quick-toolbar-available-height');
+    });
+    const quickToolbarLayout=await page.evaluate(()=>{
+      const toolbar=document.querySelector('.left-toolbar');
+      const consolePanel=document.querySelector('#bottom_console');
+      return {
+        overflowY:getComputedStyle(toolbar).overflowY,
+        scrollHeight:toolbar.scrollHeight,
+        clientHeight:toolbar.clientHeight,
+        toolbarBottom:toolbar.getBoundingClientRect().bottom,
+        consoleTop:consolePanel.getBoundingClientRect().top,
+        toolbarRight:toolbar.getBoundingClientRect().right,
+        consoleLeft:consolePanel.getBoundingClientRect().left
+      };
+    });
+    assert.equal(quickToolbarLayout.overflowY,'auto',
+      'The vertical quick-access rail must become a scroll container while the Event Console is open');
+    assert.ok(quickToolbarLayout.scrollHeight>quickToolbarLayout.clientHeight,
+      'Quick-access tools must scroll instead of protruding outside the shortened frame: '+JSON.stringify(quickToolbarLayout));
+    assert.ok(quickToolbarLayout.toolbarBottom<=quickToolbarLayout.consoleTop+1,
+      'The quick-access frame must end above the Event Console overlay: '+JSON.stringify(quickToolbarLayout));
+    assert.ok(quickToolbarLayout.consoleLeft>=quickToolbarLayout.toolbarRight-1,
+      'The Event Console must not cover the quick-access rail: '+JSON.stringify(quickToolbarLayout));
+    await page.locator('.left-toolbar').hover();
+    await page.mouse.wheel(0,600);
+    await page.waitForFunction(()=>document.querySelector('.left-toolbar').scrollTop>0);
+    const lastQuickTool=await page.locator('.left-toolbar [data-action="toggle-console"]').evaluate(node=>({
+      top:node.getBoundingClientRect().top,
+      bottom:node.getBoundingClientRect().bottom,
+      frameTop:node.parentElement.getBoundingClientRect().top,
+      frameBottom:node.parentElement.getBoundingClientRect().bottom
+    }));
+    assert.ok(lastQuickTool.top>=lastQuickTool.frameTop-1&&lastQuickTool.bottom<=lastQuickTool.frameBottom+1,
+      'The final quick-access tool must remain inside its scroll frame after scrolling: '+JSON.stringify(lastQuickTool));
+    await page.locator('#console_toggle_btn').click();
+    await page.waitForFunction(()=>!document.querySelector('#bottom_console')?.classList.contains('console-open'));
+
     await page.setViewportSize({width:240,height:240});
     const watchButtons=await page.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>({
       id:button.id,
@@ -152,6 +195,11 @@ async function waitForServer(child){
       'The safety confirmation must remain usable in watch layout');
     await page.locator('#stream_confirm_cancel').click();
     await page.waitForFunction(()=>window.__watchConfirmResult===false);
+    await page.setViewportSize({width:382,height:452});
+    await page.waitForFunction(()=>document.querySelector('#ext_software_resume')?.getBoundingClientRect().height>=56);
+    const compactWatchButtons=await page.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>button.id).sort());
+    assert.deepEqual(compactWatchButtons,['ext_software_resume','ext_software_stop'].sort(),
+      'A 382×452 wearable display must show only STOP and RESUME');
     await page.setViewportSize({width:1365,height:900});
 
     const race=await page.request.get(baseURL+'/__test/stream?mode=race');
@@ -199,7 +247,7 @@ async function waitForServer(child){
     assert.equal(await page.locator('#toast use').getAttribute('href'),'#stream-icon-check');
 
     assert.deepEqual(pageErrors,[],'Stream UI should not throw uncaught browser exceptions');
-    console.log('Stream UI smoke test passed: responsive toolbar disclosure, centered robot controls, watch-only STOP/RESUME layout, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
+    console.log('Stream UI smoke test passed: responsive toolbar disclosure, centered robot controls, scrollable quick-access rail, watch-only STOP/RESUME layout at compact and 382×452 sizes, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
   }catch(error){
     error.message+='\nFixture server output:\n'+serverOutput;
     throw error;

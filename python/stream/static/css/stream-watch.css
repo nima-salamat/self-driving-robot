@@ -71,9 +71,9 @@
   }
 }
 
-/* Smartwatch / very small wearable viewport: the two motion controls become the
+/* Smartwatch / compact wearable viewport: the two motion controls become the
    entire dashboard surface. The normal safety confirmation remains available. */
-@media (max-width: 360px) and (max-height: 480px) {
+@media (max-width: 480px) and (max-height: 560px) {
   html,
   body {
     width: 100%;
@@ -89,7 +89,7 @@
     background: radial-gradient(circle at 50% 42%, #142b3c 0, #091522 68%, #050b12 100%) !important;
   }
 
-  body > * {
+  body > :not(.container):not(#stream_confirm_dialog) {
     display: none !important;
   }
 
