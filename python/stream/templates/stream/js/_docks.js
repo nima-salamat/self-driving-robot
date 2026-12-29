@@ -302,6 +302,15 @@ function initializeEditorToolbarResponsive(){
   document.addEventListener('pointerdown',function(event){
     if(menu.open&&!menu.contains(event.target))menu.open=false;
   },true);
+  popover.addEventListener('click',function(event){
+    const action=event.target&&event.target.closest?event.target.closest('button,a'):null;
+    if(action)window.requestAnimationFrame(function(){menu.open=false;});
+  });
+  popover.addEventListener('change',function(event){
+    if(event.target&&event.target.matches&&event.target.matches('select,input[type="checkbox"]')){
+      window.requestAnimationFrame(function(){menu.open=false;});
+    }
+  });
   document.addEventListener('keydown',function(event){
     if(event.key!=='Escape'||!menu.open)return;
     event.preventDefault();
