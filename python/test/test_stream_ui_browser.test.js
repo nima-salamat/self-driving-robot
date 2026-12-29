@@ -149,6 +149,41 @@ async function waitForServer(child){
       'Desktop should keep the full editor toolbar expanded');
     assert.equal(await toolbarTrigger.isVisible(),false,
       'The overflow trigger should stay hidden on wide screens');
+
+    // Real mobile/tablet viewports still use the card's content width as the
+    // decision input; the viewport breakpoint itself must not open More.
+    for(const viewportWidth of [720,390]){
+      await page.setViewportSize({width:viewportWidth,height:844});
+      await page.evaluate(()=>document.querySelector('.container').style.setProperty('--right-pane-width','315px'));
+      const mobileTrack=await page.locator('.container > .card').evaluate(card=>{
+        const style=getComputedStyle(card);
+        const contentWidth=card.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+        const controls=document.querySelector('.editor-controls');
+        return {
+          contentWidth,
+          toolbarWidth:controls.clientWidth,
+          toolbarScrollWidth:controls.scrollWidth,
+          toolbarHeight:controls.getBoundingClientRect().height,
+          flexWrap:getComputedStyle(controls).flexWrap,
+          more:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
+          stop:getComputedStyle(document.querySelector('#ext_software_stop')).display,
+          resume:getComputedStyle(document.querySelector('#ext_software_resume')).display,
+          status:getComputedStyle(document.querySelector('#ext_safety_status_group')).display
+        };
+      });
+      const shouldShowMore=mobileTrack.contentWidth<=640;
+      assert.equal(mobileTrack.more!=='none',shouldShowMore,
+        'More visibility must follow actual card content width at '+viewportWidth+'px: '+JSON.stringify(mobileTrack));
+      assert.equal(mobileTrack.flexWrap,'nowrap',
+        'Phone/tablet toolbar must remain a single row at '+viewportWidth+'px');
+      assert.ok(mobileTrack.toolbarScrollWidth<=mobileTrack.toolbarWidth+1,
+        'Phone/tablet toolbar must fit its own available box at '+viewportWidth+'px: '+JSON.stringify(mobileTrack));
+      assert.notEqual(mobileTrack.stop,'none','STOP must remain visible at '+viewportWidth+'px');
+      assert.notEqual(mobileTrack.resume,'none','RESUME must remain visible at '+viewportWidth+'px');
+      assert.notEqual(mobileTrack.status,'none','Robot Motion status must remain visible at '+viewportWidth+'px');
+    }
+    await page.setViewportSize({width:1365,height:900});
+    await page.evaluate(()=>document.querySelector('.container').style.setProperty('--right-pane-width','315px'));
     assert.equal(await toolbarTrigger.locator('use').getAttribute('href'),'#stream-icon-menu',
       'The compact toolbar should use the local three-dot SVG icon');
     await page.waitForFunction(()=>document.querySelector('#stream_global_tooltip'));
