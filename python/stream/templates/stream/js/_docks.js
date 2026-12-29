@@ -340,7 +340,7 @@ function initializeEditorToolbarResponsive(){
       /* Candidate layouts are measured with the disclosure temporarily open.
          Restore exactly the state the user had before measurement. */
       setExpanded(wasOverflowMenuOpen);
-      if(wasOpenBeforeMeasure)positionPopover();
+      if(wasOverflowMenuOpen)positionPopover();
     }else{
       setExpanded(true);
       clearPopoverPosition();
