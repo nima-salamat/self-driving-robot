@@ -601,6 +601,11 @@ function initialize(){
  if(mobileMenuButton)mobileMenuButton.addEventListener('click',function(){setMobileSettingsNavigation(!root.classList.contains('is-mobile-nav-open'));});
  if(sidebarBackdrop)sidebarBackdrop.addEventListener('click',function(){setMobileSettingsNavigation(false);});
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
+ root.querySelectorAll('.settings-center-sidebar-action[data-settings-category-target]').forEach(function(button){
+  button.addEventListener('click',function(){
+   activateCategory(button.dataset.settingsCategoryTarget,{resetScroll:false});
+  });
+ });
  const settingsMain=root.querySelector('.settings-center-main');
  if(settingsMain)settingsMain.addEventListener('scroll',scheduleSettingsScrollSync,{passive:true});
  window.addEventListener('popstate',function(){

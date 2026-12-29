@@ -194,6 +194,15 @@ async function waitForServer(child){
     await page.locator('#stream_settings_search').fill('');
     await page.locator('[data-settings-category="tracking"]').click();
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='line-tracking');
+    await page.waitForFunction(()=>document.querySelector('#stream_settings_save_state')?.dataset.state==='saved');
+    const missedFrames=page.locator('#wb_hall_tracking_max_missed');
+    const savedMissedFrames=await missedFrames.inputValue();
+    await missedFrames.fill(String(Number(savedMissedFrames)+1));
+    await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===false,
+      {timeout:3000});
+    await missedFrames.fill(savedMissedFrames);
+    await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===true,
+      {timeout:3000});
     await page.locator('.settings-center-main').evaluate(node=>{
       node.scrollTop=110;
       node.dispatchEvent(new Event('scroll'));
@@ -212,7 +221,10 @@ async function waitForServer(child){
     assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),false,
       'Choosing a mobile category should close the drawer');
 
+    await settingsMenuButton.click();
     await page.locator('#ext_pid_settings_open').click();
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='motion-steering');
+
     await page.waitForFunction(()=>document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('open-dialogs')==='pid');
     await page.locator('#ext_pid_settings_cancel').click();
