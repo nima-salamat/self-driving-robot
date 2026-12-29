@@ -713,6 +713,7 @@ class SignDatasetWorkspaceServer:
                 "detection_count": result.get("detection_count", 0),
                 "candidate_count": result.get("candidate_count", 0),
                 "rejected_count": result.get("rejected_count", 0),
+                "suppressed_count": result.get("suppressed_count", 0),
                 "candidate_diagnostics": [
                     {
                         **item,
@@ -772,6 +773,7 @@ class SignDatasetWorkspaceServer:
                 "detections": [],
                 "candidate_count": 0,
                 "rejected_count": 0,
+                "suppressed_count": 0,
                 "candidate_diagnostics": [],
                 "rejection_enabled": False,
                 "temporal_tracking_enabled": self.temporal_tracking_enabled,
@@ -944,6 +946,7 @@ class SignDatasetWorkspaceServer:
                         "detections": normalized_detections,
                         "candidate_count": int(result.get("candidate_count", len(candidate_diagnostics))),
                         "rejected_count": int(result.get("rejected_count", 0)),
+                        "suppressed_count": int(result.get("suppressed_count", 0)),
                         "candidate_diagnostics": public_diagnostics,
                         "rejection_enabled": bool(result.get("rejection_enabled", False)),
                         "temporal_tracking_enabled": bool(
@@ -1437,6 +1440,7 @@ class SignDatasetWorkspaceServer:
                 count = int(result.get("detection_count", 0))
                 candidate_count = int(result.get("candidate_count", 0))
                 rejected_count = int(result.get("rejected_count", 0))
+                suppressed_count = int(result.get("suppressed_count", 0))
                 rejection_enabled = bool(result.get("rejection_enabled", False))
                 width = int(result.get("width", 0))
                 height = int(result.get("height", 0))
@@ -1466,6 +1470,7 @@ class SignDatasetWorkspaceServer:
             response.headers["X-Detection-Count"] = str(count)
             response.headers["X-Candidate-Count"] = str(candidate_count)
             response.headers["X-Rejected-Count"] = str(rejected_count)
+            response.headers["X-Suppressed-Count"] = str(suppressed_count)
             response.headers["X-Rejection-Enabled"] = "1" if rejection_enabled else "0"
             response.headers["X-Test-FPS"] = f"{fps:.2f}"
             response.headers["X-Preview-FPS"] = f"{self.stream_fps:.2f}"
