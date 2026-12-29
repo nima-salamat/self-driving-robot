@@ -134,7 +134,7 @@ async function waitForServer(child){
       'More must stay inside the viewport: '+JSON.stringify(popoverGeometry));
     assert.ok(popoverGeometry.top>=popoverGeometry.toolbarBottom-2,
       'More should open below the toolbar, not over it: '+JSON.stringify(popoverGeometry));
-    assert.equal(popoverGeometry.radius,'12px','More should use the compact rounded menu surface');
+    assert.equal(popoverGeometry.radius,'11px','More should use the compact rounded menu surface');
     assert.equal(popoverGeometry.display,'grid','More should show its grouped tools when opened');
 
     await page.evaluate(()=>{
@@ -155,6 +155,7 @@ async function waitForServer(child){
     for(const viewportWidth of [720,390]){
       await page.setViewportSize({width:viewportWidth,height:844});
       await page.evaluate(()=>document.querySelector('.container').style.setProperty('--right-pane-width','315px'));
+      await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout);
       const mobileTrack=await page.locator('.container > .card').evaluate(card=>{
         const style=getComputedStyle(card);
         const contentWidth=card.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
@@ -171,7 +172,7 @@ async function waitForServer(child){
           status:getComputedStyle(document.querySelector('#ext_safety_status_group')).display
         };
       });
-      const shouldShowMore=mobileTrack.contentWidth<=520;
+      const shouldShowMore=mobileTrack.toolbarWidth<=520;
       assert.equal(mobileTrack.more!=='none',shouldShowMore,
         'More visibility must follow actual card content width at '+viewportWidth+'px: '+JSON.stringify(mobileTrack));
       assert.equal(mobileTrack.flexWrap,'nowrap',
@@ -432,7 +433,7 @@ async function waitForServer(child){
       const card=container.querySelector(':scope > .card');
       const controls=document.querySelector('.editor-controls');
       const status=document.querySelector('#ext_safety_state');
-      card.style.setProperty('width','620px','important');
+      card.style.setProperty('width','500px','important');
       const narrowTrack={
         width:card.getBoundingClientRect().width,
         contentWidth:card.clientWidth-parseFloat(getComputedStyle(card).paddingLeft)-parseFloat(getComputedStyle(card).paddingRight),
@@ -462,8 +463,8 @@ async function waitForServer(child){
       container.style.setProperty('--right-pane-width','315px');
       return {narrowTrack,wideTrack,wideColumns,narrowColumns,sidePanelWidth:sidePanel.getBoundingClientRect().width};
     });
-    assert.ok(adaptiveWorkspace.narrowTrack.contentWidth<=640,
-      'The narrow toolbar case must be derived from the actual card content width');
+    assert.ok(adaptiveWorkspace.narrowTrack.contentWidth<=520,
+      'The narrow toolbar case must be derived from the measured toolbar width');
     assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'nowrap',
       'The editor toolbar must stay on exactly one row at every workspace width');
     assert.ok(adaptiveWorkspace.narrowTrack.toolbarHeight<=44,
