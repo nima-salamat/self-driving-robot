@@ -326,6 +326,18 @@
 }
 
 
+/* Keep quick-access scrolling functional without drawing a scrollbar.
+   Touch, wheel, trackpad and keyboard scrolling continue to work normally. */
+.workspace-main > .left-toolbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+.workspace-main > .left-toolbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 /* Compact vertical quick-access rails must clip and scroll their children.
    This applies to touch tablets as well as desktops; the horizontal short-height
    desktop layout below keeps its intentional left-to-right scroll direction. */

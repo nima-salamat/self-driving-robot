@@ -144,6 +144,8 @@ async function waitForServer(child){
         overflowY:getComputedStyle(toolbar).overflowY,
         scrollHeight:toolbar.scrollHeight,
         clientHeight:toolbar.clientHeight,
+        scrollbarWidth:getComputedStyle(toolbar).scrollbarWidth,
+        webkitScrollbarDisplay:getComputedStyle(toolbar,'::-webkit-scrollbar').display,
         toolbarBottom:toolbar.getBoundingClientRect().bottom,
         consoleTop:consolePanel.getBoundingClientRect().top,
         toolbarRight:toolbar.getBoundingClientRect().right,
@@ -157,6 +159,10 @@ async function waitForServer(child){
       'The vertical quick-access rail must become a scroll container while Event Console is open');
     assert.ok(quickToolbarLayout.scrollHeight>quickToolbarLayout.clientHeight,
       'Quick-access tools must scroll instead of protruding outside the shortened frame: '+JSON.stringify(quickToolbarLayout));
+    assert.equal(quickToolbarLayout.scrollbarWidth,'none',
+      'The quick-access rail must hide the scrollbar track while preserving scrolling');
+    assert.equal(quickToolbarLayout.webkitScrollbarDisplay,'none',
+      'Chromium must not paint a scrollbar for the quick-access rail');
     assert.ok(quickToolbarLayout.toolbarBottom<=quickToolbarLayout.consoleTop+1,
       'The quick-access frame must end above the Event Console overlay: '+JSON.stringify(quickToolbarLayout));
     assert.ok(quickToolbarLayout.consoleLeft>=quickToolbarLayout.toolbarRight-1,
