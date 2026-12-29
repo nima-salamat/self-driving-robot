@@ -241,6 +241,9 @@ async function waitForServer(child){
         message:document.querySelector('#stream_confirm_message').textContent,
         acceptIcon:accept.querySelector('use')?.getAttribute('href'),
         cancelIcon:cancel.querySelector('use')?.getAttribute('href'),
+        cardBackground:getComputedStyle(document.querySelector('.stream-confirm-card')).backgroundImage,
+        acceptBackground:getComputedStyle(accept).backgroundImage,
+        cancelBackground:getComputedStyle(cancel).backgroundImage,
         acceptLabel:accept.getAttribute('aria-label'),
         cancelLabel:cancel.getAttribute('aria-label'),
         acceptTextDisplay:getComputedStyle(accept.querySelector('.stream-confirm-action-label')).display,
@@ -262,6 +265,10 @@ async function waitForServer(child){
       'The accept action should use a check icon');
     assert.equal(watchConfirmLayout.cancelIcon,'#stream-icon-x',
       'The cancel action should use an X icon');
+    assert.equal(watchConfirmLayout.acceptBackground,watchConfirmLayout.cardBackground,
+      'The smartwatch check button must use the same background surface as the popup');
+    assert.equal(watchConfirmLayout.cancelBackground,watchConfirmLayout.cardBackground,
+      'The smartwatch X button must use the same background surface as the popup');
     assert.equal(watchConfirmLayout.acceptLabel,'Resume motion',
       'The icon-only accept button must retain its accessible label');
     assert.equal(watchConfirmLayout.cancelLabel,'Stay stopped',

@@ -373,22 +373,26 @@
     touch-action: manipulation !important;
   }
 
+  /* Both circular actions use the exact same surface as the dialog card.
+     Meaning stays in the X/check glyph and the subtle border, not a separate fill. */
+  body > #stream_confirm_dialog.is-open #stream_confirm_cancel,
+  body > #stream_confirm_dialog.is-open #stream_confirm_accept {
+    background: linear-gradient(155deg,#182b3e,#101c2a 65%,#0d1824) !important;
+  }
+
   body > #stream_confirm_dialog.is-open #stream_confirm_cancel {
     border: 1px solid rgba(248,113,113,.58) !important;
     color: #fecaca !important;
-    background: linear-gradient(180deg,#54232d,#351720) !important;
   }
 
   body > #stream_confirm_dialog.is-open #stream_confirm_accept {
     border: 1px solid rgba(74,222,128,.5) !important;
     color: #dcfce7 !important;
-    background: linear-gradient(180deg,#176b43,#104b32) !important;
   }
 
   body > #stream_confirm_dialog.is-open #stream_confirm_accept.stream-confirm-danger {
     border-color: rgba(248,113,113,.65) !important;
     color: #fff1f2 !important;
-    background: linear-gradient(180deg,#c74450,#8f2635) !important;
   }
 
   body > #stream_confirm_dialog.is-open .stream-confirm-action-icon {
