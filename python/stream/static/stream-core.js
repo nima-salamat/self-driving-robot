@@ -82,10 +82,58 @@ let syncActive = true;
 
 // Poll API endpoints through a shared circuit breaker. When the Python process
 // disappears, stop flooding it with requests and probe again with backoff.
+const DASHBOARD_API_STALE_AFTER_MS = 8000;
 let dashboardApiOnline = true;
 let dashboardApiFailureCount = 0;
 let dashboardApiRetryAt = 0;
 let dashboardApiProbeInFlight = false;
+let dashboardApiLastSuccessAt = 0;
+let dashboardConnectionStatusTimer = null;
+
+function getDashboardApiConnectionState() {
+    // A user-requested pause is not a network failure: the server state is
+    // deliberately unknown until dashboard requests are resumed.
+    if(!syncActive) return 'paused';
+    if(!dashboardApiOnline && dashboardApiFailureCount > 0) return 'offline';
+    if(!dashboardApiLastSuccessAt) return dashboardApiFailureCount > 0 ? 'offline' : 'checking';
+    if(Date.now() - dashboardApiLastSuccessAt > DASHBOARD_API_STALE_AFTER_MS) return 'stale';
+    return 'online';
+}
+
+function updateDashboardConnectionBadge() {
+    const el = document.getElementById('menu_live_status');
+    if(!el) return getDashboardApiConnectionState();
+
+    const label = el.querySelector('[data-mode-label]');
+    const state = getDashboardApiConnectionState();
+    const mode = String((window.STREAM_BOOTSTRAP && window.STREAM_BOOTSTRAP.mode) || el.dataset.mode || 'mode').toUpperCase();
+    const frozen = state === 'online' && isFrozen;
+    const stateLabels = {
+        checking: 'CHECKING',
+        online: frozen ? 'FROZEN' : 'ONLINE',
+        offline: 'OFFLINE',
+        stale: 'STALE',
+        paused: 'PAUSED'
+    };
+    const messages = {
+        checking: 'Checking the dashboard API connection. Camera and Arduino connectivity are reported separately.',
+        online: 'The dashboard API responded recently. This does not guarantee that the camera stream or Arduino serial link is available.',
+        offline: 'Dashboard API requests are failing. Automatic retries use backoff; camera and Arduino states may differ.',
+        stale: 'No successful dashboard API response has arrived recently. The connection may be stalled; polling will retry.',
+        paused: 'Dashboard requests are intentionally paused. Server availability is unknown until requests resume; robot motion is unchanged.'
+    };
+    const viewNote = isFrozen ? ' The displayed camera frame is frozen locally.' : '';
+    const text = stateLabels[state] + ' · ' + mode;
+    if(label) label.textContent = text;
+    else el.textContent = text;
+    el.dataset.connectionState = state;
+    el.dataset.viewState = isFrozen ? 'frozen' : 'live';
+    el.title = messages[state] + viewNote;
+    el.setAttribute('aria-label', 'Dashboard API ' + state + '; ' + mode + ' mode.');
+    return state;
+}
+window.getDashboardApiConnectionState = getDashboardApiConnectionState;
+window.updateDashboardConnectionBadge = updateDashboardConnectionBadge;
 
 function updateDashboardConnectionState(online) {
     const state = document.getElementById('health_state');
@@ -94,10 +142,11 @@ function updateDashboardConnectionState(online) {
         if(state) state.textContent = 'State: SERVER UNREACHABLE — retrying';
         if(faults) faults.textContent = 'Faults: waiting for the Python server to respond';
     }
+    updateDashboardConnectionBadge();
 }
 
 function noteDashboardApiFailure(err) {
-    const wasOnline = dashboardApiOnline;
+    const wasOnline = dashboardApiOnline && dashboardApiLastSuccessAt > 0;
     if(wasOnline){noteWorkspaceEvent('error','Robot dashboard connection lost: '+(err&&err.message?err.message:err));recordApiEvent('error','Dashboard request failed: '+(err&&err.message?err.message:err));}
     dashboardApiOnline = false;
     dashboardApiFailureCount += 1;
@@ -114,10 +163,12 @@ function noteDashboardApiFailure(err) {
 
 function noteDashboardApiSuccess() {
     const wasOffline = !dashboardApiOnline;
-    if(wasOffline){noteWorkspaceEvent('info','Robot dashboard connection restored');recordApiEvent('info','Dashboard requests responding again');}
     dashboardApiOnline = true;
     dashboardApiFailureCount = 0;
     dashboardApiRetryAt = 0;
+    dashboardApiLastSuccessAt = Date.now();
+    updateDashboardConnectionBadge();
+    if(wasOffline){noteWorkspaceEvent('info','Robot dashboard connection restored');recordApiEvent('info','Dashboard requests responding again');}
     if(wasOffline) {
         const state = document.getElementById('health_state');
         if(state) state.textContent = 'State: Connected; refreshing runtime status...';
@@ -259,11 +310,7 @@ function fitWorkspaceView(log=true){
   if(log)noteWorkspaceEvent('info','View reset to fit camera frame');return true;
 }
 function updateZoomStatus(){
-  const el=document.getElementById('menu_live_status');
-  const label=el&&el.querySelector('[data-mode-label]');
-  const modeText=(isFrozen?'FROZEN':'LIVE')+' · '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase();
-  if(label)label.textContent=modeText;
-  else if(el)el.textContent=modeText;
+  updateDashboardConnectionBadge();
   const pct=document.getElementById('workspace_zoom_percent');
   // Preserve an in-progress edit while other UI events refresh the zoom state.
   if(pct&&document.activeElement!==pct)pct.value=Math.round(workspaceZoom*100)+'%';
