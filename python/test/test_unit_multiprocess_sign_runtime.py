@@ -26,7 +26,7 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
         robot._observe_stop_result = Mock()
         return robot
 
-    def _assert_every_loop_frame_is_submitted(self, module, config, race=False):
+    def _assert_process_backend_obeys_frame_cadence(self, module, config, race=False):
         robot = self._robot(module)
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
         patches = [
@@ -46,7 +46,11 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
             for p in patches:
                 entered.append(p)
                 p.start()
-            robot.handle_read_sign_or_tag(frame, None)
+            for _ in range(99):
+                module.Robot.handle_read_sign_or_tag(robot, frame, None)
+            robot.sign_detector.submit.assert_not_called()
+
+            module.Robot.handle_read_sign_or_tag(robot, frame, None)
         finally:
             for p in reversed(entered):
                 p.stop()
@@ -56,8 +60,8 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
         self.assertEqual(submitted_frame.shape, frame.shape)
         self.assertEqual(robot.read_sign_counter, 0)
 
-    def test_city_multiprocess_signs_submit_first_frame_without_loop_threshold(self):
-        self._assert_every_loop_frame_is_submitted(
+    def test_city_multiprocess_signs_obey_read_sign_threshold_in_frames(self):
+        self._assert_process_backend_obeys_frame_cadence(
             city_module, city_module.config_city
         )
 
@@ -68,15 +72,16 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
         self.assertEqual(options.sign_backend, "process")
         self.assertEqual(options.camera_backend, "process")
 
-    def test_city_multiprocess_signs_obey_minimum_process_interval(self):
+    def test_city_process_backend_uses_frame_cadence_not_seconds(self):
         robot = self._robot(city_module)
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
         patches = [
             patch.object(city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", True, create=True),
             patch.object(city_module.config_city, "WITH_SIGN", True),
             patch.object(city_module.config_city, "WITH_APRILTAG", False),
-            patch.object(city_module.config_city, "READ_SIGN_THRESHOLD", 100),
-            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_MIN_INTERVAL_S", 0.75, create=True),
+            patch.object(city_module.config_city, "READ_SIGN_THRESHOLD", 3),
+            # A stale/legacy seconds setting must not affect frame cadence.
+            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_MIN_INTERVAL_S", 0.25, create=True),
             patch.object(city_module.config_city, "ST_TOP_ROI", 0.0),
             patch.object(city_module.config_city, "ST_BOTTOM_ROI", 1.0),
             patch.object(city_module.config_city, "ST_LEFT_ROI", 0.0),
@@ -88,19 +93,24 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
 
         with patch.object(city_module.time, "monotonic", return_value=100.0):
             robot.handle_read_sign_or_tag(frame, None)
-        robot.sign_detector.submit.assert_called_once()
+            robot.handle_read_sign_or_tag(frame, None)
+        robot.sign_detector.submit.assert_not_called()
 
-        # A newer camera frame inside the inference budget is consumed by the
-        # control loop, but it does not start another CPU-heavy ONNX request.
-        with patch.object(city_module.time, "monotonic", return_value=100.4):
+        with patch.object(city_module.time, "monotonic", return_value=100.01):
             robot.handle_read_sign_or_tag(frame, None)
         robot.sign_detector.submit.assert_called_once()
 
-        with patch.object(city_module.time, "monotonic", return_value=100.8):
+        # Exactly three additional control-loop frames cause one more request,
+        # regardless of how little wall-clock time has elapsed.
+        with patch.object(city_module.time, "monotonic", return_value=100.02):
+            robot.handle_read_sign_or_tag(frame, None)
+            robot.handle_read_sign_or_tag(frame, None)
+        robot.sign_detector.submit.assert_called_once()
+        with patch.object(city_module.time, "monotonic", return_value=100.03):
             robot.handle_read_sign_or_tag(frame, None)
         self.assertEqual(robot.sign_detector.submit.call_count, 2)
 
-    def test_city_force_check_can_submit_before_the_process_interval(self):
+    def test_city_force_check_bypasses_frame_cadence(self):
         robot = self._robot(city_module)
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
         patches = [
@@ -108,7 +118,6 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
             patch.object(city_module.config_city, "WITH_SIGN", True),
             patch.object(city_module.config_city, "WITH_APRILTAG", False),
             patch.object(city_module.config_city, "READ_SIGN_THRESHOLD", 100),
-            patch.object(city_module.config_city, "MULTIPROCESS_SIGN_MIN_INTERVAL_S", 0.75, create=True),
             patch.object(city_module.config_city, "ST_TOP_ROI", 0.0),
             patch.object(city_module.config_city, "ST_BOTTOM_ROI", 1.0),
             patch.object(city_module.config_city, "ST_LEFT_ROI", 0.0),
@@ -120,12 +129,13 @@ class MultiprocessSignCadenceTests(unittest.TestCase):
 
         with patch.object(city_module.time, "monotonic", return_value=101.0):
             robot.handle_read_sign_or_tag(frame, None)
+        robot.sign_detector.submit.assert_not_called()
         with patch.object(city_module.time, "monotonic", return_value=101.1):
             robot.handle_read_sign_or_tag(frame, None, force_check=True)
-        self.assertEqual(robot.sign_detector.submit.call_count, 2)
+        robot.sign_detector.submit.assert_called_once()
 
-    def test_race_multiprocess_signs_bypass_read_sign_threshold(self):
-        self._assert_every_loop_frame_is_submitted(
+    def test_race_multiprocess_signs_obey_read_sign_threshold_in_frames(self):
+        self._assert_process_backend_obeys_frame_cadence(
             race_module, race_module.config_race, race=True
         )
 
