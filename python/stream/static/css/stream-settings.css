@@ -329,7 +329,8 @@ label.settings-field-trackable.settings-field-modified::after{
   box-shadow:0 0 0 3px rgba(34,197,94,.17),0 0 11px 2px rgba(34,197,94,.48);
   pointer-events:none;
 }
-label.robot-settings-check.settings-field-modified::after{top:13px}
+label.robot-settings-check.settings-field-modified::after,
+label.settings-check.settings-field-modified::after{top:13px}
 .settings-field-reset{
   position:absolute;inset-inline-end:19px;top:0;z-index:4;
   display:inline-flex;align-items:center;justify-content:center;

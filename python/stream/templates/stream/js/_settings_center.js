@@ -218,10 +218,10 @@ function ensureSettingsFieldReset(control,label){
  if(!shell){
   shell=document.createElement('div');
   shell.className='settings-field-shell';
-  if(label.classList.contains('robot-settings-check'))shell.classList.add('is-check-field');
+  if(label.classList.contains('robot-settings-check')||label.classList.contains('settings-check'))shell.classList.add('is-check-field');
   label.parentNode.insertBefore(shell,label);
   shell.appendChild(label);
- }else if(label.classList.contains('robot-settings-check'))shell.classList.add('is-check-field');
+ }else if(label.classList.contains('robot-settings-check')||label.classList.contains('settings-check'))shell.classList.add('is-check-field');
  let button=shell.querySelector('.settings-field-reset');
  if(!button){
   button=document.createElement('button');
