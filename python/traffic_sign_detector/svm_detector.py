@@ -398,6 +398,93 @@ class TrafficSignDetector:
         union = first_area + second_area - intersection
         return intersection / union if union else 0.0
 
+    @staticmethod
+    def _fully_contains_box(container, contained):
+        """Return true only when a larger ERROR window encloses the full sign box."""
+        try:
+            outer_left, outer_top, outer_right, outer_bottom = (
+                float(value) for value in container
+            )
+            inner_left, inner_top, inner_right, inner_bottom = (
+                float(value) for value in contained
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+        values = (
+            outer_left, outer_top, outer_right, outer_bottom,
+            inner_left, inner_top, inner_right, inner_bottom,
+        )
+        if not all(np.isfinite(value) for value in values):
+            return False
+        outer_width = outer_right - outer_left
+        outer_height = outer_bottom - outer_top
+        inner_width = inner_right - inner_left
+        inner_height = inner_bottom - inner_top
+        if min(outer_width, outer_height, inner_width, inner_height) <= 0:
+            return False
+
+        fully_enclosed = (
+            outer_left <= inner_left
+            and outer_top <= inner_top
+            and outer_right >= inner_right
+            and outer_bottom >= inner_bottom
+        )
+        # An identical window is not a "sign inside ERROR" relationship. The
+        # ERROR region must strictly contain a smaller inner proposal.
+        return fully_enclosed and (
+            outer_width * outer_height > inner_width * inner_height
+        )
+
+    @staticmethod
+    def _suppress_signs_inside_error_boxes(
+        candidates,
+        candidate_diagnostics,
+        accepted_proposals,
+    ):
+        """Remove accepted signs fully enclosed by a larger ERROR proposal."""
+        error_boxes = [
+            (index, candidate["bounds"])
+            for index, (candidate, diagnostic) in enumerate(
+                zip(candidates, candidate_diagnostics)
+            )
+            if diagnostic.get("predicted_label") == 0
+        ]
+        if not error_boxes or not accepted_proposals:
+            return accepted_proposals, 0
+
+        retained = []
+        suppressed_count = 0
+        for proposal in accepted_proposals:
+            containing_error = next(
+                (
+                    (error_index, error_bounds)
+                    for error_index, error_bounds in error_boxes
+                    if error_index != proposal["diagnostic_index"]
+                    and TrafficSignDetector._fully_contains_box(
+                        error_bounds,
+                        proposal["bounds"],
+                    )
+                ),
+                None,
+            )
+            if containing_error is None:
+                retained.append(proposal)
+                continue
+
+            error_index, _error_bounds = containing_error
+            diagnostic = candidate_diagnostics[proposal["diagnostic_index"]]
+            diagnostic.update({
+                "accepted": False,
+                "suppressed_by_error_container": True,
+                "error_container_index": int(error_index),
+                "rejection_reason": "contained_by_error_candidate",
+                "temporal_status": "suppressed_by_error_container",
+            })
+            suppressed_count += 1
+
+        return retained, suppressed_count
+
     def find_sign_candidates(self, image, original_image, mask, offset_y=0):
         """Generate bounded multi-source ROIs without pre-classification NMS.
 
@@ -859,6 +946,13 @@ class TrafficSignDetector:
             elif raw_label == 1:
                 unconfirmed_stop_candidate = True
 
+        accepted_proposals, error_contained_count = (
+            self._suppress_signs_inside_error_boxes(
+                candidates,
+                candidate_diagnostics,
+                accepted_proposals,
+            )
+        )
         tracking_inputs = self._deduplicate_accepted_candidates(
             accepted_proposals, candidate_diagnostics
         )
@@ -925,10 +1019,21 @@ class TrafficSignDetector:
             for candidate, diagnostic in zip(candidates, candidate_diagnostics):
                 open_set_accepted = bool(diagnostic["open_set_accepted"])
                 temporal_confirmed = bool(diagnostic["temporal_confirmed"])
-                if not open_set_accepted and bool(getattr(self, "hide_rejected_debug", False)):
+                error_suppressed = bool(
+                    diagnostic.get("suppressed_by_error_container", False)
+                )
+                if (
+                    (not open_set_accepted or error_suppressed)
+                    and bool(getattr(self, "hide_rejected_debug", False))
+                ):
                     continue
                 first, second = candidate["coordinate"]
-                if diagnostic.get("duplicate_suppressed"):
+                if error_suppressed:
+                    color, detail = (180, 180, 180), (
+                        "SUPPRESSED INSIDE ERROR #"
+                        + str(diagnostic.get("error_container_index"))
+                    )
+                elif diagnostic.get("duplicate_suppressed"):
                     color, detail = (180, 180, 180), "DUPLICATE"
                 elif temporal_confirmed or (
                     not tracking_enabled and open_set_accepted
@@ -968,6 +1073,7 @@ class TrafficSignDetector:
             "primary_detection": dict(primary) if primary else None,
             "candidate_count": len(candidates),
             "rejected_count": sum(1 for item in candidate_diagnostics if not item["open_set_accepted"]),
+            "suppressed_count": int(error_contained_count),
             "duplicate_count": sum(
                 1 for item in candidate_diagnostics
                 if item.get("duplicate_suppressed")
