@@ -497,3 +497,27 @@ body .container .workspace-main > .left-toolbar::-webkit-scrollbar-track {
   height: 0 !important;
   background: transparent !important;
 }
+
+/* Mobile action row: remove the desktop separator rails from both control groups.
+   The right group is layered across the toolbar to center STOP/RESUME; it must
+   stay transparent so it cannot paint a panel strip behind the hamburger. */
+@media (max-width: 720px) {
+  body .container .editor-controls > .editor-controls-right {
+    border: 0 !important;
+    border-left: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body .container .editor-controls .editor-safety-controls {
+    border: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}

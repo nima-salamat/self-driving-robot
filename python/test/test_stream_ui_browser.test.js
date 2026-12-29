@@ -113,7 +113,14 @@ async function waitForServer(child){
             (document.querySelector('.editor-safety-controls').getBoundingClientRect().left
               +document.querySelector('.editor-safety-controls').getBoundingClientRect().width/2)
             -(toolbar.getBoundingClientRect().left+toolbar.getBoundingClientRect().width/2)
-          )
+          ),
+          controlsRightBorderLeft:getComputedStyle(document.querySelector('.editor-controls-right')).borderLeftWidth,
+          controlsRightBorderRight:getComputedStyle(document.querySelector('.editor-controls-right')).borderRightWidth,
+          controlsRightBackground:getComputedStyle(document.querySelector('.editor-controls-right')).backgroundColor,
+          safetyBorderLeft:getComputedStyle(document.querySelector('.editor-safety-controls')).borderLeftWidth,
+          safetyBorderRight:getComputedStyle(document.querySelector('.editor-safety-controls')).borderRightWidth,
+          safetyBackground:getComputedStyle(document.querySelector('.editor-safety-controls')).backgroundColor,
+          visibleDividers:document.querySelectorAll('.editor-toolbar-popover .editor-control-divider').length
         };
       });
       assert.ok(compactLayout.toolbarScrollWidth<=compactLayout.toolbarWidth+1,
@@ -122,6 +129,18 @@ async function waitForServer(child){
         'The pointer/zoom status strip should remain compact at '+width+'px: '+JSON.stringify(compactLayout));
       assert.ok(compactLayout.safetyCenterOffset<=1.5,
         'STOP and RESUME must stay centered at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.equal(compactLayout.controlsRightBorderLeft,'0px',
+        'The mobile right control group must not draw a vertical separator on the left');
+      assert.equal(compactLayout.controlsRightBorderRight,'0px',
+        'The mobile right control group must not draw a vertical separator on the right');
+      assert.equal(compactLayout.safetyBorderLeft,'0px',
+        'The mobile safety controls must not draw a leading vertical separator');
+      assert.equal(compactLayout.safetyBorderRight,'0px',
+        'The mobile safety controls must not draw a trailing vertical separator');
+      assert.equal(compactLayout.controlsRightBackground,'rgba(0, 0, 0, 0)',
+        'The mobile right control group must remain transparent behind the hamburger');
+      assert.equal(compactLayout.safetyBackground,'rgba(0, 0, 0, 0)',
+        'The mobile safety group must not paint an extra background panel');
       assert.equal(compactLayout.statusTextOverflow,'ellipsis',
         'Robot motion text should truncate rather than push controls off-screen');
       assert.ok(await toolbarTrigger.isVisible(),'Overflow trigger should be visible at '+width+'px');
@@ -248,6 +267,10 @@ async function waitForServer(child){
         cancelLabel:cancel.getAttribute('aria-label'),
         acceptTextDisplay:getComputedStyle(accept.querySelector('.stream-confirm-action-label')).display,
         cancelTextDisplay:getComputedStyle(cancel.querySelector('.stream-confirm-action-label')).display,
+        controlsRightBorderLeft:getComputedStyle(document.querySelector('.editor-controls-right')).borderLeftWidth,
+        controlsRightBackground:getComputedStyle(document.querySelector('.editor-controls-right')).backgroundColor,
+        safetyBorderRight:getComputedStyle(document.querySelector('.editor-safety-controls')).borderRightWidth,
+        safetyBackground:getComputedStyle(document.querySelector('.editor-safety-controls')).backgroundColor,
         acceptWidth:accept.getBoundingClientRect().width,
         acceptHeight:accept.getBoundingClientRect().height,
         cancelWidth:cancel.getBoundingClientRect().width,
@@ -265,6 +288,14 @@ async function waitForServer(child){
       'The accept action should use a check icon');
     assert.equal(watchConfirmLayout.cancelIcon,'#stream-icon-x',
       'The cancel action should use an X icon');
+    assert.equal(watchConfirmLayout.controlsRightBorderLeft,'0px',
+      'The smartwatch right control layer must not show a separator behind the hamburger');
+    assert.equal(watchConfirmLayout.controlsRightBackground,'rgba(0, 0, 0, 0)',
+      'The smartwatch right control layer must stay transparent');
+    assert.equal(watchConfirmLayout.safetyBorderRight,'0px',
+      'The smartwatch safety controls must not draw a vertical separator');
+    assert.equal(watchConfirmLayout.safetyBackground,'rgba(0, 0, 0, 0)',
+      'The smartwatch safety control group must stay transparent');
     assert.equal(watchConfirmLayout.acceptBackground,watchConfirmLayout.cardBackground,
       'The smartwatch check button must use the same background surface as the popup');
     assert.equal(watchConfirmLayout.cancelBackground,watchConfirmLayout.cardBackground,
