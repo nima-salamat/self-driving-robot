@@ -375,7 +375,10 @@ function initializeEditorToolbarResponsive(){
   });
 
   document.addEventListener('pointerdown',function(event){
-    if(menu.open&&!menu.contains(event.target))setExpanded(false);
+    if(toolbar.dataset.toolbarLayout==='overflow'
+      &&menu.open&&!menu.contains(event.target)){
+      setExpanded(false);
+    }
   },true);
 
   popover.addEventListener('click',function(event){
