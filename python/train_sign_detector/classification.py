@@ -850,15 +850,6 @@ def train_and_evaluate(
     )
     _, predicted = evaluation_model.predict(features[test_indices])
     predicted_labels = predicted.reshape(-1).astype(np.int32)
-    report = _evaluation_report(
-        labels[test_indices],
-        predicted_labels,
-        sorted(set(int(value) for value in classes) | (
-            set(int(value) for value in evaluation_rejector_labels)
-            if directional_rotation_augmentation else set()
-        )),
-    )
-
     evaluation_rejector_features = features[train_indices]
     evaluation_rejector_labels = labels[train_indices]
     if directional_rotation_augmentation:
@@ -878,6 +869,16 @@ def train_and_evaluate(
     evaluation_rejector = calibrate_class_envelopes(
         evaluation_rejector_features,
         evaluation_rejector_labels,
+    )
+    report_class_ids = set(int(value) for value in classes)
+    if directional_rotation_augmentation:
+        report_class_ids.update(
+            int(value) for value in evaluation_rejector_labels
+        )
+    report = _evaluation_report(
+        labels[test_indices],
+        predicted_labels,
+        sorted(report_class_ids),
     )
     open_predictions = []
     rejected_count = 0
