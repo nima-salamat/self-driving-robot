@@ -50,66 +50,100 @@ async function waitForServer(child){
     assert.ok(await page.locator('.dock-title').count()>=6,
       'Settings dock panels should use the shared icon-and-label component');
 
-    // Exercise the toolbar before Settings-related tests. A Settings assertion
-    // later in this file can fail independently and must not skip these layouts.
+    // Exercise the toolbar against the actual workspace card width.
+    // Keep the viewport wide while changing only the card's available track:
+    // this catches accidental viewport-based breakpoints.
     const responsiveToolbar=page.locator('.editor-controls');
-    const responsiveToolbarMenu=page.locator('#editor_toolbar_overflow');
-    await page.setViewportSize({width:1024,height:900});
-    await page.evaluate(()=>document.querySelector('.container').style.setProperty('--right-pane-width','560px'));
-    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_trigger')
-      &&getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display!=='none');
-    const tabletToolbar=await responsiveToolbar.evaluate(node=>{
-      const rect=node.getBoundingClientRect();
+    const card=page.locator('.container > .card');
+    const toolbarMenu=page.locator('#editor_toolbar_overflow');
+    const toolbarTrigger=page.locator('#editor_toolbar_trigger');
+    await page.setViewportSize({width:1365,height:900});
+
+    const roomyTrack=await card.evaluate(node=>{
+      node.style.setProperty('width','780px','important');
+      const style=getComputedStyle(node);
+      const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+      const toolbar=document.querySelector('.editor-controls');
       return {
-        width:node.clientWidth,scrollWidth:node.scrollWidth,height:rect.height,
-        wrap:getComputedStyle(node).flexWrap,
-        more:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
-        status:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
-        stop:getComputedStyle(document.querySelector('#ext_software_stop')).display
+        contentWidth,
+        toolbarWidth:toolbar.clientWidth,
+        toolbarScrollWidth:toolbar.scrollWidth,
+        toolbarHeight:toolbar.getBoundingClientRect().height,
+        flexWrap:getComputedStyle(toolbar).flexWrap,
+        triggerDisplay:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display
       };
     });
-    assert.equal(tabletToolbar.wrap,'nowrap','Tablet toolbar must never create a second row');
-    assert.ok(tabletToolbar.height<=36,'Tablet toolbar height must remain compact: '+JSON.stringify(tabletToolbar));
-    assert.ok(tabletToolbar.scrollWidth<=tabletToolbar.width+1,'Tablet toolbar must not overflow horizontally: '+JSON.stringify(tabletToolbar));
-    assert.notEqual(tabletToolbar.more,'none','Narrow tablet workspace must disclose secondary tools through More');
-    assert.notEqual(tabletToolbar.status,'none','Robot Motion state must stay visible on tablet');
-    assert.notEqual(tabletToolbar.stop,'none','STOP must stay visible on tablet');
+    assert.ok(roomyTrack.contentWidth>640,'The test workspace should be wider than the More threshold: '+JSON.stringify(roomyTrack));
+    assert.equal(roomyTrack.triggerDisplay,'none',
+      'A wide workspace card must keep the full toolbar even when responsive viewport rules would normally match');
+    assert.equal(roomyTrack.flexWrap,'nowrap','The full toolbar should remain a single row');
+    assert.ok(roomyTrack.toolbarHeight<=42,'A roomy workspace must not grow vertically: '+JSON.stringify(roomyTrack));
+    assert.ok(roomyTrack.toolbarScrollWidth<=roomyTrack.toolbarWidth+1,
+      'Controls should fit the available workspace width before More appears: '+JSON.stringify(roomyTrack));
 
-    for(const width of [720,390]){
-      await page.setViewportSize({width,height:844});
-      await page.waitForFunction(()=>document.querySelector('#editor_toolbar_trigger')
-        &&getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display!=='none');
-      const phoneToolbar=await responsiveToolbar.evaluate(node=>{
-        const rect=node.getBoundingClientRect();
-        const safety=document.querySelector('.editor-safety-controls').getBoundingClientRect();
-        const state=document.querySelector('#ext_safety_status_group');
-        const stateText=document.querySelector('#ext_safety_state');
-        return {
-          width:node.clientWidth,scrollWidth:node.scrollWidth,height:rect.height,
-          wrap:getComputedStyle(node).flexWrap,
-          status:getComputedStyle(state).display,
-          statusOverflow:getComputedStyle(stateText).textOverflow,
-          safetyCenterOffset:Math.abs((safety.left+safety.width/2)-(rect.left+rect.width/2)),
-          stop:getComputedStyle(document.querySelector('#ext_software_stop')).display,
-          resume:getComputedStyle(document.querySelector('#ext_software_resume')).display,
-          more:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display
-        };
-      });
-      assert.equal(phoneToolbar.wrap,'nowrap','Phone toolbar must remain a single row at '+width+'px');
-      assert.ok(phoneToolbar.height<=44,'Phone toolbar must keep its natural compact height at '+width+'px: '+JSON.stringify(phoneToolbar));
-      assert.ok(phoneToolbar.scrollWidth<=phoneToolbar.width+1,'Phone toolbar must not overflow horizontally at '+width+'px: '+JSON.stringify(phoneToolbar));
-      assert.notEqual(phoneToolbar.status,'none','Robot Motion state must remain available at '+width+'px');
-      assert.equal(phoneToolbar.statusOverflow,'ellipsis','Robot Motion state must truncate without pushing actions away');
-      assert.ok(phoneToolbar.safetyCenterOffset<=2,'STOP/RESUME must stay centered at '+width+'px: '+JSON.stringify(phoneToolbar));
-      assert.notEqual(phoneToolbar.stop,'none','STOP must remain visible at '+width+'px');
-      assert.notEqual(phoneToolbar.resume,'none','RESUME must remain visible at '+width+'px');
-      assert.notEqual(phoneToolbar.more,'none','Secondary editing tools must stay accessible through More at '+width+'px');
-    }
-    await page.setViewportSize({width:1365,height:900});
+    const compactTrack=await card.evaluate(node=>{
+      node.style.setProperty('width','620px','important');
+      const style=getComputedStyle(node);
+      const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+      const toolbar=document.querySelector('.editor-controls');
+      return {
+        contentWidth,
+        toolbarWidth:toolbar.clientWidth,
+        toolbarScrollWidth:toolbar.scrollWidth,
+        toolbarHeight:toolbar.getBoundingClientRect().height,
+        flexWrap:getComputedStyle(toolbar).flexWrap,
+        triggerDisplay:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
+        statusDisplay:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
+        stopDisplay:getComputedStyle(document.querySelector('#ext_software_stop')).display,
+        resumeDisplay:getComputedStyle(document.querySelector('#ext_software_resume')).display
+      };
+    });
+    assert.ok(compactTrack.contentWidth<=640,'The compact test card must cross the workspace-width breakpoint: '+JSON.stringify(compactTrack));
+    assert.notEqual(compactTrack.triggerDisplay,'none',
+      'More should appear only after the actual workspace card becomes narrow');
+    assert.equal(compactTrack.flexWrap,'nowrap','The compact toolbar must remain a single row');
+    assert.ok(compactTrack.toolbarHeight<=44,'Compact toolbar height must remain natural: '+JSON.stringify(compactTrack));
+    assert.ok(compactTrack.toolbarScrollWidth<=compactTrack.toolbarWidth+1,
+      'The compact toolbar must not overflow horizontally: '+JSON.stringify(compactTrack));
+    assert.notEqual(compactTrack.statusDisplay,'none','Robot Motion status must remain visible');
+    assert.notEqual(compactTrack.stopDisplay,'none','STOP must remain visible');
+    assert.notEqual(compactTrack.resumeDisplay,'none','RESUME must remain visible');
+
+    await toolbarMenu.locator('summary').click();
+    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
+    const popoverGeometry=await page.locator('#editor_toolbar_popover').evaluate(node=>{
+      const rect=node.getBoundingClientRect();
+      const trigger=document.querySelector('#editor_toolbar_trigger').getBoundingClientRect();
+      const controls=document.querySelector('.editor-controls').getBoundingClientRect();
+      const style=getComputedStyle(node);
+      return {
+        left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom,
+        width:rect.width,height:rect.height,viewportWidth:innerWidth,
+        triggerLeft:trigger.left,triggerBottom:trigger.bottom,
+        toolbarBottom:controls.bottom,
+        position:style.position,
+        background:style.backgroundImage,
+        radius:style.borderTopLeftRadius,
+        display:style.display
+      };
+    });
+    assert.equal(popoverGeometry.position,'fixed','More should escape the clipped camera card');
+    assert.ok(popoverGeometry.width<=361&&popoverGeometry.width<popoverGeometry.viewportWidth-24,
+      'More should be a compact content-sized popup rather than a full-width sheet: '+JSON.stringify(popoverGeometry));
+    assert.ok(popoverGeometry.left>=0&&popoverGeometry.right<=popoverGeometry.viewportWidth,
+      'More must stay inside the viewport: '+JSON.stringify(popoverGeometry));
+    assert.ok(popoverGeometry.top>=popoverGeometry.toolbarBottom-2,
+      'More should open below the toolbar, not over it: '+JSON.stringify(popoverGeometry));
+    assert.equal(popoverGeometry.radius,'12px','More should use the compact rounded menu surface');
+    assert.equal(popoverGeometry.display,'grid','More should show its grouped tools when opened');
+
+    await toolbarMenu.locator('summary').click();
     await page.evaluate(()=>{
+      document.querySelector('.container > .card').style.removeProperty('width');
       document.querySelector('.container').style.setProperty('--right-pane-width','315px');
     });
-    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
+    await page.setViewportSize({width:1365,height:900});
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display==='none');
 
     const toolbarMenu=page.locator('#editor_toolbar_overflow');
     const toolbarTrigger=page.locator('#editor_toolbar_trigger');
