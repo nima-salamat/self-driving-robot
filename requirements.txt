@@ -1,0 +1,11 @@
+requests
+flask
+opencv-python>=4.8,<5
+pyserial
+onnxruntime
+ncnn
+flask-socketio
+qrcode>=7.4,<9
+
+# Optional simulator APIs are deliberately separate so hardware-only installs stay portable.
+# See requirements-simulators.txt for platform/Python compatibility notes.

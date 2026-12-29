@@ -1,0 +1,69 @@
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">01 · PERCEPTION</span><h3>Lane detection system</h3><p>Choose the lane detector used by the active City or Race runtime. Some pipeline changes require a restart.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Lane detection pipeline<select id="wb_detector" data-settings-search-terms="algorithm model lane detector classical hough blsf beta machine learning ml"><option value="default">Classical lane detector · Hough</option><option value="blsf-beta">BLSF beta · City only</option><option value="ml">ML lane detector · Race only</option></select><small id="wb_detector_help">Pipeline selection may require a runtime restart. The edge method is configured separately.</small></label>
+<label class="robot-settings-field" id="wb_lane_method_row">Lane edge method<select id="wb_lane_method" data-settings-search-terms="sobel legacy canny edge method hough gradient"><option value="sobel">Sobel gradient + Hough</option><option value="legacy">Legacy grayscale threshold + Canny + Hough</option></select><small id="wb_lane_method_help">Method and threshold changes are saved directly and consumed by subsequent perception frames. No Run Level change is required.</small></label>
+</div></section>
+
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">02 · CLASSICAL PIPELINE</span><h3>Hough and edge preprocessing</h3><p>Controls line voting, segment filtering and preprocessing for the Classical/Hough pipeline.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Lane threshold<input id="wb_lane_threshold" type="number" min="0" max="255" step="1" data-settings-search-terms="sobel gradient legacy pixel threshold lane threshold"><small>Pixel or gradient threshold, depending on the selected edge method.</small></label>
+<label class="robot-settings-field">Hough vote threshold<input id="wb_hough_threshold" type="number" min="1" max="255" step="1" data-settings-search-terms="hough threshold votes line accumulator"><small>Minimum votes required for a line candidate.</small></label>
+<label class="robot-settings-field">Minimum line length · px<input id="wb_hough_min_len" type="number" min="1" max="500" step="1" data-settings-search-terms="hough minimum min segment length"></label>
+<label class="robot-settings-field">Maximum line gap · px<input id="wb_hough_gap" type="number" min="0" max="100" step="1" data-settings-search-terms="hough maximum max segment gap"></label>
+<label class="robot-settings-field">Blur kernel · odd<input id="wb_hough_blur" type="number" min="1" max="15" step="2" data-settings-search-terms="gaussian blur preprocessing smoothing"></label>
+</div>
+<label class="robot-settings-check"><input id="wb_hough_morph" type="checkbox" data-settings-search-terms="morphological close mask morphology"> Morphological close</label>
+</section>
+
+<section class="robot-settings-card" data-settings-group="crosswalk">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">03 · CROSSWALK DETECTION</span><h3>Crosswalk detection system</h3><p>Configure the active mode's crosswalk pixel threshold and timing. Maneuver routes and Arduino command sequences remain in the separate Maneuvers editor.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Crosswalk threshold · CROSSWALK_THRESHOLD<input id="cross_thresh" type="number" min="0" max="255" step="1" data-settings-search-terms="crosswalk pixel threshold sensitivity detection"><small>Pixel threshold used by the active mode's crosswalk detector.</small></label>
+<label class="robot-settings-field">Crosswalk wait · CW_SLEEP (s)<input id="crosswalk_sleep" type="number" min="0" step="0.1" data-settings-search-terms="crosswalk wait delay sleep seconds"></label>
+<label class="robot-settings-field">Crosswalk re-detection cooldown · CW_THRESHOLD_SPEND (s)<input id="crosswalk_thresh_spend" type="number" min="0" step="0.1" data-settings-search-terms="crosswalk cooldown rediscovery interval"></label>
+</div>
+<div id="wb_city_crosswalk_geometry" data-city-only-setting hidden>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">04 · CROSSWALK GEOMETRY</span><h3>Crosswalk line geometry</h3><p>City-only detector controls. Line counts are also available from the Maneuvers panel; both surfaces update the same City profile. The bottom-position ratio applies to the lowest detected horizontal stripe.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Minimum vertical line segments<input id="crosswalk_vertical_min_lines" type="number" min="0" max="1000" step="1" data-settings-search-terms="crosswalk minimum vertical line segments count"></label>
+<label class="robot-settings-field">Minimum horizontal line segments<input id="crosswalk_horizontal_min_lines" type="number" min="0" max="1000" step="1" data-settings-search-terms="crosswalk minimum horizontal line segments count"></label>
+<label class="robot-settings-field">Horizontal angle tolerance · degrees<input id="crosswalk_horizontal_angle" type="number" min="1" max="44" step="1" data-settings-search-terms="crosswalk horizontal line angle tolerance degrees"></label>
+<label class="robot-settings-field">Vertical angle tolerance · degrees<input id="crosswalk_vertical_angle" type="number" min="1" max="44" step="1" data-settings-search-terms="crosswalk vertical line angle tolerance degrees"></label>
+<label class="robot-settings-field">Minimum segment length · ROI diagonal ratio<input id="crosswalk_min_line_ratio" type="number" min="0.01" max="1" step="0.01" data-settings-search-terms="crosswalk minimum line segment length ratio"></label>
+<label class="robot-settings-field">Minimum segment length · px<input id="crosswalk_min_line_px" type="number" min="1" max="500" step="1" data-settings-search-terms="crosswalk minimum line segment length pixels"></label>
+<label class="robot-settings-field">Lowest horizontal stripe · ROI height ratio<input id="crosswalk_bottom_ratio" type="number" min="0" max="1" step="0.01" data-settings-search-terms="crosswalk bottom line position distance roi height ratio"></label>
+<label class="robot-settings-field">Canny low threshold<input id="crosswalk_canny_low" type="number" min="0" max="254" step="1" data-settings-search-terms="crosswalk canny low edge threshold"></label>
+<label class="robot-settings-field">Canny high threshold<input id="crosswalk_canny_high" type="number" min="1" max="255" step="1" data-settings-search-terms="crosswalk canny high edge threshold"></label>
+<label class="robot-settings-field">Hough vote threshold<input id="crosswalk_hough_threshold" type="number" min="1" max="255" step="1" data-settings-search-terms="crosswalk hough accumulator vote threshold"></label>
+<label class="robot-settings-field">Hough minimum segment length · px<input id="crosswalk_hough_min_line" type="number" min="1" max="500" step="1" data-settings-search-terms="crosswalk hough minimum line length pixels"></label>
+<label class="robot-settings-field">Hough maximum segment gap · px<input id="crosswalk_hough_max_gap" type="number" min="0" max="100" step="1" data-settings-search-terms="crosswalk hough max gap join broken segments"></label>
+</div>
+<label class="robot-settings-check"><input id="crosswalk_old_method" type="checkbox" data-settings-search-terms="crosswalk legacy lsd detector hough method"> Use legacy LSD detector (otherwise use Canny + Hough)</label>
+<p class="robot-settings-info">Hough vote, minimum length and maximum gap apply only when the legacy LSD option is off. Canny thresholds and geometric filters apply to both methods.</p>
+</div>
+</section>
+
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">05 · CITY EXPERIMENTAL PIPELINE</span><h3>BLSF beta parameters</h3><p>Advanced parameters are shown only when BLSF beta is selected. They do not affect Classical/Hough or Race ML.</p></header>
+<div id="wb_blsf_fields" class="robot-settings-fields" hidden>
+<label class="robot-settings-field">Random seed<input id="wb_blsf_seed" type="number" min="0" max="1000000" step="1"></label>
+<label class="robot-settings-field">Minimum segment length<input id="wb_blsf_min_segment" type="number" min="1" max="500" step="1"></label>
+<label class="robot-settings-field">Angle limit · degrees<input id="wb_blsf_angle" type="number" min="1" max="89" step="1"></label>
+<label class="robot-settings-field">Straight band · degrees<input id="wb_blsf_straight" type="number" min="0" max="30" step="1"></label>
+<label class="robot-settings-field">Minimum angle vote<input id="wb_blsf_vote" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">Median kernel · odd<input id="wb_blsf_median" type="number" min="3" max="31" step="2"></label>
+<label class="robot-settings-field">Local threshold<input id="wb_blsf_local" type="number" min="0" max="255" step="1"></label>
+<label class="robot-settings-field">Sliding windows<input id="wb_blsf_windows" type="number" min="3" max="40" step="1"></label>
+<label class="robot-settings-field">Window width factor<input id="wb_blsf_width" type="number" min="0.05" max="1" step="0.01"></label>
+<label class="robot-settings-field">RANSAC iterations<input id="wb_blsf_iterations" type="number" min="1" max="1000" step="1"></label>
+<label class="robot-settings-field">RANSAC inlier threshold<input id="wb_blsf_ransac" type="number" min="0.1" step="0.1"></label>
+<label class="robot-settings-field">Minimum fit points<input id="wb_blsf_fit_points" type="number" min="3" step="1"></label>
+<label class="robot-settings-field">Default lane width factor<input id="wb_blsf_lane_width" type="number" min="0.05" max="1" step="0.01"></label>
+<label class="robot-settings-field">Fallback half width<input id="wb_blsf_half_width" type="number" min="0.05" max="0.5" step="0.01"></label>
+<label class="robot-settings-field">Steering KP<input id="wb_blsf_kp" type="number" min="0" max="5" step="0.01"></label>
+<label class="robot-settings-field">Steering smoothing<input id="wb_blsf_smoothing" type="number" min="0" max="1" step="0.01"></label>
+<label class="robot-settings-field">No-lane steering angle<input id="wb_blsf_no_lane" type="number" min="0" max="180" step="1"></label>
+</div></section>
+

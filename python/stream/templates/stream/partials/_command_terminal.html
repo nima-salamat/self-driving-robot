@@ -1,0 +1,23 @@
+<div id="ext_command_terminal" class="command-terminal-modal" aria-hidden="true" hidden>
+  <section class="command-terminal-card" role="dialog" aria-modal="true" aria-labelledby="ext_terminal_title" aria-describedby="ext_terminal_help">
+    <header class="command-terminal-header">
+      <div class="command-terminal-brand"><span class="terminal-brand-mark" aria-hidden="true">⌘</span>
+        <div><strong id="ext_terminal_title">Stream Command Terminal</strong><small>Interactive command workspace · <span id="ext_terminal_mode">CITY</span></small></div>
+      </div>
+      <div class="command-terminal-header-actions"><kbd>Ctrl</kbd><kbd>K</kbd><button type="button" class="ghost" id="ext_terminal_close" aria-label="Close command terminal">×</button></div>
+    </header>
+    <div id="ext_terminal_output" class="terminal-output" role="log" aria-live="polite" aria-relevant="additions text">
+      <div id="ext_terminal_suggestions" class="terminal-suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
+      <form id="ext_terminal_form" class="terminal-entry terminal-active-command-line" autocomplete="off">
+        <span id="ext_terminal_prompt" class="terminal-command-prompt" aria-hidden="true"><span class="terminal-prompt-user">robot</span><span class="terminal-prompt-at">@</span><span class="terminal-prompt-host">city</span><span class="terminal-prompt-path">:~</span><span class="terminal-prompt-symbol">$</span></span>
+        <div class="terminal-input-wrap">
+          <span id="ext_terminal_ghost" class="terminal-ghost" aria-hidden="true" hidden><span id="ext_terminal_ghost_typed" class="terminal-ghost-typed"></span><span id="ext_terminal_ghost_suffix" class="terminal-ghost-suffix"></span></span>
+          <input id="ext_terminal_input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Command prompt. Type a command after the prompt and press Enter." placeholder="" />
+        </div>
+      </form>
+    </div>
+    <footer id="ext_terminal_help" class="command-terminal-footer">
+      <span><kbd>Enter</kbd> run / new prompt</span><span><kbd>↑</kbd><kbd>↓</kbd> history</span><span><kbd>Tab</kbd> / <kbd>→</kbd> cycle completion</span><span><kbd>Shift</kbd>+<kbd>Tab</kbd> reverse</span><span><kbd>Ctrl</kbd>+<kbd>C</kbd> interrupt line</span><span><kbd>Ctrl</kbd>+<kbd>Space</kbd> help</span><span><kbd>Esc</kbd> hide help</span>
+    </footer>
+  </section>
+</div>

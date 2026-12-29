@@ -1,0 +1,110 @@
+{% from "stream/partials/_icons.html" import icon %}
+<div class="app-menubar" role="menubar" aria-label="Workspace menu">
+  <div class="app-brand">
+    <span class="app-brand-icon-shell">{{ icon('robot', 'ui-icon app-brand-icon') }}</span>
+    <span>Self-Driving Robot</span>
+    <span class="app-brand-product">Stream</span>
+  </div>
+  <div class="app-menu-groups" role="group" aria-label="Workspace menus">
+    <details class="menu-group" data-menu-id="file">
+      <summary><span class="menu-label"><span class="menu-mnemonic">F</span>ile</span></summary>
+      <div class="menu-dropdown" role="menu" aria-label="File menu">
+        <div class="menu-dropdown-heading" role="presentation">
+          <span class="menu-dropdown-heading-icon">{{ icon('file-check', 'ui-icon') }}</span>
+          <span class="menu-dropdown-heading-copy"><small>WORKSPACE</small><strong>File</strong></span>
+          <span class="menu-dropdown-heading-meta">ACTIONS</span>
+        </div>
+        <button type="button" id="open-settings-center"><span class="menu-item-icon">{{ icon('settings', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Settings</span><span class="menu-shortcut"><kbd>Ctrl</kbd><kbd>`</kbd></span></button>
+        <div class="menu-separator" role="separator"></div>
+        <button type="button" data-action="export-config"><span class="menu-item-icon">{{ icon('file-check', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Export Full Configuration JSON…</span><span class="menu-shortcut"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></span></button>
+        <button type="button" data-action="import-config"><span class="menu-item-icon">{{ icon('edit', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Import Full Configuration JSON…</span></button>
+        <button type="button" data-action="refresh-config"><span class="menu-item-icon">{{ icon('refresh', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Reload Configuration</span><span class="menu-shortcut"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd></span></button>
+        <div class="menu-separator" role="separator"></div>
+        <button type="button" data-action="take-picture"><span class="menu-item-icon">{{ icon('camera', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Capture Camera Image</span></button>
+        <div class="menu-separator" role="separator"></div>
+        <button type="button" class="menu-danger" data-action="exit-stream"><span class="menu-item-icon">{{ icon('stop', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Exit · Stop Stream Server…</span></button>
+      </div>
+    </details>
+
+    <details class="menu-group" data-menu-id="edit">
+      <summary><span class="menu-label"><span class="menu-mnemonic">E</span>dit</span></summary>
+      <div class="menu-dropdown" role="menu" aria-label="Edit menu">
+        <div class="menu-dropdown-heading" role="presentation">
+          <span class="menu-dropdown-heading-icon">{{ icon('edit', 'ui-icon') }}</span>
+          <span class="menu-dropdown-heading-copy"><small>WORKSPACE</small><strong>Edit</strong></span>
+          <span class="menu-dropdown-heading-meta">SELECTION</span>
+        </div>
+        <button type="button" data-action="clear-selection"><span class="menu-item-icon">{{ icon('x', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Clear Selection</span></button>
+        <div class="menu-separator" role="separator"></div>
+        <button type="button" data-action="properties"><span class="menu-item-icon">{{ icon('sliders', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Show Properties Panel</span></button>
+      </div>
+    </details>
+
+    <details class="menu-group" data-menu-id="view">
+      <summary><span class="menu-label"><span class="menu-mnemonic">V</span>iew</span></summary>
+      <div class="menu-dropdown" role="menu" aria-label="View menu">
+        <div class="menu-dropdown-heading" role="presentation">
+          <span class="menu-dropdown-heading-icon">{{ icon('eye', 'ui-icon') }}</span>
+          <span class="menu-dropdown-heading-copy"><small>WORKSPACE</small><strong>View</strong></span>
+          <span class="menu-dropdown-heading-meta">DISPLAY</span>
+        </div>
+        <button type="button" data-action="zoom-in"><span class="menu-item-icon">{{ icon('plus', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Zoom In</span><span class="menu-shortcut"><kbd>+</kbd></span></button>
+        <button type="button" data-action="zoom-out"><span class="menu-item-icon">{{ icon('minus', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Zoom Out</span><span class="menu-shortcut"><kbd>−</kbd></span></button>
+        <button type="button" data-action="fit-view"><span class="menu-item-icon">{{ icon('fit', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Fit / Reset View</span><span class="menu-shortcut"><kbd>0</kbd></span></button>
+        <div class="menu-separator" role="separator"></div>
+        <button type="button" data-action="toggle-fullscreen"><span class="menu-item-icon">{{ icon('maximize', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Fullscreen Camera</span><span class="menu-shortcut"><kbd>F</kbd></span></button>
+        <button type="button" data-action="toggle-overlays"><span class="menu-item-icon">{{ icon('eye', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Toggle Overlays</span><span class="menu-shortcut"><kbd>O</kbd></span></button>
+        <button type="button" data-action="toggle-console"><span class="menu-item-icon">{{ icon('terminal', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Toggle Event Console</span><span class="menu-shortcut"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd></span></button>
+        <button type="button" data-action="toggle-properties"><span class="menu-item-icon">{{ icon('layers', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Show / Hide Panels</span><span class="menu-shortcut"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd></span></button>
+      </div>
+    </details>
+
+    <details class="menu-group" data-menu-id="tools">
+      <summary><span class="menu-label"><span class="menu-mnemonic">T</span>ools</span></summary>
+      <div class="menu-dropdown" role="menu" aria-label="Tools menu">
+        <div class="menu-dropdown-heading" role="presentation">
+          <span class="menu-dropdown-heading-icon">{{ icon('sliders', 'ui-icon') }}</span>
+          <span class="menu-dropdown-heading-copy"><small>WORKSPACE</small><strong>Tools</strong></span>
+          <span class="menu-dropdown-heading-meta">EDITOR</span>
+        </div>
+        <button type="button" data-action="tool-select"><span class="menu-item-icon">{{ icon('pointer', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Select / Edit ROI</span><span class="menu-shortcut"><kbd>V</kbd></span></button>
+        <button type="button" data-action="tool-pan"><span class="menu-item-icon">{{ icon('hand', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Hand / Pan View</span><span class="menu-shortcut"><kbd>H</kbd></span></button>
+        <div class="menu-separator" role="separator"></div>
+        <button type="button" data-action="freeze"><span class="menu-item-icon">{{ icon('stop', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Freeze Camera Frame</span></button>
+        <button type="button" data-action="unfreeze"><span class="menu-item-icon">{{ icon('play', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Return to Live Camera</span></button>
+      </div>
+    </details>
+
+    <details class="menu-group" data-menu-id="help">
+      <summary><span class="menu-label"><span class="menu-mnemonic">H</span>elp</span></summary>
+      <div class="menu-dropdown" role="menu" aria-label="Help menu">
+        <div class="menu-dropdown-heading" role="presentation">
+          <span class="menu-dropdown-heading-icon">{{ icon('help', 'ui-icon') }}</span>
+          <span class="menu-dropdown-heading-copy"><small>SUPPORT</small><strong>Help</strong></span>
+          <span class="menu-dropdown-heading-meta">GUIDES</span>
+        </div>
+        <button type="button" data-action="help"><span class="menu-item-icon">{{ icon('help', 'ui-icon menu-item-glyph') }}</span><span class="menu-item-label">Mouse &amp; Keyboard Shortcuts</span><span class="menu-shortcut"><kbd>F1</kbd><span class="menu-shortcut-or">/</span><kbd>?</kbd></span></button>
+      </div>
+    </details>
+    {% if auth_enabled %}
+    <form class="stream-auth-menu" action="{{ url_for('stream_logout') }}" method="post">
+      <button type="submit" class="ghost" title="Log out from this dashboard">Log out</button>
+    </form>
+    {% endif %}
+  </div>
+  <span class="menu-spacer"></span>
+  <span class="menu-live" id="menu_live_status" data-mode="{{ mode|lower }}">
+    {{ icon('city' if mode == 'city' else 'flag', 'ui-icon mode-live-icon') }}
+    <span class="mode-live-dot" aria-hidden="true"></span>
+    <span data-mode-label>LIVE · {{ mode|capitalize }} MODE</span>
+  </span>
+  <button type="button" class="ghost command-launch-button app-fullscreen-toggle" id="ext_toggle_fullscreen" aria-label="Enter application fullscreen" aria-pressed="false" title="Enter application fullscreen">
+    {{ icon('maximize', 'toolbar-icon app-fullscreen-enter-icon') }}{{ icon('minimize', 'toolbar-icon app-fullscreen-exit-icon') }}
+  </button>
+  <button type="button" class="ghost command-launch-button" id="ext_open_palette" title="Search commands, settings, and panel options · Ctrl+K">
+    {{ icon('search', 'toolbar-icon') }}<span>Commands</span><kbd>Ctrl K</kbd>
+  </button>
+  <button type="button" class="ghost command-launch-button terminal-launch-button" id="ext_open_terminal" title="Open command terminal" aria-label="Open command terminal">
+    {{ icon('terminal', 'toolbar-icon') }}<span>Terminal</span>
+  </button>
+</div>

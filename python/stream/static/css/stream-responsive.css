@@ -1,0 +1,718 @@
+/* Mobile workspace: keep every tool reachable without squeezing the camera canvas. */
+@media (max-width: 720px) {
+  html, body {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .app-menubar {
+    position: fixed;
+    z-index: 900;
+    top: env(safe-area-inset-top, 0px);
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: 36px;
+    min-height: 36px;
+    max-height: 36px;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 2px;
+    padding: 0 max(5px, env(safe-area-inset-left, 0px));
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .app-menubar::-webkit-scrollbar { display: none; }
+  .app-brand {
+    flex: 0 0 22px;
+    width: 22px;
+    max-width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-brand > span:last-child { display: none; }
+  .menu-spacer { display: none; }
+  .menu-group { flex: 0 0 auto; height: 36px; }
+  .menu-group > summary {
+    display: flex;
+    align-items: center;
+    height: 32px;
+    padding: 5px 7px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .menu-dropdown {
+    position: fixed;
+    top: calc(36px + env(safe-area-inset-top, 0px));
+    left: 6px;
+    right: auto;
+    width: max-content;
+    max-width: calc(100vw - 12px);
+    max-height: min(66dvh, 460px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .menu-live { display: none; }
+  .stream-auth-menu { flex: 0 0 auto; }
+  .app-menubar .stream-auth-menu button {
+    min-width: 38px;
+    min-height: 28px;
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+  .app-menubar .command-launch-button {
+    flex: 0 0 30px;
+    width: 30px;
+    min-width: 30px;
+    max-width: 30px;
+    height: 28px;
+    min-height: 28px;
+    margin: 0 1px 0 0;
+    padding: 4px;
+    gap: 0;
+  }
+  .app-menubar .command-launch-button > span,
+  .app-menubar .command-launch-button kbd { display: none; }
+  .app-menubar .command-launch-button .toolbar-icon {
+    display: block;
+    width: 15px;
+    height: 15px;
+  }
+
+  .container {
+    position: fixed;
+    inset: calc(36px + env(safe-area-inset-top, 0px)) 0 env(safe-area-inset-bottom, 0px);
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 4px max(4px, env(safe-area-inset-left, 0px)) 4px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 0;
+    overflow: hidden;
+  }
+  .container > .card {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 4px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .editor-controls {
+    flex: 0 0 34px;
+    height: 34px;
+    min-height: 34px;
+    max-height: 34px;
+    margin: 0 0 4px;
+    padding: 0 0 3px;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 4px;
+    scrollbar-width: thin;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .editor-controls > * { flex: 0 0 auto; }
+  .editor-controls #variable_select {
+    width: 152px;
+    max-width: none;
+    min-width: 140px;
+    height: 28px;
+    min-height: 28px;
+    font-size: 12px;
+  }
+  .editor-controls .toolbar-icon-button,
+  .editor-controls .ghost {
+    min-height: 28px;
+    height: 28px;
+    padding: 3px 6px;
+  }
+  .editor-controls #toggle_dock_btn { margin-left: 0; }
+  .editor-controls #toggle_dock_label { font-size: 10px; }
+  .editor-controls #frame_mode { font-size: 9px; }
+
+  .workspace-main {
+    position: relative;
+    display: flex !important;
+    flex: 1 1 0;
+    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace-stage-column {
+    order: 1;
+    display: flex;
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+    min-height: 72px;
+    gap: 2px;
+    overflow: hidden;
+  }
+  .active-tool-banner {
+    flex: 0 0 auto;
+    min-height: 28px;
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+  .canvas-stage,
+  .workspace-stage-column .canvas-stage {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    max-height: none;
+    overflow: hidden;
+    touch-action: none;
+  }
+  #video_canvas {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+    flex: 0 0 auto;
+    object-fit: contain;
+    touch-action: none;
+  }
+  .workspace-stage-column .workspace-statusbar {
+    order: 2;
+    flex: 0 0 29px;
+    width: 100%;
+    min-width: 0;
+    min-height: 29px;
+    max-height: 29px;
+    gap: 5px;
+    padding: 2px 3px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    font-size: 9px;
+    scrollbar-width: thin;
+  }
+  .workspace-statusbar #cad_cursor_u,
+  .workspace-statusbar #cad_cursor_v { display: none; }
+  .workspace-statusbar .workspace-status-spacer { flex: 0 0 0; min-width: 0; }
+  .workspace-statusbar .editor-zoom-label {
+    flex: 0 0 auto;
+    gap: 3px;
+    font-size: 9px;
+  }
+  .workspace-statusbar .editor-zoom-label input {
+    width: 62px;
+    min-width: 50px;
+    max-width: 22vw;
+    min-height: 24px;
+    padding: 2px;
+  }
+  .workspace-statusbar .zoom-percent {
+    flex: 0 0 50px;
+    width: 50px;
+    min-width: 50px;
+    min-height: 24px;
+    padding: 2px;
+    font-size: 10px;
+  }
+  .workspace-statusbar #cad_selected_area {
+    flex: 0 0 auto;
+    max-width: 82px;
+    margin-left: 0;
+    font-size: 9px;
+    text-align: right;
+  }
+
+  /* The tool strip becomes a thumb-friendly horizontal dock on phones. */
+  .left-toolbar {
+    order: 2;
+    display: flex;
+    flex: 0 0 44px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    min-width: 0;
+    gap: 5px;
+    padding: 3px 5px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-radius: 6px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .left-toolbar .tool-button,
+  .left-toolbar .view-lock-button {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 40px;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    min-width: 40px;
+    max-width: 40px;
+    height: 38px;
+    min-height: 38px;
+    max-height: 38px;
+    padding: 0;
+    font-size: 18px;
+    touch-action: manipulation;
+  }
+  .left-toolbar .view-lock-button .view-lock-icon {
+    display: block;
+    width: 19px;
+    height: 19px;
+    flex: 0 0 19px;
+  }
+  .left-toolbar .tool-tip { display: none !important; }
+  .left-toolbar .tool-separator {
+    flex: 0 0 1px;
+    width: 1px;
+    height: 27px;
+    margin: 0 2px;
+  }
+  .left-toolbar .toolbar-icon-console { width: 19px; height: 19px; }
+
+  .bottom-console {
+    order: 3;
+    grid-column: auto;
+    display: flex;
+    flex: 0 0 34px;
+    width: 100%;
+    min-width: 0;
+    min-height: 34px;
+    height: 34px;
+    max-height: min(28dvh, 190px);
+    margin: 0;
+    overflow: hidden;
+  }
+  .bottom-console.console-open {
+    /* Overlay the lower canvas instead of collapsing the main view on short screens. */
+    position: absolute;
+    z-index: 80;
+    left: 0;
+    right: 0;
+    bottom: 48px;
+    flex: 0 0 auto;
+    width: 100%;
+    height: clamp(90px, 30dvh, 165px);
+    min-height: 90px;
+    max-height: min(45dvh, 190px);
+  }
+  .console-titlebar {
+    flex: 0 0 31px;
+    min-width: 0;
+    gap: 6px;
+    padding: 0 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .console-titlebar::-webkit-scrollbar { display: none; }
+  .console-toggle { flex: 0 0 auto; min-height: 28px; font-size: 10px; }
+  .console-tab { flex: 0 0 auto; height: 29px; padding: 0 6px; font-size: 10px; }
+  .console-titlebar input,
+  .console-titlebar select { flex: 0 0 auto; }
+  .console-titlebar #console_filter { width: 94px !important; min-width: 80px !important; }
+  .console-titlebar .console-clear { flex: 0 0 auto; padding: 4px 6px; }
+  .console-titlebar label { flex: 0 0 auto; }
+  .console-entry {
+    grid-template-columns: 65px 43px minmax(0, 1fr);
+    gap: 5px;
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+
+  /* Panels open as a bounded drawer, leaving the menubar and tool dock usable. */
+  .container .right-panel {
+    display: none;
+    position: fixed !important;
+    z-index: 1000;
+    top: calc(36px + env(safe-area-inset-top, 0px) + 39px);
+    right: 4px;
+    bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    left: auto;
+    width: min(360px, calc(100vw - 8px));
+    min-width: 0;
+    max-width: calc(100vw - 8px);
+    height: auto;
+    max-height: none;
+    margin: 0;
+    padding: 5px;
+    gap: 5px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: #0b1119;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    box-shadow: 0 14px 45px rgba(0, 0, 0, .68);
+  }
+  .container.show-dock .right-panel { display: flex !important; }
+  .container.dock-hidden .right-panel,
+  .container:not(.show-dock) .right-panel { display: none !important; }
+  .panel-resize-handle { display:none !important; }
+  .properties-panel[open] {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+  }
+  .properties-panel[open] > .dock-content {
+    flex: 0 0 auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .properties-panel .property-field {
+    height: auto;
+    min-height: 48px;
+    white-space: normal;
+  }
+  .properties-panel .property-field input,
+  .properties-panel .property-field select {
+    height: 34px;
+    min-height: 34px;
+    font-size: 14px;
+  }
+  .right-panel .dock-content input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
+  .right-panel .dock-content select,
+  .settings-modal input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
+  .settings-modal select,
+  .settings-modal textarea {
+    min-height: 38px;
+    font-size: 16px;
+  }
+  .right-panel .dock-content button,
+  .settings-modal button {
+    min-height: 36px;
+    touch-action: manipulation;
+  }
+  .settings-modal { padding: max(7px, env(safe-area-inset-top, 0px)) 7px max(7px, env(safe-area-inset-bottom, 0px)); }
+  .settings-card {
+    width: 100%;
+    max-width: 560px;
+    max-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    overflow: auto;
+    padding: 12px;
+    overscroll-behavior: contain;
+  }
+  .shortcut-modal { padding: 7px; }
+  .shortcut-card {
+    width: 100%;
+    max-width: 620px;
+    max-height: calc(100dvh - 14px);
+    overflow: auto;
+    padding: 12px;
+  }
+  #ext_command_palette { padding: calc(42px + env(safe-area-inset-top, 0px)) 7px 7px; }
+  #ext_command_palette .palette-box {
+    width: 100%;
+    max-width: 620px;
+    max-height: calc(100dvh - 50px - env(safe-area-inset-top, 0px));
+    padding: 10px;
+  }
+  .palette-results-grid { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .palette-results-section { min-height: 120px; max-height: 33dvh; }
+  .workspace-statusbar { color: #adbdcc; }
+  .view-lock-button.is-locked { border-color: #38bdf8 !important; color: #7dd3fc !important; }
+}
+
+@media (max-width: 420px) {
+  .menu-group > summary { padding-left: 5px; padding-right: 5px; }
+  .app-brand { flex-basis: 20px; width: 20px; max-width: 20px; }
+  .app-menubar { gap: 1px; }
+  .app-menubar .stream-auth-menu button { padding: 4px 5px; }
+  .editor-controls #variable_select { width: 138px; min-width: 128px; }
+  .workspace-statusbar { gap: 4px; }
+  .workspace-statusbar #cad_cursor_x,
+  .workspace-statusbar #cad_cursor_y { font-size: 8px; }
+  .workspace-statusbar .editor-zoom-label { font-size: 0; }
+  .workspace-statusbar .editor-zoom-label input { width: 58px; min-width: 48px; max-width: 20vw; }
+  .workspace-statusbar .zoom-percent { flex-basis: 46px; width: 46px; min-width: 46px; font-size: 9px; }
+  .workspace-statusbar #cad_selected_area { max-width: 72px; font-size: 8px; }
+  .console-titlebar { gap: 4px; padding: 0 4px; }
+  .console-titlebar #console_filter { width: 82px !important; min-width: 72px !important; }
+  .console-tab { padding: 0 4px; }
+}
+
+/* Landscape phones have little vertical room; prioritize the live frame. */
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
+  .app-menubar { height: 32px; min-height: 32px; max-height: 32px; }
+  .menu-group { height: 32px; }
+  .menu-group > summary { height: 28px; padding-top: 3px; padding-bottom: 3px; }
+  .container {
+    inset: calc(32px + env(safe-area-inset-top, 0px)) 0 env(safe-area-inset-bottom, 0px);
+  }
+  .editor-controls { flex-basis: 29px; height: 29px; min-height: 29px; max-height: 29px; }
+  .workspace-main { gap: 3px; }
+  .left-toolbar { flex-basis: 39px; height: 39px; min-height: 39px; max-height: 39px; }
+  .left-toolbar .tool-button,
+  .left-toolbar .view-lock-button {
+    flex-basis: 34px; width: 34px; min-width: 34px; max-width: 34px;
+    height: 33px; min-height: 33px; max-height: 33px;
+  }
+  .workspace-stage-column .workspace-statusbar { flex-basis: 24px; min-height: 24px; max-height: 24px; }
+  .bottom-console { flex-basis: 27px; height: 27px; min-height: 27px; }
+  .bottom-console.console-open {
+    position: absolute; left: 0; right: 0; bottom: 42px; z-index: 80;
+    flex-basis: auto; height: 95px; min-height: 95px; max-height: 130px;
+  }
+  .console-titlebar { flex-basis: 25px; }
+  .container .right-panel {
+    top: calc(32px + env(safe-area-inset-top, 0px) + 34px);
+    bottom: calc(42px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Mobile polish: a true left-side settings drawer with a dismissible scrim. */
+.settings-drawer-backdrop[hidden] { display: none !important; }
+@media (max-width: 720px) {
+  .settings-drawer-backdrop {
+    display: block;
+    position: fixed;
+    z-index: 990;
+    inset: calc(36px + env(safe-area-inset-top, 0px)) 0 0;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgba(2, 8, 18, .66);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+    touch-action: manipulation;
+  }
+  .container .right-panel {
+    display: flex !important;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    left: max(4px, env(safe-area-inset-left, 0px)) !important;
+    right: auto !important;
+    transform: translate3d(calc(-100% - 14px), 0, 0);
+    transition: transform .22s cubic-bezier(.2, .75, .25, 1), opacity .16s ease, visibility .22s;
+    will-change: transform;
+  }
+  .container.show-dock .right-panel {
+    display: flex !important;
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0);
+  }
+  .container.dock-hidden .right-panel,
+  .container:not(.show-dock) .right-panel {
+    display: flex !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transform: translate3d(calc(-100% - 14px), 0, 0) !important;
+  }
+  .editor-controls #toggle_dock_btn {
+    order: -1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 72px;
+    padding: 0 9px;
+    border: 1px solid rgba(79, 156, 235, .62);
+    border-radius: 7px;
+    color: #e5f2ff;
+    background: linear-gradient(180deg, #173553, #10263d);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .2);
+  }
+  .editor-controls #toggle_dock_btn:active {
+    background: #1c4166;
+    transform: translateY(1px);
+  }
+  .editor-controls #toggle_dock_btn .toolbar-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .container.show-dock .right-panel .dock-panel {
+    border-color: #293b4f;
+    border-radius: 7px;
+    background: #0f1722;
+  }
+  .container.show-dock .right-panel .dock-summary {
+    min-height: 42px;
+    padding: 10px 11px;
+    font-size: 12px;
+  }
+  .container.show-dock .right-panel .dock-content {
+    padding: 10px;
+  }
+  .console-tab { border-radius: 5px 5px 0 0; }
+  .console-tab[aria-selected="true"] {
+    background: rgba(64, 145, 220, .12);
+    color: #eff7ff;
+  }
+  .bottom-console.console-open {
+    border-color: #3a536e;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .42);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .container .right-panel { transition: none !important; }
+}
+
+
+/* Compact Stream toolbar: retain every action, but disclose secondary tools on narrow screens. */
+.container > .card{container-name:workspace-card;container-type:inline-size}
+.editor-controls{position:relative;align-items:center;flex-wrap:nowrap;min-width:0;overflow:visible}
+.editor-controls-left,.editor-controls-right,.editor-safety-controls,.editor-safety-status{display:flex;align-items:center;gap:6px;min-width:0}
+.editor-controls-left{flex:0 1 auto}
+.editor-safety-status{flex:0 1 auto;max-width:320px}
+.editor-controls-right{flex:0 0 auto;margin-left:auto}
+.editor-control-group{display:flex;align-items:center;gap:6px;min-width:0}
+.editor-control-group>.small{display:inline-flex;align-items:center;gap:5px}
+.toolbar-label-icon{width:14px;height:14px;flex:0 0 14px}
+.editor-toolbar-overflow{display:contents}
+.editor-toolbar-overflow>.editor-toolbar-trigger{display:none}
+.editor-toolbar-popover{display:contents}
+.safety-state-icon{width:15px;height:15px;flex:0 0 15px;color:#75d8ef}
+.safety-state-tooltip{position:relative;display:block;flex:0 1 auto;min-width:0;max-width:250px;outline:none}
+.safety-state-readout{display:block;min-width:0;max-width:100%;margin:0!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2}
+.safety-state-tooltip:focus-visible{outline:1px solid #67c8ee;outline-offset:3px;border-radius:3px}
+.safety-state-tooltip::after{
+  content:attr(data-full-status);position:absolute;top:calc(100% + 8px);left:0;z-index:100020;
+  display:block;width:max-content;max-width:min(360px,calc(100vw - 20px));padding:8px 10px;
+  border:1px solid #3e617b;border-radius:8px;color:#e7f2fc;background:#101c29;
+  box-shadow:0 12px 32px rgba(0,0,0,.48);font:11px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+  white-space:normal;overflow-wrap:anywhere;opacity:0;visibility:hidden;transform:translateY(-2px);
+  pointer-events:none;transition:opacity .12s ease,transform .12s ease,visibility .12s ease;
+}
+.safety-state-tooltip:hover::after,.safety-state-tooltip:focus-visible::after{opacity:1;visibility:visible;transform:translateY(0)}
+
+@media(max-width:1180px){
+  .editor-controls{overflow:visible!important}
+  .editor-toolbar-overflow{display:block;position:relative;z-index:100010;flex:0 0 34px;min-width:34px}
+  .editor-toolbar-trigger{
+    display:inline-flex!important;align-items:center;justify-content:center;width:34px;height:29px;min-height:29px;
+    padding:4px;border:1px solid #3a5269;border-radius:7px;color:#c8e9fa;
+    background:linear-gradient(180deg,#1b3145,#122333);cursor:pointer;list-style:none;user-select:none;
+  }
+  .editor-toolbar-trigger::-webkit-details-marker{display:none}
+  .editor-toolbar-trigger::marker{content:""}
+  .editor-toolbar-trigger .toolbar-icon{width:17px;height:17px;flex-basis:17px}
+  .editor-toolbar-overflow[open]>.editor-toolbar-trigger{border-color:#55c7e8;color:#fff;background:#203d54;box-shadow:0 0 0 2px rgba(85,199,232,.12)}
+  .editor-toolbar-popover{
+    display:none;position:fixed;z-index:100000;top:8px;left:8px;width:min(360px,calc(100vw - 16px));
+    max-height:min(65vh,560px);overflow:auto;overscroll-behavior:contain;padding:11px;
+    border:1px solid #3a5b74;border-radius:10px;color:#e6edf5;
+    background:linear-gradient(180deg,#172636,#101a27);box-shadow:0 18px 48px rgba(0,0,0,.58);
+  }
+  .editor-toolbar-overflow[open]>.editor-toolbar-popover{display:grid;gap:9px}
+  .editor-toolbar-popover .editor-controls-left{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;width:100%}
+  .editor-toolbar-popover .editor-control-divider{display:none}
+  .editor-toolbar-popover .editor-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%;padding:3px 0}
+  .editor-toolbar-popover .editor-selection-group{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+  .editor-toolbar-popover .editor-selection-group>label{grid-column:1/-1}
+  .editor-toolbar-popover .editor-selection-group #variable_select{width:100%;min-width:0;max-width:none;height:36px;min-height:36px}
+  .editor-toolbar-popover #clear_selection{height:36px;min-height:36px}
+  .editor-toolbar-popover .editor-view-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .editor-toolbar-popover .editor-view-group button{justify-content:center;min-height:36px}
+  .editor-toolbar-popover .editor-settings-group{justify-content:space-between;border-top:1px solid #30475b;padding-top:9px}
+  .editor-toolbar-popover .editor-overlay-toggle{flex:1 1 100%;min-height:32px}
+  .editor-toolbar-popover #roi_settings_open{flex:1 1 auto;min-height:36px}
+  .editor-toolbar-popover .editor-safety-status{
+    display:flex;align-items:flex-start;gap:9px;width:100%;max-width:none;
+    padding:9px 2px 3px;border-top:1px solid #30475b;
+  }
+  .editor-toolbar-popover .safety-state-tooltip{flex:1 1 auto;max-width:none;min-width:0}
+  .editor-toolbar-popover .safety-state-readout{
+    max-width:none;white-space:normal;overflow:visible;text-overflow:clip;
+    overflow-wrap:anywhere;font-size:11px;line-height:1.45;
+  }
+  .safety-state-tooltip{max-width:118px}
+  .safety-state-readout{font-size:10px}
+}
+/* Use the actual workspace card width so enlarging Side Settings also activates the overflow menu. */
+@container workspace-card (max-width:900px){
+  .editor-controls{overflow:visible!important}
+  .editor-toolbar-overflow{display:block;position:relative;z-index:100010;flex:0 0 34px;min-width:34px}
+  .editor-toolbar-trigger{
+    display:inline-flex!important;align-items:center;justify-content:center;width:34px;height:29px;min-height:29px;
+    padding:4px;border:1px solid #3a5269;border-radius:7px;color:#c8e9fa;
+    background:linear-gradient(180deg,#1b3145,#122333);cursor:pointer;list-style:none;user-select:none;
+  }
+  .editor-toolbar-trigger::-webkit-details-marker{display:none}
+  .editor-toolbar-trigger::marker{content:""}
+  .editor-toolbar-trigger .toolbar-icon{width:17px;height:17px;flex-basis:17px}
+  .editor-toolbar-overflow[open]>.editor-toolbar-trigger{border-color:#55c7e8;color:#fff;background:#203d54;box-shadow:0 0 0 2px rgba(85,199,232,.12)}
+  .editor-toolbar-popover{
+    display:none;position:fixed;z-index:100000;top:8px;left:8px;width:min(360px,calc(100vw - 16px));
+    max-height:min(65vh,560px);overflow:auto;overscroll-behavior:contain;padding:11px;
+    border:1px solid #3a5b74;border-radius:10px;color:#e6edf5;
+    background:linear-gradient(180deg,#172636,#101a27);box-shadow:0 18px 48px rgba(0,0,0,.58);
+  }
+  .editor-toolbar-overflow[open]>.editor-toolbar-popover{display:grid;gap:9px}
+  .editor-toolbar-popover .editor-controls-left{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;width:100%}
+  .editor-toolbar-popover .editor-control-divider{display:none}
+  .editor-toolbar-popover .editor-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%;padding:3px 0}
+  .editor-toolbar-popover .editor-selection-group{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+  .editor-toolbar-popover .editor-selection-group>label{grid-column:1/-1}
+  .editor-toolbar-popover .editor-selection-group #variable_select{width:100%;min-width:0;max-width:none;height:36px;min-height:36px}
+  .editor-toolbar-popover #clear_selection{height:36px;min-height:36px}
+  .editor-toolbar-popover .editor-view-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .editor-toolbar-popover .editor-view-group button{justify-content:center;min-height:36px}
+  .editor-toolbar-popover .editor-settings-group{justify-content:space-between;border-top:1px solid #30475b;padding-top:9px}
+  .editor-toolbar-popover .editor-overlay-toggle{flex:1 1 100%;min-height:32px}
+  .editor-toolbar-popover #roi_settings_open{flex:1 1 auto;min-height:36px}
+  .editor-toolbar-popover .editor-safety-status{display:flex}
+}
+@media(max-width:900px){.safety-state-tooltip{max-width:52px}.editor-controls-right{gap:5px}}
+@media(max-width:720px){
+  .editor-controls{flex:0 0 31px;width:100%;height:31px;min-height:31px;max-height:31px;margin:0 0 4px;padding:0 0 2px;gap:5px;overflow:visible!important}
+  .editor-toolbar-overflow{flex-basis:32px;min-width:32px;height:29px}
+  .editor-toolbar-trigger{width:30px;height:29px;min-height:29px;padding:3px}
+  .editor-controls-right,.editor-safety-controls{gap:4px}
+  .safety-state-tooltip{max-width:30px}
+  .safety-state-icon{width:13px;height:13px;flex-basis:13px}
+  .editor-controls #ext_software_stop,.editor-controls #ext_software_resume{
+    display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;min-height:28px;padding:3px 7px;font-size:10px;white-space:nowrap;
+  }
+  .editor-controls #toggle_dock_btn{order:0;min-width:72px;height:28px;min-height:28px;margin-left:0;padding:3px 7px}
+  .editor-controls #toggle_dock_label{font-size:10px}
+}
+@media(max-width:560px){
+  .editor-controls #toggle_dock_btn{width:32px;min-width:32px;max-width:32px;padding:3px}
+  .editor-controls #toggle_dock_label{display:none!important}
+  .editor-toolbar-popover{width:min(340px,calc(100vw - 12px))}
+}
+
+/* The pointer/zoom strip is deliberately shorter so the camera gets more height. */
+.workspace-statusbar{min-height:24px;max-height:24px;gap:7px;padding:1px 6px;line-height:1}
+.workspace-stage-column .workspace-statusbar{flex:0 0 24px;min-height:24px;max-height:24px}
+.workspace-statusbar .editor-zoom-label{height:20px;align-items:center}
+.workspace-statusbar .editor-zoom-label input{height:16px;min-height:16px;padding:0 2px}
+.workspace-statusbar .zoom-percent{height:20px;min-height:20px;padding:1px 4px}
+@media(max-width:720px){
+  .workspace-statusbar{flex-basis:24px;min-height:24px;max-height:24px;gap:4px;padding:1px 3px}
+  .workspace-stage-column .workspace-statusbar{flex-basis:24px;min-height:24px;max-height:24px}
+  .workspace-statusbar .editor-zoom-label input{height:15px;min-height:15px}
+  .workspace-statusbar .zoom-percent{height:19px;min-height:19px}
+  .workspace-statusbar #cad_cursor_z{display:none}
+}
+@media(max-width:420px){.workspace-statusbar{gap:4px;padding:1px 2px}.workspace-statusbar #cad_selected_area{max-width:62px;font-size:8px}}
+@media(prefers-reduced-motion:reduce){.safety-state-tooltip::after{transition:none}}

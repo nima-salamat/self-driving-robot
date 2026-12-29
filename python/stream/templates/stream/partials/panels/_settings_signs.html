@@ -1,0 +1,28 @@
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">05 · TRAFFIC PERCEPTION</span><h3>Sign and marker filtering</h3><p>Control optional sign and AprilTag processing, plus minimum detector-box size filtering.</p></header>
+<label class="robot-settings-check"><input id="wb_sign_area_enabled" type="checkbox" data-settings-search-terms="sign filter area box minimum size stop sign"> Enable area filtering for selected sign classes</label>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Target sign labels<input id="wb_sign_targets" type="text" maxlength="120" placeholder="STOP" data-settings-search-terms="sign classes labels recognition target"><small>Use comma-separated recognized labels, for example STOP.</small></label>
+<label class="robot-settings-field">Minimum detector box area · px²<input id="wb_sign_min_area" type="number" min="0" max="10000000" step="25" data-settings-search-terms="sign area minimum detector box pixel filtering"><small>This is detector-box area in pixels, not estimated real-world size.</small></label>
+</div></section>
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN RECOGNITION</span><h3>Recognition cadence and AprilTag IDs</h3><p>These values are stored in the active mode configuration. The frame cadence controls sign-inference submissions for both thread and process backends; the AprilTag IDs map numeric markers to route actions and are not YOLO/SVM class labels.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Sign inference cadence · frames<input id="read_sign_threshold" type="number" min="0" step="1"><small>Applies to both thread and process SVM/YOLO backends. 0 or 1 submits every control-loop frame; larger values submit once per N control-loop frames. Forced safety checks may submit immediately. A busy process worker can replace a waiting request with a newer frame.</small></label>
+<label class="robot-settings-field">AprilTag ID · Turn right<input id="turn_right" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">AprilTag ID · Turn left<input id="turn_left" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">AprilTag ID · Straight<input id="straight" type="number" min="0" step="1"></label>
+<label class="robot-settings-field">AprilTag ID · Stop<input id="stop_lvl" type="number" min="0" step="1"></label>
+</div>
+<p class="robot-settings-info">AprilTag IDs must be non-negative and unique when AprilTag detection is enabled. Switching sign vision and AprilTag detection is mutually exclusive; the marker detector mode is synchronized by the configuration API.</p>
+<div class="robot-settings-switches"><label class="robot-settings-check"><input type="checkbox" id="with_sign"> Enable sign vision</label><label class="robot-settings-check"><input type="checkbox" id="with_apriltag"> Enable AprilTag detection</label></div>
+<div class="robot-settings-fields" id="wb_sign_detector_method_container" hidden>
+<label class="robot-settings-field">Traffic sign detector<select id="wb_sign_detector_method" data-settings-search-terms="traffic sign detector model SVM YOLO switch live"><option value="yolo">YOLO · ONNX</option><option value="svm">SVM · classical</option></select><small>Apply to switch the active City sign detector. The current detector keeps running while the replacement model initializes.</small></label>
+</div>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">YOLO confidence threshold · 0–1<input id="yolo_confidence_threshold" type="number" min="0" max="1" step="0.01"><small>Minimum class-confidence score required by YOLO. Higher values reject more low-confidence detections. Applies immediately to subsequent frames.</small></label>
+<label class="robot-settings-field">SVM rejection threshold multiplier · 0.25–2<input id="svm_rejection_threshold" type="number" min="0.25" max="2" step="0.05"><small>Scales the trained SVM open-set distance boundary: 1.0 uses the learned calibration, below 1.0 is stricter, above 1.0 is more permissive. This is not a probability; it requires a calibrated SVM model.</small></label>
+</div>
+<label class="robot-settings-check"><input id="wb_svm_temporal_tracking_enabled" type="checkbox" data-settings-search-terms="SVM temporal object tracking multi frame confirmation persistence debounce"> Enable multi-frame confirmation for SVM</label>
+<p class="robot-settings-help">SVM only. Disabled by default so an accepted sign is available immediately from each processed frame. YOLO ignores this option. Changing temporal confirmation still requires a restart; changing SVM/YOLO does not.</p>
+</section>

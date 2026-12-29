@@ -1,0 +1,20 @@
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">07 · DRIVE CONTROL</span><h3>Vehicle speed settings</h3><p>Configure normal City/Race driving speed and the default PWM for newly added hardcode maneuver steps. These values have separate save actions and safety rules.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">Normal driving speed · SPEED (PWM)<input type="number" id="ext_motion_speed" min="-255" max="255" step="1" class="counter" value="{{ advanced.get('SPEED', 175) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="speed motor pwm throttle driving forward reverse"></label>
+<label class="robot-settings-field">Hardcode maneuver default speed · HARDCODE_SPEED (PWM)<input type="number" id="ext_motion_hardcode_speed" min="0" max="255" step="1" class="counter" value="{{ advanced.get('HARDCODE_SPEED', 220) }}" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="hardcode speed maneuver sequence default pwm step vehicle"></label>
+</div>
+<p class="robot-settings-status" id="ext_motion_speed_status" role="status" aria-live="polite">STOP required before changing this value. After saving, the new PWM is used when you explicitly resume the City/Race control loop.</p>
+<p class="robot-settings-status" id="ext_motion_hardcode_speed_status" role="status" aria-live="polite">HARDCODE_SPEED is the default for newly added hardcode steps; existing steps keep their saved PWM.</p>
+</section>
+<section class="robot-settings-card">
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">08 · STEERING CALIBRATION</span><h3>Servo center</h3><p>Calibrate the straight-ahead servo command independently for City and Race. The new center is applied to the live controller without sending a separate servo movement command.</p></header>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">SERVO_CENTER · degrees<input type="number" id="ext_servo_center" min="{{ servo_min_angle }}" max="{{ servo_max_angle }}" step="1" value="{{ advanced.get('SERVO_CENTER', 95) }}" aria-describedby="ext_servo_center_status" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="servo angle center steering calibration straight ahead"></label>
+<label class="robot-settings-field">Servo direction<select id="ext_servo_direction" {% if not stream_control %}disabled{% endif %} data-settings-search-terms="servo direction steering invert reverse left to right right to left LTR RTL">
+<option value="ltr" {% if advanced.get('SERVO_DIRECTION', 'ltr') == 'ltr' %}selected{% endif %}>Left-to-right (LTR)</option>
+<option value="rtl" {% if advanced.get('SERVO_DIRECTION', 'ltr') == 'rtl' %}selected{% endif %}>Right-to-left (RTL / inverted)</option>
+</select></label>
+</div>
+<p class="robot-settings-status" id="ext_servo_center_status" role="status" aria-live="polite">Center and direction are saved to the active mode. Changing direction requires STOP and does not issue a servo movement command.</p>
+</section>
