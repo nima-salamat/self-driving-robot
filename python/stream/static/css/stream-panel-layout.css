@@ -1282,7 +1282,7 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"
   .settings-drawer-backdrop:not([hidden]) {
     display: block !important;
     position: fixed !important;
-    z-index: 1000 !important;
+    z-index: 120000 !important;
     inset: 0 !important;
     width: 100vw !important;
     height: 100dvh !important;
@@ -1292,7 +1292,7 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"
   body .container > .right-panel {
     display: flex !important;
     position: fixed !important;
-    z-index: 1001 !important;
+    z-index: 120001 !important;
     top: 0 !important;
     right: 0 !important;
     bottom: 0 !important;
