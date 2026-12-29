@@ -327,8 +327,8 @@ async function waitForServer(child){
     });
     assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'wrap',
       'A narrow workspace track should reflow its top controls into two rows');
-    assert.notEqual(adaptiveWorkspace.narrowTrack.statusDisplay,'none',
-      'Robot Motion status remains available as a toolbar item before its overflow menu opens');
+    assert.equal(adaptiveWorkspace.narrowTrack.statusDisplay,'none',
+      'Robot Motion must leave the cramped toolbar and be disclosed from the overflow menu');
     assert.notEqual(adaptiveWorkspace.narrowTrack.overflowTrigger,'none',
       'Growing Side Settings should activate the toolbar overflow trigger from the actual workspace width');
     assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
