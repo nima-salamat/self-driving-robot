@@ -1483,3 +1483,56 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"
     max-width: 430px !important;
   }
 }
+
+/* File > Settings uses a generated trigger around each native select. The
+   native select must stay visually hidden, while the visible trigger fills
+   the same 430px (or narrow-screen) field as text and number inputs. */
+#stream_settings_center .robot-settings-field > .stream-select-shell {
+  display:flex !important;
+  flex:0 1 auto !important;
+  width:100% !important;
+  min-width:0 !important;
+  max-width:100% !important;
+  box-sizing:border-box !important;
+}
+#stream_settings_center .robot-settings-field > .stream-select-shell > select.stream-select-native {
+  position:absolute !important;
+  inset:auto auto 0 0 !important;
+  width:1px !important;
+  min-width:1px !important;
+  max-width:1px !important;
+  height:1px !important;
+  min-height:1px !important;
+  max-height:1px !important;
+  margin:0 !important;
+  padding:0 !important;
+  border:0 !important;
+  opacity:0 !important;
+  overflow:hidden !important;
+  clip:rect(0 0 0 0) !important;
+  clip-path:inset(50%) !important;
+  pointer-events:none !important;
+}
+#stream_settings_center .robot-settings-field > .stream-select-shell > .stream-select-trigger {
+  display:flex !important;
+  flex:1 1 auto !important;
+  width:100% !important;
+  min-width:0 !important;
+  max-width:100% !important;
+  box-sizing:border-box !important;
+}
+
+/* Trackable labels place the save-state light and Reset action as overlays;
+   they must not reserve 13px inside the actual input/control width. */
+#stream_settings_center .settings-field-shell.is-check-field {
+  width:min(430px,100%) !important;
+  max-width:430px !important;
+  min-width:0 !important;
+}
+#stream_settings_center .settings-field-shell.is-check-field > .robot-settings-check {
+  display:flex !important;
+  width:100% !important;
+  max-width:100% !important;
+  min-width:0 !important;
+  box-sizing:border-box !important;
+}

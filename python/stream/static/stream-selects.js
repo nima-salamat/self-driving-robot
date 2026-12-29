@@ -346,6 +346,11 @@
     const parentWidth=select.parentElement?select.parentElement.clientWidth:0;
     if(inlineWidth){
       shell.style.width=inlineWidth;
+    }else if(select.closest('.robot-settings-field')){
+      // File > Settings is hidden when this script first enhances its selects.
+      // Its layout width is therefore unavailable here; bind the generated
+      // trigger to the field width instead of freezing an intrinsic text width.
+      shell.style.width='100%';
     }else if(parentWidth>0&&Number.isFinite(computedWidth)&&Math.abs(parentWidth-computedWidth)<3){
       shell.style.width='100%';
     }else if(style.flexGrow!=='0'||style.flexBasis!=='auto'){

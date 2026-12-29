@@ -58,7 +58,9 @@ async function waitForServer(child){
     const settingsSizingPreflight=await page.evaluate(()=>{
       const detector=document.querySelector('#wb_detector');
       const detectorLabel=detector.closest('label');
-      const detectorShell=detectorLabel.parentElement;
+      const detectorFieldShell=detectorLabel.parentElement;
+      const detectorSelectShell=detector.closest('.stream-select-shell');
+      const detectorTrigger=detectorSelectShell?.querySelector('.stream-select-trigger');
       const laneNumber=document.querySelector('#wb_lane_threshold');
       const numberShell=laneNumber.closest('label').parentElement;
       const check=document.querySelector('#wb_hough_morph');
@@ -66,28 +68,61 @@ async function waitForServer(child){
       const checkShell=checkLabel.parentElement;
       const rect=node=>node.getBoundingClientRect();
       return {
-        detectorShell:rect(detectorShell).width,
+        enhanced:detector.dataset.streamSelectEnhanced==='true',
+        detectorShell:rect(detectorFieldShell).width,
         detectorField:rect(detectorLabel).width,
-        dropdown:rect(detector).width,
+        dropdownShell:detectorSelectShell?rect(detectorSelectShell).width:0,
+        dropdown:detectorTrigger?rect(detectorTrigger).width:0,
+        nativeSelect:rect(detector).width,
+        dropdownLabel:detectorTrigger?.querySelector('.stream-select-value')?.textContent.trim()||'',
         numberShell:rect(numberShell).width,
         number:rect(laneNumber).width,
         checkboxShell:rect(checkShell).width,
         checkboxRow:rect(checkLabel).width,
         checkbox:rect(check).width,
-        grid:rect(detectorShell.parentElement).width
+        grid:rect(detectorFieldShell.parentElement).width
       };
     });
+    assert.equal(settingsSizingPreflight.enhanced,true,
+      'File > Settings dropdown should use the shared Stream select trigger: '+JSON.stringify(settingsSizingPreflight));
     assert.ok(settingsSizingPreflight.detectorShell>=420&&settingsSizingPreflight.detectorShell<=431
       &&settingsSizingPreflight.detectorField>=420&&settingsSizingPreflight.detectorField<=431
-      &&settingsSizingPreflight.dropdown>=420&&settingsSizingPreflight.dropdown<=431,
-      'The Lane dropdown wrapper and control must share the 430px field width: '+JSON.stringify(settingsSizingPreflight));
+      &&settingsSizingPreflight.dropdownShell>=420&&settingsSizingPreflight.dropdownShell<=431
+      &&settingsSizingPreflight.dropdown>=420&&settingsSizingPreflight.dropdown<=431
+      &&settingsSizingPreflight.nativeSelect<=2,
+      'The visible dropdown shell/trigger must fill the 430px field while the native select stays hidden: '+JSON.stringify(settingsSizingPreflight));
     assert.ok(settingsSizingPreflight.numberShell>=420&&settingsSizingPreflight.numberShell<=431
-      &&settingsSizingPreflight.number>=420&&settingsSizingPreflight.number<=431,
-      'The numeric input must use the same 430px field width as the dropdown: '+JSON.stringify(settingsSizingPreflight));
+      &&settingsSizingPreflight.number>=420&&settingsSizingPreflight.number<=431
+      &&Math.abs(settingsSizingPreflight.dropdown-settingsSizingPreflight.number)<=1,
+      'The numeric input and visible dropdown must have the same 430px width: '+JSON.stringify(settingsSizingPreflight));
     assert.ok(settingsSizingPreflight.checkboxShell>=420&&settingsSizingPreflight.checkboxShell<=431
       &&settingsSizingPreflight.checkboxRow>=420&&settingsSizingPreflight.checkboxRow<=431
+      &&Math.abs(settingsSizingPreflight.checkboxRow-settingsSizingPreflight.number)<=1
       &&settingsSizingPreflight.checkbox>=16&&settingsSizingPreflight.checkbox<=18,
-      'The checkbox row must share the field width while its square stays compact: '+JSON.stringify(settingsSizingPreflight));
+      'The checkbox container must match the field width while its square stays compact: '+JSON.stringify(settingsSizingPreflight));
+    assert.equal(settingsSizingPreflight.dropdownLabel,'Classical lane detector · Hough',
+      'The dropdown should show its complete selected option once the trigger has a usable width');
+
+    await page.setViewportSize({width:390,height:844});
+    const mobileSettingsSizing=await page.evaluate(()=>{
+      const detector=document.querySelector('#wb_detector');
+      const trigger=detector.closest('.stream-select-shell')?.querySelector('.stream-select-trigger');
+      const number=document.querySelector('#wb_lane_threshold');
+      const check=document.querySelector('#wb_hough_morph').closest('label');
+      const rect=node=>node.getBoundingClientRect().width;
+      return {
+        dropdown:trigger?rect(trigger):0,
+        number:rect(number),
+        checkbox:rect(check),
+        viewport:innerWidth
+      };
+    });
+    assert.ok(mobileSettingsSizing.dropdown>0&&mobileSettingsSizing.dropdown<430
+      &&Math.abs(mobileSettingsSizing.dropdown-mobileSettingsSizing.number)<=1
+      &&Math.abs(mobileSettingsSizing.checkbox-mobileSettingsSizing.number)<=1
+      &&mobileSettingsSizing.dropdown<=mobileSettingsSizing.viewport,
+      'On phones, dropdown, numeric and checkbox fields should shrink together without overflow: '+JSON.stringify(mobileSettingsSizing));
+    await page.setViewportSize({width:1365,height:900});
     await page.keyboard.press('Escape');
     await page.waitForFunction(()=>!document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
 
