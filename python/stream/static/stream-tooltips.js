@@ -7,6 +7,7 @@
 
   const triggerSelector='[data-stream-tooltip]';
   const excludedTitleTags=new Set(['OPTION','OPTGROUP']);
+  const TOOLTIP_SHOW_DELAY_MS=1500;
   let portal=null;
   let portalText=null;
   let activeTrigger=null;
@@ -338,7 +339,7 @@
       return;
     }
     if(pendingTrigger===trigger)return;
-    scheduleShow(trigger,1500);
+    scheduleShow(trigger,TOOLTIP_SHOW_DELAY_MS);
   }
 
   function onPointerOut(event){
@@ -375,12 +376,15 @@
     if(trigger&&keyboardFocusedTrigger===trigger)keyboardFocusedTrigger=null;
     if(trigger&&trigger.matches('.panel-resize-handle,.console-resize-handle')
       &&(event.button===0||event.pointerType==='touch')){
-      // Pin the splitter tooltip for the whole pointer-captured resize gesture.
-      // Its anchor is recalculated after every movement, so it travels with the grip.
+      // Pin the splitter trigger for the whole pointer-captured resize gesture.
+      // Keep the normal 1.5s hover delay even when the drag starts immediately.
+      // Once visible, its anchor is recalculated after every movement.
+      const wasAlreadyVisible=activeTrigger===trigger&&portal&&!portal.hidden;
       draggingTrigger=trigger;
       draggingPointerId=event.pointerId;
       hoveredTrigger=trigger;
-      showNow(trigger);
+      if(wasAlreadyVisible)refreshActiveTooltip();
+      else if(pendingTrigger!==trigger)scheduleShow(trigger,TOOLTIP_SHOW_DELAY_MS);
     }
     if(event.pointerType!=='touch'||!trigger)return;
     if(touchTimer!==null)global.clearTimeout(touchTimer);
