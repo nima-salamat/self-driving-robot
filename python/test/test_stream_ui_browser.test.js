@@ -109,6 +109,69 @@ async function waitForServer(child){
       'Select / Edit ROI · V',
       'Legacy toolbar tool-tip labels should be routed through the same shared popup');
 
+    // Regression: leaving before the delayed hover opens must cancel the show.
+    // The test trigger lives in the real settings rail, while a body transform
+    // recreates the fixed-position containing-block edge case.
+    await page.evaluate(()=>{
+      const panel=document.querySelector('.right-panel');
+      const trigger=document.createElement('button');
+      trigger.id='test_side_panel_tooltip';
+      trigger.type='button';
+      trigger.textContent='Side panel action';
+      trigger.dataset.streamTooltip='Side Settings tooltip alignment and dismissal regression test.';
+      trigger.style.cssText='display:block;margin:10px;padding:7px 10px;min-height:32px;';
+      panel.prepend(trigger);
+      document.body.style.transform='translateZ(0)';
+    });
+    const sidePanelTrigger=page.locator('#test_side_panel_tooltip');
+    await sidePanelTrigger.hover();
+    await page.mouse.move(6,6);
+    await delay(320);
+    assert.equal(await page.locator('#stream_global_tooltip').evaluate(node=>node.hidden),true,
+      'A tooltip must not appear after the pointer has already left before the show delay');
+
+    await sidePanelTrigger.hover();
+    await page.waitForFunction(()=>{
+      const popup=document.querySelector('#stream_global_tooltip');
+      return popup&&!popup.hidden&&popup.classList.contains('is-visible')
+        &&popup.querySelector('.stream-tooltip-text')?.textContent.includes('Side Settings tooltip');
+    });
+    await delay(180);
+    const sideTooltipGeometry=await page.evaluate(()=>{
+      const target=document.getElementById('test_side_panel_tooltip').getBoundingClientRect();
+      const popup=document.getElementById('stream_global_tooltip').getBoundingClientRect();
+      const node=document.getElementById('stream_global_tooltip');
+      return {
+        parentIsDocumentElement:node.parentElement===document.documentElement,
+        left:popup.left,right:popup.right,top:popup.top,bottom:popup.bottom,
+        targetLeft:target.left,targetRight:target.right,targetTop:target.top,targetBottom:target.bottom,
+        targetCenterX:target.left+target.width/2,
+        width:window.innerWidth,height:window.innerHeight,
+        placement:node.dataset.placement
+      };
+    });
+    assert.equal(sideTooltipGeometry.parentIsDocumentElement,true,
+      'The global tooltip must be portaled outside body-level transformed/positioned content');
+    assert.ok(sideTooltipGeometry.left>=8&&sideTooltipGeometry.right<=sideTooltipGeometry.width-8,
+      'A tooltip in Side Settings must stay inside the horizontal viewport: '+JSON.stringify(sideTooltipGeometry));
+    assert.ok(sideTooltipGeometry.targetCenterX>=sideTooltipGeometry.left-1
+      &&sideTooltipGeometry.targetCenterX<=sideTooltipGeometry.right+1,
+      'The tooltip arrow anchor should remain over its side-panel trigger: '+JSON.stringify(sideTooltipGeometry));
+    const sideTooltipGap=sideTooltipGeometry.placement==='top'
+      ? sideTooltipGeometry.targetTop-sideTooltipGeometry.bottom
+      : sideTooltipGeometry.top-sideTooltipGeometry.targetBottom;
+    assert.ok(sideTooltipGap>=-3&&sideTooltipGap<=18,
+      'The tooltip must stay adjacent to its Side Settings trigger: '+JSON.stringify(sideTooltipGeometry));
+
+    // Clicking may focus a button, but pointer-originated focus must not pin
+    // its hover tooltip after the mouse leaves.
+    await sidePanelTrigger.click();
+    await page.waitForFunction(()=>!document.querySelector('#stream_global_tooltip').hidden);
+    await page.mouse.move(6,6);
+    await page.waitForFunction(()=>document.querySelector('#stream_global_tooltip').hidden,
+      {timeout:1200});
+    await page.evaluate(()=>{document.body.style.transform='';});
+
     await page.evaluate(()=>{
       document.getElementById('ext_software_stop').setAttribute('title','Dynamic tooltip update test');
     });

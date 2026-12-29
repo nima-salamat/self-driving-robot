@@ -3100,7 +3100,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('css/stream-tooltips.css', manifest)
         self.assertIn("filename='stream-tooltips.js'", scripts)
         self.assertIn("filename='stream-tooltips.js'", simulator)
-        for behavior in ("MutationObserver", "pointerover", "focusin", "aria-describedby", "aria-description"):
+        for behavior in ("MutationObserver", "pointerover", "pointerout", "focusin", "aria-describedby", "aria-description", "pendingTrigger", "keyboardFocusedTrigger", "document.documentElement.appendChild(portal)", "offsetWidth"):
             self.assertIn(behavior, tooltip_js)
         self.assertIn("stream-global-tooltip", tooltip_css)
         self.assertIn("linear-gradient", tooltip_css)

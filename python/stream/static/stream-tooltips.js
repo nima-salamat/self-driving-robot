@@ -10,9 +10,14 @@
   let portal=null;
   let portalText=null;
   let activeTrigger=null;
+  let pendingTrigger=null;
+  let hoveredTrigger=null;
+  let keyboardFocusedTrigger=null;
+  let lastInputModality='keyboard';
   let showTimer=null;
   let hideTimer=null;
   let touchTimer=null;
+  let touchTrigger=null;
   let previousDescribedBy=null;
 
   function cleanText(value){
@@ -83,10 +88,17 @@
   }
 
   function ensurePortal(){
-    if(portal&&portal.isConnected)return portal;
+    const root=document.documentElement;
+    if(!root)return null;
     portal=document.getElementById('stream_global_tooltip');
     if(portal){
+      if(portal.parentElement!==root)root.appendChild(portal);
       portalText=portal.querySelector('.stream-tooltip-text');
+      if(!portalText){
+        portalText=document.createElement('span');
+        portalText.className='stream-tooltip-text';
+        portal.appendChild(portalText);
+      }
       return portal;
     }
     portal=document.createElement('div');
@@ -102,7 +114,7 @@
     portalText.className='stream-tooltip-text';
     portal.appendChild(mark);
     portal.appendChild(portalText);
-    document.body.appendChild(portal);
+    document.documentElement.appendChild(portal);
     return portal;
   }
 
@@ -145,29 +157,35 @@
   function positionPortal(element){
     if(!portal||!element||!element.isConnected)return;
     const target=element.getBoundingClientRect();
-    const viewportWidth=document.documentElement.clientWidth||global.innerWidth;
-    const viewportHeight=document.documentElement.clientHeight||global.innerHeight;
+    const viewportWidth=Math.max(1,global.innerWidth||document.documentElement.clientWidth||1);
+    const viewportHeight=Math.max(1,global.innerHeight||document.documentElement.clientHeight||1);
     const margin=10;
     const gap=9;
+
     portal.style.left='0px';
     portal.style.top='0px';
     portal.style.visibility='hidden';
-    const bounds=portal.getBoundingClientRect();
-    const width=Math.min(bounds.width,viewportWidth-margin*2);
-    const height=Math.min(bounds.height,viewportHeight-margin*2);
-    let left=target.left+target.width/2-width/2;
+
+    // offsetWidth/offsetHeight ignore the entrance transform. Measuring the
+    // transformed rect here used to shift the final popup by a few pixels.
+    const popupWidth=Math.max(1,portal.offsetWidth||portal.getBoundingClientRect().width);
+    const popupHeight=Math.max(1,portal.offsetHeight||portal.getBoundingClientRect().height);
+    const safeWidth=Math.max(1,viewportWidth-margin*2);
+    const safeHeight=Math.max(1,viewportHeight-margin*2);
+    const width=Math.min(popupWidth,safeWidth);
+    const height=Math.min(popupHeight,safeHeight);
+
+    const centerX=target.left+target.width/2;
+    let left=centerX-width/2;
     left=Math.max(margin,Math.min(left,viewportWidth-width-margin));
-    let top=target.top-height-gap;
-    let placement='top';
-    if(top<margin){
-      top=target.bottom+gap;
-      placement='bottom';
-    }
-    if(top+height>viewportHeight-margin){
-      top=Math.max(margin,target.top-height-gap);
-      placement='top';
-    }
-    const arrowX=Math.max(14,Math.min(width-14,target.left+target.width/2-left));
+
+    const aboveSpace=Math.max(0,target.top-margin-gap);
+    const belowSpace=Math.max(0,viewportHeight-target.bottom-margin-gap);
+    const placement=(aboveSpace>=height||aboveSpace>=belowSpace)?'top':'bottom';
+    let top=placement==='top'?target.top-height-gap:target.bottom+gap;
+    top=Math.max(margin,Math.min(top,viewportHeight-height-margin));
+
+    const arrowX=Math.max(12,Math.min(width-12,centerX-left));
     portal.dataset.placement=placement;
     portal.style.setProperty('--stream-tooltip-arrow-x',Math.round(arrowX)+'px');
     portal.style.left=Math.round(left)+'px';
@@ -180,6 +198,7 @@
     const text=tooltipText(activeTrigger);
     if(!text)return hideNow();
     const popup=ensurePortal();
+    if(!popup)return;
     portalText.textContent=text;
     popup.hidden=false;
     popup.setAttribute('aria-hidden','false');
@@ -187,10 +206,16 @@
     popup.classList.add('is-visible');
   }
 
-  function hideNow(){
+  function cancelPendingShow(){
     if(showTimer!==null){global.clearTimeout(showTimer);showTimer=null;}
+    pendingTrigger=null;
+  }
+
+  function hideNow(){
+    cancelPendingShow();
     if(hideTimer!==null){global.clearTimeout(hideTimer);hideTimer=null;}
     if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
+    touchTrigger=null;
     if(activeTrigger)restoreDescription(activeTrigger);
     activeTrigger=null;
     if(portal){
@@ -204,6 +229,8 @@
     if(!element||!element.isConnected)return;
     const text=tooltipText(element);
     if(!text)return hideNow();
+    cancelPendingShow();
+    if(hideTimer!==null){global.clearTimeout(hideTimer);hideTimer=null;}
     if(activeTrigger&&activeTrigger!==element)restoreDescription(activeTrigger);
     if(activeTrigger!==element){
       activeTrigger=element;
@@ -213,19 +240,23 @@
   }
 
   function scheduleShow(element,delay){
-    if(showTimer!==null)global.clearTimeout(showTimer);
+    cancelPendingShow();
     if(hideTimer!==null){global.clearTimeout(hideTimer);hideTimer=null;}
+    pendingTrigger=element;
     showTimer=global.setTimeout(function(){
       showTimer=null;
-      showNow(element);
+      if(pendingTrigger!==element)return;
+      pendingTrigger=null;
+      if(hoveredTrigger===element||keyboardFocusedTrigger===element)showNow(element);
     },Math.max(0,delay||0));
   }
 
-  function scheduleHide(delay){
+  function scheduleHide(delay,force){
     if(hideTimer!==null)global.clearTimeout(hideTimer);
     hideTimer=global.setTimeout(function(){
       hideTimer=null;
-      if(document.activeElement!==activeTrigger)hideNow();
+      if(force||(activeTrigger&&hoveredTrigger!==activeTrigger
+        &&keyboardFocusedTrigger!==activeTrigger))hideNow();
     },Math.max(0,delay||0));
   }
 
@@ -233,34 +264,57 @@
     if(event.pointerType==='touch')return;
     const trigger=findTrigger(event.target);
     if(!trigger)return;
-    if(trigger===activeTrigger&&portal&&!portal.hidden)return;
+    if(findTrigger(event.relatedTarget)===trigger)return;
+    lastInputModality='pointer';
+    if(trigger===hoveredTrigger){
+      if(hideTimer!==null){global.clearTimeout(hideTimer);hideTimer=null;}
+      return;
+    }
+    hoveredTrigger=trigger;
+    if(hideTimer!==null){global.clearTimeout(hideTimer);hideTimer=null;}
+    if(activeTrigger&&activeTrigger!==trigger)hideNow();
+    if(activeTrigger===trigger){
+      refreshActiveTooltip();
+      return;
+    }
+    if(pendingTrigger===trigger)return;
     scheduleShow(trigger,240);
   }
 
   function onPointerOut(event){
+    if(event.pointerType==='touch')return;
     const trigger=findTrigger(event.target);
-    if(!trigger||trigger!==activeTrigger)return;
-    if(findTrigger(event.relatedTarget)===trigger)return;
-    if(document.activeElement!==trigger)scheduleHide(90);
+    if(!trigger||findTrigger(event.relatedTarget)===trigger)return;
+    if(trigger===hoveredTrigger)hoveredTrigger=null;
+    // Cancel a not-yet-visible tooltip too. Otherwise the delayed show fires
+    // after the pointer has already left the button.
+    if(trigger===pendingTrigger)cancelPendingShow();
+    if(trigger===activeTrigger&&keyboardFocusedTrigger!==trigger)scheduleHide(70);
   }
 
   function onFocusIn(event){
     const trigger=findTrigger(event.target);
-    if(trigger)showNow(trigger);
+    if(!trigger)return;
+    if(lastInputModality==='keyboard'){
+      keyboardFocusedTrigger=trigger;
+      showNow(trigger);
+    }
   }
 
   function onFocusOut(event){
     const trigger=findTrigger(event.target);
-    if(!trigger||trigger!==activeTrigger)return;
-    if(findTrigger(event.relatedTarget)===trigger)return;
-    scheduleHide(90);
+    if(!trigger||findTrigger(event.relatedTarget)===trigger)return;
+    if(keyboardFocusedTrigger===trigger)keyboardFocusedTrigger=null;
+    if(trigger===activeTrigger&&hoveredTrigger!==trigger)scheduleHide(0);
   }
 
   function onPointerDown(event){
-    if(event.pointerType!=='touch')return;
+    lastInputModality='pointer';
     const trigger=findTrigger(event.target);
-    if(!trigger)return;
+    if(trigger&&keyboardFocusedTrigger===trigger)keyboardFocusedTrigger=null;
+    if(event.pointerType!=='touch'||!trigger)return;
     if(touchTimer!==null)global.clearTimeout(touchTimer);
+    touchTrigger=trigger;
     touchTimer=global.setTimeout(function(){
       touchTimer=null;
       showNow(trigger);
@@ -270,9 +324,19 @@
   function onPointerUp(event){
     if(event.pointerType!=='touch')return;
     if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
-    if(activeTrigger&&activeTrigger===findTrigger(event.target)){
-      scheduleHide(1250);
-    }
+    if(touchTrigger&&activeTrigger===touchTrigger)scheduleHide(1250,true);
+  }
+
+  function onPointerCancel(event){
+    if(event&&event.pointerType&&event.pointerType!=='touch')return;
+    if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
+    if(touchTrigger&&activeTrigger===touchTrigger)scheduleHide(0,true);
+    else touchTrigger=null;
+  }
+
+  function onKeyDown(event){
+    if(!['Shift','Control','Alt','Meta'].includes(event.key))lastInputModality='keyboard';
+    if(event.key==='Escape'&&activeTrigger)hideNow();
   }
 
   function onMutations(records){
@@ -308,14 +372,10 @@
   document.addEventListener('pointerout',onPointerOut,true);
   document.addEventListener('pointerdown',onPointerDown,true);
   document.addEventListener('pointerup',onPointerUp,true);
-  document.addEventListener('pointercancel',function(){
-    if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
-  },true);
+  document.addEventListener('pointercancel',onPointerCancel,true);
   document.addEventListener('focusin',onFocusIn,true);
   document.addEventListener('focusout',onFocusOut,true);
-  document.addEventListener('keydown',function(event){
-    if(event.key==='Escape'&&activeTrigger)hideNow();
-  },true);
+  document.addEventListener('keydown',onKeyDown,true);
   global.addEventListener('resize',hideNow,{passive:true});
   global.addEventListener('scroll',hideNow,true);
   global.addEventListener('blur',hideNow);
