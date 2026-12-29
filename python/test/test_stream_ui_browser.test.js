@@ -64,6 +64,15 @@ async function waitForServer(child){
     assert.equal(await safetyTooltip.getAttribute('title'),await safetyTooltip.getAttribute('data-full-status'),
       'The keyboard/hover tooltip should track the full motion status');
 
+    await page.setViewportSize({width:1024,height:681});
+    const pointerRailStyle=await page.locator('.left-toolbar').evaluate(toolbar=>({
+      scrollbarWidth:getComputedStyle(toolbar).scrollbarWidth,
+      webkitScrollbarDisplay:getComputedStyle(toolbar,'::-webkit-scrollbar').display
+    }));
+    assert.equal(pointerRailStyle.scrollbarWidth,'none',
+      'The non-touch compact-landscape quick-access rail must also hide its scrollbar');
+    assert.equal(pointerRailStyle.webkitScrollbarDisplay,'none',
+      'The non-touch quick-access rail must not paint a WebKit scrollbar');
     await page.setViewportSize({width:1024,height:900});
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
     assert.equal(await toolbarTrigger.isVisible(),true,
@@ -145,7 +154,9 @@ async function waitForServer(child){
         scrollHeight:toolbar.scrollHeight,
         clientHeight:toolbar.clientHeight,
         scrollbarWidth:getComputedStyle(toolbar).scrollbarWidth,
+        msOverflowStyle:getComputedStyle(toolbar).msOverflowStyle,
         webkitScrollbarDisplay:getComputedStyle(toolbar,'::-webkit-scrollbar').display,
+        webkitScrollbarWidth:getComputedStyle(toolbar,'::-webkit-scrollbar').width,
         toolbarBottom:toolbar.getBoundingClientRect().bottom,
         consoleTop:consolePanel.getBoundingClientRect().top,
         toolbarRight:toolbar.getBoundingClientRect().right,
@@ -161,8 +172,12 @@ async function waitForServer(child){
       'Quick-access tools must scroll instead of protruding outside the shortened frame: '+JSON.stringify(quickToolbarLayout));
     assert.equal(quickToolbarLayout.scrollbarWidth,'none',
       'The quick-access rail must hide the scrollbar track while preserving scrolling');
+    assert.equal(quickToolbarLayout.msOverflowStyle,'none',
+      'Legacy Edge must hide the quick-access scrollbar');
     assert.equal(quickToolbarLayout.webkitScrollbarDisplay,'none',
       'Chromium must not paint a scrollbar for the quick-access rail');
+    assert.ok(quickToolbarLayout.webkitScrollbarWidth==='0px'||quickToolbarLayout.webkitScrollbarWidth==='0',
+      'The quick-access scrollbar must have zero visual width: '+JSON.stringify(quickToolbarLayout));
     assert.ok(quickToolbarLayout.toolbarBottom<=quickToolbarLayout.consoleTop+1,
       'The quick-access frame must end above the Event Console overlay: '+JSON.stringify(quickToolbarLayout));
     assert.ok(quickToolbarLayout.consoleLeft>=quickToolbarLayout.toolbarRight-1,

@@ -446,7 +446,7 @@
     overflow-x: hidden !important;
     overflow-y: auto !important;
     overscroll-behavior-y: contain !important;
-    scrollbar-width: thin !important;
+    scrollbar-width: none !important;
   }
   .workspace-main > .left-toolbar > * {
     flex-shrink: 0 !important;
@@ -477,4 +477,19 @@
    on compact watch displays. The buttons retain their accessible text labels. */
 .stream-confirm-action-icon {
   display: none !important;
+}
+
+/* Final override: earlier responsive rules deliberately style this rail as thin.
+   The quick-access rail must remain scrollable but never render a visible scrollbar. */
+body .container .workspace-main > .left-toolbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+body .container .workspace-main > .left-toolbar::-webkit-scrollbar,
+body .container .workspace-main > .left-toolbar::-webkit-scrollbar-thumb,
+body .container .workspace-main > .left-toolbar::-webkit-scrollbar-track {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
 }
