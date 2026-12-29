@@ -50,6 +50,47 @@ async function waitForServer(child){
     assert.ok(await page.locator('.dock-title').count()>=6,
       'Settings dock panels should use the shared icon-and-label component');
 
+    // Measure File > Settings fields before later toolbar smoke checks so
+    // this sizing regression is never hidden by an unrelated toolbar assertion.
+    await page.keyboard.press('Control+Backquote');
+    await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
+    await page.waitForFunction(()=>document.querySelector('#wb_detector')?.closest('label')?.parentElement?.classList.contains('settings-field-shell'));
+    const settingsSizingPreflight=await page.evaluate(()=>{
+      const detector=document.querySelector('#wb_detector');
+      const detectorLabel=detector.closest('label');
+      const detectorShell=detectorLabel.parentElement;
+      const laneNumber=document.querySelector('#wb_lane_threshold');
+      const numberShell=laneNumber.closest('label').parentElement;
+      const check=document.querySelector('#wb_hough_morph');
+      const checkLabel=check.closest('label');
+      const checkShell=checkLabel.parentElement;
+      const rect=node=>node.getBoundingClientRect();
+      return {
+        detectorShell:rect(detectorShell).width,
+        detectorField:rect(detectorLabel).width,
+        dropdown:rect(detector).width,
+        numberShell:rect(numberShell).width,
+        number:rect(laneNumber).width,
+        checkboxShell:rect(checkShell).width,
+        checkboxRow:rect(checkLabel).width,
+        checkbox:rect(check).width,
+        grid:rect(detectorShell.parentElement).width
+      };
+    });
+    assert.ok(settingsSizingPreflight.detectorShell>=420&&settingsSizingPreflight.detectorShell<=431
+      &&settingsSizingPreflight.detectorField>=420&&settingsSizingPreflight.detectorField<=431
+      &&settingsSizingPreflight.dropdown>=420&&settingsSizingPreflight.dropdown<=431,
+      'The Lane dropdown wrapper and control must share the 430px field width: '+JSON.stringify(settingsSizingPreflight));
+    assert.ok(settingsSizingPreflight.numberShell>=420&&settingsSizingPreflight.numberShell<=431
+      &&settingsSizingPreflight.number>=420&&settingsSizingPreflight.number<=431,
+      'The numeric input must use the same 430px field width as the dropdown: '+JSON.stringify(settingsSizingPreflight));
+    assert.ok(settingsSizingPreflight.checkboxShell>=420&&settingsSizingPreflight.checkboxShell<=431
+      &&settingsSizingPreflight.checkboxRow>=420&&settingsSizingPreflight.checkboxRow<=431
+      &&settingsSizingPreflight.checkbox>=16&&settingsSizingPreflight.checkbox<=18,
+      'The checkbox row must share the field width while its square stays compact: '+JSON.stringify(settingsSizingPreflight));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>!document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
+
     // Exercise the toolbar against the actual workspace card width.
     // Keep the viewport wide while changing only the card's available track:
     // this catches accidental viewport-based breakpoints.
