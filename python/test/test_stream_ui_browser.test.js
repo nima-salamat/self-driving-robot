@@ -261,6 +261,8 @@ async function waitForServer(child){
         acceptIcon:accept.querySelector('use')?.getAttribute('href'),
         cancelIcon:cancel.querySelector('use')?.getAttribute('href'),
         cardBackground:getComputedStyle(document.querySelector('.stream-confirm-card')).backgroundImage,
+        footerBackgroundImage:getComputedStyle(document.querySelector('.stream-confirm-card .settings-footer')).backgroundImage,
+        footerBackgroundColor:getComputedStyle(document.querySelector('.stream-confirm-card .settings-footer')).backgroundColor,
         acceptBackground:getComputedStyle(accept).backgroundImage,
         cancelBackground:getComputedStyle(cancel).backgroundImage,
         acceptLabel:accept.getAttribute('aria-label'),
@@ -296,10 +298,16 @@ async function waitForServer(child){
       'The smartwatch safety controls must not draw a vertical separator');
     assert.equal(watchConfirmLayout.safetyBackground,'rgba(0, 0, 0, 0)',
       'The smartwatch safety control group must stay transparent');
-    assert.equal(watchConfirmLayout.acceptBackground,watchConfirmLayout.cardBackground,
-      'The smartwatch check button must use the same background surface as the popup');
-    assert.equal(watchConfirmLayout.cancelBackground,watchConfirmLayout.cardBackground,
-      'The smartwatch X button must use the same background surface as the popup');
+    assert.equal(watchConfirmLayout.footerBackgroundImage,'none',
+      'The smartwatch action wrapper must not paint a separate background over the popup card');
+    assert.equal(watchConfirmLayout.footerBackgroundColor,'rgba(0, 0, 0, 0)',
+      'The smartwatch action wrapper must be transparent so the popup card surface shows through');
+    assert.ok(watchConfirmLayout.cancelBackground.includes('84, 35, 45')
+      &&watchConfirmLayout.cancelBackground.includes('53, 23, 32'),
+      'The X button itself must retain its red fill: '+watchConfirmLayout.cancelBackground);
+    assert.ok(watchConfirmLayout.acceptBackground.includes('23, 107, 67')
+      &&watchConfirmLayout.acceptBackground.includes('16, 75, 50'),
+      'The check button itself must retain its green fill: '+watchConfirmLayout.acceptBackground);
     assert.equal(watchConfirmLayout.acceptLabel,'Resume motion',
       'The icon-only accept button must retain its accessible label');
     assert.equal(watchConfirmLayout.cancelLabel,'Stay stopped',
