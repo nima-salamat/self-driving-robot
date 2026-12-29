@@ -110,6 +110,29 @@
   }
 }
 
+/* Anchor More below both fixed chrome rows instead of the viewport origin. */
+@container workspace-card (max-width: 760px) {
+  .editor-toolbar-popover {
+    position: fixed !important;
+    z-index: 100200 !important;
+    top: calc(var(--landscape-header-height, 32px) + var(--landscape-controls-height, 36px) + 8px + env(safe-area-inset-top, 0px)) !important;
+    left: max(8px, env(safe-area-inset-left, 0px)) !important;
+    right: max(8px, env(safe-area-inset-right, 0px)) !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: min(65dvh, 560px) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .editor-toolbar-popover {
+    top: calc(var(--landscape-header-height, 32px) + var(--landscape-controls-height, 42px) + 8px + env(safe-area-inset-top, 0px)) !important;
+  }
+}
+
 /* Phone action row: retain the More trigger, motion status and centered safety
    pair, while making every action a consistent touch target. stream-watch.css
    owns the absolute centering/right anchoring; these are only its dimensions. */
