@@ -268,9 +268,9 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="tight"] >
 }
 
 .controls.editor-controls[data-toolbar-layout="compact"] #variable_select {
-  width: 118px !important;
-  min-width: 104px !important;
-  max-width: 118px !important;
+  width: 104px !important;
+  min-width: 96px !important;
+  max-width: 104px !important;
 }
 
 .controls.editor-controls[data-toolbar-layout="compact"] #clear_selection > span,
@@ -292,14 +292,14 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="tight"] >
 }
 
 body .container > .card .controls.editor-controls[data-toolbar-layout="compact"] > .editor-safety-status {
-  flex-basis: 110px !important;
-  min-width: 82px !important;
-  max-width: 110px !important;
+  flex-basis: 92px !important;
+  min-width: 72px !important;
+  max-width: 92px !important;
 }
 
 body .container > .card .controls.editor-controls[data-toolbar-layout="compact"] .editor-safety-status .safety-state-tooltip {
   display: block !important;
-  max-width: 92px !important;
+  max-width: 74px !important;
 }
 
 body .container > .card .controls.editor-controls[data-toolbar-layout="compact"] > .editor-controls-right > #toggle_dock_btn {
