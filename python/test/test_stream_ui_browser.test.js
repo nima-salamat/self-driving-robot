@@ -95,9 +95,24 @@ async function waitForServer(child){
       'Buttons with native title text should be migrated to the shared tooltip');
     assert.equal(await stopButton.getAttribute('data-stream-tooltip'),
       'Request software STOP through RUN_LVL. Not a hardware emergency stop.');
+    await page.evaluate(()=>{
+      window.__streamTooltipHoverStartedAt=null;
+      document.addEventListener('pointerover',event=>{
+        if(event.target.closest&&event.target.closest('#ext_software_stop')){
+          window.__streamTooltipHoverStartedAt=performance.now();
+        }
+      },true);
+    });
     await stopButton.hover();
+    await delay(450);
+    assert.equal(await page.locator('#stream_global_tooltip').evaluate(node=>node.hidden),true,
+      'A pointer hover must wait before showing the shared tooltip');
     await page.waitForFunction(()=>document.querySelector('#stream_global_tooltip')
-      ?.textContent.includes('Request software STOP through RUN_LVL'));
+      &&!document.querySelector('#stream_global_tooltip').hidden
+      &&document.querySelector('#stream_global_tooltip').classList.contains('is-visible'));
+    const measuredTooltipDelay=await page.evaluate(()=>performance.now()-window.__streamTooltipHoverStartedAt);
+    assert.ok(measuredTooltipDelay>=1400&&measuredTooltipDelay<3500,
+      'Shared pointer tooltips should use a 1.5-second delay: '+measuredTooltipDelay+'ms');
     assert.equal(await page.locator('#stream_global_tooltip .stream-tooltip-text').textContent(),
       'Request software STOP through RUN_LVL. Not a hardware emergency stop.');
 
@@ -283,6 +298,47 @@ async function waitForServer(child){
       &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2
       &&laneDetectorLayout.selectWidth>=laneDetectorLayout.fieldWidth-2,
       'Lane detection select button should fill the expanded shell: '+JSON.stringify(laneDetectorLayout));
+    // The toolbar follows the width of the workspace column, not only viewport width.
+    const adaptiveWorkspace=await page.evaluate(()=>{
+      const container=document.querySelector('.container');
+      const card=container.querySelector(':scope > .card');
+      const controls=document.querySelector('.editor-controls');
+      const status=document.querySelector('#ext_safety_state');
+      container.style.setProperty('--right-pane-width','560px');
+      const narrowTrack={
+        width:card.getBoundingClientRect().width,
+        flexWrap:getComputedStyle(controls).flexWrap,
+        statusWhiteSpace:getComputedStyle(status).whiteSpace,
+        statusOverflow:getComputedStyle(status).textOverflow
+      };
+      container.style.setProperty('--right-pane-width','315px');
+      const wideTrack={
+        width:card.getBoundingClientRect().width,
+        flexWrap:getComputedStyle(controls).flexWrap,
+        statusMaxWidth:getComputedStyle(document.querySelector('#ext_safety_tooltip')).maxWidth
+      };
+      const sidePanel=document.querySelector('.right-panel');
+      container.style.setProperty('--right-pane-width','560px');
+      const wideGrid=document.querySelector('#prop_roi_fields');
+      const wideColumns=getComputedStyle(wideGrid).gridTemplateColumns.split(' ').length;
+      container.style.setProperty('--right-pane-width','250px');
+      const narrowColumns=getComputedStyle(wideGrid).gridTemplateColumns.split(' ').length;
+      return {narrowTrack,wideTrack,wideColumns,narrowColumns,sidePanelWidth:sidePanel.getBoundingClientRect().width};
+    });
+    assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'wrap',
+      'A narrow workspace track should reflow its top controls into two rows');
+    assert.equal(adaptiveWorkspace.narrowTrack.statusWhiteSpace,'normal',
+      'Robot Motion should use the new row to show its complete status');
+    assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
+      'Restoring Side Settings to its default width should return workspace width');
+    assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('360px')
+      ||adaptiveWorkspace.wideTrack.statusMaxWidth.includes('40cqi'),
+      'A wide workspace should give Robot Motion a width based on available space');
+    assert.equal(adaptiveWorkspace.wideColumns,4,
+      'An expanded Side Settings panel should use four coordinate columns');
+    assert.equal(adaptiveWorkspace.narrowColumns,1,
+      'A minimum-width Side Settings panel should stack coordinate fields');
+
     assert.equal(await page.locator('#stream_settings_home').isVisible(),true,
       'Settings should use a Home action instead of Done/Close');
     await page.locator('#stream_settings_search_toggle').click();

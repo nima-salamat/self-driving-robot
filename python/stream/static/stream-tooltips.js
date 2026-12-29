@@ -338,7 +338,7 @@
       return;
     }
     if(pendingTrigger===trigger)return;
-    scheduleShow(trigger,240);
+    scheduleShow(trigger,1500);
   }
 
   function onPointerOut(event){
