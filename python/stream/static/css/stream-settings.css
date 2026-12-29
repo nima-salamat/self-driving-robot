@@ -670,22 +670,32 @@ label.settings-check.settings-field-modified::after{top:13px}
   #stream_settings_center .settings-center-mobile-menu{transition:none!important}
 }
 
-/* Settings Center field sizing.
-   Give compact selectors a little more room for their selected value, while
-   keeping numeric tuning controls from stretching across an entire grid track.
-   Scoped to File > Settings; dashboard, toolbar and Side Panel controls are unchanged. */
+/* Settings Center control sizing.
+   Text, numeric and select controls share one comfortable 430px maximum width.
+   Checkbox options use the same width as a field row, while the actual checkbox
+   remains a compact, accessible square control. Scoped only to File > Settings. */
 #stream_settings_center .robot-settings-fields > .settings-field-shell:has(.robot-settings-field select),
 #stream_settings_center .robot-settings-fields > .robot-settings-field:has(select) {
+  grid-column: 1 / -1;
   width: 100% !important;
   min-width: 0 !important;
 }
 
-#stream_settings_center .robot-settings-field select {
+#stream_settings_center .robot-settings-field select,
+#stream_settings_center .robot-settings-field input[type="text"],
+#stream_settings_center .robot-settings-field input[type="search"],
+#stream_settings_center .robot-settings-field input[type="email"],
+#stream_settings_center .robot-settings-field input[type="url"],
+#stream_settings_center .robot-settings-field input:not([type]),
+#stream_settings_center .robot-settings-field textarea {
   display: block !important;
   box-sizing: border-box !important;
-  width: min(100%, 280px) !important;
-  min-width: min(100%, 260px) !important;
-  max-width: 100% !important;
+  width: min(100%, 430px) !important;
+  min-width: min(100%, 280px) !important;
+  max-width: 430px !important;
+}
+
+#stream_settings_center .robot-settings-field select {
   height: 44px !important;
   min-height: 44px !important;
   padding: 9px 40px 9px 12px !important;
@@ -697,10 +707,55 @@ label.settings-check.settings-field-modified::after{top:13px}
   box-sizing: border-box !important;
   width: min(100%, 430px) !important;
   max-width: 430px !important;
-  min-width: 0 !important;
+  min-width: min(100%, 280px) !important;
   height: 38px !important;
   min-height: 38px !important;
   padding: 7px 10px !important;
   border-radius: 8px !important;
   font-size: 11px !important;
+}
+
+#stream_settings_center .settings-field-shell.is-check-field {
+  box-sizing: border-box !important;
+  width: min(100%, 430px) !important;
+  min-width: 0 !important;
+  max-width: 430px !important;
+  flex: 0 1 430px !important;
+}
+
+#stream_settings_center .robot-settings-check {
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  width: min(100%, 430px) !important;
+  min-width: 0 !important;
+  max-width: 430px !important;
+  min-height: 38px !important;
+  margin: 2px 0 10px !important;
+  padding: 8px 11px !important;
+  border: 1px solid #354d63 !important;
+  border-radius: 8px !important;
+  color: #c7d5e0 !important;
+  background: #0a1520 !important;
+  line-height: 1.4 !important;
+}
+
+#stream_settings_center .robot-settings-check input[type="checkbox"] {
+  box-sizing: border-box !important;
+  flex: 0 0 17px !important;
+  width: 17px !important;
+  min-width: 17px !important;
+  height: 17px !important;
+  min-height: 17px !important;
+  margin: 0 !important;
+  accent-color: #37bdcc;
+}
+
+#stream_settings_center .robot-settings-switches {
+  align-items: flex-start !important;
+}
+
+#stream_settings_center .robot-settings-switches > .settings-field-shell.is-check-field {
+  flex: 0 1 430px !important;
 }
