@@ -496,13 +496,9 @@ async function waitForServer(child){
         checkboxHeight:checkInput?.getBoundingClientRect().height||0
       };
     });
-    assert.equal(laneDetectorLayout.gridColumnStart,'1',
-      'Lane detection dropdown shell should start at the first settings-grid column');
-    assert.equal(laneDetectorLayout.gridColumnEnd,'-1',
-      'Lane detection dropdown shell should span the complete settings-grid row');
-    assert.ok(laneDetectorLayout.shellWidth>=laneDetectorLayout.gridWidth-2
-      &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2,
-      'Lane detection dropdown wrapper should keep its full row: '+JSON.stringify(laneDetectorLayout));
+    assert.ok(laneDetectorLayout.shellWidth>=420&&laneDetectorLayout.shellWidth<=431
+      &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-1,
+      'The dropdown wrapper itself must be capped to the same 430px field width: '+JSON.stringify(laneDetectorLayout));
     assert.ok(laneDetectorLayout.selectWidth>=420&&laneDetectorLayout.selectWidth<=431
       &&laneDetectorLayout.selectHeight>=43&&laneDetectorLayout.selectHeight<=45,
       'Settings dropdowns should share the same 430px target width as numeric fields: '+JSON.stringify(laneDetectorLayout));
