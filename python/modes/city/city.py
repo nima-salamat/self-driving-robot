@@ -28,6 +28,10 @@ from traffic_sign_detector.area_filter import (
     accepts_sign_detection,
     normalize_sign_name,
 )
+from traffic_sign_detector.overlay import (
+    draw_sign_result_overlay,
+    translate_sign_coordinate,
+)
 from traffic_sign_detector.stop_hold import StopSignHold
 from middleware.pipeline import PerceptionFrameRejected
 from controller import RobotController
@@ -1549,10 +1553,10 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 if should_submit:
                     self.read_sign_counter = 0
                     submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
-                    submit_debug = (
-                        None if multiprocess_signs
-                        else debug_frame.copy() if debug_frame is not None else None
-                    )
+                    # The worker sees an ST-ROI crop, not the full camera frame.
+                    # Render its structured result on the current full-frame canvas
+                    # after inference instead of sending a mismatched/stale canvas.
+                    submit_debug = None
                     submit_started = time.monotonic()
                     if multiprocess_signs:
                         self._last_process_sign_submit_at = submit_started
@@ -1600,6 +1604,22 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                 # its source frame remains inside SIGN_RESULT_MAX_AGE.
                 if latest_sign is None:
                     self.last_tag = None
+                else:
+                    # Reuse the latest structured detections on every displayed
+                    # frame. Do not copy the worker's old image/debug canvas:
+                    # inference is async and the worker input is ST-ROI-local.
+                    ui_settings = getattr(config_city, "stream_ui_settings", {})
+                    frame_overlay = (
+                        ui_settings.get("frame_overlay", {})
+                        if isinstance(ui_settings, dict) else {}
+                    )
+                    draw_sign_result_overlay(
+                        debug_frame,
+                        frame,
+                        latest_sign[1],
+                        config_city,
+                        hide_rejected=frame_overlay.get("hide_reject_error", False) is True,
+                    )
 
                 if (
                     latest_sign is not None
@@ -1624,7 +1644,6 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                             max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
                         )
                     sign_result = latest_sign[1]
-                    debug_frame = sign_result.get("debug_frame", debug_frame)
                     temporal_pending_stop = bool(
                         sign_result.get("temporal_pending_stop", False)
                     )
@@ -1652,13 +1671,11 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                         )
 
                     if detection_accepted:
-                        coordinate = sign_result.get("coordinate")
-                        if getattr(self.sign_detector, "multiprocess", False):
-                            _draw_process_sign_overlay(
-                                debug_frame, frame, coordinate, sign_result.get("text", ""),
-                                config_city,
-                            )
-
+                        coordinate = translate_sign_coordinate(
+                            sign_result.get("coordinate"),
+                            frame.shape,
+                            config_city,
+                        )
                         sign_label = normalize_sign_name(sign_result.get("text", ""))
                         if sign_label == "TURN LEFT":
                             tag_id = TURN_LEFT
