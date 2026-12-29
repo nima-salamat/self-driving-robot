@@ -289,7 +289,9 @@ function trackSettingsEdit(event){
  const control=event.target;
  if(!control||!control.matches||!control.matches(TRACKED_CONTROL_SELECTOR))return;
  const root=$('stream_settings_center');
- if(!root||!root.contains(control)||!settingsDirtyGroup(control))return;
+ const inSettingsRoot=!!(root&&root.contains(control));
+ const inTrackedDialog=!!(control.closest&&control.closest('#ext_pid_settings_dialog,#ext_maneuver_settings_dialog'));
+ if((!inSettingsRoot&&!inTrackedDialog)||!settingsDirtyGroup(control))return;
  refreshSettingsDirtyState();
 }
 function installSettingsDirtyTracking(root){

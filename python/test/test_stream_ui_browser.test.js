@@ -227,6 +227,14 @@ async function waitForServer(child){
 
     await page.waitForFunction(()=>document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('open-dialogs')==='pid');
+    const pidKp=page.locator('#pid_kp');
+    const savedPidKp=await pidKp.inputValue();
+    await pidKp.fill(String(Number(savedPidKp)+0.01));
+    await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="motion"]')?.hidden===false,
+      {timeout:3000});
+    await pidKp.fill(savedPidKp);
+    await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="motion"]')?.hidden===true,
+      {timeout:3000});
     await page.locator('#ext_pid_settings_cancel').click();
     await page.waitForFunction(()=>!document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
     await page.locator('#stream_settings_done').click();
