@@ -6,7 +6,7 @@
 <label class="robot-settings-field">Minimum detector box area · px²<input id="wb_sign_min_area" type="number" min="0" max="10000000" step="25" data-settings-search-terms="sign area minimum detector box pixel filtering"><small>This is detector-box area in pixels, not estimated real-world size.</small></label>
 </div></section>
 <section class="robot-settings-card">
-<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN RECOGNITION</span><h3>Recognition cadence and AprilTag IDs</h3><p>These values are stored in the active mode configuration. The cadence limits sign-inference submissions in the normal thread pipeline; the AprilTag IDs map numeric markers to route actions and are not YOLO/SVM class labels.</p></header>
+<header class="robot-settings-card-header"><span class="robot-settings-kicker">06 · SIGN RECOGNITION</span><h3>Recognition cadence and AprilTag IDs</h3><p>These values are stored in the active mode configuration. The frame cadence controls sign-inference submissions for both thread and process backends; the AprilTag IDs map numeric markers to route actions and are not YOLO/SVM class labels.</p></header>
 <div class="robot-settings-fields">
 <label class="robot-settings-field">Sign inference cadence · frames<input id="read_sign_threshold" type="number" min="0" step="1"><small>Applies to both thread and process SVM/YOLO backends. 0 or 1 submits every control-loop frame; larger values submit once per N control-loop frames. Forced safety checks may submit immediately. A busy process worker can replace a waiting request with a newer frame.</small></label>
 <label class="robot-settings-field">AprilTag ID · Turn right<input id="turn_right" type="number" min="0" step="1"></label>
