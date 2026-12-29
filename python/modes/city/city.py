@@ -1398,7 +1398,13 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
             use_sign = bool(config_city.WITH_SIGN)
 
         if not (use_sign or use_apriltag):
+            self.last_tag = None
             return None, False, debug_frame, None
+
+        # AprilTag inference is synchronous: the Stream tag field represents
+        # this frame only, not the most recently detected marker from an old frame.
+        if use_apriltag:
+            self.last_tag = None
 
         sign_tag_frame = crop_image(
             frame,
@@ -1588,10 +1594,20 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     self.last_sign_observation_fresh = False
                     self.last_sign_observation_at = None
                     self._log_sign_detector_runtime_error("poll", exc)
+
+                # Do not keep showing the previous class after the most recent
+                # async inference has aged out. The tag is only current while
+                # its source frame remains inside SIGN_RESULT_MAX_AGE.
+                if latest_sign is None:
+                    self.last_tag = None
+
                 if (
                     latest_sign is not None
                     and latest_sign[0] > self.last_sign_result_id
                 ):
+                    # A new inference replaces the previous frame's result,
+                    # including when this frame contains no accepted sign.
+                    self.last_tag = None
                     self.last_sign_result_id = latest_sign[0]
                     if getattr(self, "metrics", None) is not None and len(latest_sign) >= 4:
                         frame_captured_at = (
