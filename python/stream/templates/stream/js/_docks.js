@@ -317,7 +317,7 @@ function initializeEditorToolbarResponsive(){
 
   function measureLayout(){
     frame=0;
-    const wasOpenBeforeMeasure=menu.open;
+    const wasOverflowMenuOpen=currentLayout==='overflow'&&menu.open;
     const width=toolbar.getBoundingClientRect().width;
     if(!Number.isFinite(width)||width<=0)return;
 
@@ -339,7 +339,7 @@ function initializeEditorToolbarResponsive(){
     if(selected==='overflow'){
       /* Candidate layouts are measured with the disclosure temporarily open.
          Restore exactly the state the user had before measurement. */
-      setExpanded(wasOpenBeforeMeasure);
+      setExpanded(wasOverflowMenuOpen);
       if(wasOpenBeforeMeasure)positionPopover();
     }else{
       setExpanded(true);
