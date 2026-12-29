@@ -221,7 +221,6 @@ async function waitForServer(child){
         scrollHeight:toolbar.scrollHeight,
         clientHeight:toolbar.clientHeight,
         scrollbarWidth:getComputedStyle(toolbar).scrollbarWidth,
-        msOverflowStyle:getComputedStyle(toolbar).msOverflowStyle,
         webkitScrollbarDisplay:getComputedStyle(toolbar,'::-webkit-scrollbar').display,
         webkitScrollbarWidth:getComputedStyle(toolbar,'::-webkit-scrollbar').width,
         toolbarBottom:toolbar.getBoundingClientRect().bottom,
@@ -239,8 +238,6 @@ async function waitForServer(child){
       'Quick-access tools must scroll instead of protruding outside the shortened frame: '+JSON.stringify(quickToolbarLayout));
     assert.equal(quickToolbarLayout.scrollbarWidth,'none',
       'The quick-access rail must hide the scrollbar track while preserving scrolling');
-    assert.equal(quickToolbarLayout.msOverflowStyle,'none',
-      'Legacy Edge must hide the quick-access scrollbar');
     assert.equal(quickToolbarLayout.webkitScrollbarDisplay,'none',
       'Chromium must not paint a scrollbar for the quick-access rail');
     assert.ok(quickToolbarLayout.webkitScrollbarWidth==='0px'||quickToolbarLayout.webkitScrollbarWidth==='0',

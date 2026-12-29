@@ -3102,7 +3102,7 @@ class StreamApiTests(unittest.TestCase):
             self.assertIn(behavior, tooltip_js)
         self.assertIn("stream-global-tooltip", tooltip_css)
         self.assertIn("linear-gradient", tooltip_css)
-        self.assertIn("data-stream-tooltip=text", runtime_panels)
+        self.assertIn("tooltip.dataset.streamTooltip=text", runtime_panels)
         self.assertIn("removeAttribute('title')", runtime_panels)
 
 
