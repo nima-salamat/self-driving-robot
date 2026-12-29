@@ -361,6 +361,8 @@ async function safetyAction(action,options){
       message:'This will send a software STOP request to the active Python mode loop (RUN_LVL=STOP). It is not a hardware emergency stop. Confirm only when you intend to stop the robot.',
       confirmLabel:'Request STOP',
       cancelLabel:'Keep running',
+      watchTitle:'Stop motion?',
+      watchMessage:'Send software STOP?',
       tone:'danger'
     });
     if(!accepted)return false;
@@ -388,6 +390,10 @@ async function safetyAction(action,options){
       message:message,
       confirmLabel:safetyLatchActive?'Acknowledge & Resume':'Resume motion',
       cancelLabel:'Stay stopped',
+      watchTitle:safetyLatchActive?'Safety lock active':'Resume motion?',
+      watchMessage:safetyLatchActive
+        ?'Check route, sonar & firmware status.'
+        :'Route clear? Camera live? People clear?',
       tone:safetyLatchActive?'warning':'info'
     });
     if(!accepted)return false;

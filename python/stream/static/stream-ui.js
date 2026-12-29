@@ -92,9 +92,22 @@
         accept.onclick=null;cancel.onclick=null;if(modal.classList.contains('is-open'))close(modal);resolve(!!result);
       }
       function closed(){if(settled)return;settled=true;if(activeConfirmFinish===finish)activeConfirmFinish=null;resolve(false);}
-      title.textContent=String(options.title||'Confirm action');
-      message.textContent=String(options.message||'Are you sure you want to continue?');
-      accept.textContent=String(options.confirmLabel||'Continue');cancel.textContent=String(options.cancelLabel||'Cancel');
+      const compactWatch=typeof global.matchMedia==='function'
+        &&global.matchMedia('(max-width: 480px) and (max-height: 560px)').matches;
+      modal.dataset.compactWatch=compactWatch?'true':'false';
+      title.textContent=String((compactWatch&&options.watchTitle)||options.title||'Confirm action');
+      message.textContent=String((compactWatch&&options.watchMessage)||options.message||'Are you sure you want to continue?');
+      const acceptLabel=String(options.confirmLabel||'Continue');
+      const cancelLabel=String(options.cancelLabel||'Cancel');
+      const acceptLabelNode=accept.querySelector('.stream-confirm-action-label');
+      const cancelLabelNode=cancel.querySelector('.stream-confirm-action-label');
+      if(acceptLabelNode)acceptLabelNode.textContent=acceptLabel;else accept.textContent=acceptLabel;
+      if(cancelLabelNode)cancelLabelNode.textContent=cancelLabel;else cancel.textContent=cancelLabel;
+      [accept,cancel].forEach(function(button,labelIndex){
+        const label=labelIndex===0?acceptLabel:cancelLabel;
+        button.setAttribute('aria-label',label);
+        button.title=label;
+      });
       const tone=['warning','danger'].includes(options.tone)?options.tone:'info';
       modal.dataset.tone=tone;accept.classList.toggle('stream-confirm-danger',tone==='danger');
       iconHost.replaceChildren();

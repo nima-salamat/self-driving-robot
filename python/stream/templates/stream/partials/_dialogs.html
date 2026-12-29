@@ -22,8 +22,14 @@
     <p id="stream_confirm_message" class="stream-confirm-message">Are you sure you want to continue?</p>
     <footer class="settings-footer">
       <span class="settings-footer-spacer"></span>
-      <button type="button" class="ghost" id="stream_confirm_cancel">Cancel</button>
-      <button type="button" class="btn" id="stream_confirm_accept">Continue</button>
+      <button type="button" class="ghost" id="stream_confirm_cancel" aria-label="Cancel" title="Cancel">
+        <svg class="ui-icon stream-confirm-action-icon" aria-hidden="true" focusable="false"><use href="#stream-icon-x"></use></svg>
+        <span class="stream-confirm-action-label">Cancel</span>
+      </button>
+      <button type="button" class="btn" id="stream_confirm_accept" aria-label="Continue" title="Continue">
+        <svg class="ui-icon stream-confirm-action-icon" aria-hidden="true" focusable="false"><use href="#stream-icon-check"></use></svg>
+        <span class="stream-confirm-action-label">Continue</span>
+      </button>
     </footer>
   </section>
 </div>

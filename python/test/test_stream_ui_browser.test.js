@@ -207,12 +207,60 @@ async function waitForServer(child){
     await page.evaluate(()=>{
       window.__watchConfirmResult='pending';
       window.StreamUI.confirm({
-        title:'Watch safety confirmation',
-        message:'Confirm that the route is clear before continuing.',
-        confirmLabel:'Continue'
+        title:'Resume robot motion?',
+        message:'Before continuing, verify the route, camera and nearby people.',
+        watchTitle:'Resume motion?',
+        watchMessage:'Route clear? Camera live? People clear?',
+        confirmLabel:'Resume motion',
+        cancelLabel:'Stay stopped'
       }).then(result=>{window.__watchConfirmResult=result;});
     });
     await page.waitForFunction(()=>document.querySelector('#stream_confirm_dialog')?.classList.contains('is-open'));
+    const watchConfirmLayout=await page.evaluate(()=>{
+      const modal=document.querySelector('#stream_confirm_dialog');
+      const accept=document.querySelector('#stream_confirm_accept');
+      const cancel=document.querySelector('#stream_confirm_cancel');
+      return {
+        compact:modal.dataset.compactWatch,
+        title:document.querySelector('#stream_confirm_title').textContent,
+        message:document.querySelector('#stream_confirm_message').textContent,
+        acceptIcon:accept.querySelector('use')?.getAttribute('href'),
+        cancelIcon:cancel.querySelector('use')?.getAttribute('href'),
+        acceptLabel:accept.getAttribute('aria-label'),
+        cancelLabel:cancel.getAttribute('aria-label'),
+        acceptTextDisplay:getComputedStyle(accept.querySelector('.stream-confirm-action-label')).display,
+        cancelTextDisplay:getComputedStyle(cancel.querySelector('.stream-confirm-action-label')).display,
+        acceptWidth:accept.getBoundingClientRect().width,
+        acceptHeight:accept.getBoundingClientRect().height,
+        cancelWidth:cancel.getBoundingClientRect().width,
+        cancelHeight:cancel.getBoundingClientRect().height,
+        messageHeight:document.querySelector('#stream_confirm_message').getBoundingClientRect().height
+      };
+    });
+    assert.equal(watchConfirmLayout.compact,'true',
+      'The confirmation must enter compact smartwatch mode');
+    assert.equal(watchConfirmLayout.title,'Resume motion?',
+      'Smartwatch confirmation should use its short title');
+    assert.equal(watchConfirmLayout.message,'Route clear? Camera live? People clear?',
+      'Smartwatch confirmation should use concise safety copy');
+    assert.equal(watchConfirmLayout.acceptIcon,'#stream-icon-check',
+      'The accept action should use a check icon');
+    assert.equal(watchConfirmLayout.cancelIcon,'#stream-icon-x',
+      'The cancel action should use an X icon');
+    assert.equal(watchConfirmLayout.acceptLabel,'Resume motion',
+      'The icon-only accept button must retain its accessible label');
+    assert.equal(watchConfirmLayout.cancelLabel,'Stay stopped',
+      'The icon-only cancel button must retain its accessible label');
+    assert.equal(watchConfirmLayout.acceptTextDisplay,'none',
+      'The accept button text should be hidden on a smartwatch');
+    assert.equal(watchConfirmLayout.cancelTextDisplay,'none',
+      'The cancel button text should be hidden on a smartwatch');
+    assert.ok(watchConfirmLayout.acceptWidth>=50&&watchConfirmLayout.acceptHeight>=50,
+      'The accept icon should have a large touch target: '+JSON.stringify(watchConfirmLayout));
+    assert.ok(watchConfirmLayout.cancelWidth>=50&&watchConfirmLayout.cancelHeight>=50,
+      'The cancel icon should have a large touch target: '+JSON.stringify(watchConfirmLayout));
+    assert.ok(watchConfirmLayout.messageHeight<=32,
+      'The smartwatch confirmation message should remain short: '+JSON.stringify(watchConfirmLayout));
     assert.ok(await page.locator('#stream_confirm_accept').isVisible(),
       'The safety confirmation must remain usable in watch layout');
     await page.locator('#stream_confirm_cancel').click();
