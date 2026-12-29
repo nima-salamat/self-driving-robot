@@ -479,6 +479,8 @@ async function waitForServer(child){
       const field=shell.querySelector('.robot-settings-field');
       const select=field?.querySelector('select');
       const numericInput=document.querySelector('#wb_lane_threshold');
+      const checkInput=document.querySelector('#wb_hough_morph');
+      const checkLabel=checkInput?.closest('label');
       return {
         gridColumnStart:getComputedStyle(shell).gridColumnStart,
         gridColumnEnd:getComputedStyle(shell).gridColumnEnd,
@@ -488,7 +490,10 @@ async function waitForServer(child){
         selectWidth:select?.getBoundingClientRect().width||0,
         selectHeight:select?.getBoundingClientRect().height||0,
         numericWidth:numericInput?.getBoundingClientRect().width||0,
-        numericHeight:numericInput?.getBoundingClientRect().height||0
+        numericHeight:numericInput?.getBoundingClientRect().height||0,
+        checkboxRowWidth:checkLabel?.getBoundingClientRect().width||0,
+        checkboxWidth:checkInput?.getBoundingClientRect().width||0,
+        checkboxHeight:checkInput?.getBoundingClientRect().height||0
       };
     });
     assert.equal(laneDetectorLayout.gridColumnStart,'1',
@@ -498,12 +503,16 @@ async function waitForServer(child){
     assert.ok(laneDetectorLayout.shellWidth>=laneDetectorLayout.gridWidth-2
       &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2,
       'Lane detection dropdown wrapper should keep its full row: '+JSON.stringify(laneDetectorLayout));
-    assert.ok(laneDetectorLayout.selectWidth>=260&&laneDetectorLayout.selectWidth<=281
+    assert.ok(laneDetectorLayout.selectWidth>=420&&laneDetectorLayout.selectWidth<=431
       &&laneDetectorLayout.selectHeight>=43&&laneDetectorLayout.selectHeight<=45,
-      'Settings dropdowns should be comfortably sized without stretching across the full row: '+JSON.stringify(laneDetectorLayout));
-    assert.ok(laneDetectorLayout.numericWidth>=280&&laneDetectorLayout.numericWidth<=431
+      'Settings dropdowns should share the same 430px target width as numeric fields: '+JSON.stringify(laneDetectorLayout));
+    assert.ok(laneDetectorLayout.numericWidth>=420&&laneDetectorLayout.numericWidth<=431
       &&laneDetectorLayout.numericHeight>=37&&laneDetectorLayout.numericHeight<=39,
-      'Numeric tuning fields should have a readable but bounded width: '+JSON.stringify(laneDetectorLayout));
+      'Numeric tuning fields should use the shared 430px control width: '+JSON.stringify(laneDetectorLayout));
+    assert.ok(laneDetectorLayout.checkboxRowWidth>=420&&laneDetectorLayout.checkboxRowWidth<=431
+      &&laneDetectorLayout.checkboxWidth>=16&&laneDetectorLayout.checkboxWidth<=18
+      &&laneDetectorLayout.checkboxHeight>=16&&laneDetectorLayout.checkboxHeight<=18,
+      'Checkbox rows should share the field width while their actual checkbox remains a compact square: '+JSON.stringify(laneDetectorLayout));
     // Change the card track while keeping the viewport fixed. The measured
     // toolbar should move into More only when its own controls no longer fit.
     await card.evaluate(node=>node.style.setProperty('width','500px','important'));
@@ -613,17 +622,17 @@ async function waitForServer(child){
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='line-tracking');
     await page.waitForFunction(()=>document.querySelector('#stream_settings_save_state')?.dataset.state==='saved');
     const missedFrames=page.locator('#wb_hall_tracking_max_missed');
-    const savedMissedFrames=await missedFrames.inputValue();
-    await missedFrames.fill(String(Number(savedMissedFrames)+1));
     const trackingCategory=page.locator('[data-settings-category="tracking"]');
-    await page.waitForFunction(()=>document.querySelector('[data-settings-category="tracking"]')?.dataset.categoryModified==='true',
-      {timeout:3000});
     const categoryCount=trackingCategory.locator('.settings-center-nav-count');
     const categoryCountBefore=await categoryCount.evaluate(node=>{
       const style=getComputedStyle(node);
       const marker=getComputedStyle(node,'::after');
       return {text:node.textContent,color:style.color,background:style.backgroundColor,border:style.borderColor,markerContent:marker.content};
     });
+    const savedMissedFrames=await missedFrames.inputValue();
+    await missedFrames.fill(String(Number(savedMissedFrames)+1));
+    await page.waitForFunction(()=>document.querySelector('[data-settings-category="tracking"]')?.dataset.categoryModified==='true',
+      {timeout:3000});
     const categoryCountAfterEdit=await categoryCount.evaluate(node=>{
       const style=getComputedStyle(node);
       const marker=getComputedStyle(node,'::after');
@@ -663,6 +672,32 @@ async function waitForServer(child){
       {timeout:3000});
     assert.equal(await categoryCount.evaluate(node=>getComputedStyle(node,'::after').content),'none',
       'Resetting the last changed setting must remove the category glow dot');
+    await page.locator('[data-settings-category="signs"]').click();
+    await page.locator('#wb_sign_targets').waitFor({state:'visible'});
+    const signsFieldSizing=await page.evaluate(()=>{
+      const textInput=document.querySelector('#wb_sign_targets');
+      const textField=textInput.closest('.robot-settings-field');
+      const textShell=textField.parentElement;
+      const checkInput=document.querySelector('#wb_svm_temporal_tracking_enabled');
+      const checkLabel=checkInput.closest('label');
+      return {
+        textWidth:textInput.getBoundingClientRect().width,
+        textFieldWidth:textField.getBoundingClientRect().width,
+        textShellWidth:textShell.getBoundingClientRect().width,
+        checkboxRowWidth:checkLabel.getBoundingClientRect().width,
+        checkboxWidth:checkInput.getBoundingClientRect().width,
+        checkboxHeight:checkInput.getBoundingClientRect().height
+      };
+    });
+    assert.ok(signsFieldSizing.textWidth>=420&&signsFieldSizing.textWidth<=431,
+      'Text inputs must use the same 430px target width as numeric fields: '+JSON.stringify(signsFieldSizing));
+    assert.ok(signsFieldSizing.textFieldWidth>=signsFieldSizing.textWidth-1
+      &&signsFieldSizing.textShellWidth>=signsFieldSizing.textFieldWidth-1,
+      'The text field wrapper must preserve the shared control width: '+JSON.stringify(signsFieldSizing));
+    assert.ok(signsFieldSizing.checkboxRowWidth>=420&&signsFieldSizing.checkboxRowWidth<=431
+      &&signsFieldSizing.checkboxWidth>=16&&signsFieldSizing.checkboxWidth<=18
+      &&signsFieldSizing.checkboxHeight>=16&&signsFieldSizing.checkboxHeight<=18,
+      'Checkbox options should be full field-width cards with a compact square control: '+JSON.stringify(signsFieldSizing));
     await page.locator('.settings-center-main').evaluate(node=>{
       node.style.height='380px';
       node.style.flex='0 0 380px';
