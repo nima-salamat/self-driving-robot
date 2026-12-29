@@ -59,7 +59,7 @@ async function waitForServer(child){
     const toolbarTrigger=page.locator('#editor_toolbar_trigger');
     await page.setViewportSize({width:1365,height:900});
 
-    await card.evaluate(node=>node.style.setProperty('width','780px','important'));
+    await card.evaluate(node=>node.style.setProperty('width','1100px','important'));
     await page.waitForFunction(()=>{
       const toolbar=document.querySelector('.editor-controls');
       return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
@@ -85,7 +85,7 @@ async function waitForServer(child){
         statusReadoutRect:document.querySelector('#ext_safety_state').getBoundingClientRect().toJSON()
       };
     });
-    assert.ok(roomyTrack.contentWidth>640,'The test workspace should be wider than the More threshold: '+JSON.stringify(roomyTrack));
+    assert.ok(roomyTrack.contentWidth>1000,'The roomy test track must have ample space for every primary control: '+JSON.stringify(roomyTrack));
     assert.equal(roomyTrack.triggerDisplay,'none',
       'A wide workspace card must keep the full toolbar even when responsive viewport rules would normally match');
     assert.equal(roomyTrack.flexWrap,'nowrap','The full toolbar should remain a single row');
