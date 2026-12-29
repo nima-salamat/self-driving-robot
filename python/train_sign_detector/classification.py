@@ -934,9 +934,11 @@ def train_and_evaluate(
     )
     rejector_features = features
     rejector_labels = labels
+    directional_rotation_sample_count = 0
     if directional_rotation_augmentation:
         rotated_features, rotated_labels = _directional_rotation_features(images, labels)
-        if len(rotated_labels):
+        directional_rotation_sample_count = int(len(rotated_labels))
+        if directional_rotation_sample_count:
             rejector_features = np.vstack((rejector_features, rotated_features))
             rejector_labels = np.concatenate((rejector_labels, rotated_labels))
     deployed_rejector = calibrate_class_envelopes(rejector_features, rejector_labels)
@@ -1003,9 +1005,7 @@ def train_and_evaluate(
         "deployed_augmented_samples": int(len(deployed_labels)),
         "directional_rotation_augmentation": {
             "enabled": directional_rotation_augmentation,
-            "generated_samples": int(
-                len(deployed_labels) - (len(labels) * 3)
-            ) if directional_rotation_augmentation else 0,
+            "generated_samples": directional_rotation_sample_count,
             "applied_to": "training_partition_only",
         },
         "dataset_path": str(dataset_path),
