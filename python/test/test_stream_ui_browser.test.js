@@ -204,8 +204,13 @@ async function waitForServer(child){
     await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===true,
       {timeout:3000});
     await page.locator('.settings-center-main').evaluate(node=>{
+      const spacer=document.createElement('div');
+      spacer.dataset.settingsScrollFixture='true';
+      spacer.style.height='720px';
+      node.appendChild(spacer);
       node.scrollTop=110;
       node.dispatchEvent(new Event('scroll'));
+      if(node.scrollTop<100)throw new Error('Settings test fixture did not create a scrollable main panel.');
     });
     await page.waitForFunction(()=>Number(new URLSearchParams(location.search).get('scroll'))>=100);
 
@@ -243,6 +248,20 @@ async function waitForServer(child){
       'Closing Settings should remove its page route parameters');
 
     await page.setViewportSize({width:1365,height:900});
+    await page.addInitScript(()=>{
+      const ensureScrollableSettingsMain=()=>{
+        const main=document.querySelector('.settings-center-main');
+        if(!main||main.dataset.settingsScrollFixture==='true')return;
+        main.dataset.settingsScrollFixture='true';
+        const spacer=document.createElement('div');
+        spacer.style.height='720px';
+        spacer.setAttribute('aria-hidden','true');
+        main.appendChild(spacer);
+      };
+      const observer=new MutationObserver(ensureScrollableSettingsMain);
+      observer.observe(document.documentElement,{childList:true,subtree:true});
+      document.addEventListener('DOMContentLoaded',ensureScrollableSettingsMain,{once:true});
+    });
     await page.goto(baseURL+'/?page=settings&menu=line-tracking&scroll=84&open-dialogs=pid',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
     await page.waitForFunction(()=>document.querySelector('.robot-settings-page[data-settings-page="tracking"]')?.classList.contains('is-active'));
