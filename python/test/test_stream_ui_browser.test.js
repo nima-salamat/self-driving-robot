@@ -907,7 +907,7 @@ async function waitForServer(child){
         backdropBackground:backdropStyle.backgroundColor,
         hamburgerHit: hamburgerHit&&hamburgerHit.id,
         navbarHit: navbarHit&&navbarHit.id,
-        hamburgerLayer:getLayer(hamburger),
+        hamburgerLayer:getLayer(hamburger.parentElement),
         hidden:backdrop.hidden
       };
     });
