@@ -13,11 +13,10 @@
   let showTimer=null;
   let hideTimer=null;
   let touchTimer=null;
-  let lastPointerType='mouse';
   let previousDescribedBy=null;
 
   function cleanText(value){
-    return String(value==null?'':value).replace(/\\s+/g,' ').trim();
+    return String(value==null?'':value).replace(/\s+/g,' ').trim();
   }
 
   function elementFrom(node){
@@ -131,7 +130,7 @@
       had:element.hasAttribute('aria-describedby'),
       value:element.getAttribute('aria-describedby')
     };
-    const tokens=(previousDescribedBy.value||'').split(/\\s+/).filter(Boolean);
+    const tokens=(previousDescribedBy.value||'').split(/\s+/).filter(Boolean);
     if(!tokens.includes('stream_global_tooltip'))tokens.push('stream_global_tooltip');
     element.setAttribute('aria-describedby',tokens.join(' '));
   }
@@ -232,7 +231,6 @@
 
   function onPointerOver(event){
     if(event.pointerType==='touch')return;
-    lastPointerType=event.pointerType||'mouse';
     const trigger=findTrigger(event.target);
     if(!trigger)return;
     if(trigger===activeTrigger&&portal&&!portal.hidden)return;
@@ -260,7 +258,6 @@
 
   function onPointerDown(event){
     if(event.pointerType!=='touch')return;
-    lastPointerType='touch';
     const trigger=findTrigger(event.target);
     if(!trigger)return;
     if(touchTimer!==null)global.clearTimeout(touchTimer);

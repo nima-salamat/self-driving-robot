@@ -12,10 +12,7 @@
   box-sizing: border-box;
   width: max-content;
   max-width: min(360px, calc(100vw - 20px));
-  max-height: min(48dvh, 240px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: visible;
   padding: 9px 12px;
   border: 1px solid #47708b;
   border-radius: 11px;
@@ -79,6 +76,16 @@
   display: block;
   min-width: 0;
   max-width: 100%;
+  max-height: min(42dvh, 210px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.stream-tooltip-text::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .left-toolbar .tool-tip {

@@ -68,8 +68,9 @@ async function waitForServer(child){
     await safetyTooltip.focus();
     await page.waitForFunction(()=>{
       const popup=document.querySelector('#stream_global_tooltip');
+      const status=document.querySelector('#ext_safety_tooltip');
       return popup&&!popup.hidden&&popup.classList.contains('is-visible')
-        &&popup.textContent.includes('Robot motion status');
+        &&popup.querySelector('.stream-tooltip-text')?.textContent===status?.dataset.streamTooltip;
     });
     const tooltipVisual=await page.locator('#stream_global_tooltip').evaluate(node=>{
       const style=getComputedStyle(node);
