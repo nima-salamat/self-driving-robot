@@ -736,16 +736,22 @@ async function waitForServer(child){
     assert.equal(menuOpenSafetyLayout,true,
       'STOP and RESUME must remain inside the single-row toolbar while More is open');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
+    await page.waitForFunction(()=>{
+      const toolbar=document.querySelector('.editor-controls');
+      const menu=document.querySelector('#editor_toolbar_overflow');
+      return toolbar&&menu&&!menu.open&&toolbar.dataset.toolbarLayout==='overflow';
+    });
     assert.equal(await page.evaluate(()=>document.activeElement.id),'editor_toolbar_trigger',
       'Escape should close the overflow panel and restore focus to its trigger');
 
     for(const width of [720,390]){
       await page.setViewportSize({width,height:844});
-      await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
       await page.waitForFunction(()=>{
         const toolbar=document.querySelector('.editor-controls');
-        return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
+        const menu=document.querySelector('#editor_toolbar_overflow');
+        return toolbar&&menu
+          &&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width))
+          &&menu.open===(toolbar.dataset.toolbarLayout!=='overflow');
       });
       const compactLayout=await page.evaluate(()=>{
         const toolbar=document.querySelector('.editor-controls');
