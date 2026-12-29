@@ -3112,6 +3112,31 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("safety-state-tooltip::after", design_system)
 
 
+    def test_settings_center_deep_link_mobile_navigation_and_dirty_category_state(self):
+        stream_dir = PYTHON_ROOT / "stream"
+        settings_html = (stream_dir / "templates" / "stream" / "partials" / "_settings_center.html").read_text(encoding="utf-8")
+        settings_js = (stream_dir / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        settings_css = (stream_dir / "static" / "css" / "stream-settings.css").read_text(encoding="utf-8")
+        auth_js = (stream_dir / "static" / "stream-auth.js").read_text(encoding="utf-8")
+        auth_api = (stream_dir / "auth_api.py").read_text(encoding="utf-8")
+
+        self.assertIn('id="stream_settings_menu_toggle"', settings_html)
+        self.assertIn('id="stream_settings_sidebar_backdrop"', settings_html)
+        self.assertIn('data-settings-dirty="tracking"', settings_html)
+        self.assertIn("CATEGORY_ROUTE_SLUGS", settings_js)
+        self.assertIn("line-tracking", settings_js)
+        self.assertIn("open-dialogs", settings_js)
+        self.assertIn("scrollTop", settings_js)
+        self.assertIn("syncStreamSettingsDialogUrl", settings_js)
+        self.assertIn("CATEGORY_GROUPS", settings_js)
+        self.assertIn("'motion':['motion-speed','motion-hardcode','motion-servo','pid','maneuver']", settings_js)
+        self.assertIn("control.id==='stream_settings_search'", settings_js)
+        self.assertIn(".settings-center.is-mobile-nav-open .settings-center-sidebar", settings_css)
+        self.assertIn("translateX(-105%)", settings_css)
+        self.assertIn("background:transparent!important", settings_css)
+        self.assertIn("encodeURIComponent(currentTarget)", auth_js)
+        self.assertIn("_safe_login_next", auth_api)
+
     def test_header_controls_stay_left_while_panel_toggle_is_pinned_right(self):
         stream_dir = PYTHON_ROOT / "stream"
         template = self.read_stream_template_source()

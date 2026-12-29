@@ -181,6 +181,59 @@ async function waitForServer(child){
         &&button.dataset.streamTooltip==='Dynamic tooltip update test';
     });
 
+    // Settings is a URL-addressable workspace: category, scroll and nested
+    // dialog state survive reloads, while the search shortcut is not a result.
+    await page.keyboard.press('Control+Backquote');
+    await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('page')==='settings');
+    await page.locator('#stream_settings_search').fill('ctrl k');
+    assert.equal(await page.locator('#stream_settings_search_results .settings-search-result').count(),0,
+      'Ctrl K is a key hint, not a searchable robot setting');
+    assert.equal(await page.locator('#stream_settings_search_results .settings-search-empty').count(),1,
+      'Unmatched shortcut text should produce the normal empty search state');
+    await page.locator('#stream_settings_search').fill('');
+    await page.locator('[data-settings-category="tracking"]').click();
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='line-tracking');
+    await page.locator('.settings-center-main').evaluate(node=>{
+      node.scrollTop=110;
+      node.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForFunction(()=>Number(new URLSearchParams(location.search).get('scroll'))>=100);
+
+    await page.setViewportSize({width:390,height:844});
+    const settingsMenuButton=page.locator('#stream_settings_menu_toggle');
+    assert.equal(await settingsMenuButton.isVisible(),true,
+      'Mobile Settings should expose a compact hamburger navigation button');
+    await settingsMenuButton.click();
+    assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),true,
+      'Mobile categories should open in a left-side sliding drawer');
+    await page.locator('[data-settings-category="signs"]').click();
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='signs-tags');
+    assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),false,
+      'Choosing a mobile category should close the drawer');
+
+    await page.locator('#ext_pid_settings_open').click();
+    await page.waitForFunction(()=>document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('open-dialogs')==='pid');
+    await page.locator('#ext_pid_settings_cancel').click();
+    await page.waitForFunction(()=>!document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
+    await page.locator('#stream_settings_done').click();
+    await page.waitForFunction(()=>!document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'),null,
+      'Closing Settings should remove its page route parameters');
+
+    await page.setViewportSize({width:1365,height:900});
+    await page.goto(baseURL+'/?page=settings&menu=line-tracking&scroll=84&open-dialogs=pid',{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
+    await page.waitForFunction(()=>document.querySelector('.robot-settings-page[data-settings-page="tracking"]')?.classList.contains('is-active'));
+    await page.waitForFunction(()=>document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('open-dialogs'),'pid',
+      'A Settings URL should restore its nested PID dialog after a page reload');
+    assert.ok(await page.locator('.settings-center-main').evaluate(node=>Math.abs(node.scrollTop-84)<=3),
+      'A Settings URL should restore its saved vertical scroll position');
+    await page.locator('#ext_pid_settings_cancel').click();
+    await page.locator('#stream_settings_done').click();
+
     await page.setViewportSize({width:1024,height:681});
     const pointerRailStyle=await page.locator('.left-toolbar').evaluate(toolbar=>({
       scrollbarWidth:getComputedStyle(toolbar).scrollbarWidth,

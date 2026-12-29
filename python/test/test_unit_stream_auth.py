@@ -3,6 +3,7 @@ import sys
 import tempfile
 import types
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 from unittest.mock import patch
 
@@ -164,6 +165,49 @@ class StreamAuthTests(unittest.TestCase):
         logout = client.post("/logout", headers={"Origin": "http://localhost"})
         self.assertEqual(logout.status_code, 302)
         self.assertEqual(client.get("/").status_code, 302)
+
+    def test_settings_deep_link_survives_login_and_external_next_is_rejected(self):
+        streamer = self.make_streamer(
+            {"STREAM_USERNAME": "robot-user", "STREAM_PASSWORD": "unique-secret"}
+        )
+        client = streamer.app.test_client()
+        target = "/?page=settings&menu=line-tracking&open-dialogs=maneuver&scroll=420"
+
+        protected = client.get(target)
+        self.assertEqual(protected.status_code, 302)
+        login_location = urlsplit(protected.headers["Location"])
+        self.assertEqual(login_location.path, "/login")
+        self.assertEqual(parse_qs(login_location.query).get("next"), [target])
+
+        login_page = client.get(protected.headers["Location"])
+        self.assertEqual(login_page.status_code, 200)
+        self.assertIn('name="next"', login_page.get_data(as_text=True))
+
+        success = client.post(
+            "/login",
+            data={
+                "username": "robot-user",
+                "password": "unique-secret",
+                "next": target,
+            },
+            headers={"Origin": "http://localhost"},
+        )
+        self.assertEqual(success.status_code, 302)
+        self.assertEqual(success.headers["Location"], target)
+        self.assertEqual(client.get(target).status_code, 200)
+
+        client.post("/logout", headers={"Origin": "http://localhost"})
+        external = client.post(
+            "/login",
+            data={
+                "username": "robot-user",
+                "password": "unique-secret",
+                "next": "//attacker.example/steal",
+            },
+            headers={"Origin": "http://localhost"},
+        )
+        self.assertEqual(external.status_code, 302)
+        self.assertEqual(external.headers["Location"], "/")
 
     def test_login_rate_limits_failed_attempts(self):
         streamer = self.make_streamer(
