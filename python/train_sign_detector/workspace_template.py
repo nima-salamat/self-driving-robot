@@ -1434,6 +1434,9 @@ function updateTrainingPanel(training){
  const accuracy=training.accuracy;
  const hasAccuracy=accuracy!==null&&accuracy!==undefined&&Number.isFinite(Number(accuracy));
  $("model_accuracy").innerHTML="Accuracy <b>"+(hasAccuracy?((Number(accuracy)*100).toFixed(1)+"%"):"—")+"</b>";
+ if(typeof training.directional_rotation_augmentation==="boolean"){
+  $("directional_rotation_augmentation").checked=training.directional_rotation_augmentation;
+ }
  setTrainingButtonState(running);
  if(running){
   clearTimeout(trainingPollTimer);
