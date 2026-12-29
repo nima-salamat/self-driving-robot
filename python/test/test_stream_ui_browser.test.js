@@ -188,6 +188,21 @@ async function waitForServer(child){
     const settingsHeader=page.locator('#stream_settings_center .settings-center-header');
     assert.ok(await settingsHeader.evaluate(node=>node.getBoundingClientRect().height<=60),
       'Settings toolbar should remain a compact single row');
+    const laneDetectorField=page.locator('#wb_detector').locator('xpath=..');
+    const laneDetectorLayout=await laneDetectorField.evaluate(node=>({
+      gridColumnStart:getComputedStyle(node).gridColumnStart,
+      gridColumnEnd:getComputedStyle(node).gridColumnEnd,
+      width:node.getBoundingClientRect().width,
+      gridWidth:node.parentElement.getBoundingClientRect().width,
+      selectWidth:node.querySelector('select').getBoundingClientRect().width
+    }));
+    assert.equal(laneDetectorLayout.gridColumnStart,'1',
+      'Lane detection dropdown should start at the first settings-grid column');
+    assert.equal(laneDetectorLayout.gridColumnEnd,'-1',
+      'Lane detection dropdown should span the complete settings-grid row');
+    assert.ok(laneDetectorLayout.width>=laneDetectorLayout.gridWidth-2
+      &&laneDetectorLayout.selectWidth>=laneDetectorLayout.width-2,
+      'Lane detection select button should use the full available field width: '+JSON.stringify(laneDetectorLayout));
     assert.equal(await page.locator('#stream_settings_home').isVisible(),true,
       'Settings should use a Home action instead of Done/Close');
     await page.locator('#stream_settings_search_toggle').click();
@@ -239,16 +254,6 @@ async function waitForServer(child){
     assert.equal(routeAfterScroll.has('scroll-x'),false,
       'Scrolling the Settings panel must not add horizontal scroll state to the URL');
 
-    await page.setViewportSize({width:390,height:844});
-    const mobileMenuButtonWidths=await page.locator('.app-menu-groups>.menu-group>summary').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
-    assert.ok(mobileMenuButtonWidths.length>=4&&mobileMenuButtonWidths.every(width=>width>=49),
-      'Mobile top-level dropdown buttons should have a comfortable, consistent minimum width: '+JSON.stringify(mobileMenuButtonWidths));
-    await page.setViewportSize({width:360,height:844});
-    const narrowMenuButtonWidths=await page.locator('.app-menu-groups>.menu-group>summary').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
-    assert.ok(narrowMenuButtonWidths.length>=4&&narrowMenuButtonWidths.every(width=>width>=45),
-      'Narrow mobile dropdown buttons must stay wide enough rather than being compressed: '+JSON.stringify(narrowMenuButtonWidths));
-    assert.equal(await page.locator('.app-menu-groups').evaluate(node=>getComputedStyle(node).overflowX),'auto',
-      'The wider dropdown buttons should use horizontal menu scrolling on narrow screens');
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.locator('#stream_settings_center .settings-center-header').evaluate(node=>node.getBoundingClientRect().height<=54),
       true,'Mobile Settings toolbar should stay one compact row');

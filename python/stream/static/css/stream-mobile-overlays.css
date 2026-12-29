@@ -240,20 +240,16 @@
   }
   .app-menu-groups>.menu-group>summary{
     display:flex!important;
-    flex:0 0 auto!important;
     align-items:center!important;
-    justify-content:center!important;
-    box-sizing:border-box!important;
-    width:auto!important;
-    min-width:50px!important;
-    height:34px!important;
-    min-height:34px!important;
-    padding:4px 11px!important;
-    border-radius:7px!important;
+    justify-content:center;
+    box-sizing:border-box;
+    height:32px!important;
+    min-height:32px;
+    padding:4px 7px!important;
+    border-radius:6px;
     font-size:11px!important;
-    line-height:1!important;
-    white-space:nowrap!important;
-    touch-action:manipulation;
+    line-height:1;
+    white-space:nowrap;
   }
   .app-menu-groups>.stream-auth-menu{
     display:flex!important;
@@ -329,11 +325,7 @@
   .app-menubar>.app-brand{flex-basis:28px!important;width:28px!important;min-width:28px!important;max-width:28px!important}
   .app-brand-icon-shell{width:26px!important;height:26px!important}
   .app-menubar>.command-launch-button{flex-basis:32px!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important}
-  .app-menu-groups>.menu-group>summary{
-    min-width:46px!important;
-    padding:4px 9px!important;
-    font-size:10.5px!important;
-  }
+  .app-menu-groups>.menu-group>summary{padding-left:5px!important;padding-right:5px!important;font-size:10px!important}
   .console-tools-overflow>summary{width:64px!important;min-width:64px!important;max-width:64px!important}
 }
 @media(max-width:900px) and (orientation:landscape) and (max-height:520px){
