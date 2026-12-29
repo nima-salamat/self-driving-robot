@@ -181,8 +181,7 @@ async function waitForServer(child){
         &&button.dataset.streamTooltip==='Dynamic tooltip update test';
     });
 
-    // Settings is a URL-addressable workspace: category, scroll and nested
-    // dialog state survive reloads, while the search shortcut is not a result.
+    // Settings keeps its page/category/dialog route, but never persists scroll position.
     await page.keyboard.press('Control+Backquote');
     await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('page')==='settings');
@@ -210,7 +209,12 @@ async function waitForServer(child){
     await missedFrames.fill(String(Number(savedMissedFrames)+1));
     await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===false,
       {timeout:3000});
-    await missedFrames.fill(savedMissedFrames);
+    const missedReset=page.locator('.settings-field-shell').filter({has:missedFrames}).locator('.settings-field-reset');
+    assert.equal(await missedReset.isVisible(),true,
+      'A modified setting should expose its own Reset action beside the green status light');
+    await missedReset.click();
+    assert.equal(await missedFrames.inputValue(),savedMissedFrames,
+      'Reset should restore the field value captured from the last successful load/save');
     await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===true,
       {timeout:3000});
     await page.locator('.settings-center-main').evaluate(node=>{
@@ -228,7 +232,8 @@ async function waitForServer(child){
       node.dispatchEvent(new Event('scroll'));
       if(node.scrollTop<100)throw new Error('Settings test fixture did not create a scrollable main panel.');
     });
-    await page.waitForFunction(()=>Number(new URLSearchParams(location.search).get('scroll'))>=100);
+    await page.waitForFunction(()=>!new URLSearchParams(location.search).has('scroll')
+      &&!new URLSearchParams(location.search).has('scroll-x'));
 
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.locator('#stream_settings_center .settings-center-header').evaluate(node=>node.getBoundingClientRect().height<=54),
@@ -270,7 +275,12 @@ async function waitForServer(child){
     await pidKp.fill(String(Number(savedPidKp)+0.01));
     await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="motion"]')?.hidden===false,
       {timeout:3000});
-    await pidKp.fill(savedPidKp);
+    const pidReset=page.locator('.settings-field-shell').filter({has:pidKp}).locator('.settings-field-reset');
+    assert.equal(await pidReset.isVisible(),true,
+      'PID dialog fields should expose the same per-field reset action');
+    await pidReset.click();
+    assert.equal(await pidKp.inputValue(),savedPidKp,
+      'PID Reset should restore the saved baseline without applying a new value');
     await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="motion"]')?.hidden===true,
       {timeout:3000});
     await page.locator('#ext_pid_settings_cancel').click();
@@ -301,14 +311,19 @@ async function waitForServer(child){
       observer.observe(document.documentElement,{childList:true,subtree:true});
       document.addEventListener('DOMContentLoaded',ensureScrollableSettingsMain,{once:true});
     });
-    await page.goto(baseURL+'/?page=settings&menu=line-tracking&scroll=84&open-dialogs=pid',{waitUntil:'domcontentloaded'});
+    await page.goto(baseURL+'/?page=settings&menu=line-tracking&scroll=84&scroll-x=24&open-dialogs=pid',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
     await page.waitForFunction(()=>document.querySelector('.robot-settings-page[data-settings-page="tracking"]')?.classList.contains('is-active'));
     await page.waitForFunction(()=>document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
-    assert.equal(new URLSearchParams(new URL(page.url()).search).get('open-dialogs'),'pid',
+    const restoredSettingsParams=new URLSearchParams(new URL(page.url()).search);
+    assert.equal(restoredSettingsParams.get('open-dialogs'),'pid',
       'A Settings URL should restore its nested PID dialog after a page reload');
-    assert.ok(await page.locator('.settings-center-main').evaluate(node=>Math.abs(node.scrollTop-84)<=3),
-      'A Settings URL should restore its saved vertical scroll position');
+    assert.equal(restoredSettingsParams.has('scroll'),false,
+      'Legacy scroll query parameters should be removed from the Settings route');
+    assert.equal(restoredSettingsParams.has('scroll-x'),false,
+      'Horizontal scroll should never be persisted in the Settings route');
+    assert.ok(await page.locator('.settings-center-main').evaluate(node=>Math.abs(node.scrollTop)<=3),
+      'A Settings URL should open at the normal top position instead of restoring scroll');
     await page.locator('#ext_pid_settings_cancel').click();
     await page.locator('#stream_settings_home').click();
 

@@ -88,8 +88,6 @@ const TERMS={
 const $=function(id){return document.getElementById(id);};
 let isOpen=false,opener=null,searchIndex=[];
 let settingsHistoryEntryPushed=false;
-let settingsRouteRestoreInProgress=false;
-let settingsScrollSyncPending=false;
 const dirtyGroups=new Set();
 const CATEGORY_ROUTE_SLUGS={
  lane:'lane-crosswalk',tracking:'line-tracking',signs:'signs-tags',
@@ -191,12 +189,73 @@ function controlLabelElement(control){
  if(control.labels&&control.labels.length)return control.labels[0];
  return control.closest?control.closest('label'):null;
 }
+function ensureSettingsFieldLabelText(label){
+ if(!label||label.dataset.settingsLabelTextReady==='true')return;
+ Array.from(label.childNodes).forEach(function(node){
+  if(node.nodeType!==Node.TEXT_NODE||!String(node.textContent||'').trim())return;
+  const copy=document.createElement('span');
+  copy.className='settings-field-label-text';
+  label.insertBefore(copy,node);
+  copy.appendChild(node);
+ });
+ label.dataset.settingsLabelTextReady='true';
+}
+function restoreSavedSettingsControl(control){
+ if(!control||!control.isConnected||!control.__robotSettingsBaselineReady)return;
+ const value=control.__robotSettingsSavedValue;
+ control.__robotSettingsForceModified=false;
+ if(control.type==='checkbox'||control.type==='radio')control.checked=!!value;
+ else if(control.tagName==='SELECT'&&control.multiple){
+  Array.from(control.options).forEach(function(option){option.selected=Array.isArray(value)&&value.indexOf(option.value)>=0;});
+ }else control.value=value==null?'':String(value);
+ control.dispatchEvent(new Event('input',{bubbles:true}));
+ control.dispatchEvent(new Event('change',{bubbles:true}));
+}
+function ensureSettingsFieldReset(control,label){
+ if(!label||!label.parentNode)return null;
+ ensureSettingsFieldLabelText(label);
+ let shell=label.parentElement&&label.parentElement.classList.contains('settings-field-shell')?label.parentElement:null;
+ if(!shell){
+  shell=document.createElement('div');
+  shell.className='settings-field-shell';
+  if(label.classList.contains('robot-settings-check'))shell.classList.add('is-check-field');
+  label.parentNode.insertBefore(shell,label);
+  shell.appendChild(label);
+ }else if(label.classList.contains('robot-settings-check'))shell.classList.add('is-check-field');
+ let button=shell.querySelector('.settings-field-reset');
+ if(!button){
+  button=document.createElement('button');
+  button.type='button';
+  button.className='settings-field-reset';
+  button.textContent='Reset';
+  button.title='Restore the last saved value';
+  button.setAttribute('aria-label','Restore this field to its last saved value');
+  button.hidden=true;
+  button.__robotSettingsResetControls=[];
+  button.addEventListener('click',function(event){
+   event.preventDefault();
+   event.stopPropagation();
+   (button.__robotSettingsResetControls||[]).forEach(restoreSavedSettingsControl);
+   refreshSettingsDirtyState();
+  });
+  shell.appendChild(button);
+ }
+ const targets=button.__robotSettingsResetControls||(button.__robotSettingsResetControls=[]);
+ if(!targets.includes(control))targets.push(control);
+ return shell;
+}
 function paintControlChange(control){
  const label=controlLabelElement(control);
  if(label)label.classList.add('settings-field-trackable');
- const modified=control.__robotSettingsForceModified===true
-  || (!!control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
+ const shell=label?ensureSettingsFieldReset(control,label):null;
+ const modified=!control.disabled&&(control.__robotSettingsForceModified===true
+  || (!!control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue)));
  if(label)label.classList.toggle('settings-field-modified',modified);
+ if(shell){
+  shell.classList.toggle('has-unsaved-changes',modified);
+  const resetButton=shell.querySelector('.settings-field-reset');
+  if(resetButton)resetButton.hidden=!modified;
+ }
  control.classList.toggle('settings-field-modified-control',modified);
  control.setAttribute('data-settings-modified',modified?'true':'false');
  return modified;
@@ -371,15 +430,14 @@ function routeStateFromUrl(){
   return '';
  }).filter(Boolean);
  const category=routeCategoryId(params.get('menu'))||(requestedDialogs.length?'motion':'lane');
- const scroll=Math.max(0,Math.min(1000000,Number(params.get('scroll'))||0));
- const scrollX=Math.max(0,Math.min(1000000,Number(params.get('scroll-x'))||0));
- return {open:params.get('page')==='settings',category,scroll,scrollX,dialogs:Array.from(new Set(requestedDialogs))};
+ return {open:params.get('page')==='settings',category,dialogs:Array.from(new Set(requestedDialogs))};
 }
-function writeSettingsRoute(push,scrollOverride){
+function writeSettingsRoute(push){
  if(!isOpen)return;
  const url=new URL(window.location.href);
+ ['scroll','scroll-x','dialog-scroll'].forEach(function(key){url.searchParams.delete(key);});
  url.searchParams.set('page','settings');
- const selected=document.querySelector('.settings-center-nav-item[aria-current="page"]');
+ const selected=document.querySelector('.settings-center-nav-item[aria-current="page"]);
  const category=selected?selected.dataset.settingsCategory:'lane';
  url.searchParams.set('menu',CATEGORY_ROUTE_SLUGS[category]||'lane-crosswalk');
  const dialogs=[];
@@ -387,12 +445,6 @@ function writeSettingsRoute(push,scrollOverride){
  if($('ext_maneuver_settings_dialog')&&$('ext_maneuver_settings_dialog').classList.contains('is-open'))dialogs.push('maneuver');
  if(dialogs.length)url.searchParams.set('open-dialogs',dialogs.join(','));
  else url.searchParams.delete('open-dialogs');
- const main=document.querySelector('.settings-center-main');
- const scrollValue=scrollOverride&&Number.isFinite(scrollOverride.scroll)?scrollOverride.scroll:(main?main.scrollTop:0);
- const scrollX=scrollOverride&&Number.isFinite(scrollOverride.scrollX)?scrollOverride.scrollX:(main?main.scrollLeft:0);
- url.searchParams.set('scroll',String(Math.max(0,Math.round(scrollValue))));
- if(scrollX>0)url.searchParams.set('scroll-x',String(Math.round(scrollX)));
- else url.searchParams.delete('scroll-x');
  const state=Object.assign({},history.state&&typeof history.state==='object'?history.state:{},{streamSettingsOpen:true});
  if(push){
   history.pushState(state,'',url.pathname+url.search+url.hash);
@@ -406,14 +458,6 @@ function clearSettingsRoute(){
  ['page','menu','open-dialogs','scroll','scroll-x','dialog-scroll'].forEach(function(key){url.searchParams.delete(key);});
  const state=Object.assign({},history.state&&typeof history.state==='object'?history.state:{},{streamSettingsOpen:false});
  history.replaceState(state,'',url.pathname+url.search+url.hash);
-}
-function scheduleSettingsScrollSync(){
- if(!isOpen||settingsRouteRestoreInProgress||settingsScrollSyncPending)return;
- settingsScrollSyncPending=true;
- requestAnimationFrame(function(){
-  settingsScrollSyncPending=false;
-  if(isOpen)writeSettingsRoute(false);
- });
 }
 function setMobileSettingsNavigation(open){
  const root=$('stream_settings_center'),button=$('stream_settings_menu_toggle'),backdrop=$('stream_settings_sidebar_backdrop');
@@ -483,7 +527,7 @@ async function openSettingsCenter(options){
  if(search){search.value='';renderSearchResults();}
  setSettingsSearchPopover(false,false);
  activateCategory(requestedCategory,{syncUrl:false,resetScroll:false,closeMobileMenu:false});updateCategoryCounts();
- if(!options.fromUrl)writeSettingsRoute(true,{scroll:0,scrollX:0});
+ if(!options.fromUrl)writeSettingsRoute(true);
  else settingsHistoryEntryPushed=false;
  const hasDrafts=getRobotSettingsDirtyGroups().length>0;
  if(!hasDrafts&&typeof window.loadSettingsCenterValues==='function'){
@@ -504,13 +548,8 @@ async function openSettingsCenter(options){
   captureRobotSettingsSavedValues(null,false);
   refreshSettingsDirtyState();
  }
- settingsRouteRestoreInProgress=true;
  const main=document.querySelector('.settings-center-main');
- if(main){
-  main.scrollLeft=options.fromUrl?route.scrollX:0;
-  main.scrollTop=options.fromUrl?route.scroll:0;
- }
- settingsRouteRestoreInProgress=false;
+ if(main){main.scrollLeft=0;main.scrollTop=0;}
  writeSettingsRoute(false);
  if(options.fromUrl&&route.dialogs&&route.dialogs.length){
   for(const name of route.dialogs){
@@ -653,16 +692,11 @@ function initialize(){
    activateCategory(button.dataset.settingsCategoryTarget,{resetScroll:false});
   });
  });
- const settingsMain=root.querySelector('.settings-center-main');
- if(settingsMain)settingsMain.addEventListener('scroll',scheduleSettingsScrollSync,{passive:true});
  window.addEventListener('popstate',function(){
   const route=routeStateFromUrl();
   if(route.open){
    if(isOpen){
     activateCategory(route.category,{syncUrl:false,resetScroll:false});
-    settingsRouteRestoreInProgress=true;
-    if(settingsMain){settingsMain.scrollLeft=route.scrollX;settingsMain.scrollTop=route.scroll;}
-    settingsRouteRestoreInProgress=false;
    }else{
     openSettingsCenter({fromUrl:true,routeState:route});
    }

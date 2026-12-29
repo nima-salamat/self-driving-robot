@@ -310,15 +310,46 @@ label.settings-field-trackable.settings-field-modified{color:#e5c28a}
 .settings-center-sidebar-backdrop{display:none}
 .settings-center-sidebar-backdrop[hidden]{display:none!important}
 
-/* A changed value is marked on its own label/control only; its card stays neutral. */
+/* Unsaved fields use the original soft green status light, with a direct reset action. */
+.settings-field-shell{
+  position:relative;display:block;width:100%;min-width:0;
+}
+.settings-field-shell.is-check-field{width:auto;flex:0 1 auto}
+.settings-field-shell > .robot-settings-field{width:100%;min-width:0}
+.settings-field-label-text{min-width:0}
 label.settings-field-trackable.settings-field-modified{
   color:#d5f1da!important;background:transparent!important;
 }
-label.settings-field-trackable.settings-field-modified::after{
-  content:"✓";display:inline-flex;align-items:center;justify-content:center;
-  width:13px;height:13px;border-radius:50%;font:800 8px/1 system-ui,sans-serif;
-  color:#071a0d;background:#70df91;box-shadow:0 0 0 2px rgba(34,197,94,.12);
+label.settings-field-trackable.settings-field-modified > .settings-field-label-text{
+  padding-inline-end:65px;
 }
+label.settings-field-trackable.settings-field-modified::after{
+  content:"";position:absolute;inset-inline-end:3px;top:4px;z-index:3;
+  width:8px;height:8px;border-radius:50%;background:#32d36f;
+  box-shadow:0 0 0 3px rgba(34,197,94,.17),0 0 11px 2px rgba(34,197,94,.48);
+  pointer-events:none;
+}
+label.robot-settings-check.settings-field-modified::after{top:13px}
+.settings-field-reset{
+  position:absolute;inset-inline-end:19px;top:0;z-index:4;
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:34px;min-height:19px;padding:2px 6px;
+  border:1px solid rgba(74,222,128,.34);border-radius:5px;
+  color:#a4eab5;background:linear-gradient(180deg,rgba(25,75,52,.96),rgba(15,48,37,.96));
+  box-shadow:0 2px 8px rgba(0,0,0,.18);
+  font:700 8px/1.1 Inter,"Segoe UI",sans-serif;letter-spacing:.01em;
+  cursor:pointer;transition:background .14s ease,border-color .14s ease,box-shadow .14s ease,color .14s ease;
+}
+.settings-field-shell.is-check-field .settings-field-reset{top:7px}
+.settings-field-reset:hover{
+  color:#e7ffed;border-color:rgba(91,231,133,.78);
+  background:linear-gradient(180deg,#236344,#174b35);
+  box-shadow:0 0 0 2px rgba(34,197,94,.10),0 0 12px rgba(34,197,94,.20);
+}
+.settings-field-reset:focus-visible{
+  outline:2px solid rgba(98,231,145,.7);outline-offset:2px;
+}
+.settings-field-reset[hidden]{display:none!important}
 .settings-field-modified-control{
   border-color:rgba(74,222,128,.68)!important;
   box-shadow:0 0 0 1px rgba(34,197,94,.13)!important;
@@ -544,6 +575,7 @@ label.settings-field-trackable.settings-field-modified::after{
   }
   #stream_settings_center .settings-center-save-state[data-state="saved"]{
     background:#55ce86!important;border-color:#55ce86!important;
+    box-shadow:0 0 0 3px rgba(34,197,94,.12),0 0 10px rgba(34,197,94,.35)!important;
   }
   #stream_settings_center .settings-center-save-state[data-state="unsaved"]{
     background:#e9b65d!important;border-color:#e9b65d!important;
