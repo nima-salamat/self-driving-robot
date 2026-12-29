@@ -50,6 +50,67 @@ async function waitForServer(child){
     assert.ok(await page.locator('.dock-title').count()>=6,
       'Settings dock panels should use the shared icon-and-label component');
 
+    // Exercise the toolbar before Settings-related tests. A Settings assertion
+    // later in this file can fail independently and must not skip these layouts.
+    const responsiveToolbar=page.locator('.editor-controls');
+    const responsiveToolbarMenu=page.locator('#editor_toolbar_overflow');
+    await page.setViewportSize({width:1024,height:900});
+    await page.evaluate(()=>document.querySelector('.container').style.setProperty('--right-pane-width','560px'));
+    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_trigger')
+      &&getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display!=='none');
+    const tabletToolbar=await responsiveToolbar.evaluate(node=>{
+      const rect=node.getBoundingClientRect();
+      return {
+        width:node.clientWidth,scrollWidth:node.scrollWidth,height:rect.height,
+        wrap:getComputedStyle(node).flexWrap,
+        more:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
+        status:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
+        stop:getComputedStyle(document.querySelector('#ext_software_stop')).display
+      };
+    });
+    assert.equal(tabletToolbar.wrap,'nowrap','Tablet toolbar must never create a second row');
+    assert.ok(tabletToolbar.height<=36,'Tablet toolbar height must remain compact: '+JSON.stringify(tabletToolbar));
+    assert.ok(tabletToolbar.scrollWidth<=tabletToolbar.width+1,'Tablet toolbar must not overflow horizontally: '+JSON.stringify(tabletToolbar));
+    assert.notEqual(tabletToolbar.more,'none','Narrow tablet workspace must disclose secondary tools through More');
+    assert.notEqual(tabletToolbar.status,'none','Robot Motion state must stay visible on tablet');
+    assert.notEqual(tabletToolbar.stop,'none','STOP must stay visible on tablet');
+
+    for(const width of [720,390]){
+      await page.setViewportSize({width,height:844});
+      await page.waitForFunction(()=>document.querySelector('#editor_toolbar_trigger')
+        &&getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display!=='none');
+      const phoneToolbar=await responsiveToolbar.evaluate(node=>{
+        const rect=node.getBoundingClientRect();
+        const safety=document.querySelector('.editor-safety-controls').getBoundingClientRect();
+        const state=document.querySelector('#ext_safety_status_group');
+        const stateText=document.querySelector('#ext_safety_state');
+        return {
+          width:node.clientWidth,scrollWidth:node.scrollWidth,height:rect.height,
+          wrap:getComputedStyle(node).flexWrap,
+          status:getComputedStyle(state).display,
+          statusOverflow:getComputedStyle(stateText).textOverflow,
+          safetyCenterOffset:Math.abs((safety.left+safety.width/2)-(rect.left+rect.width/2)),
+          stop:getComputedStyle(document.querySelector('#ext_software_stop')).display,
+          resume:getComputedStyle(document.querySelector('#ext_software_resume')).display,
+          more:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display
+        };
+      });
+      assert.equal(phoneToolbar.wrap,'nowrap','Phone toolbar must remain a single row at '+width+'px');
+      assert.ok(phoneToolbar.height<=44,'Phone toolbar must keep its natural compact height at '+width+'px: '+JSON.stringify(phoneToolbar));
+      assert.ok(phoneToolbar.scrollWidth<=phoneToolbar.width+1,'Phone toolbar must not overflow horizontally at '+width+'px: '+JSON.stringify(phoneToolbar));
+      assert.notEqual(phoneToolbar.status,'none','Robot Motion state must remain available at '+width+'px');
+      assert.equal(phoneToolbar.statusOverflow,'ellipsis','Robot Motion state must truncate without pushing actions away');
+      assert.ok(phoneToolbar.safetyCenterOffset<=2,'STOP/RESUME must stay centered at '+width+'px: '+JSON.stringify(phoneToolbar));
+      assert.notEqual(phoneToolbar.stop,'none','STOP must remain visible at '+width+'px');
+      assert.notEqual(phoneToolbar.resume,'none','RESUME must remain visible at '+width+'px');
+      assert.notEqual(phoneToolbar.more,'none','Secondary editing tools must stay accessible through More at '+width+'px');
+    }
+    await page.setViewportSize({width:1365,height:900});
+    await page.evaluate(()=>{
+      document.querySelector('.container').style.setProperty('--right-pane-width','315px');
+    });
+    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
+
     const toolbarMenu=page.locator('#editor_toolbar_overflow');
     const toolbarTrigger=page.locator('#editor_toolbar_trigger');
     assert.ok(await toolbarMenu.evaluate(node=>node.open),
