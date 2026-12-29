@@ -274,12 +274,10 @@ function updateCategoryDirtyIndicators(){
  Object.keys(CATEGORY_GROUPS).forEach(function(category){
   const modified=CATEGORY_GROUPS[category].some(function(group){return dirtyGroups.has(group);});
   const button=root.querySelector('[data-settings-category="'+category+'"]');
-  const indicator=root.querySelector('[data-settings-dirty="'+category+'"]');
   if(button){
    button.classList.toggle('has-unsaved-changes',modified);
    button.setAttribute('data-category-modified',modified?'true':'false');
   }
-  if(indicator)indicator.hidden=!modified;
  });
 }
 function refreshSettingsDirtyState(){
