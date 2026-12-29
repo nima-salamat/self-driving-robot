@@ -1681,6 +1681,88 @@ class SignCandidateNmsTests(unittest.TestCase):
         })
 
 
+    def test_svm_error_box_suppresses_a_fully_contained_sign(self):
+        detector = TrafficSignDetector.__new__(TrafficSignDetector)
+        detector.count = 0
+        detector.model_type = "svm"
+        detector.rejection_enabled = False
+        detector.rejection_calibration = None
+        detector.temporal_tracking_enabled = False
+        detector._temporal_tracker = None
+        detector.hide_rejected_debug = False
+
+        def candidate(bounds, label):
+            left, top, right, bottom = bounds
+            width, height = right - left, bottom - top
+            return {
+                "bounds": bounds,
+                "coordinate": ((left, top), (right, bottom)),
+                "crop": np.full((height, width, 3), 90, dtype=np.uint8),
+                "area": float(width * height),
+                "aspect_ratio": width / float(height),
+                "solidity": 0.9,
+                "fill_ratio": 0.8,
+                "proposal_source": "edge",
+                "proposal_score": 0.7,
+                "color_fraction": 0.2,
+                "edge_density": 0.1,
+                "test_label": label,
+            }
+
+        proposals = [
+            candidate((10, 10, 130, 120), 0),
+            candidate((35, 35, 75, 70), 3),
+        ]
+        frame = np.zeros((160, 160, 3), dtype=np.uint8)
+        with mock.patch.object(
+            detector, "get_roi", return_value=(0, 160)
+        ), mock.patch.object(
+            detector,
+            "extract_color_proposal_masks",
+            return_value={"red": np.zeros((160, 160), dtype=np.uint8)},
+        ), mock.patch.object(
+            detector, "find_sign_candidates", return_value=proposals
+        ), mock.patch.object(
+            detector,
+            "_predict_features",
+            side_effect=[
+                (0, None),
+                (3, np.zeros(FEATURE_COUNT, dtype=np.float32)),
+            ],
+        ):
+            result = detector.process_frame(frame, debug_frame=frame.copy())
+
+        self.assertEqual(result["candidate_count"], 2)
+        self.assertEqual(result["detections"], [])
+        self.assertIsNone(result["primary_detection"])
+        self.assertEqual(result["sign_type"], -1)
+        self.assertEqual(result["suppressed_count"], 1)
+        inner = result["candidate_diagnostics"][1]
+        self.assertTrue(inner["open_set_accepted"])
+        self.assertFalse(inner["accepted"])
+        self.assertTrue(inner["suppressed_by_error_container"])
+        self.assertEqual(inner["error_container_index"], 0)
+        self.assertEqual(
+            inner["rejection_reason"],
+            "contained_by_error_candidate",
+        )
+
+    def test_error_box_must_contain_the_entire_smaller_sign_box(self):
+        contains = TrafficSignDetector._fully_contains_box
+
+        self.assertTrue(
+            contains((10, 10, 130, 120), (35, 35, 75, 70))
+        )
+        self.assertFalse(
+            contains((10, 10, 60, 60), (35, 35, 75, 70))
+        )
+        self.assertFalse(
+            contains((10, 10, 60, 60), (10, 10, 60, 60))
+        )
+        self.assertFalse(
+            contains((10, 10, 60, 60), (70, 70, 80, 80))
+        )
+
     def test_primary_svm_answer_is_the_largest_bounding_box(self):
         detector = TrafficSignDetector.__new__(TrafficSignDetector)
         detector.model = object()
