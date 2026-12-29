@@ -1162,10 +1162,24 @@ class Robot(
             if should_submit:
                 self.read_sign_counter = 0
                 submit_options = {}
-                if phase_only in {"start", "monitor"}:
-                    submit_options["confidence_threshold"] = float(
-                        getattr(config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2)
+                detector_method = str(
+                    getattr(config_race, "SIGN_DETECTOR_METHOD", "yolo")
+                ).lower()
+                if detector_method == "svm":
+                    submit_options["svm_rejection_threshold"] = float(
+                        getattr(config_race, "SVM_REJECTION_THRESHOLD", 1.0)
                     )
+                else:
+                    yolo_threshold = float(
+                        getattr(config_race, "YOLO_CONFIDENCE_THRESHOLD", 0.2)
+                    )
+                    if phase_only in {"start", "monitor"}:
+                        yolo_threshold = max(
+                            yolo_threshold,
+                            float(getattr(config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2)),
+                        )
+                    submit_options["confidence_threshold"] = yolo_threshold
+                if phase_only in {"start", "monitor"}:
                     submit_options["target_sign_types"] = (STOP_SIGN_CLASS_ID,)
                 submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
                 # Worker coordinates are relative to the ST ROI. Draw structured

@@ -1539,6 +1539,20 @@ class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMix
                     submit_options = {
                         "frame_captured_at": getattr(getattr(self, "camera", None), "last_capture_at", None)
                     }
+                    detector_method = str(
+                        getattr(
+                            self, "_sign_worker_method",
+                            getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo"),
+                        )
+                    ).lower()
+                    if detector_method == "svm":
+                        submit_options["svm_rejection_threshold"] = float(
+                            getattr(config_city, "SVM_REJECTION_THRESHOLD", 1.0)
+                        )
+                    else:
+                        submit_options["confidence_threshold"] = float(
+                            getattr(config_city, "YOLO_CONFIDENCE_THRESHOLD", 0.2)
+                        )
                     if getattr(self, "_perception_middleware", None) is not None:
                         submit_options["source_frame_key"] = self._current_camera_frame_key()
                     try:

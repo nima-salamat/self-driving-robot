@@ -218,6 +218,7 @@ class SignDetectionCommand:
     frame: object = field(default=None, repr=False, compare=False)
     debug_frame: object = field(default=None, repr=False, compare=False)
     confidence_threshold: float | None = None
+    svm_rejection_threshold: float | None = None
     target_sign_types: tuple | None = None
     frame_captured_at: float | None = None
     max_age_s: float | None = None
@@ -231,13 +232,21 @@ class SignDetectionCommand:
             raise ValueError("unsupported sign-detector operation")
         if self.operation == "submit" and self.frame is None:
             raise ValueError("submit command requires a frame")
-        for name in ("confidence_threshold", "frame_captured_at", "max_age_s"):
+        for name in (
+            "confidence_threshold", "svm_rejection_threshold",
+            "frame_captured_at", "max_age_s",
+        ):
             value = getattr(self, name)
             if value is not None:
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
                     raise ValueError(f"{name} must be a finite number or None")
         if self.max_age_s is not None and self.max_age_s < 0:
             raise ValueError("max_age_s cannot be negative")
+        if (
+            self.svm_rejection_threshold is not None
+            and not 0.25 <= float(self.svm_rejection_threshold) <= 2.0
+        ):
+            raise ValueError("svm_rejection_threshold must be between 0.25 and 2.0")
         if self.target_sign_types is not None:
             object.__setattr__(self, "target_sign_types", tuple(self.target_sign_types))
 

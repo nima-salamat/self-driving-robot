@@ -1253,6 +1253,8 @@ class SignDetectionNode(Node):
                         options = {}
                         if command.confidence_threshold is not None:
                             options["confidence_threshold"] = command.confidence_threshold
+                        if command.svm_rejection_threshold is not None:
+                            options["svm_rejection_threshold"] = command.svm_rejection_threshold
                         if command.target_sign_types is not None:
                             options["target_sign_types"] = command.target_sign_types
                         options["frame_captured_at"] = command.frame_captured_at
@@ -1324,7 +1326,8 @@ class SignDetectionNode(Node):
 
     def submit_frame(
         self, frame, debug_frame=None, confidence_threshold=None,
-        target_sign_types=None, frame_captured_at=None,
+        svm_rejection_threshold=None, target_sign_types=None,
+        frame_captured_at=None,
     ):
         """Submit to the async sign worker without waiting for Executor dispatch.
 
@@ -1338,6 +1341,8 @@ class SignDetectionNode(Node):
             options = {}
             if confidence_threshold is not None:
                 options["confidence_threshold"] = confidence_threshold
+            if svm_rejection_threshold is not None:
+                options["svm_rejection_threshold"] = svm_rejection_threshold
             if target_sign_types is not None:
                 options["target_sign_types"] = target_sign_types
             if frame_captured_at is not None:
@@ -1818,7 +1823,8 @@ class SignDetectionClient:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        target_sign_types=None, frame_captured_at=None, source_frame_key=None,
+        svm_rejection_threshold=None, target_sign_types=None,
+        frame_captured_at=None, source_frame_key=None,
     ):
         if frame is None:
             return None
@@ -1835,6 +1841,7 @@ class SignDetectionClient:
             frame,
             debug_frame,
             confidence_threshold=confidence_threshold,
+            svm_rejection_threshold=svm_rejection_threshold,
             target_sign_types=target_sign_types,
             frame_captured_at=captured_at,
         )
