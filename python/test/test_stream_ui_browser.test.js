@@ -82,7 +82,7 @@ async function waitForServer(child){
       'Controls should fit the available workspace width before More appears: '+JSON.stringify(roomyTrack));
 
     const compactTrack=await card.evaluate(node=>{
-      node.style.setProperty('width','620px','important');
+      node.style.setProperty('width','500px','important');
       const style=getComputedStyle(node);
       const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
       const toolbar=document.querySelector('.editor-controls');
@@ -98,9 +98,9 @@ async function waitForServer(child){
         resumeDisplay:getComputedStyle(document.querySelector('#ext_software_resume')).display
       };
     });
-    assert.ok(compactTrack.contentWidth<=640,'The compact test card must cross the workspace-width breakpoint: '+JSON.stringify(compactTrack));
+    assert.ok(compactTrack.contentWidth<=520,'The compact test card must cross the measured toolbar-width breakpoint: '+JSON.stringify(compactTrack));
     assert.notEqual(compactTrack.triggerDisplay,'none',
-      'More should appear only after the actual workspace card becomes narrow');
+      'More should appear only after the measured toolbar box becomes narrow');
     assert.equal(compactTrack.flexWrap,'nowrap','The compact toolbar must remain a single row');
     assert.ok(compactTrack.toolbarHeight<=44,'Compact toolbar height must remain natural: '+JSON.stringify(compactTrack));
     assert.ok(compactTrack.toolbarScrollWidth<=compactTrack.toolbarWidth+1,
@@ -171,7 +171,7 @@ async function waitForServer(child){
           status:getComputedStyle(document.querySelector('#ext_safety_status_group')).display
         };
       });
-      const shouldShowMore=mobileTrack.contentWidth<=640;
+      const shouldShowMore=mobileTrack.contentWidth<=520;
       assert.equal(mobileTrack.more!=='none',shouldShowMore,
         'More visibility must follow actual card content width at '+viewportWidth+'px: '+JSON.stringify(mobileTrack));
       assert.equal(mobileTrack.flexWrap,'nowrap',
