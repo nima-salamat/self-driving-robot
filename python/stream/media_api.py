@@ -19,6 +19,7 @@ class StreamMediaMixin:
             return 85
         return max(30, min(100, quality))
 
+    @_config_transaction
     def stream_quality_api(self):
         if request.method == "GET":
             return jsonify(
@@ -28,10 +29,10 @@ class StreamMediaMixin:
                 minimum=30,
                 maximum=100,
                 step=5,
-                runtime_only=True,
+                persisted=True,
+                preference_scope="mode_ui",
             )
-        if not self._control_allowed():
-            return self._control_denied()
+        # This is a dashboard encoding preference, not a robot-motion command.
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or "quality" not in body:
             return jsonify(success=False, message="request body must contain an integer quality"), 400
@@ -46,26 +47,56 @@ class StreamMediaMixin:
             return jsonify(success=False, message="quality must be an integer from 30 to 100"), 400
 
         quality = int(numeric)
+        previous_quality = self._normalize_stream_jpeg_quality(
+            getattr(self.config, "STREAM_JPEG_QUALITY", 85)
+        )
+        previous_preferences = dict(self.ui_settings.get("stream", {}))
+        self.ui_settings["stream"] = {"jpeg_quality": quality}
         setattr(self.config, "STREAM_JPEG_QUALITY", quality)
-        # The current frame may be unchanged, but its cached JPEG must be
-        # encoded again when the quality setting changes.
+        setattr(self.config, "stream_ui_settings", self.ui_settings)
+        if not self.save_ui_settings():
+            self.ui_settings["stream"] = previous_preferences or {"jpeg_quality": previous_quality}
+            setattr(self.config, "STREAM_JPEG_QUALITY", previous_quality)
+            setattr(self.config, "stream_ui_settings", self.ui_settings)
+            return jsonify(success=False, message="Could not persist Stream image quality preference"), 500
+
+        # Invalidate the current JPEG even when the source frame has not advanced.
         with self._jpeg_cache_lock:
             self._jpeg_cache = None
             self._jpeg_cache_frame_id = None
             self._jpeg_cache_quality = None
-        logger.info("Stream JPEG quality changed to %s", quality)
-        return jsonify(success=True, quality=quality, runtime_only=True)
+        logger.info("Stream JPEG quality changed and saved to UI preferences: %s", quality)
+        return jsonify(success=True, quality=quality, persisted=True, preference_scope="mode_ui")
 
     def video_feed_frame(self):
+        # The City renderer uses this timestamp as demand signal. Do not spend
+        # CPU preparing/annotating previews when no dashboard client is viewing.
+        if has_request_context():
+            self.config.stream_last_viewer_request_at = time.monotonic()
         requested_frame_id = request.args.get("since") if has_request_context() else None
+        quality = self._normalize_stream_jpeg_quality(
+            getattr(self.config, "STREAM_JPEG_QUALITY", 85)
+        )
+
+        def cached_frame_is_current(frame_id):
+            with self._jpeg_cache_lock:
+                return (
+                    self._jpeg_cache is not None
+                    and frame_id == self._jpeg_cache_frame_id
+                    and quality == getattr(self, "_jpeg_cache_quality", None)
+                )
+
         unchanged_frame = False
         with self._frame_lock:
             frozen = getattr(self.config, "frozen_debug_frame", None)
             if frozen is not None:
-                # Live frames keep advancing during a freeze; use a stable ID for the frozen image.
+                # A frozen source frame still needs a fresh JPEG when quality changes.
                 frame_id = f"frozen-{int(getattr(self.config, 'frozen_debug_frame_seq', 0))}"
                 unchanged_frame = requested_frame_id is not None and requested_frame_id == str(frame_id)
-                frame = None if unchanged_frame else frozen.copy()
+                frame = (
+                    None if unchanged_frame and cached_frame_is_current(frame_id)
+                    else frozen.copy()
+                )
             else:
                 frames_list = getattr(self.config, "debug_frames_list", [])
                 frame_id = getattr(
@@ -74,7 +105,9 @@ class StreamMediaMixin:
                     id(frames_list[-1]) if frames_list and frames_list[-1] is not None else None,
                 )
                 unchanged_frame = requested_frame_id is not None and requested_frame_id == str(frame_id)
-                if unchanged_frame or not frames_list or frames_list[-1] is None:
+                if not frames_list or frames_list[-1] is None:
+                    frame = None
+                elif unchanged_frame and cached_frame_is_current(frame_id):
                     frame = None
                 else:
                     frame = frames_list[-1].copy() if hasattr(frames_list[-1], "copy") else frames_list[-1]
@@ -85,7 +118,7 @@ class StreamMediaMixin:
             "Expires": "0",
         }
 
-        if unchanged_frame:
+        if unchanged_frame and frame is None:
             response = Response("", status=204)
             response.headers.update(cache_headers)
             response.headers["X-Stream-Frame-Sequence"] = str(frame_id)
@@ -96,15 +129,13 @@ class StreamMediaMixin:
             response.headers.update(cache_headers)
             return response
 
-        quality = self._normalize_stream_jpeg_quality(
-            getattr(self.config, "STREAM_JPEG_QUALITY", 85)
-        )
         with self._jpeg_cache_lock:
             if (
                 frame_id != self._jpeg_cache_frame_id
                 or quality != getattr(self, "_jpeg_cache_quality", None)
                 or self._jpeg_cache is None
             ):
+                encode_started = time.monotonic()
                 try:
                     ret, buffer = cv2.imencode(
                         ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality]
@@ -119,6 +150,13 @@ class StreamMediaMixin:
                     response = Response("", status=503)
                     response.headers.update(cache_headers)
                     return response
+                finally:
+                    metrics = getattr(self.config, "runtime_metrics", None)
+                    if metrics is not None:
+                        metrics.record_stage(
+                            "stream_encode",
+                            (time.monotonic() - encode_started) * 1000.0,
+                        )
                 self._jpeg_cache = payload
                 self._jpeg_cache_frame_id = frame_id
                 self._jpeg_cache_quality = quality
@@ -138,6 +176,8 @@ class StreamMediaMixin:
             last_frame_id = None
             last_quality = None
             while True:
+                # Keep the demand signal alive for legacy MJPEG clients too.
+                self.config.stream_last_viewer_request_at = time.monotonic()
                 with self._frame_lock:
                     frozen = getattr(self.config, "frozen_debug_frame", None)
                     if frozen is not None:

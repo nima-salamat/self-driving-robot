@@ -17,12 +17,36 @@ This is a navigation guide to the implementation. It groups files by responsibil
 | `python/modes/race/` | Race defaults and Race control/perception orchestration. |
 | `python/modes/simulation/` | Adapter contract, CARLA/AVIS adapters, virtual actuator mapping and simulator runtime. |
 
+## Middleware foundation
+
+| Path | Responsibility |
+|---|---|
+| `python/middleware/core/` | Unified runtime context, Node lifecycle, validated parameters, injectable clocks and node registry. |
+| `python/middleware/communication/` | Central QoS plus separate publisher, subscription, topic bus, service and action implementations. |
+| `python/middleware/runtime/` | Cooperative executor, action scheduling and drift-aware periodic timers. |
+| `python/middleware/state/` | Versioned world-state snapshots with optimistic concurrency. |
+| `python/middleware/diagnostics/` | Bounded counters and latency samples. |
+| `python/middleware/adapters/perception.py` | Physical City/Race camera-to-lane Topic pipeline and LanePerceptionNode. |
+| `python/middleware/adapters/detectors.py` | Independent AprilTag, traffic-light, object and sign-worker Nodes/clients. |
+| `python/middleware/adapters/arduino_telemetry.py` | Best-effort publisher over the existing ArduinoConnection telemetry buffer; it owns no serial I/O. |
+| `python/middleware/adapters/runtime_state.py` | Read-only publisher of mode-owned odometry and controller/connection safety snapshots. |
+| `python/middleware/messages/perception.py` | Typed lane geometry and control-relevant lane observations. |
+| `python/middleware/messages/detectors.py` | Typed detector requests and AprilTag/light/object/sign observations. |
+| `python/middleware/messages/` | Timestamped image, perception, hardware telemetry, odometry, safety and expiring motion contracts. |
+| `python/middleware/{bus,node,qos,parameters,executor,clock}.py` | Backward-compatible import shims; new code should import from the grouped packages. |
+| `docs/ROBOT_MIDDLEWARE.md` | Architecture, safety invariants, migration sequence and performance criteria.
+
 ## Camera and perception
 
 | Path | Responsibility |
 |---|---|
 | `python/vision/camera.py` | Camera backend initialization, capture, calibration integration, frame resizing, frame-rate controls and cleanup. |
 | `python/vision/vision_processing.py` | Shared/base lane-processing implementation used where selected by the runtime. |
+| `python/vision/lane_tracking/` | Lane boundary state, candidate ranking, pairing, geometry, recovery and tracker orchestration; `lane_boundary_tracking.py` preserves the public import. |
+| `python/modes/city/behaviors/crosswalk.py` | City crosswalk STOP, traffic-light gate and firmware-confirmed route state machine, mixed into the existing Robot API. |
+| `python/modes/city/diagnostics.py` and `streaming.py` | Inhibited sensing diagnostics and debug rendering/Stream coordination. |
+| `python/modes/race/behaviors/` | Race start-gate motion inhibition and adaptive obstacle behavior, mixed into the existing Robot API. |
+| `python/modes/race/diagnostics.py` and `streaming.py` | Inhibited sensing diagnostics and debug rendering/Stream output. |
 | `python/vision/city_vision_processing.py` | City lane and image-region processing. |
 | `python/vision/race_vision_processing.py` | Race lane and image-region processing. |
 | `python/vision/blsf_lane/` | Experimental classical BLSF-style lane detector, selectable in City mode. |
@@ -36,7 +60,8 @@ This is a navigation guide to the implementation. It groups files by responsibil
 
 | Path | Responsibility |
 |---|---|
-| `python/controller/controller.py` | High-level steering, motor command and controller-to-transport integration. |
+| `python/controller/controller.py` | Stable RobotController facade and ArduinoConnection owner. |
+| `python/controller/actuation.py`, `safety.py`, `steering.py`, `protocol.py` | Existing command methods, inhibit/release rules, PID steering and status parsing mixed into RobotController without adding another transport owner. |
 | `python/controller/pid_controller.py` | PID update/reset logic for steering correction. |
 | `python/controller/odometry.py` and related controller helpers | Encoder-derived path estimates and motion/planning helpers when enabled. Confirm the exact helper selected by the mode before changing behavior. |
 | `python/arduino/arduino_connection.py` | Thread-safe serial connection, background telemetry reading, heartbeat/reconnect lifecycle and command writes. |

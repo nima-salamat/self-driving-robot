@@ -24,6 +24,7 @@ COMMON_DEFAULTS = {
     "LANE_THRESHOLD": 180, "HOUGH_THRESHOLD": 15, "HOUGH_MIN_LINE_LENGTH": 5,
     "HOUGH_MAX_LINE_GAP": 20, "HOUGH_BLUR_KERNEL": 3, "HOUGH_MORPH_CLOSE": True,
     "SIGN_AREA_FILTER_ENABLED": True, "SIGN_AREA_FILTER_TARGETS": ["STOP"], "SIGN_AREA_MIN_PX2": 900,
+    "SVM_TEMPORAL_TRACKING_ENABLED": False,
     "HALL_LINE_TRACKING_ENABLED": False, "HALL_LINE_TRACKING_MAX_MISSED": 4,
     "HALL_LINE_TRACKING_REACQUIRE_FRAMES": 1,
 }
@@ -53,7 +54,11 @@ INTEGER_RANGES = {
     "HALL_LINE_TRACKING_MAX_MISSED": (1, 12),
     "HALL_LINE_TRACKING_REACQUIRE_FRAMES": (1, 10),
 }
-RESTART_ONLY = {"CITY_LANE_DETECTOR", "USE_ML_LANE_DETECTOR"}
+RESTART_ONLY = {
+    "CITY_LANE_DETECTOR",
+    "USE_ML_LANE_DETECTOR",
+    "SVM_TEMPORAL_TRACKING_ENABLED",
+}
 
 
 class StreamVisionMixin:
@@ -66,13 +71,19 @@ class StreamVisionMixin:
 
     def _vision_setting_names(self):
         names = list(COMMON_DEFAULTS)
-        return names + (["CITY_LANE_DETECTOR"] + list(BLSF_DEFAULTS) if self._mode_slug() == "city" else ["USE_ML_LANE_DETECTOR"])
+        return names + (["CITY_LANE_DETECTOR", "SIGN_DETECTOR_METHOD"] + list(BLSF_DEFAULTS) if self._mode_slug() == "city" else ["USE_ML_LANE_DETECTOR"])
 
     def _vision_tuning_snapshot(self):
         module, result = self._vision_mode_module(), {}
         for name, default in COMMON_DEFAULTS.items():
             value = getattr(module, name, getattr(self.config, name, default))
-            if name in {"OLD_METHOD", "HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "HALL_LINE_TRACKING_ENABLED"}:
+            if name in {
+                "OLD_METHOD",
+                "HOUGH_MORPH_CLOSE",
+                "SIGN_AREA_FILTER_ENABLED",
+                "SVM_TEMPORAL_TRACKING_ENABLED",
+                "HALL_LINE_TRACKING_ENABLED",
+            }:
                 result[name] = bool(value)
             elif name == "HALL_LINE_TRACKING_MAX_MISSED":
                 try:
@@ -95,6 +106,13 @@ class StreamVisionMixin:
         if self._mode_slug() == "city":
             name = getattr(module, "CITY_LANE_DETECTOR", getattr(self.config, "CITY_LANE_DETECTOR", "default"))
             result["CITY_LANE_DETECTOR"] = name if name in {"default", "blsf-beta"} else "default"
+            sign_method = str(getattr(
+                module, "SIGN_DETECTOR_METHOD",
+                getattr(self.config, "SIGN_DETECTOR_METHOD", "yolo"),
+            )).lower()
+            result["SIGN_DETECTOR_METHOD"] = (
+                sign_method if sign_method in {"svm", "yolo"} else "yolo"
+            )
             for name, spec in BLSF_DEFAULTS.items():
                 try:
                     number = float(getattr(module, name, getattr(self.config, name, spec[0])))
@@ -126,7 +144,14 @@ class StreamVisionMixin:
                 if name == "HOUGH_BLUR_KERNEL" and number != 1 and number % 2 == 0:
                     raise ValueError("HOUGH_BLUR_KERNEL must be 1 or an odd integer")
                 clean[name] = int(number)
-            elif name in {"OLD_METHOD", "HOUGH_MORPH_CLOSE", "SIGN_AREA_FILTER_ENABLED", "USE_ML_LANE_DETECTOR", "HALL_LINE_TRACKING_ENABLED"}:
+            elif name in {
+                "OLD_METHOD",
+                "HOUGH_MORPH_CLOSE",
+                "SIGN_AREA_FILTER_ENABLED",
+                "SVM_TEMPORAL_TRACKING_ENABLED",
+                "USE_ML_LANE_DETECTOR",
+                "HALL_LINE_TRACKING_ENABLED",
+            }:
                 if not isinstance(value, bool):
                     raise ValueError(name + " must be boolean")
                 clean[name] = value
@@ -158,6 +183,11 @@ class StreamVisionMixin:
                 if self._mode_slug() != "city" or value not in {"default", "blsf-beta"}:
                     raise ValueError("City lane detector must be default or blsf-beta")
                 clean[name] = value
+            elif name == "SIGN_DETECTOR_METHOD":
+                method = str(value).strip().lower() if isinstance(value, str) else ""
+                if self._mode_slug() != "city" or method not in {"svm", "yolo"}:
+                    raise ValueError("SIGN_DETECTOR_METHOD must be svm or yolo in City mode")
+                clean[name] = method
             elif name in BLSF_DEFAULTS:
                 default, low, high, converter = BLSF_DEFAULTS[name]
                 if isinstance(value, bool):
@@ -181,12 +211,35 @@ class StreamVisionMixin:
         module, filename = self._vision_mode_module(), self.config_filename()
         old = {key: getattr(module, key, getattr(self.config, key, None)) for key in clean}
         previous_file = None
+        live_sign_detector = False
+        sign_detector_pending = False
+        runtime = getattr(module, "runtime_robot", None)
+        runtime_method_changed = False
         try:
             if persist:
                 with open(filename, "r", encoding="utf-8") as handle:
                     previous_file = json.load(handle)
                 if not isinstance(previous_file, dict):
                     raise ValueError("mode configuration must be a JSON object")
+
+            requested_method = clean.get("SIGN_DETECTOR_METHOD")
+            previous_method = old.get("SIGN_DETECTOR_METHOD")
+            if (
+                requested_method is not None
+                and requested_method != previous_method
+                and runtime is not None
+            ):
+                switch = getattr(runtime, "set_sign_detector_method", None)
+                if callable(switch):
+                    outcome = switch(requested_method)
+                    runtime_method_changed = bool(
+                        isinstance(outcome, dict) and outcome.get("changed")
+                    )
+                    live_sign_detector = bool(
+                        isinstance(outcome, dict) and outcome.get("active")
+                    )
+                    sign_detector_pending = not live_sign_detector
+
             for key, value in clean.items():
                 setattr(module, key, value)
                 if module is not self.config:
@@ -205,17 +258,40 @@ class StreamVisionMixin:
                     setattr(self.config, key, value)
                 except Exception:
                     logger.exception("Could not roll back vision setting %s", key)
+            if runtime_method_changed and runtime is not None:
+                try:
+                    runtime.set_sign_detector_method(previous_method or "yolo")
+                except Exception:
+                    logger.exception(
+                        "Could not roll back live sign detector after settings failure"
+                    )
             raise
+
         current = self._vision_tuning_snapshot()
         active = current.get("CITY_LANE_DETECTOR", "default") if self._mode_slug() == "city" else ("ml" if current.get("USE_ML_LANE_DETECTOR") else "default")
         changed = [key for key, value in clean.items() if old.get(key) != value]
-        restart = [key for key in changed if key in RESTART_ONLY]
+        sign_method = str(current.get("SIGN_DETECTOR_METHOD", "yolo")).lower()
+        restart = [
+            key for key in changed
+            if key in RESTART_ONLY
+            and not (key == "SVM_TEMPORAL_TRACKING_ENABLED" and sign_method != "svm")
+        ]
+        inactive = (
+            ["SVM_TEMPORAL_TRACKING_ENABLED"]
+            if "SVM_TEMPORAL_TRACKING_ENABLED" in changed and sign_method != "svm"
+            else []
+        )
         if active == "blsf-beta":
             restart.extend(key for key in changed if key in BLSF_DEFAULTS)
         return {
-            "settings": current, "changed": changed, "restart_required": sorted(set(restart)),
+            "settings": current,
+            "changed": changed,
+            "restart_required": sorted(set(restart)),
+            "inactive_settings": inactive,
             "live_hough_settings": active == "default" and any(key in changed for key in ("OLD_METHOD","LANE_THRESHOLD","HOUGH_THRESHOLD","HOUGH_MIN_LINE_LENGTH","HOUGH_MAX_LINE_GAP","HOUGH_BLUR_KERNEL","HOUGH_MORPH_CLOSE")),
             "live_line_tracking_settings": any(key in changed for key in ("HALL_LINE_TRACKING_ENABLED", "HALL_LINE_TRACKING_MAX_MISSED", "HALL_LINE_TRACKING_REACQUIRE_FRAMES")),
+            "live_sign_detector": live_sign_detector,
+            "sign_detector_pending": sign_detector_pending,
             "run_level": str(getattr(self.config, "RUN_LVL", "UNKNOWN")),
         }
 
@@ -226,9 +302,10 @@ class StreamVisionMixin:
                 run_level=str(getattr(self.config, "RUN_LVL", "UNKNOWN")),
                 lane_detector_options=["default","blsf-beta"] if mode == "city" else ["default","ml"],
                 setting_semantics={"BLSF":"BLSF caches constructor parameters; process restart required when active.",
-                    "detector":"Detector selection is saved for startup; active motion pipeline is never hot-swapped.",
+                    "detector":"City SVM/YOLO sign inference is replaced live at a safe worker boundary. The previous worker remains active while the replacement initializes; restart is not required.",
                     "LANE_METHOD":"OLD_METHOD=false uses Sobel gradient magnitude + Hough; true uses legacy grayscale threshold + Canny + Hough. This setting is read on every frame when Classical/Hough is active.",
                     "HOUGH":"Classical Hough reads these settings while processing frames.",
+                    "SVM_TEMPORAL_TRACKING":"Applied only when SIGN_DETECTOR_METHOD is svm. It is passed to the SVM worker at startup; YOLO does not use this option and a restart is required after changes.",
                     "HALL_LINE_TRACKING":"Hall matching, the missed-frame limit and the reacquisition-frame count are read live by the City/Race Hough processor."})
         if not self._control_allowed():
             return self._control_denied()

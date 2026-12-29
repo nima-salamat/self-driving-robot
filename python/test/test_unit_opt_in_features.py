@@ -81,15 +81,46 @@ class OptInFeatureTests(unittest.TestCase):
 
         class Serial:
             is_open = True
-            def __init__(self): self.writes = []
-            def write(self, data): self.writes.append(data)
+            def __init__(self):
+                self.writes = []
+                self._read_buffer = bytearray()
+            @property
+            def in_waiting(self):
+                return len(self._read_buffer)
+            def write(self, data):
+                self.writes.append(data)
+                if data.endswith(b"\n"):
+                    command = data.decode("ascii").strip()
+                    if command.startswith("@"):
+                        command_id, body = command.split(maxsplit=1)
+                        status = {
+                            "stop": "STOPPED",
+                            "control lease enable": "CONTROL_LEASE_ENABLED",
+                        }.get(body)
+                        if status:
+                            self._read_buffer.extend(
+                                f"ACK {command_id[1:]} {status}\n".encode("ascii")
+                            )
+                return len(data)
+            def readline(self):
+                data = bytes(self._read_buffer)
+                self._read_buffer.clear()
+                return data
+            def read(self, size):
+                data = bytes(self._read_buffer[:size])
+                del self._read_buffer[:size]
+                return data
             def flush(self): pass
         connection = ArduinoConnection(enabled=False, servo_center=95)
         try:
             fake = Serial()
             connection.serial_connection = fake
+            connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\n")
             self.assertTrue(connection._establish_safe_state())
-            self.assertEqual(fake.writes, [b"stop\n", b"servo 95\n"])
+            self.assertEqual(
+                fake.writes,
+                [b"@1 stop\n", b"@2 control lease enable\n"],
+            )
         finally:
             connection.close()
 
@@ -124,15 +155,72 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertEqual(config.ENCODER_ROAD_ANGLE_MAX_DEG, 20.0)
         _validate_opt_in_features(config, override_args)
 
-    def test_selected_fix_firmware_reports_cumulative_pulses_and_servo_command(self):
+    def test_hardware_force_stop_resume_does_not_leave_synthetic_adaptive_watchdog_latch(self):
+        firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(
+            encoding="utf-8"
+        )
+        enter_start = firmware.index("void enterForceStop() {")
+        exit_start = firmware.index("void exitForceStop() {", enter_start)
+        buttons_start = firmware.index("void handleTmButtons() {", exit_start)
+        enter_block = firmware[enter_start:exit_start]
+        exit_block = firmware[exit_start:buttons_start]
+
+        self.assertIn(
+            "hostAdaptiveModeBeforeForceStop = hostAdaptiveMode;",
+            enter_block,
+        )
+        self.assertNotIn(
+            "adaptiveWatchdogLatched = true;",
+            enter_block,
+        )
+        self.assertIn(
+            "hostAdaptiveMode = canResumeHostMotion && hostAdaptiveModeBeforeForceStop;",
+            exit_block,
+        )
+        self.assertIn("!adaptiveWatchdogLatched", exit_block)
+        self.assertIn("!adaptiveEmergencyLatched", exit_block)
+
+    def test_motion_enable_rejection_reports_each_active_firmware_latch(self):
+        firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(
+            encoding="utf-8"
+        )
+        for field in (
+            "adaptive_emergency=",
+            "adaptive_watchdog=",
+            "host_watchdog=",
+            "pulse_fault=",
+            "front_sensor_fault=",
+            "direct_start_fault=",
+            "emergency_stop=",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, firmware)
+
+    def test_selected_fix_firmware_reports_cumulative_pulses_and_hardcode_progress(self):
         firmware = (ROOT.parent / "arduino" / "main" / "main.ino").read_text(encoding="utf-8")
         for required in (
+            'FW ROBOT_MCU protocol=2',
+            'work == "control lease enable"',
+            'work != "control lease enable"',
             'work == "encoder telemetry on"',
             'if (encoderTelemetryEnabled)',
-            'Serial.print(" ODOM1 ")',
-            'Serial.print(cumulativeSignedPulses)',
+            'Serial.print(" ODOM2 ")',
+            'printSignedPulseTotal(cumulativeSignedPulses)',
+            'int64_t cumulativeSignedPulses',
+            'Serial.print(hardcodeSequenceId)',
+            'Serial.print(hardcodeSequenceTotalSteps)',
+            'Serial.print(hardcodeSequenceCompletedSteps)',
+            'Serial.print(hardcodeSequenceCurrentStep)',
+            'Serial.print(queue.count())',
+            'Serial.print(activeProgress)',
+            'beginHardcodeSequence()',
+            'completeHardcodeStep()',
+            'abortHardcodeSequence()',
             'Serial.print(getPulseCount())',
             'Serial.print(servoCurrent)',
+            'delta > 30000L',
+            'delta -= 65536L',
+            'delta += 65536L',
         ):
             with self.subTest(required=required):
                 self.assertIn(required, firmware)
@@ -142,12 +230,38 @@ class OptInFeatureTests(unittest.TestCase):
         self.assertEqual(old["right_ultrasonic_dist"], 25)
         self.assertEqual(old["left_ultrasonic_dist"], -1)
         self.assertFalse(old["extended"])
-        ext = RobotController.parse_status_line(
+        odom1 = RobotController.parse_status_line(
             "R F 25 -1 30 1000 0 ODOM1 12 2 95 1 1 4 10 0 2 180"
         )
-        self.assertTrue(ext["extended"])
-        self.assertTrue(ext["front_valid"])
-        self.assertFalse(ext["side_valid"])
+        self.assertTrue(odom1["extended"])
+        self.assertEqual(odom1["telemetry_version"], 1)
+        self.assertTrue(odom1["front_valid"])
+        self.assertFalse(odom1["side_valid"])
+
+        odom2 = RobotController.parse_status_line(
+            "R F 25 -1 30 1000 1 ODOM2 123456789012345 2 95 1 1 4 10 0 2 180 "
+            "42 1 5 2 3 2 100 48"
+        )
+        self.assertTrue(odom2["extended"])
+        self.assertEqual(odom2["telemetry_version"], 2)
+        self.assertEqual(odom2["signed_pulses"], 123456789012345)
+        self.assertTrue(odom2["pulse_motion_owned"])
+        self.assertTrue(odom2["doing_hardcode"])
+        self.assertEqual(odom2["sequence_id"], 42)
+        self.assertEqual(odom2["hardcode_total_steps"], 5)
+        self.assertEqual(odom2["hardcode_completed_steps"], 2)
+        self.assertEqual(odom2["hardcode_current_step"], 3)
+        self.assertEqual(odom2["hardcode_queued_steps"], 2)
+        self.assertEqual(odom2["hardcode_remaining_steps"], 3)
+        self.assertEqual(odom2["active_step_remaining_pulses"], 52)
+
+        side_pass = RobotController.parse_status_line(
+            "R F 25 -1 30 1000 1 ODOM2 123456789012345 2 95 1 1 4 10 0 2 180 "
+            "42 0 5 5 0 0 10 4"
+        )
+        self.assertTrue(side_pass["pulse_motion_owned"])
+        self.assertFalse(side_pass["doing_hardcode"])
+        self.assertEqual(side_pass["sequence_state"], 0)
         self.assertIsNone(RobotController.parse_status_line("R F nope -1 30 1000 0"))
 
     def test_odometry_counts_signed_distance_gaps_and_calibrated_path(self):

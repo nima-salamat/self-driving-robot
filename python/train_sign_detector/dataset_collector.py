@@ -1,4 +1,4 @@
-"""Interactive traffic-sign dataset collector."""
+"""Legacy full-frame collector; use the browser workspace for labelled crops."""
 
 from __future__ import annotations
 

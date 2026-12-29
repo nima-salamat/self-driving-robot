@@ -79,7 +79,7 @@ python python/main.py --mode race --preflight
 python python/main.py --mode city --without-arduino
 
 # Experimental camera + sign-inference processes with latest-frame handoff
-python python/main.py --mode race --without-arduino --performance --target-fps 40 --multiprocess
+python python/main.py --mode race --without-arduino --performance --target-fps 40 --process-pool
 ```
 
 ### Simulator modes (CARLA and AVIS Engine)
@@ -116,7 +116,7 @@ An explicit CLI value takes precedence. The dashboard stream is intentionally op
 
 ### Multiprocess latest-frame pipeline
 
-`--multiprocess` (alias: `--multiprocess-camera`) opts into process-isolated camera capture and traffic-sign inference. The YOLO process defaults to two ONNX intra-op CPU threads (`--sign-intra-op-threads N` lets you tune that budget); this is intended to reduce CPU contention with camera capture and lane processing, not to guarantee faster model inference. The camera shares only its latest raw/resized frame with the main process; the sign worker keeps only one pending ROI frame and replaces it with newer submissions. This avoids growing backlogs, while the main process continues to own lane perception, STOP/phase decisions, steering and speed control. Only the sign-submission cadence gate `READ_SIGN_THRESHOLD` is bypassed; model confidence and sign safety checks are preserved.
+`--process-pool` is the umbrella opt-in for the supported process-perception topology in City/Race: it selects both process-isolated camera capture and traffic-sign inference, and enables the auxiliary detector pool for enabled AprilTag/traffic-light/object detectors. No separate `--sign-execution process` flag is needed. The deprecated `--multiprocess` alias still selects camera+sign processes without the auxiliary pool; `--multiprocess-camera` is camera-only. The YOLO process defaults to one ONNX intra-op CPU thread (`--sign-intra-op-threads N` lets you tune that budget); this leaves more CPU time for camera capture and lane processing on small boards, but is not a guarantee of faster inference. The camera shares only its latest raw/resized frame with the main process; the sign worker keeps only one pending ROI frame and replaces it with newer submissions. This avoids growing backlogs, while the main process continues to own lane perception, STOP/phase decisions, steering and speed control. The `READ_SIGN_THRESHOLD` setting controls sign submissions in control-loop frames for both thread and process backends in City and Race. Process workers still keep one inference in flight and one replaceable pending request; under load, intermediate submissions can be replaced by a newer frame. Model confidence and sign safety checks are unchanged.
 
 With `--performance`, the runtime reports stage percentiles for lane detection, confidence evaluation, sign submission/inference/input age, camera handoff and frame age, control, serial I/O, processing-rate wait, synchronous AprilTag inference and optional debug/object/traffic-light work. This is experimental: compare against a same-settings baseline and use `--without-arduino` before any physical test. A target FPS is a requested processing rate, not a guarantee.
 

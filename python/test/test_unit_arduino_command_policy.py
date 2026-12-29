@@ -92,6 +92,15 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
             config.arduino_connection = connection
         return WebStreamer(config), config
 
+    def test_firmware_hardcode_status_covers_the_entire_queued_pulse_owner(self):
+        firmware = (
+            PYTHON_ROOT.parent / "arduino" / "main" / "main.ino"
+        ).read_text(encoding="utf-8")
+        self.assertIn("const bool pulseMotionOwned", firmware)
+        self.assertIn("movingByPulses || isPulsePaused || pulseStartupRetryPending", firmware)
+        self.assertIn("hardcodeSequenceActive || queue.count() > 0", firmware)
+        self.assertIn("Serial.print(pulseMotionOwned ? 1 : 0);", firmware)
+
     def test_python_defaults_and_json_defaults_match_in_both_modes(self):
         for config, json_name in (
             (config_city, "city.json"),
@@ -102,6 +111,11 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
                 with (PYTHON_ROOT / json_name).open(encoding="utf-8") as handle:
                     saved = json.load(handle)
                 self.assertIs(saved["SEND_AUTOMATIC_ARDUINO_COMMANDS"], True)
+
+    def test_city_front_sensor_guard_is_disabled_by_default(self):
+        self.assertIs(config_city.CITY_FRONT_SENSOR_GUARD_ENABLED, False)
+        self.assertIn("CITY_FRONT_SENSOR_GUARD_ENABLED", stream.CITY_ONLY_ADVANCED_VARS)
+        self.assertTrue(getattr(config_race, "CITY_FRONT_SENSOR_GUARD_ENABLED", True))
 
     def test_automatic_commands_are_suppressed_but_custom_commands_bypass_gate(self):
         connection = ArduinoConnection(enabled=False, automatic_commands_enabled=False)
@@ -120,6 +134,29 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
                 self.assertEqual(serial.writes, [b"servo 90\n", b"servo 91\n"])
         finally:
             connection.enabled = False
+            connection.close()
+
+    def test_front_sensor_guard_configuration_uses_correlated_ack_path(self):
+        connection = ArduinoConnection(
+            enabled=False,
+            automatic_commands_enabled=False,
+        )
+        try:
+            with patch.object(
+                connection,
+                "_send_confirmed_command",
+                return_value=True,
+            ) as send_confirmed:
+                self.assertTrue(connection.configure_front_sensor_guard(False))
+                send_confirmed.assert_called_once_with(
+                    "front sensor gate off", "FRONT_SENSOR_GATE_OFF", 0.75
+                )
+                send_confirmed.reset_mock()
+                self.assertTrue(connection.configure_front_sensor_guard(True))
+                send_confirmed.assert_called_once_with(
+                    "front sensor gate on", "FRONT_SENSOR_GATE_ON", 0.75
+                )
+        finally:
             connection.close()
 
     def test_custom_command_endpoint_bypasses_policy_and_sends_one_line(self):
@@ -162,6 +199,8 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
             "heartbeat",
             "stop",
             "motor 0",
+            "pwm 0",
+            "rpm",
             "lane manual",
             "lane stop",
             "set left f 120 50 95",
@@ -183,6 +222,7 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
 
         blocked = (
             "motor 120",
+            "pwm 120",
             "servo 95",
             "f 120 50 95",
             "resume",
@@ -263,7 +303,7 @@ class ArduinoCommandPolicyTests(unittest.TestCase):
             PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_command_terminal.js"
         ).read_text(encoding="utf-8")
         for command in (
-            "status", "stop", "heartbeat", "motor 0", "lane manual",
+            "status", "stop", "heartbeat", "motor 0", "pwm 0", "rpm", "lane manual",
             "lane stop", "set left", "set right", "save",
             "encoder telemetry on", "encoder telemetry off",
         ):

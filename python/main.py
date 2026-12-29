@@ -10,10 +10,41 @@ from utils.health import HealthMonitor
 from utils.logging_setup import configure_logging, shutdown_logging
 from utils.parser import parse_args
 from utils.preflight import run_preflight
+from utils.arduino_firmware import (
+    ArduinoFirmwareUploadError,
+    upload_arduino_firmware,
+)
 from utils.runtime_metrics import RuntimeMetrics
 from utils.processing_rate import DEFAULT_TARGET_FPS
+from utils.runtime_execution import (
+    apply_runtime_execution_cli_overrides,
+    load_runtime_execution_config,
+)
 from modes.registry import get_mode_spec, is_simulation_mode
 import base_config
+
+
+def _configure_opencv_runtime(config):
+    """Bound OpenCV internal threads to avoid nested worker oversubscription."""
+    requested = getattr(config, "OPENCV_NUM_THREADS", 1)
+    if (
+        isinstance(requested, bool)
+        or not isinstance(requested, int)
+        or not 1 <= requested <= 32
+    ):
+        raise SystemExit("OPENCV_NUM_THREADS must be an integer between 1 and 32")
+    try:
+        import cv2
+        cv2.setNumThreads(requested)
+        actual = int(cv2.getNumThreads())
+    except Exception as exc:
+        raise SystemExit(
+            f"Could not configure OpenCV thread budget ({type(exc).__name__}: {exc})"
+        ) from None
+    print(
+        f"[Runtime] OpenCV internal threads: requested={requested} actual={actual}",
+        flush=True,
+    )
 
 
 def _install_shutdown_handlers(shutdown_event):
@@ -63,23 +94,29 @@ def _apply_cli_overrides(config, args):
         "SHOW_FPS": args.fps,
         "PERFORMANCE": args.performance,
         "WITHOUT_ARDUINO": args.without_arduino,
+        "CITY_LANE_SAFETY_STOP_ENABLED": getattr(args, "city_lane_safety_stop", None),
+        "CITY_CONTINUE_ON_LANE_LOSS": getattr(args, "city_continue_on_lane_loss", None),
+        "CITY_RELAXED_PERCEPTION_TEST": bool(
+            getattr(args, "city_relaxed_perception_test", False)
+        ),
         "READ_ARDUINO_OUTPUT": args.read_arduino_output,
         "SEND_TRAFFIC_STOP_COMMAND": getattr(args, "send_traffic_stop_command", None),
         "STREAM_ALLOW_CONTROL": args.stream_control,
         "CAMERA_MODE": args.camera_mode,
         "USBCAM_ADDR": args.camera_index,
-        # Multiprocessing is a strict CLI opt-in, not a JSON default.
-        # It isolates both camera capture and sign inference while keeping all
-        # steering/control decisions in the owning mode process.
-        "MULTIPROCESS_CAMERA": getattr(args, "multiprocess_camera", False),
-        "MULTIPROCESS_SIGN_DETECTOR": getattr(args, "multiprocess_camera", False),
-        "MULTIPROCESS_SIGN_INTRA_OP_THREADS": (
-            getattr(args, "sign_intra_op_threads", None)
-            if getattr(args, "sign_intra_op_threads", None) is not None
-            else 2
-        ) if getattr(args, "multiprocess_camera", False) else None,
         "CITY_LANE_DETECTOR": getattr(args, "city_lane_detector", None),
+        "MIDDLEWARE_ENABLED": getattr(args, "middleware_enabled", None),
+        "MIDDLEWARE_PROFILE": getattr(args, "middleware_profile", None),
+        "MIDDLEWARE_EXECUTOR": getattr(args, "middleware_executor", None),
+        "MIDDLEWARE_TRACE": getattr(args, "middleware_trace", None),
+        "MIDDLEWARE_TRACE_FILE": getattr(args, "middleware_trace_file", None),
+        "MIDDLEWARE_MAX_FRAME_AGE_MS": getattr(args, "middleware_max_frame_age_ms", None),
+        "MIDDLEWARE_REQUEST_TIMEOUT_MS": getattr(args, "middleware_request_timeout_ms", None),
+        "MIDDLEWARE_TELEMETRY_ENABLED": getattr(args, "middleware_telemetry_enabled", None),
         "STREAM_HOST": getattr(args, "stream_host", None),
+        # Unauthenticated network access is a strict CLI opt-in; a saved mode
+        # profile must never silently expose the dashboard without login.
+        "STREAM_INSECURE": bool(getattr(args, "stream_insecure", False)),
         # Request access logs are a strict CLI opt-in. An omitted flag must
         # suppress noisy HTTP polling logs even if stale JSON sets it true.
         "STREAM_REQUEST_LOGS": getattr(args, "stream_request_logs", False),
@@ -107,6 +144,33 @@ def _apply_cli_overrides(config, args):
         if value is not None:
             setattr(config, name, value)
 
+    # The mode configuration historically enables local DEBUG rendering by
+    # default. A dashboard-only run must not inherit that synchronous path:
+    # --stream uses the asynchronous preview renderer unless --debug is
+    # explicitly requested by the operator.
+    if bool(getattr(args, "stream", False)) and getattr(args, "debug", None) is None:
+        config.DEBUG = False
+
+    try:
+        apply_runtime_execution_cli_overrides(config, args)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(f"Invalid runtime execution configuration: {exc}") from None
+
+    # Async coordination is independent. --process-pool also selects
+    # process-backed camera capture and sign inference, then enables the
+    # auxiliary detector pool for any configured independent detectors.
+    # Stale mode JSON cannot silently enable either feature.
+    config.ASYNC_PERCEPTION_ENABLED = bool(
+        getattr(args, "async_perception", False)
+    )
+    config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED = bool(
+        getattr(args, "process_pool", False)
+    )
+    config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS = (
+        getattr(args, "process_pool_max_workers", None)
+        if config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED else None
+    )
+
     if getattr(args, "mode", None) == "race":
         config.RACE_START_ON_STOP_SIGN = bool(
             getattr(args, "race_start_on_stop_sign", False)
@@ -129,13 +193,17 @@ def _apply_cli_overrides(config, args):
     config.TRAFFIC_LIGHTS_ENABLED = bool(getattr(args, "traffic_lights", False))
     config.TRAFFIC_LIGHT_WAIT_BEFORE_CHECK = bool(getattr(args, "traffic_light_wait_before_check", False))
 
-    # Feature enablement is a strict CLI opt-in; JSON values cannot turn these
-    # capabilities on. Calibration values by themselves never enable them.
+    # Encoder-map UI remains a strict CLI opt-in. Confidence and adaptive
+    # obstacle policies are persisted mode settings; explicit CLI flags still
+    # take precedence when supplied.
     config.ENCODER_MAP_ENABLED = bool(getattr(args, "encoder_map", False))
-    config.CONFIDENCE_AWARE_ENABLED = bool(getattr(args, "confidence_aware", False))
-    config.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = bool(
-        getattr(args, "adaptive_obstacle_avoidance", False)
-    )
+    for name, argument in (
+        ("CONFIDENCE_AWARE_ENABLED", "confidence_aware"),
+        ("ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", "adaptive_obstacle_avoidance"),
+    ):
+        override = getattr(args, argument, None)
+        if override is not None:
+            setattr(config, name, bool(override))
     # Optional physical calibration values follow the normal precedence:
     # mode defaults -> mode JSON -> explicit CLI override. An omitted CLI
     # argument must not erase a calibration already set for this mode.
@@ -149,15 +217,16 @@ def _apply_cli_overrides(config, args):
             setattr(config, name, value)
 
     for name, value in (
-        ("CONFIDENCE_SLOW_THRESHOLD", getattr(args, "confidence_slow_threshold", 0.65)),
-        ("CONFIDENCE_STOP_THRESHOLD", getattr(args, "confidence_stop_threshold", 0.30)),
-        ("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(args, "obstacle_trigger_distance_cm", 35.0)),
-        ("OBSTACLE_STOP_DISTANCE_CM", getattr(args, "obstacle_stop_distance_cm", 4.0)),
+        ("CONFIDENCE_SLOW_THRESHOLD", getattr(args, "confidence_slow_threshold", None)),
+        ("CONFIDENCE_STOP_THRESHOLD", getattr(args, "confidence_stop_threshold", None)),
+        ("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(args, "obstacle_trigger_distance_cm", None)),
+        ("OBSTACLE_STOP_DISTANCE_CM", getattr(args, "obstacle_stop_distance_cm", None)),
         ("OBSTACLE_LANE_WIDTH_CM", getattr(args, "obstacle_lane_width_cm", None)),
         ("OBSTACLE_ROBOT_WIDTH_CM", getattr(args, "obstacle_robot_width_cm", None)),
         ("OBSTACLE_CLEARANCE_CM", getattr(args, "obstacle_clearance_cm", None)),
     ):
-        setattr(config, name, value)
+        if value is not None:
+            setattr(config, name, value)
 
     if getattr(args, "ml_lane_model", None) is not None:
         config.USE_ML_LANE_DETECTOR = True
@@ -165,11 +234,42 @@ def _apply_cli_overrides(config, args):
 
 
 def _validate_opt_in_features(config, args):
+    process_pool = bool(getattr(args, "process_pool", False))
+    async_perception = bool(getattr(args, "async_perception", False))
+    process_pool_workers = getattr(args, "process_pool_max_workers", None)
+    if async_perception and getattr(args, "mode", None) not in {"city", "race"}:
+        raise SystemExit(
+            "--async-perception is currently supported only in physical City/Race modes"
+        )
+    if async_perception and not bool(getattr(config, "MIDDLEWARE_ENABLED", True)):
+        raise SystemExit(
+            "--async-perception requires Middleware; remove --no-middleware"
+        )
+    if process_pool and getattr(args, "mode", None) not in {"city", "race"}:
+        raise SystemExit(
+            "--process-pool is currently supported only in physical City/Race modes"
+        )
+    if process_pool and not bool(getattr(config, "MIDDLEWARE_ENABLED", True)):
+        raise SystemExit(
+            "--process-pool requires Middleware; remove --no-middleware"
+        )
+    if process_pool_workers is not None:
+        if not process_pool:
+            raise SystemExit("--process-pool-max-workers requires --process-pool")
+        if (
+            isinstance(process_pool_workers, bool)
+            or not isinstance(process_pool_workers, int)
+            or not 1 <= process_pool_workers <= 64
+        ):
+            raise SystemExit("--process-pool-max-workers must be between 1 and 64")
+
     sign_threads = getattr(args, "sign_intra_op_threads", None)
-    multiprocess_enabled = bool(getattr(args, "multiprocess_camera", False))
     if sign_threads is not None:
-        if not multiprocess_enabled:
-            raise SystemExit("--sign-intra-op-threads requires --multiprocess")
+        if not bool(getattr(config, "MULTIPROCESS_SIGN_DETECTOR", False)):
+            raise SystemExit(
+                "--sign-intra-op-threads requires the sign process backend "
+                "(--sign-execution process or --multiprocess)"
+            )
         if sign_threads < 1:
             raise SystemExit("--sign-intra-op-threads must be a positive integer")
 
@@ -249,36 +349,51 @@ def _validate_opt_in_features(config, args):
             center_wheel_angle = road_min + (center - low) / (high - low) * (road_max - road_min)
             if abs(center_wheel_angle) > 5.0:
                 raise SystemExit("steering calibration must map the active calibrated servo center to within 5 degrees of zero road-wheel angle")
-    if args.confidence_aware:
-        slow, stop = args.confidence_slow_threshold, args.confidence_stop_threshold
+    if bool(getattr(config, "CONFIDENCE_AWARE_ENABLED", False)):
+        slow = float(getattr(config, "CONFIDENCE_SLOW_THRESHOLD", 0.65))
+        stop = float(getattr(config, "CONFIDENCE_STOP_THRESHOLD", 0.30))
         if not (math.isfinite(slow) and math.isfinite(stop) and 0 <= stop < slow <= 1):
             raise SystemExit("confidence thresholds must satisfy 0 <= stop < slow <= 1")
-    if args.adaptive_obstacle_avoidance:
+
+    if bool(getattr(config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)):
         if args.mode != "race":
-            raise SystemExit("--adaptive-obstacle-avoidance is currently supported only in race mode")
-        if args.without_arduino or getattr(config, "WITHOUT_ARDUINO", False):
-            raise SystemExit("--adaptive-obstacle-avoidance requires an active Arduino connection")
-        positive(encoder_pulse_distance, "--encoder-pulse-distance-cm or active mode ENCODER_PULSE_DISTANCE_CM")
-        if not args.stream:
-            raise SystemExit("--adaptive-obstacle-avoidance currently requires --stream for live diagnostics")
+            raise SystemExit("adaptive obstacle avoidance is currently supported only in Race mode")
+        if bool(getattr(config, "WITHOUT_ARDUINO", False)):
+            raise SystemExit("adaptive obstacle avoidance requires an active physical Arduino connection")
+        positive(encoder_pulse_distance, "ENCODER_PULSE_DISTANCE_CM in the active mode profile")
+        if not bool(getattr(config, "STREAM", False)):
+            raise SystemExit("adaptive obstacle avoidance requires --stream for live diagnostics")
         if getattr(config, "USE_ML_LANE_DETECTOR", False):
-            raise SystemExit("--adaptive-obstacle-avoidance requires the default Race lane detector; ML geometry is not calibrated for corridor assessment")
-        for value, name in ((args.obstacle_lane_width_cm, "--obstacle-lane-width-cm"),
-                            (args.obstacle_robot_width_cm, "--obstacle-robot-width-cm"),
-                            (args.obstacle_clearance_cm, "--obstacle-clearance-cm")):
-            positive(value, name)
-        if not (math.isfinite(args.obstacle_trigger_distance_cm) and
-                math.isfinite(args.obstacle_stop_distance_cm) and
-                0 < args.obstacle_stop_distance_cm < args.obstacle_trigger_distance_cm):
+            raise SystemExit("adaptive obstacle avoidance requires the default Race lane detector; ML geometry is not calibrated for corridor assessment")
+        trigger = getattr(config, "OBSTACLE_TRIGGER_DISTANCE_CM", None)
+        emergency = getattr(config, "OBSTACLE_STOP_DISTANCE_CM", None)
+        lane_width = getattr(config, "OBSTACLE_LANE_WIDTH_CM", None)
+        robot_width = getattr(config, "OBSTACLE_ROBOT_WIDTH_CM", None)
+        clearance = getattr(config, "OBSTACLE_CLEARANCE_CM", None)
+        positive(trigger, "OBSTACLE_TRIGGER_DISTANCE_CM")
+        positive(emergency, "OBSTACLE_STOP_DISTANCE_CM")
+        positive(lane_width, "measured OBSTACLE_LANE_WIDTH_CM")
+        positive(robot_width, "measured OBSTACLE_ROBOT_WIDTH_CM")
+        positive(clearance, "measured OBSTACLE_CLEARANCE_CM")
+        if emergency >= trigger:
             raise SystemExit("obstacle distances must satisfy 0 < emergency stop < trigger distance")
-        if args.obstacle_lane_width_cm <= args.obstacle_robot_width_cm + 2 * args.obstacle_clearance_cm:
-            raise SystemExit("lane width must exceed robot width plus required clearance on both sides")
+        if lane_width <= robot_width + 2 * clearance:
+            raise SystemExit("measured lane width must exceed robot width plus required clearance on both sides")
         if encoder_wheelbase is None or encoder_road_min is None or encoder_road_max is None:
             raise SystemExit("adaptive obstacle avoidance requires calibrated steering geometry in the active mode config or via --encoder-wheelbase-cm and both road-wheel-angle-at-servo-limit options")
+        positive(encoder_wheelbase, "ENCODER_WHEELBASE_CM")
+        if not (
+            math.isfinite(float(encoder_road_min))
+            and math.isfinite(float(encoder_road_max))
+            and -45.0 <= float(encoder_road_min) < 0.0 < float(encoder_road_max) <= 45.0
+        ):
+            raise SystemExit("road-wheel calibration must be finite, measured, and satisfy -45 <= min < 0 < max <= 45 degrees")
         low = float(getattr(config, "MIN_SERVO_ANGLE", 55))
         high = float(getattr(config, "MAX_SERVO_ANGLE", 125))
         center = float(getattr(config, "SERVO_CENTER", 95))
-        angle_at_center = encoder_road_min + (center - low) / (high - low) * (encoder_road_max - encoder_road_min)
+        if high <= low:
+            raise SystemExit("active servo limits must define a positive range")
+        angle_at_center = float(encoder_road_min) + (center - low) / (high - low) * (float(encoder_road_max) - float(encoder_road_min))
         if abs(angle_at_center) > 5.0:
             raise SystemExit("steering calibration must map SERVO_CENTER to approximately zero road-wheel angle")
 
@@ -316,6 +431,13 @@ if __name__ == "__main__":
     base_config.CONFIG_MODULE = config
     json_config.load()
     config.MODE = args.mode
+    try:
+        # Worker topology is intentionally stored outside city.json/race.json.
+        # These profiles describe experimental execution backends, not vision
+        # tuning, and are versioned independently from mode configuration.
+        config.RUNTIME_EXECUTION_CONFIG = load_runtime_execution_config()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Invalid runtime execution profile: {exc}") from None
     if spec.runtime_kind == "simulation":
         from modes.simulation.settings import load_simulator_settings
         load_simulator_settings(config, args.mode, spec.simulator_backend)
@@ -339,8 +461,30 @@ if __name__ == "__main__":
         ):
             if hasattr(config, name):
                 setattr(config, name, False)
+    middleware_cli_names = (
+        "middleware_enabled", "middleware_profile", "middleware_executor",
+        "middleware_trace", "middleware_trace_file",
+        "middleware_max_frame_age_ms", "middleware_request_timeout_ms",
+        "middleware_telemetry_enabled",
+    )
+    middleware_cli_used = any(getattr(args, name, None) is not None for name in middleware_cli_names)
+    if spec.runtime_kind == "simulation" and middleware_cli_used:
+        raise SystemExit("--middleware-* options apply only to physical city/race modes")
+    if spec.runtime_kind != "simulation":
+        from middleware.runtime_options import MiddlewareRuntimeOptions
+        try:
+            MiddlewareRuntimeOptions.from_config(config)
+        except (TypeError, ValueError) as exc:
+            raise SystemExit(f"Invalid middleware configuration: {exc}") from None
+
     _validate_opt_in_features(config, args)
     _validate_selected_config(config)
+
+    if args.upload_arduino:
+        if spec.runtime_kind == "simulation":
+            raise SystemExit("--upload-arduino is supported only in physical City/Race modes")
+        if bool(getattr(config, "WITHOUT_ARDUINO", False)):
+            raise SystemExit("--upload-arduino cannot be used when Arduino is disabled")
 
     if args.traffic_lights and args.mode != "city":
         raise SystemExit("--traffic-lights is supported only in city mode")
@@ -354,6 +498,13 @@ if __name__ == "__main__":
 
     if args.city_lane_detector is not None and args.mode not in {"city", "carla", "avis"}:
         raise SystemExit("--city-lane-detector is supported only with City vision (city, carla or avis mode)")
+
+    if args.city_continue_on_lane_loss is not None and args.mode != "city":
+        raise SystemExit("--city-continue-on-lane-loss and --strict-lane-loss-stop are supported only in city mode")
+    if args.city_lane_safety_stop is not None and args.mode != "city":
+        raise SystemExit("--city-lane-safety-stop and --no-city-lane-safety-stop are supported only in city mode")
+    if args.city_relaxed_perception_test and args.mode != "city":
+        raise SystemExit("--city-relaxed-perception-test is supported only in physical City mode")
 
     if spec.runtime_kind != "simulation" and any(
         getattr(args, name, None) is not None
@@ -372,8 +523,13 @@ if __name__ == "__main__":
     if spec.runtime_kind == "simulation":
         if args.camera_mode is not None or args.camera_index is not None:
             raise SystemExit("Physical camera options are unavailable in simulator modes; configure the simulator camera instead")
-        if getattr(args, "multiprocess_camera", False):
-            raise SystemExit("--multiprocess is not available for simulator adapters yet")
+        if (
+            bool(getattr(config, "MULTIPROCESS_CAMERA", False))
+            or bool(getattr(config, "MULTIPROCESS_SIGN_DETECTOR", False))
+        ):
+            raise SystemExit(
+                "process camera/sign backends are not available for simulator adapters yet"
+            )
         carla_only_options = (
             "simulator_vehicle_filter", "simulator_lidar", "simulator_lidar_range_m",
             "simulator_lidar_channels", "simulator_lidar_points_per_second",
@@ -422,13 +578,28 @@ if __name__ == "__main__":
         level=args.log_level,
         log_dir=getattr(config, "OUTPUT_DIR", "output"),
     )
+    _configure_opencv_runtime(config)
     if os.name == "nt":
         print("[Runtime] Windows detected; Arduino is disabled by default.", flush=True)
+    if bool(getattr(config, "WITHOUT_ARDUINO", False)):
+        print(
+            "[Runtime] Arduino hardware is disabled for this run "
+            "(--without-arduino); actuator writes use the local virtual controller.",
+            flush=True,
+        )
 
     if args.preflight:
         report = run_preflight(config)
         print(report.format())
         raise SystemExit(0 if report.ok else 1)
+
+    if args.upload_arduino:
+        try:
+            # This must happen before start() constructs RobotController and
+            # opens the serial transport; avrdude needs exclusive port access.
+            upload_arduino_firmware(config)
+        except ArduinoFirmwareUploadError as exc:
+            raise SystemExit(f"[Arduino] Firmware upload aborted: {exc}") from None
 
     config.runtime_metrics = RuntimeMetrics()
     config.health_monitor = HealthMonitor()

@@ -1,16 +1,17 @@
+{% from "stream/partials/_icons.html" import icon %}
     <div class="workspace-main">
 <aside class="left-toolbar" aria-label="Tools">
-<button type="button" class="tool-button" data-tool="select" aria-pressed="true" aria-label="Select / Edit ROI (V)">↖<span class="tool-tip">Select / Edit ROI · V</span></button>
-<button type="button" class="tool-button" data-tool="pan" aria-pressed="false" aria-label="Pan view (H); middle mouse also pans">✋<span class="tool-tip">Hand / Pan · H · Middle mouse</span></button><div class="tool-separator"></div>
-<button type="button" class="tool-button" data-action="zoom-in" aria-label="Zoom in (+)">＋<span class="tool-tip">Zoom In · +</span></button>
-<button type="button" class="tool-button" data-action="zoom-out" aria-label="Zoom out (-)">−<span class="tool-tip">Zoom Out · -</span></button>
+<button type="button" class="tool-button" data-tool="select" aria-pressed="true" aria-label="Select / Edit ROI (V)">{{ icon('pointer', 'ui-icon tool-icon') }}<span class="tool-tip">Select / Edit ROI · V</span></button>
+<button type="button" class="tool-button" data-tool="pan" aria-pressed="false" aria-label="Pan view (H); middle mouse also pans">{{ icon('hand', 'ui-icon tool-icon') }}<span class="tool-tip">Hand / Pan · H · Middle mouse</span></button><div class="tool-separator"></div>
+<button type="button" class="tool-button" data-action="zoom-in" aria-label="Zoom in (+)">{{ icon('plus', 'ui-icon tool-icon') }}<span class="tool-tip">Zoom In · +</span></button>
+<button type="button" class="tool-button" data-action="zoom-out" aria-label="Zoom out (-)">{{ icon('minus', 'ui-icon tool-icon') }}<span class="tool-tip">Zoom Out · -</span></button>
 <button type="button" class="tool-button view-lock-button" id="workspace_view_lock" aria-pressed="false" aria-label="Lock zoom and camera position">
   <svg class="toolbar-icon view-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path id="workspace_lock_shackle" d="M7 10V7a5 5 0 0 1 9.5-2"/><circle cx="12" cy="15" r="1.25" fill="currentColor" stroke="none"/></svg>
   <span id="workspace_view_lock_label" class="tool-tip">Lock View</span>
 </button>
-<button type="button" class="tool-button" data-action="fit-view" aria-label="Fit view (0)">⌗<span class="tool-tip">Fit / Reset View · 0</span></button><div class="tool-separator"></div>
-<button type="button" class="tool-button" id="tool_overlays_btn" aria-pressed="true" aria-label="Show ROI overlays">◉<span class="tool-tip">Show / Hide Overlays · O</span></button>
-<button type="button" class="tool-button" data-action="properties" aria-label="Properties panel">☷<span class="tool-tip">Properties Panel</span></button><div class="tool-separator"></div>
+<button type="button" class="tool-button" data-action="fit-view" aria-label="Fit view (0)">{{ icon('fit', 'ui-icon tool-icon') }}<span class="tool-tip">Fit / Reset View · 0</span></button><div class="tool-separator"></div>
+<button type="button" class="tool-button" id="tool_overlays_btn" aria-pressed="true" aria-label="Show ROI overlays">{{ icon('eye', 'ui-icon tool-icon') }}<span class="tool-tip">Show / Hide Overlays · O</span></button>
+<button type="button" class="tool-button" data-action="properties" aria-label="Properties panel">{{ icon('sliders', 'ui-icon tool-icon') }}<span class="tool-tip">Properties Panel</span></button><div class="tool-separator"></div>
 <button type="button" class="tool-button" data-action="toggle-console" aria-label="Open Event Console" aria-pressed="false"><svg class="toolbar-icon toolbar-icon-console" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 9h16M7 13h3M7 16h6"/></svg><span class="tool-tip">Event Console · Ctrl+Alt+C</span></button></aside>
 <div class="workspace-stage-column">
     <div id="active_tool_banner" class="active-tool-banner" hidden role="status" aria-live="polite">
@@ -39,7 +40,28 @@
 </div>
 <section class="bottom-console" id="bottom_console" aria-label="Recent workspace events">
 <div class="console-resize-handle" id="console_resize_handle" role="separator" aria-orientation="horizontal" aria-label="Resize Event Console" aria-valuemin="96" aria-valuemax="520" aria-valuenow="96" aria-valuetext="Closed. Drag upward to open and resize." tabindex="0" title="Drag upward to open and downward to close. Use Up/Down arrow keys to resize."><span aria-hidden="true"></span></div>
-<div class="console-titlebar"><button class="console-toggle" id="console_toggle_btn" type="button" aria-expanded="false" aria-label="Toggle Event Console"><svg class="console-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 9h16M7 13h3M7 16h6"/></svg><span>EVENT CONSOLE</span></button><button class="console-tab" type="button" data-console-tab="events" aria-selected="true">Events<sup class="console-tab-count" id="console_count_events" title="0 events">0</sup></button><button class="console-tab" type="button" data-console-tab="api" aria-selected="false">Requests<sup class="console-tab-count" id="console_count_api" title="0 requests">0</sup></button><button class="console-tab" type="button" data-console-tab="python" aria-selected="false">Python Log<sup class="console-tab-count" id="console_count_python" title="0 Python logs">0</sup></button><button class="console-tab" type="button" data-console-tab="arduino" aria-selected="false">Arduino</button><button class="console-tab" type="button" data-console-tab="arduino-commands" aria-selected="false">Arduino Commands</button><input id="console_filter" type="search" placeholder="Filter console…" aria-label="Filter console" style="width:135px;min-width:80px;font-size:10px;padding:4px"><select id="console_level" aria-label="Console log level" style="font-size:10px;padding:3px"><option value="ALL">All levels</option><option value="INFO">Info</option><option value="WARN">Warn</option><option value="ERROR">Error</option></select><label class="small-muted" style="display:flex;align-items:center;gap:3px;white-space:nowrap"><input type="checkbox" id="console_pause">Pause</label><label class="small-muted" style="display:flex;align-items:center;gap:3px;white-space:nowrap"><input type="checkbox" id="console_autoscroll" checked>Auto-scroll</label><button class="console-clear" id="console_export_btn" type="button">Export</button><span class="console-flex"></span><button class="console-clear" id="console_clear_btn" type="button">Clear</button></div>
+<div class="console-titlebar"><button class="console-toggle" id="console_toggle_btn" type="button" aria-expanded="false" aria-label="Toggle Event Console"><svg class="console-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 9h16M7 13h3M7 16h6"/></svg><span>EVENT CONSOLE</span></button><div class="console-tabs"><button class="console-tab" type="button" data-console-tab="events" aria-selected="true">Events<sup class="console-tab-count" id="console_count_events" title="0 events">0</sup></button><button class="console-tab" type="button" data-console-tab="api" aria-selected="false">Requests<sup class="console-tab-count" id="console_count_api" title="0 requests">0</sup></button><button class="console-tab" type="button" data-console-tab="python" aria-selected="false">Python Log<sup class="console-tab-count" id="console_count_python" title="0 Python logs">0</sup></button><button class="console-tab" type="button" data-console-tab="arduino" aria-selected="false">Arduino</button><button class="console-tab" type="button" data-console-tab="arduino-commands" aria-selected="false">Arduino Commands</button></div><details class="console-tools-overflow">
+  <summary aria-label="Console tools" aria-controls="console_tools_panel" aria-expanded="false" title="Filter, log level, pause, export and clear">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg><span>Tools</span>
+  </summary>
+  <div class="console-tools-popover" id="console_tools_panel" role="group" aria-label="Event Console tools">
+    <div class="console-tools-heading">
+      <div class="console-tools-heading-icon">{{ icon('sliders', 'ui-icon') }}</div>
+      <div class="console-tools-heading-copy"><span>EVENT CONSOLE</span><strong>Display &amp; filtering</strong></div>
+      <button type="button" class="console-tools-close" id="console_tools_close" aria-label="Close console tools">{{ icon('x', 'ui-icon') }}</button>
+    </div>
+    <div class="console-tools-fields">
+      <label class="console-tool-field" for="console_filter"><span>Filter messages</span><input id="console_filter" type="search" placeholder="Search console output…" aria-label="Filter console" autocomplete="off"></label>
+      <label class="console-tool-field" for="console_level"><span>Log severity</span><select id="console_level" aria-label="Console log level"><option value="ALL">All levels</option><option value="INFO">Info</option><option value="WARN">Warnings</option><option value="ERROR">Errors</option></select></label>
+    </div>
+    <div class="console-tools-divider"></div>
+    <div class="console-tools-options">
+      <label class="console-tool-check"><input type="checkbox" id="console_pause"><span><strong>Pause updates</strong><small>Hold incoming console entries</small></span></label>
+      <label class="console-tool-check"><input type="checkbox" id="console_autoscroll" checked><span><strong>Auto-scroll</strong><small>Follow the latest output</small></span></label>
+    </div>
+    <div class="console-tools-actions"><button class="console-clear" id="console_export_btn" type="button">{{ icon('download', 'ui-icon') }}<span>Export log</span></button><button class="console-clear" id="console_clear_btn" type="button">{{ icon('trash-2', 'ui-icon') }}<span>Clear log</span></button></div>
+  </div>
+</details></div>
 <div class="console-body" id="console_events" role="log" aria-live="off"><div class="console-empty">Waiting for workspace events…</div></div>
 <div class="console-body" id="console_api" role="log" aria-live="off" hidden><div class="console-empty">Request diagnostics will appear here.</div></div>
 <div class="console-body" id="console_python" role="log" aria-live="off" hidden><div class="console-empty">Select Python Log to load recent runtime logs.</div></div>

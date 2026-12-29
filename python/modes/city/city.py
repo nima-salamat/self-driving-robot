@@ -4,12 +4,20 @@ from utils.config_mode import set_city_mode
 # set_city_mode()
 from manager.output_manager import OutputManager
 from modes.physical_runtime import PhysicalModeRuntimeMixin
+from modes.city.behaviors.crosswalk import CrosswalkBehaviorMixin
+from modes.city.diagnostics import CityDiagnosticsMixin
+from modes.city.streaming import CityStreamingMixin
 from vision.camera import Camera
 from vision.city_vision_processing import VisionProcessor
 from vision.blsf_lane import create_blsf_lane_detector
-from visualization.lane_debug_overlay import render_lane_debug_overlay, normalize_display_frame, resolve_visual_steering_angle, roi_color_bgr
-from visualization.frame_telemetry import build_frame_telemetry, draw_frame_telemetry
-from vision.apriltag import ApriltagDetector
+from visualization.lane_debug_overlay import roi_color_bgr
+from vision.apriltag import (
+    ApriltagDetector,
+    crop_debug_frame_roi,
+    merge_debug_frame_roi,
+    roi_bounds,
+    translate_apriltag_detections,
+)
 from vision.object_detector import ObjectDetector
 from vision.traffic_light import TrafficLightDetector, GreenConfirmationWindow
 from traffic_sign_detector.svm_detector import TrafficSignDetector as SVMTrafficSignDetector
@@ -20,19 +28,23 @@ from traffic_sign_detector.area_filter import (
     accepts_sign_detection,
     normalize_sign_name,
 )
+from traffic_sign_detector.overlay import (
+    draw_sign_result_overlay,
+    translate_sign_coordinate,
+)
 from traffic_sign_detector.stop_hold import StopSignHold
+from middleware.pipeline import PerceptionFrameRejected
 from controller import RobotController
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
     apply_physical_lane_policy,
-    clear_camera_obscured_state,
-    maintain_camera_obscured_state,
+    handle_motor_command_result,
     stop_for_actuator_failure,
 )
 from modes.city.config_city import (
     SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
-from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug, start_stream, stop_stream
+from stream import publish_camera_frame_fallback, publish_vision_debug, start_stream, stop_stream
 from vision.frame_health import is_camera_frame_obscured
 import logging
 import cv2
@@ -131,7 +143,7 @@ if not hasattr(config_city, "debug_frames_list") or not isinstance(config_city.d
 config_city.DEBUG = False
 
 
-class Robot(PhysicalModeRuntimeMixin):
+class Robot(PhysicalModeRuntimeMixin, CrosswalkBehaviorMixin, CityDiagnosticsMixin, CityStreamingMixin):
     @property
     def runtime_config(self):
         return config_city
@@ -147,7 +159,10 @@ class Robot(PhysicalModeRuntimeMixin):
         self.control = RobotController(config=config_city)
         config_city.arduino_connection = self.control.connection
         config_city.robot_controller = self.control
-        if getattr(config_city, "ENCODER_MAP_ENABLED", False):
+        if (
+            getattr(config_city, "ENCODER_MAP_ENABLED", False)
+            or getattr(config_city, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False)
+        ):
             from controller.odometry import EncoderOdometry
             self.odometry = EncoderOdometry(
                 config_city.ENCODER_PULSE_DISTANCE_CM,
@@ -159,7 +174,7 @@ class Robot(PhysicalModeRuntimeMixin):
                 road_angle_max_deg=config_city.ENCODER_ROAD_ANGLE_MAX_DEG,
             )
             if not self.control.request_encoder_telemetry():
-                raise RuntimeError("Selected firmware did not acknowledge encoder telemetry ODOM1")
+                raise RuntimeError("Selected firmware did not acknowledge encoder telemetry ODOM2")
             self.control._encoder_telemetry_ready = True
             config_city.encoder_odometry = self.odometry
         else:
@@ -244,7 +259,11 @@ class Robot(PhysicalModeRuntimeMixin):
         self._mcu_stop_latched = False
         self._stop_connection_state = None
         self._marker_lock = threading.RLock()
+        self._sign_worker_lock = threading.RLock()
+        self._sign_reconfigure_lock = threading.Lock()
         self.sign_detector = None
+        self._sign_worker = None
+        self._sign_worker_method = str(getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo")).lower()
         if config_city.WITH_SIGN:
             try:
                 self._ensure_sign_detector()
@@ -289,28 +308,179 @@ class Robot(PhysicalModeRuntimeMixin):
 
         config_city.runtime_robot = self
 
-    def _ensure_sign_detector(self):
-        if self.sign_detector is not None:
-            return
+    def _get_sign_worker_lock(self):
+        """Return the detector lock, including for lightweight test/runtime harnesses."""
+        lock = getattr(self, "_sign_worker_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._sign_worker_lock = lock
+        return lock
+
+    def _get_sign_reconfigure_lock(self):
+        lock = getattr(self, "_sign_reconfigure_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._sign_reconfigure_lock = lock
+        return lock
+
+    def _build_sign_detector_worker(self, method):
+        """Construct an isolated sign worker without disturbing the active one."""
+        method = str(method).strip().lower()
+        if method not in {"svm", "yolo"}:
+            raise ValueError("SIGN_DETECTOR_METHOD must be 'svm' or 'yolo'")
+
+        temporal_tracking = bool(
+            getattr(config_city, "SVM_TEMPORAL_TRACKING_ENABLED", False)
+        )
         if bool(getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)):
             camera = getattr(self, "camera", None)
-            frame_width = int(getattr(camera, "width", getattr(config_city, "CAM_WIDTH", 640)))
-            frame_height = int(getattr(camera, "height", getattr(config_city, "CAM_HEIGHT", 480)))
-            self.sign_detector = ProcessSignDetector(
-                config_city.SIGN_DETECTOR_METHOD,
+            frame_width = int(
+                getattr(camera, "width", getattr(config_city, "CAM_WIDTH", 640))
+            )
+            frame_height = int(
+                getattr(camera, "height", getattr(config_city, "CAM_HEIGHT", 480))
+            )
+            return ProcessSignDetector(
+                method,
                 intra_op_num_threads=getattr(
-                    config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
+                    config_city, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 1
                 ),
+                svm_temporal_tracking_enabled=temporal_tracking,
                 max_frame_bytes=max(1, frame_width * frame_height * 3),
             )
-        else:
-            detector = (
-                SVMTrafficSignDetector()
-                if config_city.SIGN_DETECTOR_METHOD == "svm"
-                else YOLOTrafficSignDetector()
+
+        detector = (
+            SVMTrafficSignDetector(
+                temporal_tracking_enabled=temporal_tracking
             )
-            self.sign_detector = AsyncSignDetector(detector)
-        setattr(config_city, "sign_detector", self.sign_detector)
+            if method == "svm"
+            else YOLOTrafficSignDetector(
+                intra_op_num_threads=getattr(
+                    config_city, "YOLO_INTRA_OP_THREADS", 1
+                )
+            )
+        )
+        return AsyncSignDetector(detector)
+
+    def _ensure_sign_detector(self):
+        with self._get_sign_worker_lock():
+            worker = getattr(self, "_sign_worker", None)
+            current = getattr(self, "sign_detector", None)
+            is_middleware_client = (
+                current is not None
+                and type(current).__name__ == "SignDetectionClient"
+                and type(current).__module__ == "middleware.adapters.detectors"
+            )
+            if worker is None and current is not None and not is_middleware_client:
+                worker = current
+            if worker is None:
+                worker = self._build_sign_detector_worker(
+                    getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo")
+                )
+                self._sign_worker_method = str(
+                    getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo")
+                ).lower()
+                self._sign_worker = worker
+
+            pipeline = getattr(self, "_perception_middleware", None)
+            if pipeline is not None and not pipeline.closed:
+                pipeline.attach_sign_worker(worker)
+                self.sign_detector = pipeline.sign_client
+            else:
+                self.sign_detector = worker
+            setattr(config_city, "sign_detector", self.sign_detector)
+
+    def set_sign_detector_method(self, method):
+        """Replace the live City sign worker while retaining its public API facade."""
+        method = str(method).strip().lower()
+        if method not in {"svm", "yolo"}:
+            raise ValueError("SIGN_DETECTOR_METHOD must be 'svm' or 'yolo'")
+
+        # Serialize operator requests, but keep the current detector available
+        # while the replacement model/process is being initialized.
+        with self._get_sign_reconfigure_lock():
+            current_method = str(
+                getattr(self, "_sign_worker_method", config_city.SIGN_DETECTOR_METHOD)
+            ).lower()
+            if method == current_method:
+                config_city.SIGN_DETECTOR_METHOD = method
+                return {
+                    "method": method,
+                    "changed": False,
+                    "active": self._sign_worker is not None,
+                }
+
+            sign_enabled = bool(getattr(config_city, "WITH_SIGN", False))
+            old_worker = getattr(self, "_sign_worker", None)
+            new_worker = None
+            # A worker may still own a latched STOP-hold observation even when
+            # ordinary sign vision has been disabled. Replace any existing
+            # worker so its implementation cannot drift from the saved method.
+            if sign_enabled or old_worker is not None:
+                # Model loading is intentionally outside _sign_worker_lock. The
+                # running control loop continues using the old detector until
+                # the new worker is completely ready.
+                new_worker = self._build_sign_detector_worker(method)
+
+            try:
+                with self._get_sign_worker_lock():
+                    if new_worker is not None:
+                        pipeline = getattr(self, "_perception_middleware", None)
+                        if pipeline is not None and not pipeline.closed:
+                            client = pipeline.sign_client
+                            client.cancel_pending(
+                                "traffic-sign detector is being replaced"
+                            )
+                            try:
+                                pipeline.attach_sign_worker(new_worker)
+                            except Exception:
+                                client.reopen()
+                                raise
+                            client.reopen()
+                            self.sign_detector = client
+                        else:
+                            self.sign_detector = new_worker
+
+                        self._sign_worker = new_worker
+                        self.last_sign_result_id = 0
+                        self.read_sign_counter = 0
+
+                    self._sign_worker_method = method
+                    config_city.SIGN_DETECTOR_METHOD = method
+                    setattr(config_city, "sign_detector", self.sign_detector)
+            except Exception:
+                if new_worker is not None:
+                    close = getattr(new_worker, "close", None)
+                    if callable(close):
+                        try:
+                            close()
+                        except Exception:
+                            logger.exception(
+                                "Failed to close an unused replacement sign detector"
+                            )
+                raise
+
+            if new_worker is not None and old_worker is not None and old_worker is not new_worker:
+                close = getattr(old_worker, "close", None)
+                if callable(close):
+                    try:
+                        if close() is False:
+                            logger.warning(
+                                "Previous %s sign detector did not stop within its "
+                                "shutdown deadline after switching to %s",
+                                current_method, method,
+                            )
+                    except Exception:
+                        logger.exception(
+                            "Could not close the previous %s sign detector",
+                            current_method,
+                        )
+
+            return {
+                "method": method,
+                "changed": True,
+                "active": new_worker is not None,
+            }
 
     def apply_marker_mode(self, mode):
         mode = str(mode).lower()
@@ -328,106 +498,9 @@ class Robot(PhysicalModeRuntimeMixin):
 
 
 
-    def _run_inhibited_diagnostic_cycle(self, update_sign=True):
-        """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
-        self.camera.last_frame = frame
-        if (
-            not getattr(self.camera, "last_capture_valid", False)
-            or frame is None
-            or frame_resized is None
-        ):
-            return False
-        if is_camera_frame_obscured(frame):
-            self._handle_camera_obscured_frame(frame_resized)
-            return True
-
-        self._clear_camera_obscured_state()
-        publish_camera_frame_fallback(config_city, frame)
-        debug_frame = frame_resized.copy() if (config_city.STREAM or config_city.DEBUG) else None
-        perception_started = time.monotonic()
-        lane_started = time.monotonic()
-        result = self.vision.detect(frame_resized, debug_frame)
-        publish_vision_debug(config_city, result)
-        self.fps.update()
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_stage(
-                "lane", (time.monotonic() - lane_started) * 1000.0
-            )
-
-        if getattr(self, "confidence_estimator", None) is not None:
-            confidence_started = time.monotonic()
-            confidence = self.confidence_estimator.evaluate(
-                result,
-                frame_valid=self.camera.last_capture_valid,
-                frame_at=self.camera.last_capture_at,
-                observation_token=getattr(
-                    self.camera, "frame_sequence", self.camera.last_capture_at
-                ),
-            )
-            if getattr(self, "metrics", None) is not None:
-                self.metrics.record_stage(
-                    "confidence", (time.monotonic() - confidence_started) * 1000.0
-                )
-            config_city.perception_confidence = confidence
-
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_perception(
-                (time.monotonic() - perception_started) * 1000.0,
-                bool(result.get("perception_valid", False)),
-            )
-
-        sign_text = ""
-        if update_sign and (config_city.WITH_SIGN or config_city.WITH_APRILTAG):
-            sign_text, _, debug_frame, _ = self.handle_read_sign_or_tag(
-                frame, debug_frame
-            )
-        stopped_for_sign = bool(
-            getattr(self, "stop_hold", None) and self.stop_hold.active
-        )
-        if stopped_for_sign:
-            self._keep_stop_hold()
-
-        if config_city.STREAM or config_city.DEBUG:
-            angle = result.get(
-                "steering_angle",
-                int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER)),
-            )
-            self.handle_debug_stream(
-                result,
-                frame_resized,
-                angle,
-                result.get("crosswalk", False),
-                "STOP HOLD" if stopped_for_sign else "motion inhibited — waiting for controller release",
-                "STOP" if stopped_for_sign else sign_text,
-            )
-        return True
-
-    def update_debug_frames(self, frame):
-        publish_debug_frame(config_city, frame)
-
-
-
-
-
-    def _handle_camera_obscured_frame(self, frame):
-        """Hold motion and publish diagnostics while the camera view is obscured."""
-        result, angle = maintain_camera_obscured_state(
-            self, config_city, frame
-        )
-        if result is not None:
-            self.handle_debug_stream(
-                result, frame, angle, False,
-                "camera obscured; holding motion", ""
-            )
-
-    def _clear_camera_obscured_state(self):
-        clear_camera_obscured_state(self, logger)
-
-
     def _run_stop_hold_cycle(self):
         """Check STOP on every camera frame while keeping Debug/Stream alive."""
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+        frame, frame_resized = self._capture_camera_frame(with_resize=True)
         if not self.camera.last_capture_valid or frame_resized is None:
             self._keep_stop_hold()
             self._pace_control_loop()
@@ -447,6 +520,10 @@ class Robot(PhysicalModeRuntimeMixin):
             debug_frame,
             force_check=True,
         )
+        if self._consume_auxiliary_perception_error():
+            self._keep_stop_hold()
+            self._pace_control_loop()
+            return
         if self.stop_hold.active:
             self._release_stop_hold_if_ready()
         still_holding = self.stop_hold.active
@@ -473,338 +550,6 @@ class Robot(PhysicalModeRuntimeMixin):
             )
 
         self._pace_control_loop()
-
-
-    def _begin_crosswalk_stop(self):
-        """Start the pedestrian hold only after Arduino accepted STOP."""
-        if getattr(self, "crosswalk_time_start", 0):
-            self._crosswalk_stop_pending = False
-            return True
-        self._crosswalk_stop_pending = True
-        if not self.control.stop():
-            return False
-
-        now = time.monotonic()
-        self._crosswalk_stop_pending = False
-        self.crosswalk_time_start = now
-        self.crosswalk_last_seen = now
-        self._crosswalk_last_stop_command_at = now
-        self._crosswalk_hardcode_sent = False
-        self._crosswalk_hardcode_sent_at = None
-        self._crosswalk_hardcode_observed_active = False
-        self._crosswalk_hardcode_failed = False
-        self._crosswalk_hardcode_failure_reason = None
-        self._crosswalk_hardcode_route_tag = None
-        self._crosswalk_hardcode_route_name = None
-        self._crosswalk_last_telemetry_at = now
-        self.control.record_event(
-            "crosswalk_stop_started",
-            {
-                "planned_duration_s": float(getattr(config_city, "CROSSWALK_SLEEP", 3.0)),
-                "last_tag": self.last_tag,
-                "stop_confirmed_by_firmware_ack": True,
-            },
-        )
-        logger.info(
-            "City crosswalk detected; STOP command sent, holding for %.1f seconds",
-            float(getattr(config_city, "CROSSWALK_SLEEP", 3.0)),
-        )
-        return True
-
-    def _maintain_crosswalk_stop(self):
-        """Refresh the stop command at a bounded rate while waiting or faulted."""
-        now = time.monotonic()
-        interval = max(
-            0.05,
-            float(getattr(config_city, "STOP_COMMAND_REFRESH_INTERVAL", 0.25)),
-        )
-        last_sent = getattr(self, "_crosswalk_last_stop_command_at", None)
-        if last_sent is not None and now - last_sent < interval:
-            return True
-        if not self.control.stop():
-            return False
-        self._crosswalk_last_stop_command_at = now
-        return True
-
-    def _fail_crosswalk_hardcode(self, reason):
-        """Latch a failed/unknown maneuver in STOP instead of resuming blindly."""
-        reason = str(reason)
-        already_failed = bool(getattr(self, "_crosswalk_hardcode_failed", False))
-        self._crosswalk_hardcode_failed = True
-        self._crosswalk_hardcode_failure_reason = reason
-        if not already_failed:
-            logger.error("City crosswalk hardcode failed; robot remains stopped: %s", reason)
-            self.control.record_event(
-                "crosswalk_maneuver_failed",
-                {
-                    "tag": getattr(self, "_crosswalk_hardcode_route_tag", None),
-                    "route": getattr(self, "_crosswalk_hardcode_route_name", None),
-                    "reason": reason,
-                },
-            )
-        self._set_mode_runtime_fault(
-            "crosswalk_hardcode",
-            True,
-            "Crosswalk maneuver completion could not be confirmed; robot remains in STOP. "
-            + reason,
-        )
-
-    @staticmethod
-    def _crosswalk_route_for_tag(tag):
-        if tag == TURN_LEFT:
-            return (
-                "left",
-                config_city.CITY_CROSSWALK_TURN_LEFT_SEQUENCE,
-                "crosswalk_turn_left",
-            )
-        if tag == TURN_RIGHT:
-            return (
-                "right",
-                config_city.CITY_CROSSWALK_TURN_RIGHT_SEQUENCE,
-                "crosswalk_turn_right",
-            )
-        return (
-            "straight",
-            config_city.CITY_CROSSWALK_STRAIGHT_SEQUENCE,
-            "crosswalk_straight" if tag == STRAIGHT else "crosswalk_straight_fallback",
-        )
-
-    def _finish_crosswalk_hardcode(self, now):
-        """Confirm a final stop, then release the crosswalk state to lane control."""
-        if not self.control.stop():
-            self._crosswalk_last_stop_command_at = None
-            self._fail_crosswalk_hardcode(
-                "Arduino completed the pulse sequence but the final STOP was not acknowledged."
-            )
-            return False
-
-        route_tag = getattr(self, "_crosswalk_hardcode_route_tag", None)
-        route_name = getattr(self, "_crosswalk_hardcode_route_name", "unknown")
-        self.control.record_event(
-            "crosswalk_maneuver_completed",
-            {"tag": route_tag, "route": route_name},
-        )
-        logger.info(
-            "City crosswalk hardcode completed: route=%s tag=%s",
-            route_name,
-            route_tag,
-        )
-        self.crosswalk_time_start = 0
-        self.crosswalk_last_seen = now
-        self._crosswalk_last_stop_command_at = now
-        self._crosswalk_hardcode_sent = False
-        self._crosswalk_hardcode_sent_at = None
-        self._crosswalk_hardcode_observed_active = False
-        self._crosswalk_hardcode_failed = False
-        self._crosswalk_hardcode_failure_reason = None
-        self._crosswalk_hardcode_route_tag = None
-        self._crosswalk_hardcode_route_name = None
-        self._crosswalk_last_telemetry_at = now
-        self._set_mode_runtime_fault(
-            "crosswalk_hardcode",
-            False,
-            "Crosswalk hardcode completion confirmed; returning to lane following.",
-        )
-        return True
-
-    def _poll_crosswalk_hardcode(self, now):
-        """Observe the MCU pulse-busy bit; never infer completion from elapsed time."""
-        if getattr(self, "_crosswalk_hardcode_failed", False):
-            return False
-
-        sent_at = getattr(self, "_crosswalk_hardcode_sent_at", None)
-        connection = getattr(self.control, "connection", None)
-        if (not getattr(connection, "connected", False) or
-                getattr(connection, "connection_generation", None) !=
-                getattr(self, "_crosswalk_connection_generation", None)):
-            self._fail_crosswalk_hardcode("Serial connection changed during the pulse sequence.")
-            return False
-        telemetry_records = getattr(connection, "telemetry_records", None)
-        if sent_at is None or not callable(telemetry_records):
-            self._fail_crosswalk_hardcode(
-                "Arduino status telemetry is unavailable, so pulse completion is unknown."
-            )
-            return False
-
-        try:
-            records = telemetry_records(limit=100)
-        except Exception as exc:
-            self._fail_crosswalk_hardcode(
-                f"Could not read Arduino status telemetry ({type(exc).__name__}: {exc})."
-            )
-            return False
-
-        last_at = float(getattr(self, "_crosswalk_last_telemetry_at", sent_at))
-        saw_active = bool(getattr(self, "_crosswalk_hardcode_observed_active", False))
-        completed = False
-        for record in records:
-            if not isinstance(record, dict):
-                continue
-            received_at = record.get("received_at")
-            if received_at is None:
-                continue
-            try:
-                received_at = float(received_at)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if received_at <= max(last_at, sent_at):
-                continue
-            line = str(record.get("line", ""))
-            if line in {"HOST_WATCHDOG_STOP", "PULSE_STARTUP_FAULT", "PULSE_PROGRESS_FAULT",
-                        "FRONT_SENSOR_INVALID_STOP", "ADAPTIVE EMERGENCY STOP",
-                        "ADAPTIVE FRONT SENSOR INVALID STOP"}:
-                self._fail_crosswalk_hardcode("Firmware reported " + line)
-                return False
-            status = self.control.parse_status_line(line)
-            if status is None:
-                continue
-            last_at = max(last_at, received_at)
-            if status.get("doing_hardcode"):
-                saw_active = True
-            elif saw_active:
-                completed = True
-                break
-
-        self._crosswalk_last_telemetry_at = last_at
-        self._crosswalk_hardcode_observed_active = saw_active
-        if completed:
-            return self._finish_crosswalk_hardcode(now)
-
-        elapsed = max(0.0, now - sent_at)
-        start_timeout = max(
-            0.5,
-            float(getattr(config_city, "CROSSWALK_HARDCODE_START_TIMEOUT", 3.0)),
-        )
-        total_timeout = max(
-            start_timeout + 1.0,
-            float(getattr(config_city, "CROSSWALK_HARDCODE_TIMEOUT", 90.0)),
-        )
-        if not saw_active and elapsed >= start_timeout:
-            self._fail_crosswalk_hardcode(
-                "Firmware did not report an active pulse sequence after the command was sent."
-            )
-        elif elapsed >= total_timeout:
-            self._fail_crosswalk_hardcode(
-                f"Firmware did not report pulse completion within {total_timeout:.0f} seconds."
-            )
-        return False
-
-    def check_crosswalk(self, frame=None):
-        """Hold for the configured dwell, run the last-seen direction chain, then confirm MCU completion."""
-        now = time.monotonic()
-        if not getattr(self, "crosswalk_time_start", 0):
-            return False
-
-        if getattr(self, "_crosswalk_hardcode_sent", False):
-            return self._poll_crosswalk_hardcode(now)
-        if getattr(self, "_crosswalk_hardcode_failed", False):
-            return False
-
-        elapsed = max(0.0, now - self.crosswalk_time_start)
-        duration = max(0.0, float(getattr(config_city, "CROSSWALK_SLEEP", 3.0)))
-        enabled = bool(getattr(config_city, "TRAFFIC_LIGHTS_ENABLED", False))
-        permitted = False
-        if enabled:
-            wait = bool(getattr(config_city, "TRAFFIC_LIGHT_WAIT_BEFORE_CHECK", False))
-            if wait and elapsed < duration:
-                self._traffic_light_status = f"Waiting before check ({elapsed:.1f}/{duration:.1f}s)"
-            elif frame is None or not getattr(self.camera, "last_capture_valid", False):
-                self._traffic_light_status = "UNKNOWN camera frame; holding"
-            else:
-                traffic_started = time.monotonic()
-                try:
-                    color, _ = self.traffic_light_detector.detect(frame)
-                except Exception:
-                    logger.exception("Traffic-light detector failed; holding")
-                    color = None
-                finally:
-                    if getattr(self, "metrics", None) is not None:
-                        self.metrics.record_stage(
-                            "traffic_light",
-                            (time.monotonic() - traffic_started) * 1000.0,
-                        )
-                token = getattr(self.camera, "last_capture_at", None)
-                if token is None:
-                    token = id(frame)
-                permitted = self.traffic_light_window.observe(color, token)
-                if color == "RED":
-                    self._traffic_light_status = "RED detected; holding"
-                elif color != "GREEN":
-                    self._traffic_light_status = "UNKNOWN/ambiguous; holding"
-                elif permitted:
-                    self._traffic_light_status = "GREEN confirmed; crossing permitted"
-                else:
-                    self._traffic_light_status = (
-                        f"GREEN confirmation: {self.traffic_light_window.green_count}/"
-                        f"{self.traffic_light_window.window_size}"
-                    )
-            if self._traffic_light_status != self._traffic_light_last_state:
-                logger.info("City traffic-light gate: %s", self._traffic_light_status)
-                self._traffic_light_last_state = self._traffic_light_status
-            if (
-                permitted
-                and self._traffic_light_status == "GREEN confirmed; crossing permitted"
-            ):
-                self.control.record_event(
-                    "traffic_light_green_confirmed",
-                    {
-                        "green_count": self.traffic_light_window.green_count,
-                        "window_size": self.traffic_light_window.window_size,
-                    },
-                )
-
-        # A green light grants permission but never bypasses the configured dwell.
-        can_cross = elapsed >= duration and (permitted if enabled else True)
-        if not can_cross or self._shutdown_requested():
-            return False
-
-        # Freeze the most recently observed direction before sending the chain.
-        route_tag = self.last_tag
-        route_name, sequence, event_name = self._crosswalk_route_for_tag(route_tag)
-        if enabled and self.traffic_light_window is not None:
-            self.control.record_event(
-                "traffic_light_crossing_released",
-                {"tag": route_tag},
-            )
-            self.traffic_light_window.reset()
-
-        if route_tag == TURN_RIGHT:
-            self.control.signal_right()
-        elif route_tag == TURN_LEFT:
-            self.control.signal_left()
-
-        self._crosswalk_hardcode_route_tag = route_tag
-        self._crosswalk_hardcode_route_name = route_name
-        self.control.record_event(
-            "crosswalk_maneuver_started",
-            {"tag": route_tag, "route": route_name, "hold_elapsed_s": round(elapsed, 3)},
-        )
-        self._crosswalk_connection_generation = getattr(self.control.connection, "connection_generation", None)
-        if not self.control.release_motion():
-            self._fail_crosswalk_hardcode("Firmware did not confirm motion release.")
-            return False
-        if not self.control.forward_pulse(
-            sequence,
-            event=event_name,
-            metadata={"tag": route_tag, "route": route_name, "source": "crosswalk"},
-        ):
-            self._fail_crosswalk_hardcode(
-                f"Arduino rejected the {route_name} crosswalk pulse-chain write."
-            )
-            return False
-
-        sent_at = time.monotonic()
-        self._crosswalk_hardcode_sent = True
-        self._crosswalk_hardcode_sent_at = sent_at
-        self._crosswalk_hardcode_observed_active = False
-        self._crosswalk_last_telemetry_at = sent_at
-        logger.info(
-            "City crosswalk dwell complete (%.1fs); sent frozen %s route from latest tag %s",
-            elapsed,
-            route_name,
-            route_tag,
-        )
-        return False
 
 
     def _log_lane_detection_state(self, lane_missing, held_angle=None):
@@ -841,17 +586,84 @@ class Robot(PhysicalModeRuntimeMixin):
             self._last_lane_state_log_at = now
         self._lane_missing_state = lane_missing
 
+    def _print_fps_if_enabled(self):
+        """Print perception FPS in every mode state, including STOP/fault waits."""
+        if not bool(getattr(config_city, "SHOW_FPS", False)):
+            return
+        fps = getattr(self, "fps", None)
+        if fps is None:
+            return
+        fps.print_every_second(
+            fps.instant_fps,
+            "|",
+            fps.second_fps,
+            "|",
+            fps.avg_fps,
+        )
+
+    def _hold_for_latched_firmware_fault(
+        self, result, frame, angle, crosswalk, sign_text
+    ):
+        """Keep motion inhibited but preserve live diagnostics for MCU latches."""
+        reader = getattr(
+            getattr(self, "control", None), "firmware_safety_faults", None
+        )
+        if not callable(reader):
+            return False
+        try:
+            faults = tuple(reader())
+        except Exception:
+            logger.exception(
+                "Could not read firmware safety faults after motion release rejection"
+            )
+            return False
+        if not faults:
+            return False
+
+        fault_message = (
+            "Motion remains inhibited by latched Arduino safety faults: "
+            + ", ".join(str(item) for item in faults[:8])
+            + ". Inspect the hardware and use operator-confirmed recovery; "
+            "automatic motion release is disabled."
+        )
+        self._set_mode_runtime_fault(
+            "firmware_safety_latch", True, fault_message
+        )
+        self._maintain_perception_safety_stop()
+        if config_city.STREAM or config_city.DEBUG:
+            self.handle_debug_stream(
+                result,
+                frame,
+                angle,
+                crosswalk,
+                "MOTION INHIBITED — FIRMWARE SAFETY FAULT",
+                sign_text,
+            )
+        return True
+
     def run(self):
         logger.info("starting")
         self.fps.start()
         try:
+            if getattr(self, "vision", None) is not None:
+                self._start_perception_middleware(self.vision, "city")
             if self.health is not None:
                 from utils.health import HealthState
                 self.health.set_lifecycle(HealthState.RUNNING)
 
             while not self._shutdown_requested():
                 self.fps.loop_update()
+                # Keep the FPS counter visible in every runtime state,
+                # including RUN_LVL=STOP, STOP-sign holds and fault diagnostics.
+                # A safety latch must not hide the fact that perception FPS has
+                # dropped to zero while the control loop is still alive.
+                self._print_fps_if_enabled()
                 self.fps.maybe_log_performance()
+                if self._consume_middleware_runtime_fault():
+                    # Stop before traffic-light, crosswalk, race-gate, or
+                    # lane-loss branches can submit another motor command.
+                    self._pace_control_loop()
+                    continue
                 if self.stop_hold.active:
                     # STOP-sign holds supersede traffic-light permission; discard
                     # any prior green history so it cannot release this crossing.
@@ -865,7 +677,7 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._set_mcu_stop_latched(True)
 
                     if config_city.STREAM or config_city.DEBUG:
-                        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                        frame, frame_resized = self._capture_camera_frame(with_resize=True)
                         if self.camera.last_capture_valid and frame_resized is not None:
                             # Match Vision output dimensions so frame text and guides keep a stable scale.
                             result = {
@@ -882,34 +694,8 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._pace_control_loop()
                     continue
 
-                # Do not enter normal steering/speed branches until the Python
-                # controller gate has released successfully.
-                latch_state = getattr(self, "_mcu_stop_latched", False)
-                if latch_state is True or latch_state is None:
-                    if not self._set_mcu_stop_latched(False):
-                        self._set_mode_runtime_fault(
-                            "motion_gate_release",
-                            True,
-                            "Controller motion-gate release failed; motion remains inhibited while sensing diagnostics continue.",
-                        )
-                        if not self._wait_for_processing_slot():
-                            break
-                        self._run_inhibited_diagnostic_cycle(update_sign=True)
-                        continue
-                self._set_mode_runtime_fault(
-                    "motion_gate_release",
-                    False,
-                    "Controller motion gate released; diagnostic-only mode ended.",
-                )
-
-                if config_city.SHOW_FPS:
-                    self.fps.print_every_second(
-                        self.fps.instant_fps,
-                        "|",
-                        self.fps.second_fps,
-                        "|",
-                        self.fps.avg_fps,
-                    )
+                # The MCU stop latch stays closed until a fresh lane/control
+                # cycle renews the control-progress lease.
 
                 if config_city.DEBUG:
                     cv2.waitKey(1)
@@ -924,7 +710,7 @@ class Robot(PhysicalModeRuntimeMixin):
                 confidence = None
                 
                 if self.crosswalk_time_start == 0:
-                    frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                    frame, frame_resized = self._capture_camera_frame(with_resize=True)
                     self.camera.last_frame = frame
                     if not self.camera.last_capture_valid or frame_resized is None:
                         if getattr(self, "_physical_lane_policy", None) is not None:
@@ -950,22 +736,85 @@ class Robot(PhysicalModeRuntimeMixin):
                     
                     perception_started = time.monotonic()
                     lane_started = time.monotonic()
-                    result = self.vision.detect(frame_resized, debug_frame)
+                    result = self._detect_lane_or_hold(frame_resized, debug_frame)
+                    if result is None:
+                        self._pace_control_loop()
+                        continue
+                    firmware_status, firmware_status_fresh = (
+                        self._read_physical_motion_status()
+                    )
+                    firmware_hardcode_active = False
+                    firmware_pulse_owned = False
+                    if not getattr(self.control, "without_arduino", False):
+                        if not firmware_status_fresh:
+                            self._reset_lane_loss_pulse_recovery(
+                                "fresh Arduino motion-ownership telemetry unavailable"
+                            )
+                            self._maintain_perception_safety_stop()
+                            if config_city.STREAM or config_city.DEBUG:
+                                self.handle_debug_stream(
+                                    result, frame,
+                                    int(getattr(self.control, "last_angle", None)
+                                        or getattr(config_city, "SERVO_CENTER", SERVO_CENTER)),
+                                    False, "Arduino motion status stale; STOP held", sign_text,
+                                )
+                            self._pace_control_loop()
+                            continue
+                        firmware_hardcode_active = (
+                            firmware_status.get("doing_hardcode") is True
+                        )
+                        firmware_pulse_owned = bool(
+                            firmware_status.get(
+                                "pulse_motion_owned", firmware_hardcode_active
+                            )
+                        )
+                        if firmware_pulse_owned:
+                            # The MCU owns the actuator path for the full pulse
+                            # step or queued hardcode route, including gaps
+                            # between steps. Keep STOP/crosswalk perception
+                            # alive, but never run lane-loss policy concurrently.
+                            self._reset_lane_loss_pulse_recovery(
+                                "firmware-owned pulse motion"
+                            )
+                            if not self._report_control_progress():
+                                stop_for_actuator_failure(
+                                    self, config_city, "Firmware pulse control-progress watchdog"
+                                )
+
+                    lane_missing = result.get("lane_type") == "none"
+                    if firmware_pulse_owned:
+                        lane_state = (
+                            "HARD_CODE_MOTION"
+                            if firmware_hardcode_active
+                            else "FIRMWARE_PULSE_MOTION"
+                        )
+                        lane_speed_limit = abs(int(getattr(config_city, "SPEED", SPEED)))
+                        result["steering_angle"] = int(
+                            firmware_status.get(
+                                "servo",
+                                getattr(self.control, "last_angle", None)
+                                or getattr(config_city, "SERVO_CENTER", SERVO_CENTER),
+                            )
+                        )
+                    else:
+                        lane_speed_limit, lane_state = apply_physical_lane_policy(
+                            self, config_city, result, getattr(config_city, "SPEED", SPEED)
+                        )
+                        if not lane_missing:
+                            recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+                            if recovery is not None and (
+                                recovery.state != "IDLE"
+                                or bool(getattr(self, "_lane_loss_pulse_recovery_latched", False))
+                            ):
+                                self._reset_lane_loss_pulse_recovery(
+                                    "fresh lane geometry reacquired"
+                                )
                     publish_vision_debug(config_city, result)
                     self.fps.update()
                     if getattr(self, "metrics", None) is not None:
                         self.metrics.record_stage(
                             "lane", (time.monotonic() - lane_started) * 1000.0
                         )
-                    if getattr(self, "odometry", None) is not None:
-                        # The telemetry API returns a rolling tail, so loops overlap.
-                        # Only feed ODOM1 records; EncoderOdometry also rejects replayed
-                        # and out-of-order receive timestamps.
-                        for sample in self.control.encoder_telemetry(limit=8):
-                            if sample.get("extended"):
-                                self.odometry.ingest(
-                                    sample, received_at=sample["received_at"]
-                                )
                     confidence = None
                     if getattr(self, "confidence_estimator", None) is not None:
                         confidence_started = time.monotonic()
@@ -993,6 +842,10 @@ class Robot(PhysicalModeRuntimeMixin):
                             frame,
                             debug_frame,
                         )
+                        self._attach_auxiliary_debug_frame(result, debug_frame)
+                        if self._consume_auxiliary_perception_error():
+                            self._pace_control_loop()
+                            continue
                     if self.stop_hold.active:
                         self.handle_debug_stream(
                             result,
@@ -1029,15 +882,8 @@ class Robot(PhysicalModeRuntimeMixin):
                         self._pace_control_loop()
                         continue
 
-                    lane_missing = result.get("lane_type") == "none"
-                    lane_speed_limit, lane_state = apply_physical_lane_policy(
-                        self, config_city, result, getattr(config_city, "SPEED", SPEED)
-                    )
                     if lane_state == "SAFE_STOP":
-                        if not self.control.stop(reason="perception_safety_stop"):
-                            stop_for_actuator_failure(
-                                self, config_city, "Perception safety STOP"
-                            )
+                        self._maintain_perception_safety_stop()
                         if config_city.STREAM or config_city.DEBUG:
                             self.handle_debug_stream(
                                 result,
@@ -1050,15 +896,30 @@ class Robot(PhysicalModeRuntimeMixin):
                         self._pace_control_loop()
                         continue
 
-                    if lane_missing:
+                    lane_policy_health = getattr(
+                        config_city, "physical_lane_health", {}
+                    )
+                    lane_policy_valid = (
+                        lane_policy_health.get("lane_policy_valid")
+                        if isinstance(lane_policy_health, dict) else None
+                    )
+                    hold_last_steering = (
+                        lane_missing
+                        or lane_state == "TEST_DEGRADED"
+                        or (
+                            lane_state == "LANE_GUARD_DISABLED"
+                            and lane_policy_valid is not True
+                        )
+                    )
+                    if hold_last_steering and not firmware_pulse_owned:
                         held_angle = self.control.last_angle
                         if held_angle is None:
                             held_angle = self.control.current_angle
                         if held_angle is None:
                             held_angle = int(getattr(config_city, "SERVO_CENTER", SERVO_CENTER))
                         result["steering_angle"] = int(held_angle)
-                        self._log_lane_detection_state(True, held_angle)
-                    else:
+                        self._log_lane_detection_state(lane_missing, held_angle)
+                    elif not firmware_hardcode_active:
                         self._log_lane_detection_state(False)
 
                     angle = result.get("steering_angle")
@@ -1099,7 +960,7 @@ class Robot(PhysicalModeRuntimeMixin):
                             "crosswalk_stop_command", False,
                             "Crosswalk STOP command recovered; holding at the crossing.",
                         )
-                    frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                    frame, frame_resized = self._capture_camera_frame(with_resize=True)
                     if not self.camera.last_capture_valid or frame_resized is None:
                         if hardcode_in_progress:
                             self._fail_crosswalk_hardcode(
@@ -1139,7 +1000,15 @@ class Robot(PhysicalModeRuntimeMixin):
                     if config_city.DEBUG or config_city.STREAM:
                         perception_started = time.monotonic()
                         lane_started = time.monotonic()
-                        result = self.vision.detect(frame_resized, debug_frame)
+                        detected_result = self._detect_lane_or_hold(
+                            frame_resized, debug_frame
+                        )
+                        if detected_result is None:
+                            result["perception_valid"] = False
+                            publish_vision_debug(config_city, result)
+                            self._pace_control_loop()
+                            continue
+                        result = detected_result
                         publish_vision_debug(config_city, result)
                         self.fps.update()
                         if getattr(self, "metrics", None) is not None:
@@ -1174,6 +1043,14 @@ class Robot(PhysicalModeRuntimeMixin):
                         frame,
                         debug_frame,
                     )
+                    self._attach_auxiliary_debug_frame(result, debug_frame)
+                    if self._consume_auxiliary_perception_error():
+                        if hardcode_in_progress:
+                            self._fail_crosswalk_hardcode(
+                                "Required asynchronous marker observation was unavailable."
+                            )
+                        self._pace_control_loop()
+                        continue
                     if self.stop_hold.active:
                         if hardcode_in_progress:
                             self._fail_crosswalk_hardcode(
@@ -1193,6 +1070,13 @@ class Robot(PhysicalModeRuntimeMixin):
                                 "STOP HOLD",
                                 "STOP",
                             )
+                        self._pace_control_loop()
+                        continue
+
+                    if not self._report_control_progress():
+                        stop_for_actuator_failure(
+                            self, config_city, "Control progress watchdog"
+                        )
                         self._pace_control_loop()
                         continue
 
@@ -1230,15 +1114,107 @@ class Robot(PhysicalModeRuntimeMixin):
                         )
                     self._pace_control_loop()
                     continue
-                
-                if config_city.AUTO_UPDATE_KP:
-                    self.control.update_kp(result["kp"])
-                
-                control_started = time.monotonic()
-                if not self.control.release_motion():
-                    stop_for_actuator_failure(self, config_city, "Motion release")
+
+                if lane_state in {"HARD_CODE_MOTION", "FIRMWARE_PULSE_MOTION"}:
+                    hardcode_angle = int(
+                        result.get("steering_angle")
+                        or getattr(config_city, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    if config_city.STREAM or config_city.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, hardcode_angle, False,
+                            self._format_firmware_motion_status(firmware_status),
+                            sign_text,
+                        )
                     self._pace_control_loop()
                     continue
+
+                if lane_state == "PULSE_RECOVERY":
+                    recovery_result = self._advance_lane_loss_pulse_recovery(
+                        firmware_status
+                    )
+                    recovery_angle = int(
+                        recovery_result.get("steering_angle")
+                        or getattr(config_city, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    result["steering_angle"] = recovery_angle
+                    recovery_status = (
+                        "LANE LOSS PULSE RECOVERY "
+                        f"· {recovery_result.get('progress_pulses', 0)}/"
+                        f"{recovery_result.get('target_pulses', 0)} pulses "
+                        f"· PWM {recovery_result.get('speed_pwm', 0)}"
+                        if recovery_result.get("state") == "ACTIVE"
+                        else "LANE LOSS STOP · " + str(recovery_result.get("reason", "recovery stopped"))
+                    )
+                    if config_city.STREAM or config_city.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, recovery_angle, False,
+                            recovery_status, sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
+                if config_city.AUTO_UPDATE_KP:
+                    self.control.update_kp(result["kp"])
+
+                # Renew immediately before any operation that can release the
+                # MCU/host gate or emit steering/throttle commands.
+                if not self._report_control_progress():
+                    stop_for_actuator_failure(
+                        self, config_city, "Control progress watchdog"
+                    )
+                    self._pace_control_loop()
+                    continue
+
+                if not self._release_perception_safety_stop():
+                    # Lane perception is healthy, but firmware has not yet
+                    # released its physical motion latch. Keep publishing the
+                    # current valid lane overlay while the robot remains stopped.
+                    if config_city.STREAM or config_city.DEBUG:
+                        self.handle_debug_stream(
+                            result,
+                            frame,
+                            angle,
+                            crosswalk,
+                            "MOTION INHIBITED — WAITING FOR FIRMWARE RESUME",
+                            sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
+                latch_state = getattr(self, "_mcu_stop_latched", False)
+                if latch_state is True or latch_state is None:
+                    if not self._set_mcu_stop_latched(False):
+                        self._set_mode_runtime_fault(
+                            "motion_gate_release",
+                            True,
+                            "Controller motion-gate release failed after a fresh lane/control cycle; motion remains inhibited.",
+                        )
+                        self._pace_control_loop()
+                        continue
+                control_started = time.monotonic()
+                if not self.control.release_motion():
+                    # A firmware latch may arrive after the earlier perception
+                    # resume check. Preserve diagnostics/FPS while keeping both
+                    # motion gates inhibited; do not turn a recoverable operator
+                    # inspection state into a global software STOP.
+                    if self._hold_for_latched_firmware_fault(
+                        result, frame, angle, crosswalk, sign_text
+                    ):
+                        self._pace_control_loop()
+                        continue
+
+                    stop_for_actuator_failure(
+                        self, config_city, "Motion release"
+                    )
+                    self._pace_control_loop()
+                    continue
+
+                self._set_mode_runtime_fault(
+                    "motion_gate_release",
+                    False,
+                    "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
+                )
                 if config_city.USE_PID:
                     control_ok = self.control.set_angle_by_error(
                         result["error"],
@@ -1291,8 +1267,21 @@ class Robot(PhysicalModeRuntimeMixin):
                 if getattr(self, "confidence_limiter", None) is not None:
                     target_speed, reason = self.confidence_limiter.limit(target_speed, confidence)
                     config_city.speed_decision = {"target": target_speed, "reason": reason}
-                if not self.control.set_speed(target_speed):
-                    stop_for_actuator_failure(self, config_city, "Motor")
+
+                # The MCU's control-progress lease is only 500 ms. Steering,
+                # optional Stream work and other per-frame processing can occur
+                # after the earlier pre-release renewal, so renew once more at
+                # the throttle boundary. Communication heartbeat alone does
+                # not authorize motion.
+                if not self._report_control_progress():
+                    stop_for_actuator_failure(
+                        self, config_city, "Pre-motor control-progress watchdog"
+                    )
+                    self._pace_control_loop()
+                    continue
+
+                motor_applied = self.control.set_pwm(target_speed)
+                handle_motor_command_result(self, config_city, motor_applied)
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
                         (time.monotonic() - control_started) * 1000.0
@@ -1336,7 +1325,16 @@ class Robot(PhysicalModeRuntimeMixin):
                                     config_city.OBJ_LEFT_ROI, 
                                     config_city.OBJ_RIGHT_ROI
         )
-        detected = self.object_detector.detect(object_frame)[1]
+        try:
+            detection_result = self._detect_object(object_frame)
+            if detection_result is None:
+                return
+            detected = detection_result[1]
+        except PerceptionFrameRejected as exc:
+            logger.warning(
+                "Object observation was discarded for this frame: %s", exc
+            )
+            return
         logger.debug("Object detector result: %s", detected)
 
     @staticmethod
@@ -1364,6 +1362,29 @@ class Robot(PhysicalModeRuntimeMixin):
 
         return "", debug_frame
 
+    def _log_sign_detector_runtime_error(self, operation, error):
+        """Rate-limit auxiliary sign-worker failures without stopping lane control."""
+        now = time.monotonic()
+        last_log = float(getattr(self, "_last_sign_detector_error_log_at", 0.0) or 0.0)
+        if now - last_log < 2.0:
+            return
+        self._last_sign_detector_error_log_at = now
+        status = {}
+        reader = getattr(getattr(self, "sign_detector", None), "status", None)
+        if callable(reader):
+            try:
+                status = reader()
+            except Exception:
+                status = {"status_error": "worker status unavailable"}
+        logger.warning(
+            "City sign detector %s failed; lane control remains active and no new "
+            "sign decision will be inferred from this frame (%s: %s, worker=%s)",
+            operation,
+            type(error).__name__,
+            error,
+            status,
+        )
+
     @_measure_stage("sign_consume")
     def handle_read_sign_or_tag(self, frame, debug_frame, force_check=False):
         # A latched STOP keeps using the detector that originally found it,
@@ -1381,7 +1402,13 @@ class Robot(PhysicalModeRuntimeMixin):
             use_sign = bool(config_city.WITH_SIGN)
 
         if not (use_sign or use_apriltag):
+            self.last_tag = None
             return None, False, debug_frame, None
+
+        # AprilTag inference is synchronous: the Stream tag field represents
+        # this frame only, not the most recently detected marker from an old frame.
+        if use_apriltag:
+            self.last_tag = None
 
         sign_tag_frame = crop_image(
             frame,
@@ -1398,10 +1425,43 @@ class Robot(PhysicalModeRuntimeMixin):
 
         if use_apriltag:
             apriltag_started = time.monotonic()
-            _, debug_frame, largest_tag, coordinate = self.apriltag_detector.detect(
-                sign_tag_frame,
-                debug_frame,
-            )
+            try:
+                # The detector input is ST-ROI-cropped. Its debug canvas must be
+                # cropped identically, otherwise its local marker coordinates
+                # are drawn onto unrelated locations in the full camera frame.
+                tag_debug_frame, tag_debug_bounds = crop_debug_frame_roi(
+                    debug_frame,
+                    frame,
+                    config_city,
+                    prefix="ST",
+                )
+                detected_tags, tag_debug_frame, largest_tag, _local_coordinate = (
+                    self._detect_apriltag(sign_tag_frame, tag_debug_frame)
+                )
+                debug_frame = merge_debug_frame_roi(
+                    debug_frame,
+                    tag_debug_frame,
+                    tag_debug_bounds,
+                )
+                source_left, source_top, _source_right, _source_bottom = roi_bounds(
+                    frame.shape,
+                    config_city,
+                    prefix="ST",
+                )
+                translate_apriltag_detections(
+                    detected_tags,
+                    offset_x=source_left,
+                    offset_y=source_top,
+                )
+                coordinate = (
+                    largest_tag["coordinate"]
+                    if largest_tag is not None else None
+                )
+            except PerceptionFrameRejected as exc:
+                self._last_auxiliary_perception_error = exc
+                self._last_apriltag_provenance = None
+                return "", False, debug_frame, None
+            self._clear_auxiliary_perception_fault()
             if getattr(self, "metrics", None) is not None:
                 self.metrics.record_stage(
                     "apriltag",
@@ -1413,338 +1473,234 @@ class Robot(PhysicalModeRuntimeMixin):
             self.last_sign_observation_at = time.monotonic()
 
             if largest_tag is not None:
-                tag_id = largest_tag["id"]
+                tag_id = int(largest_tag["id"])
+                # This is explicitly a last-seen field for Stream telemetry.
+                # Update it for every current-frame marker, not only when one
+                # arbitrary corner passes a crop-local Y threshold.
+                self.last_tag = tag_id
                 if tag_id == STOP:
-                    # STOP must not be hidden by the old y-coordinate gate.
                     stop_seen = True
                     detector_kind = "apriltag"
-                    self.last_tag = tag_id
-                elif largest_tag["corners"][1][1] > 180:
-                    self.last_tag = tag_id
+
+            self._trace_auxiliary_decision_consumed(
+                "apriltag",
+                getattr(self, "_last_apriltag_provenance", None),
+                decision="tag_detected" if largest_tag is not None else "no_tag",
+                details={
+                    "tag_id": tag_id if isinstance(tag_id, int) and not isinstance(tag_id, bool) else None,
+                    "stop_seen": bool(stop_seen),
+                },
+            )
 
         elif use_sign:
-            if self.sign_detector is None:
-                self._ensure_sign_detector()
+            with self._get_sign_worker_lock():
+                if self.sign_detector is None:
+                    self._ensure_sign_detector()
 
-            multiprocess_signs = bool(
-                getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)
-            )
-            should_submit = bool(force_check or multiprocess_signs)
-            if force_check or multiprocess_signs:
-                # The process worker has a latest-frame slot of its own. Feed it
-                # every control-loop frame instead of throttling on READ_SIGN_THRESHOLD.
-                self.read_sign_counter = 0
-            else:
-                self.read_sign_counter += 1
-                should_submit = (
-                    self.read_sign_counter >= config_city.READ_SIGN_THRESHOLD
+                # This preference changes only SVM debug drawing. It never removes
+                # rejected candidates from observations or changes STOP acceptance.
+                sign_worker = getattr(self, "_sign_worker", None)
+                debug_overlay_setter = getattr(
+                    sign_worker, "set_debug_overlay_options", None
                 )
-
-            if should_submit:
-                self.read_sign_counter = 0
-                submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
-                submit_debug = (
-                    None if multiprocess_signs
-                    else debug_frame.copy() if debug_frame is not None else None
-                )
-                submit_started = time.monotonic()
-                submit_options = {
-                    "frame_captured_at": getattr(getattr(self, "camera", None), "last_capture_at", None)
-                }
-                self.sign_detector.submit(
-                    submit_frame, submit_debug, **submit_options
-                )
-                if getattr(self, "metrics", None) is not None:
-                    self.metrics.record_stage(
-                        "sign_submit", (time.monotonic() - submit_started) * 1000.0
+                if callable(debug_overlay_setter):
+                    ui_settings = getattr(config_city, "stream_ui_settings", {})
+                    frame_overlay = (
+                        ui_settings.get("frame_overlay", {})
+                        if isinstance(ui_settings, dict) else {}
+                    )
+                    debug_overlay_setter(
+                        hide_rejected=frame_overlay.get("hide_reject_error", False) is True
                     )
 
-            # Consume each completed result once even if inference took longer
-            # than the configured age limit. Otherwise a slow detector can
-            # discard both the STOP sighting and the later clear observation.
-            # StopSignHold rejects clear frames captured before the hold began.
-            latest_sign = self.sign_detector.latest()
-            if (
-                latest_sign is not None
-                and latest_sign[0] > self.last_sign_result_id
-            ):
-                self.last_sign_result_id = latest_sign[0]
-                if getattr(self, "metrics", None) is not None and len(latest_sign) >= 4:
-                    frame_captured_at = (
-                        latest_sign[4]
-                        if len(latest_sign) >= 5 and latest_sign[4] is not None
-                        else latest_sign[2]
-                    )
-                    self.metrics.record_stage(
-                        "sign_latency",
-                        max(0.0, (latest_sign[3] - frame_captured_at) * 1000.0),
-                    )
-                    self.metrics.record_stage(
-                        "sign_input_age",
-                        max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
-                    )
-                sign_result = latest_sign[1]
-                debug_frame = sign_result.get("debug_frame", debug_frame)
-                detection_accepted = accepts_sign_detection(
-                    sign_result,
-                    enabled=getattr(config_city, "SIGN_AREA_FILTER_ENABLED", False),
-                    targets=getattr(config_city, "SIGN_AREA_FILTER_TARGETS", []),
-                    minimum_area_px2=getattr(config_city, "SIGN_AREA_MIN_PX2", 0),
+                multiprocess_signs = bool(
+                    getattr(config_city, "MULTIPROCESS_SIGN_DETECTOR", False)
                 )
-                filtered_stop_candidate = (
-                    normalize_sign_name(sign_result.get("text", "")) == "STOP"
-                    and not detection_accepted
+                # Cadence is expressed in control-loop frames for every backend.
+                # Process workers still keep only one in-flight and one replaceable
+                # pending request, so this gate controls submission frequency,
+                # not a promise that every submitted frame will be inferred.
+                if force_check:
+                    should_submit = True
+                else:
+                    self.read_sign_counter += 1
+                    should_submit = (
+                        self.read_sign_counter >= config_city.READ_SIGN_THRESHOLD
+                    )
+
+                if should_submit:
+                    self.read_sign_counter = 0
+                    submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
+                    # The worker sees an ST-ROI crop, not the full camera frame.
+                    # Render its structured result on the current full-frame canvas
+                    # after inference instead of sending a mismatched/stale canvas.
+                    submit_debug = None
+                    submit_started = time.monotonic()
+                    submit_options = {
+                        "frame_captured_at": getattr(getattr(self, "camera", None), "last_capture_at", None)
+                    }
+                    detector_method = str(
+                        getattr(
+                            self, "_sign_worker_method",
+                            getattr(config_city, "SIGN_DETECTOR_METHOD", "yolo"),
+                        )
+                    ).lower()
+                    if detector_method == "svm":
+                        submit_options["svm_rejection_threshold"] = float(
+                            getattr(config_city, "SVM_REJECTION_THRESHOLD", 1.0)
+                        )
+                    else:
+                        submit_options["confidence_threshold"] = float(
+                            getattr(config_city, "YOLO_CONFIDENCE_THRESHOLD", 0.2)
+                        )
+                    if getattr(self, "_perception_middleware", None) is not None:
+                        submit_options["source_frame_key"] = self._current_camera_frame_key()
+                    try:
+                        self.sign_detector.submit(
+                            submit_frame, submit_debug, **submit_options
+                        )
+                    except Exception as exc:
+                        # Sign recognition is an auxiliary asynchronous detector.
+                        # Its transport/worker failure must not tear down the City
+                        # drive loop; it only invalidates a new sign observation.
+                        self.last_sign_observation_fresh = False
+                        self.last_sign_observation_at = None
+                        self._log_sign_detector_runtime_error("submit", exc)
+                    finally:
+                        if getattr(self, "metrics", None) is not None:
+                            self.metrics.record_stage(
+                                "sign_submit", (time.monotonic() - submit_started) * 1000.0
+                            )
+
+                # Consume each completed result once even if inference took longer
+                # than the configured age limit. Otherwise a slow detector can
+                # discard both the STOP sighting and the later clear observation.
+                # StopSignHold rejects clear frames captured before the hold began.
+                result_max_age = (
+                    None
+                    if force_check and hold_active
+                    else getattr(config_city, "SIGN_RESULT_MAX_AGE", 0.75)
                 )
+                try:
+                    latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
+                except Exception as exc:
+                    latest_sign = None
+                    self.last_sign_observation_fresh = False
+                    self.last_sign_observation_at = None
+                    self._log_sign_detector_runtime_error("poll", exc)
+
+                # Do not keep showing the previous class after the most recent
+                # async inference has aged out. The tag is only current while
+                # its source frame remains inside SIGN_RESULT_MAX_AGE.
+                if latest_sign is None:
+                    self.last_tag = None
+                else:
+                    # Reuse the latest structured detections on every displayed
+                    # frame. Do not copy the worker's old image/debug canvas:
+                    # inference is async and the worker input is ST-ROI-local.
+                    ui_settings = getattr(config_city, "stream_ui_settings", {})
+                    frame_overlay = (
+                        ui_settings.get("frame_overlay", {})
+                        if isinstance(ui_settings, dict) else {}
+                    )
+                    draw_sign_result_overlay(
+                        debug_frame,
+                        frame,
+                        latest_sign[1],
+                        config_city,
+                        hide_rejected=frame_overlay.get("hide_reject_error", False) is True,
+                    )
+
                 if (
-                    not filtered_stop_candidate
-                    and (detection_accepted or (hold_active and force_check))
+                    latest_sign is not None
+                    and latest_sign[0] > self.last_sign_result_id
                 ):
-                    # A rejected STOP candidate is not proof that STOP is absent.
-                    # Do not let a tiny/filtered STOP count toward hold clearance.
-                    self.last_sign_observation_fresh = True
-                    self.last_sign_observation_at = (
-                        latest_sign[4]
-                        if len(latest_sign) >= 5 and latest_sign[4] is not None
-                        else latest_sign[2]
+                    # A new inference replaces the previous frame's result,
+                    # including when this frame contains no accepted sign.
+                    self.last_tag = None
+                    self.last_sign_result_id = latest_sign[0]
+                    if getattr(self, "metrics", None) is not None and len(latest_sign) >= 4:
+                        frame_captured_at = (
+                            latest_sign[4]
+                            if len(latest_sign) >= 5 and latest_sign[4] is not None
+                            else latest_sign[2]
+                        )
+                        self.metrics.record_stage(
+                            "sign_latency",
+                            max(0.0, (latest_sign[3] - frame_captured_at) * 1000.0),
+                        )
+                        self.metrics.record_stage(
+                            "sign_input_age",
+                            max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
+                        )
+                    sign_result = latest_sign[1]
+                    temporal_pending_stop = bool(
+                        sign_result.get("temporal_pending_stop", False)
                     )
-
-                if detection_accepted:
-                    coordinate = sign_result.get("coordinate")
-                    if getattr(self.sign_detector, "multiprocess", False):
-                        _draw_process_sign_overlay(
-                            debug_frame, frame, coordinate, sign_result.get("text", ""),
-                            config_city,
+                    detection_accepted = accepts_sign_detection(
+                        sign_result,
+                        enabled=getattr(config_city, "SIGN_AREA_FILTER_ENABLED", False),
+                        targets=getattr(config_city, "SIGN_AREA_FILTER_TARGETS", []),
+                        minimum_area_px2=getattr(config_city, "SIGN_AREA_MIN_PX2", 0),
+                    ) and not temporal_pending_stop
+                    filtered_stop_candidate = temporal_pending_stop or (
+                        normalize_sign_name(sign_result.get("text", "")) == "STOP"
+                        and not detection_accepted
+                    )
+                    if (
+                        not filtered_stop_candidate
+                        and (detection_accepted or (hold_active and force_check))
+                    ):
+                        # A rejected STOP candidate is not proof that STOP is absent.
+                        # Do not let a tiny/filtered STOP count toward hold clearance.
+                        self.last_sign_observation_fresh = True
+                        self.last_sign_observation_at = (
+                            latest_sign[4]
+                            if len(latest_sign) >= 5 and latest_sign[4] is not None
+                            else latest_sign[2]
                         )
 
-                    sign_label = normalize_sign_name(sign_result.get("text", ""))
-                    if sign_label == "TURN LEFT":
-                        tag_id = TURN_LEFT
-                    elif sign_label == "TURN RIGHT":
-                        tag_id = TURN_RIGHT
-                    elif sign_label == "STRAIGHT":
-                        tag_id = STRAIGHT
-                    elif sign_label == "STOP":
-                        tag_id = STOP
-                        stop_seen = True
-                        detector_kind = "sign"
+                    if detection_accepted:
+                        coordinate = translate_sign_coordinate(
+                            sign_result.get("coordinate"),
+                            frame.shape,
+                            config_city,
+                        )
+                        sign_label = normalize_sign_name(sign_result.get("text", ""))
+                        if sign_label == "TURN LEFT":
+                            tag_id = TURN_LEFT
+                        elif sign_label == "TURN RIGHT":
+                            tag_id = TURN_RIGHT
+                        elif sign_label == "STRAIGHT":
+                            tag_id = STRAIGHT
+                        elif sign_label == "STOP":
+                            tag_id = STOP
+                            stop_seen = True
+                            detector_kind = "sign"
 
-                    if tag_id is not None:
-                        self.last_tag = tag_id
+                        if tag_id is not None:
+                            self.last_tag = tag_id
+
+                    self._trace_sign_decision_consumed(
+                        latest_sign[0],
+                        sign_result,
+                        accepted=detection_accepted,
+                        uncertain_stop_candidate=filtered_stop_candidate,
+                        stop_seen=stop_seen,
+                        tag_id=tag_id,
+                    )
 
         self._observe_stop_result(stop_seen, detector_kind=detector_kind)
         return tag_id, stop_seen, debug_frame, coordinate
 
 
-    def handle_debug_stream(self, result, frame, angle, crosswalk, status, sign_text):
-        if not (config_city.DEBUG or config_city.STREAM):
-            return
-
-        worker = getattr(self, "_stream_render_thread", None)
-        render_queue = getattr(self, "_stream_render_queue", None)
-        output = getattr(self, "output", None)
-        recording_active = bool(getattr(config_city, "RECORD_VIDEO", False))
-        if output is not None:
-            try:
-                recording_active = recording_active or bool(output.is_recording())
-            except Exception:
-                # Fall back to the synchronous path if recording state is unknown.
-                recording_active = True
-        capture_requested = bool(getattr(config_city, "TAKE_PICTURE", False))
-        controller = getattr(self, "control", None)
-        fps_counter = getattr(self, "fps", None)
-        camera = getattr(self, "camera", None)
-        telemetry_snapshot = {
-            "applied_angle": getattr(controller, "last_angle", None),
-            "processing_fps": getattr(fps_counter, "second_fps", None),
-            "camera_fps": getattr(camera, "measured_frame_rate", None),
-        }
-
-        if (
-            config_city.STREAM
-            and not config_city.DEBUG
-            and worker is not None
-            and worker.is_alive()
-            and render_queue is not None
-            and not recording_active
-            and not capture_requested
-        ):
-            try:
-                preview_fps = float(getattr(config_city, "STREAM_PREVIEW_FPS", 12.0))
-            except (TypeError, ValueError, OverflowError):
-                preview_fps = 12.0
-            if not 1.0 <= preview_fps <= 30.0:
-                preview_fps = 12.0
-
-            now = time.monotonic()
-            if now < self._stream_render_next_at:
-                return
-            self._stream_render_next_at = now + (1.0 / preview_fps)
-
-            debug = result.get("debug") if isinstance(result, dict) else None
-            if not isinstance(debug, dict):
-                debug = {}
-            source_frame = debug.get("combined")
-            if source_frame is None:
-                source_frame = frame
-            if source_frame is None:
-                return
-
-            # Copy once before handing ownership to the render thread. The
-            # controller can immediately continue with the next camera frame.
-            result_snapshot = {
-                "error": result.get("error") if isinstance(result, dict) else None,
-                "lane_type": result.get("lane_type") if isinstance(result, dict) else None,
-                "debug": {
-                    "combined": source_frame.copy(),
-                    "draw_data": debug.get("draw_data"),
-                },
-            }
-            payload = (
-                result_snapshot, result_snapshot["debug"]["combined"],
-                angle, crosswalk, status, sign_text, telemetry_snapshot,
-            )
-            try:
-                render_queue.put_nowait(payload)
-            except queue.Full:
-                # Keep the queue bounded to one waiting frame. A stale
-                # dashboard image is less useful than the newest preview.
-                try:
-                    render_queue.get_nowait()
-                    render_queue.task_done()
-                except queue.Empty:
-                    pass
-                try:
-                    render_queue.put_nowait(payload)
-                except queue.Full:
-                    pass
-            return
-
-        # On the transition to recording or a requested snapshot, finish any
-        # queued preview first so the synchronous recording path stays ordered.
-        if worker is not None and worker.is_alive() and render_queue is not None:
-            render_queue.join()
-        self._render_debug_stream(
-            result, frame, angle, crosswalk, status, sign_text,
-            telemetry=telemetry_snapshot,
-        )
-
-    def _stream_render_loop(self):
-        render_queue = self._stream_render_queue
-        while not self._stream_render_stop.is_set() or not render_queue.empty():
-            try:
-                payload = render_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            try:
-                self._render_debug_stream(*payload)
-            except Exception:
-                logger.exception("Asynchronous City Stream rendering failed")
-            finally:
-                render_queue.task_done()
-
-    @_measure_stage("debug_stream")
-    def _render_debug_stream(
-        self, result, frame, angle, crosswalk, status, sign_text, telemetry=None
-    ):
-        if not (config_city.DEBUG or config_city.STREAM):
-            return
-        frame = normalize_display_frame(frame, config_city)
-        debug = result.get("debug")
-        if not isinstance(debug, dict):
-            debug = {}
-            result["debug"] = debug
-        source_frame = debug.get("combined")
-        if source_frame is None:
-            source_frame = frame
-        else:
-            source_frame = normalize_display_frame(source_frame, config_city)
-        if not isinstance(telemetry, dict):
-            controller = getattr(self, "control", None)
-            fps_counter = getattr(self, "fps", None)
-            camera = getattr(self, "camera", None)
-            telemetry = {
-                "applied_angle": getattr(controller, "last_angle", None),
-                "processing_fps": getattr(fps_counter, "second_fps", None),
-                "camera_fps": getattr(camera, "measured_frame_rate", None),
-            }
-        controller_angle = telemetry.get("applied_angle")
-        visual_angle = resolve_visual_steering_angle(
-            config_city, controller_angle, angle
-        )
-        if source_frame is not None:
-            try:
-                rendered = render_lane_debug_overlay(
-                    source_frame, debug.get("draw_data"), config_city, visual_angle
-                )
-                debug["combined"] = rendered if rendered is not None else source_frame
-                if getattr(self, "_lane_overlay_error_active", False):
-                    self._lane_overlay_error_active = False
-                    logger.info("City lane debug overlay recovered")
-            except Exception:
-                debug["combined"] = source_frame
-                if not getattr(self, "_lane_overlay_error_active", False):
-                    logger.exception(
-                        "City lane debug overlay failed; continuing with the clean camera frame"
-                    )
-                self._lane_overlay_error_active = True
-        debug = result.get("debug") or {}
-        display_source = debug.get("combined")
-        if display_source is None:
-            display_source = frame
-        if display_source is None:
-            return
-
-        texts = build_frame_telemetry(
-            config_city,
-            processing_fps=telemetry.get("processing_fps"),
-            camera_fps=telemetry.get("camera_fps"),
-            status=status,
-            applied_angle=controller_angle,
-            vision_angle=angle,
-            crosswalk=crosswalk,
-            sign=sign_text,
-            last_tag=getattr(self, "last_tag", None),
-            error=result.get("error"),
-            lane_type=result.get("lane_type"),
-            speed=getattr(getattr(self, "control", None), "current_speed", None),
-            confidence=getattr(config_city, "perception_confidence", None),
-            obstacle=getattr(config_city, "obstacle_diagnostics", None),
-        )
-        display_frame = draw_frame_telemetry(display_source, texts)
-
-        if config_city.DEBUG:
-            if display_frame is not None:
-                cv2.imshow("combined", display_frame)
-            if frame is not None:
-                cv2.imshow("frame", frame)
-
-        if config_city.STREAM:
-            if display_frame is None:
-                return
-            self.update_debug_frames(display_frame)
-
-            if getattr(config_city, "TAKE_PICTURE", False):
-                try:
-                    self.output.save_image(display_frame)
-                except Exception as e:
-                    logger.error(f"save_image failed: {e}")
-                config_city.TAKE_PICTURE = False
-
-            if getattr(config_city, "RECORD_VIDEO", False):
-                if not self.output.is_recording():
-                    try:
-                        self.output.start_recording(display_frame.shape, fps=VIDEO_FPS, codec=VIDEO_CODEC)
-                    except Exception as e:
-                        logger.error(f"start_recording failed: {e}")
-                self.output.write_frame(display_frame)
-            else:
-                if self.output.is_recording():
-                    try:
-                        self.output.stop_recording()
-                    except Exception as e:
-                        logger.error(f"stop_recording failed: {e}")
-
     def close(self, keep_dashboard=False):
+        self._stop_actuators_before_teardown()
+        try:
+            self._shutdown_perception_middleware()
+        except Exception:
+            logger.exception("Cleanup failed: perception middleware")
+
         stream_stop = getattr(self, "_stream_render_stop", None)
         stream_worker = getattr(self, "_stream_render_thread", None)
         if stream_stop is not None:
@@ -1761,10 +1717,6 @@ class Robot(PhysicalModeRuntimeMixin):
             self.health.set_lifecycle(HealthState.SHUTTING_DOWN)
 
         cleanup = [
-            # Firmware STOP also commands the calibrated servo center. A second
-            # servo command after STOP is intentionally rejected by the motion
-            # release latch, so do not queue a misleading no-op here.
-            ("stop", self.control.stop),
             ("camera release", self.camera.release),
             ("serial close", self.control.connection.close),
         ]
@@ -1779,11 +1731,10 @@ class Robot(PhysicalModeRuntimeMixin):
             except Exception:
                 logger.exception("Cleanup failed: %s", name)
 
-        if self.sign_detector is not None:
-            try:
-                self.sign_detector.close()
-            except Exception:
-                logger.exception("Cleanup failed: sign detector")
+        try:
+            self._close_sign_detector()
+        except Exception:
+            logger.exception("Cleanup failed: sign detector")
 
         try:
             self.output.close()

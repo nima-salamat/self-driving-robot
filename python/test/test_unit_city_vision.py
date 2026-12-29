@@ -40,6 +40,8 @@ class CityVisionLineExtractionTests(unittest.TestCase):
         self.assertEqual(result["lane_type"], "none")
         self.assertFalse(result["perception_valid"])
         self.assertEqual(result["steering_angle"], 113)
+        self.assertEqual(result["observed_lane_boundaries"], 0)
+        self.assertEqual(result["perception_quality"], 0.0)
 
 
 

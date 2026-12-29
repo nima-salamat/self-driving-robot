@@ -1,0 +1,450 @@
+/* Smartwatch / compact wearable viewport: the two motion controls become the
+   entire dashboard surface. The normal safety confirmation remains available. */
+@media (max-width: 300px) and (max-height: 560px) {
+  html,
+  body {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0 !important;
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background: radial-gradient(circle at 50% 42%, #142b3c 0, #091522 68%, #050b12 100%) !important;
+  }
+
+  body > :not(.container):not(#stream_confirm_dialog) {
+    display: none !important;
+  }
+
+  body > .container {
+    position: fixed !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: transparent !important;
+    box-sizing: border-box !important;
+  }
+
+  body > .container > .card {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 8px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+  }
+
+  body > .container > :not(.card),
+  body > .container > .card > :not(.editor-controls) {
+    display: none !important;
+  }
+
+  /* Do not let the normal settings-drawer cascade re-open controls that
+     the wearable view deliberately removed. Keep the two motion actions only. */
+  body > .container[class] .right-panel,
+  body > .container[class] .panel-resize-handle {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+  body > .container[class] button:not(#ext_software_stop):not(#ext_software_resume) {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
+  body > .container > .card > .editor-controls {
+    position: static !important;
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 8px !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+  }
+
+  body > .container > .card > .editor-controls > :not(.editor-controls-right) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls > .editor-controls-right {
+    position: static !important;
+    inset: auto !important;
+    display: flex !important;
+    flex: 1 1 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    pointer-events: auto !important;
+  }
+
+  body > .container > .card > .editor-controls > .editor-controls-right > :not(.editor-safety-controls) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls .editor-safety-controls {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    display: flex !important;
+    flex: 1 1 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: nowrap !important;
+    gap: 9px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+  }
+
+  body > .container > .card > .editor-controls .editor-safety-controls > :not(#ext_software_stop):not(#ext_software_resume) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop,
+  body > .container > .card > .editor-controls #ext_software_resume {
+    display: inline-flex !important;
+    flex: 1 1 0 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 160px !important;
+    min-height: 60px !important;
+    margin: 0 !important;
+    padding: 9px 5px !important;
+    border: 1px solid transparent !important;
+    border-radius: 14px !important;
+    color: #fff !important;
+    font: 800 clamp(11px, 4vw, 14px)/1.1 system-ui, sans-serif !important;
+    letter-spacing: .035em;
+    text-align: center;
+    touch-action: manipulation;
+    box-shadow: 0 5px 16px rgba(0, 0, 0, .32);
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop {
+    border-color: #f87171 !important;
+    background: linear-gradient(180deg, #ef4444, #b91c1c) !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_resume {
+    border-color: #4ade80 !important;
+    background: linear-gradient(180deg, #22a35a, #166534) !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop .toolbar-icon,
+  body > .container > .card > .editor-controls #ext_software_resume .toolbar-icon {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop > span,
+  body > .container > .card > .editor-controls #ext_software_resume > span {
+    display: inline !important;
+    font-size: inherit !important;
+    line-height: inherit !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop:disabled,
+  body > .container > .card > .editor-controls #ext_software_resume:disabled {
+    opacity: .42 !important;
+    filter: saturate(.55);
+    box-shadow: none;
+  }
+
+  body > #stream_confirm_dialog.is-open {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 100000 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    padding: 8px !important;
+    background: rgba(3, 8, 14, .88) !important;
+    box-sizing: border-box !important;
+  }
+
+  body > #stream_confirm_dialog.is-open > .stream-confirm-card {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    width: min(100%, 260px) !important;
+    max-width: 260px !important;
+    min-width: 0 !important;
+    max-height: calc(100dvh - 16px) !important;
+    overflow: hidden !important;
+    padding: 12px 13px !important;
+    border-radius: 16px !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-card .settings-header {
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-heading {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    width: 100% !important;
+    text-align: center !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-icon,
+  body > #stream_confirm_dialog.is-open .stream-confirm-heading p {
+    display: none !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-heading > div {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-header h2 {
+    margin: 0 !important;
+    font-size: 14px !important;
+    line-height: 1.25 !important;
+    text-align: center !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-message {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical !important;
+    -webkit-line-clamp: 2 !important;
+    line-clamp: 2 !important;
+    max-height: 2.8em !important;
+    margin: 7px 0 0 !important;
+    overflow: hidden !important;
+    color: #b7c8d8 !important;
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+    text-align: center !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-card .settings-footer {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: nowrap !important;
+    gap: 18px !important;
+    width: 100% !important;
+    margin: 11px 0 0 !important;
+    padding: 0 !important;
+    /* Let the popup card surface show through; do not paint a second blue strip. */
+    background: transparent !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-footer-spacer {
+    display: none !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-footer button {
+    display: inline-flex !important;
+    flex: 0 0 54px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 54px !important;
+    min-width: 54px !important;
+    max-width: 54px !important;
+    height: 54px !important;
+    min-height: 54px !important;
+    max-height: 54px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    font-size: 0 !important;
+    line-height: 1 !important;
+    box-shadow: 0 5px 15px rgba(0,0,0,.24) !important;
+    touch-action: manipulation !important;
+  }
+
+  /* The action buttons remain distinct: X is red, check is green.
+     Only their shared footer wrapper is transparent and inherits the popup card surface. */
+  body > #stream_confirm_dialog.is-open #stream_confirm_cancel {
+    border: 1px solid rgba(248,113,113,.58) !important;
+    color: #fecaca !important;
+    background: linear-gradient(180deg,#54232d,#351720) !important;
+  }
+
+  body > #stream_confirm_dialog.is-open #stream_confirm_accept {
+    border: 1px solid rgba(74,222,128,.5) !important;
+    color: #dcfce7 !important;
+    background: linear-gradient(180deg,#176b43,#104b32) !important;
+  }
+
+  body > #stream_confirm_dialog.is-open #stream_confirm_accept.stream-confirm-danger {
+    border-color: rgba(248,113,113,.65) !important;
+    color: #fff1f2 !important;
+    background: linear-gradient(180deg,#c74450,#8f2635) !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-action-icon {
+    display: block !important;
+    width: 25px !important;
+    height: 25px !important;
+    flex: 0 0 25px !important;
+    fill: none !important;
+    stroke: currentColor !important;
+    stroke-width: 2.4 !important;
+    stroke-linecap: round !important;
+    stroke-linejoin: round !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-action-label {
+    display: none !important;
+  }
+}
+
+@media (max-width: 210px) and (max-height: 480px) {
+  body > .container > .card > .editor-controls .editor-safety-controls {
+    flex-direction: column !important;
+    gap: 8px !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop,
+  body > .container > .card > .editor-controls #ext_software_resume {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: 180px !important;
+    min-height: 56px !important;
+  }
+}
+
+
+/* Keep quick-access scrolling functional without drawing a scrollbar.
+   Touch, wheel, trackpad and keyboard scrolling continue to work normally. */
+.workspace-main > .left-toolbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+.workspace-main > .left-toolbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Compact vertical quick-access rails must clip and scroll their children.
+   This applies to touch tablets as well as desktops; the horizontal short-height
+   desktop layout below keeps its intentional left-to-right scroll direction. */
+@media (min-width: 721px) {
+  .workspace-main > .left-toolbar {
+    box-sizing: border-box !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain !important;
+    scrollbar-width: none !important;
+  }
+  .workspace-main > .left-toolbar > * {
+    flex-shrink: 0 !important;
+  }
+}
+@media (min-width: 721px) and (max-height: 680px) and (hover: hover) {
+  .workspace-main > .left-toolbar {
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain !important;
+  }
+}
+@media (max-width: 720px) and (orientation: landscape) and (max-height: 820px) {
+  .workspace-main > .left-toolbar {
+    box-sizing: border-box !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .workspace-main > .left-toolbar > * {
+    flex-shrink: 0 !important;
+  }
+}
+
+/* Confirmation controls use labels on ordinary screens and icon-only touch targets
+   on compact watch displays. The buttons retain their accessible text labels. */
+.stream-confirm-action-icon {
+  display: none !important;
+}
+
+/* Final override: earlier responsive rules deliberately style this rail as thin.
+   The quick-access rail must remain scrollable but never render a visible scrollbar. */
+body .container .workspace-main > .left-toolbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+body .container .workspace-main > .left-toolbar::-webkit-scrollbar,
+body .container .workspace-main > .left-toolbar::-webkit-scrollbar-thumb,
+body .container .workspace-main > .left-toolbar::-webkit-scrollbar-track {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+}
+
+/* Mobile action row: remove the desktop separator rails from both control groups.
+   The right group is layered across the toolbar to center STOP/RESUME; it must
+   stay transparent so it cannot paint a panel strip behind the hamburger. */
+@media (max-width: 720px) {
+  body .container .editor-controls > .editor-controls-right {
+    border: 0 !important;
+    border-left: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body .container .editor-controls .editor-safety-controls {
+    border: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}

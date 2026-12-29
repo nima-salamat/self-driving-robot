@@ -21,9 +21,19 @@ class CameraFrameHealthTests(unittest.TestCase):
         frame = rng.integers(0, 4, size=(240, 320, 3), dtype=np.uint8)
         self.assertTrue(is_camera_frame_obscured(frame))
 
-    def test_visible_image_is_not_treated_as_occluded(self):
+    def test_structured_image_is_not_treated_as_occluded(self):
         frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        frame[::8, :, :] = 64
+        frame[:, ::8, :] = 48
         self.assertFalse(is_camera_frame_obscured(frame))
+
+    def test_uniform_gray_frame_is_treated_as_low_information(self):
+        frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        self.assertTrue(is_camera_frame_obscured(frame))
+
+    def test_uniform_bright_frame_is_treated_as_low_information(self):
+        frame = np.full((240, 320, 3), 245, dtype=np.uint8)
+        self.assertTrue(is_camera_frame_obscured(frame))
 
     def test_dark_scene_with_bright_structure_is_not_treated_as_occluded(self):
         frame = np.zeros((240, 320, 3), dtype=np.uint8)

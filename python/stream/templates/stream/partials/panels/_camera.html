@@ -1,4 +1,4 @@
-<details class="dock-panel" id="ext_camera_panel"><summary class="dock-summary"><span>Camera & Processing Rate</span><span class="dock-chevron" aria-hidden="true">⌄</span></summary><div class="dock-content">
+<details class="dock-panel" id="ext_camera_panel"><summary class="dock-summary"><span class="dock-title">{{ icon('camera') }}<span>Camera & Processing Rate</span></span><span class="dock-chevron" aria-hidden="true">{{ icon('chevron-down', 'ui-icon dock-chevron-icon') }}</span></summary><div class="dock-content">
       <div class="section-title">Processing Rate Limit</div><div class="small-muted">Changes and saves the desired vision-processing cycle rate. This is not the physical camera sensor FPS.</div>
       <div class="form-row"><label class="label" for="ext_target_fps">Target processing FPS</label><input type="number" id="ext_target_fps" min="1" max="60" step="1" value="30" class="counter"></div><div class="form-row"><button type="button" class="btn" id="ext_apply_fps">Apply FPS Limit</button><span class="small-muted" id="ext_fps_status">Loading…</span></div>
       <div class="section-title" style="margin-top:12px">Camera Runtime Controls</div><div class="small-muted" id="ext_camera_support">Checking camera capabilities…</div>
@@ -25,7 +25,7 @@
       <p class="small-muted">Selecting or enabling/disabling calibration updates the active mode JSON and switches the profile on the live capture worker when available. If the camera is not exposed to Stream, restart the mode to apply it.</p>
 
       <div class="section-title" style="margin-top:14px">Frame Text Overlay</div>
-      <p class="small-muted">Choose which diagnostics are written over the camera frame. These choices are saved per mode in the Stream UI settings; they do not affect robot control or the lane detector's geometry overlays.</p>
+      <p class="small-muted">Choose which text and traffic-sign candidate annotations appear in Stream Debug. These choices are saved per mode; hiding a label never changes inference, sign acceptance or robot control. Lane geometry overlays keep their separate controls.</p>
       <div class="frame-overlay-field-grid">
         <label><input type="checkbox" id="ext_overlay_fps" {% if ui.get('frame_overlay', {}).get('fps', true) %}checked{% endif %}> Processing FPS</label>
         <label><input type="checkbox" id="ext_overlay_realfps" {% if ui.get('frame_overlay', {}).get('realfps', false) %}checked{% endif %}> Camera / Real FPS</label>
@@ -43,6 +43,7 @@
         <label><input type="checkbox" id="ext_overlay_obstacle" {% if ui.get('frame_overlay', {}).get('obstacle', false) %}checked{% endif %}> Obstacle planner</label>
         <label><input type="checkbox" id="ext_overlay_servo_guide" {% if ui.get('frame_overlay', {}).get('servo_guide', true) %}checked{% endif %}> Servo direction guide</label>
         <label><input type="checkbox" id="ext_overlay_candidate_labels" {% if ui.get('frame_overlay', {}).get('candidate_labels', true) %}checked{% endif %}> Lane candidate labels</label>
+        <label><input type="checkbox" id="ext_overlay_hide_reject_error" {% if ui.get('frame_overlay', {}).get('hide_reject_error', false) %}checked{% endif %}> Hide REJECT / ERROR sign candidates in Debug</label>
       </div>
-      <div class="form-row"><button type="button" class="btn" id="ext_overlay_apply" {% if not stream_control %}disabled{% endif %}>Apply Frame Overlay</button><span id="ext_overlay_status" class="small-muted" role="status" aria-live="polite">Saved per mode.</span></div>
+      <div class="form-row"><button type="button" class="btn" id="ext_overlay_apply">Apply Frame Overlay</button><span id="ext_overlay_status" class="small-muted" role="status" aria-live="polite">Saved per mode.</span></div>
     </div></details>

@@ -73,7 +73,15 @@ class ArduinoHeartbeatTests(unittest.TestCase):
     class FakeSerial:
         def __init__(self):
             self.is_open = True
+            self.in_waiting = 0
             self.writes = []
+
+        def read(self, size=1):
+            # The Arduino reader runs concurrently with command writes. An
+            # idle fake transport must implement the same nonblocking read
+            # surface as pyserial instead of intermittently raising
+            # AttributeError and disconnecting the test connection.
+            return b""
 
         def write(self, data):
             self.writes.append(data)

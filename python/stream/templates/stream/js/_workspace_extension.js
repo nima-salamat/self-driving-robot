@@ -8,7 +8,79 @@ function installExtension(){
   if($('ext_export_annotations'))$('ext_export_annotations').onclick=function(){downloadText(JSON.stringify(extAnnotations,null,2),'roboy-annotations.json','application/json');};
   $('ext_grid').addEventListener('change',function(){if(this.checked){if(gridMode==='off')gridMode=lastVisibleGridMode;extGrid=gridMode!=='off';}else{if(gridMode==='grid'||gridMode==='dots')lastVisibleGridMode=gridMode;gridMode='off';extGrid=false;}renderWorkspaceCanvas();scheduleWorkspaceSave();});
   $('roi_settings_open').addEventListener('click',openEditorSettings);$('roi_settings_close').addEventListener('click',()=>closeEditorSettings(true));$('roi_settings_cancel').addEventListener('click',()=>closeEditorSettings(true));
-  $('roi_settings_apply').addEventListener('click',async()=>{const qualityInput=$('roi_setting_jpeg_quality');const requestedQuality=qualityInput?Number(qualityInput.value):streamJpegQuality;try{if(requestedQuality!==streamJpegQuality||streamQualityDraftDirty){if(!STREAM_CONTROL_ALLOWED)throw new Error('Stream controls are disabled; JPEG quality was not changed.');const response=await nativeFetch('/api/stream/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quality:requestedQuality})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||('HTTP '+response.status));streamJpegQuality=Number(data.quality);}previewEditorSettings();scheduleWorkspaceSave();closeEditorSettings(false);showToast('Editor settings applied'+(requestedQuality!==85?' · JPEG quality '+streamJpegQuality:''));}catch(error){showToast('Could not apply JPEG quality: '+(error&&error.message?error.message:'request failed'));}});$('roi_settings_reset').addEventListener('click',resetEditorSettingsDraft);
+  const settingsApplyButton=$('roi_settings_apply');
+  settingsApplyButton.addEventListener('click',async function(){
+    if(settingsApplyButton.disabled)return;
+    const before=settingsBeforeOpen||currentEditorSettings();
+    const previousQuality=streamJpegQuality;
+    const qualityInput=$('roi_setting_jpeg_quality');
+    const requestedQuality=qualityInput?Number(qualityInput.value):previousQuality;
+    const requestedFps=Number($('roi_setting_stream_fps').value);
+    const saveStatus=$('roi_settings_save_status');
+    if(!Number.isFinite(requestedFps)||requestedFps<1||requestedFps>8.3){
+      if(saveStatus)saveStatus.textContent='Display FPS must be between 1.0 and 8.3.';
+      showToast('Display FPS must be between 1.0 and 8.3.');
+      return;
+    }
+    if(!Number.isInteger(requestedQuality)||requestedQuality<30||requestedQuality>100){
+      if(saveStatus)saveStatus.textContent='JPEG quality must be an integer from 30 to 100.';
+      showToast('JPEG quality must be an integer from 30 to 100.');
+      return;
+    }
+    const originalLabel=settingsApplyButton.textContent;
+    let qualityPersisted=false;
+    settingsApplyButton.disabled=true;
+    settingsApplyButton.textContent='Saving…';
+    if(saveStatus)saveStatus.textContent='Applying display settings and saving this workspace…';
+    try{
+      previewEditorSettings();
+      if(requestedQuality!==previousQuality||streamQualityDraftDirty){
+        const response=await nativeFetch('/api/stream/quality',{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({quality:requestedQuality})
+        });
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok||data.success!==true)throw new Error(data.message||('HTTP '+response.status));
+        streamJpegQuality=Number(data.quality);
+        qualityPersisted=true;
+      }
+      await persistWorkspaceImmediately();
+      closeEditorSettings(false);
+      showToast('Editor settings saved · '+streamFps.toFixed(1)+' FPS · JPEG '+streamJpegQuality);
+    }catch(error){
+      if(qualityPersisted){
+        try{
+          const rollback=await nativeFetch('/api/stream/quality',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({quality:previousQuality})
+          });
+          const rollbackData=await rollback.json().catch(()=>({}));
+          if(rollback.ok&&rollbackData.success===true)streamJpegQuality=Number(rollbackData.quality);
+          else if(typeof recordApiEvent==='function')recordApiEvent('error','Could not roll back JPEG quality after workspace save failed.');
+        }catch(rollbackError){
+          if(typeof recordApiEvent==='function')recordApiEvent('error','Could not roll back JPEG quality: '+rollbackError.message);
+        }
+      }
+      applyEditorSettings(before);
+      syncSettingsFormControls(before);
+      if(qualityInput)qualityInput.value=String(streamJpegQuality);
+      const qualityValue=$('roi_setting_jpeg_quality_value');
+      if(qualityValue)qualityValue.textContent=streamJpegQuality+' / 100';
+      streamQualityDraftDirty=false;
+      if(qualityPersisted){
+        try{await persistWorkspaceImmediately();}
+        catch(rollbackError){if(typeof recordApiEvent==='function')recordApiEvent('error','Could not restore prior workspace settings: '+rollbackError.message);}
+      }
+      if(saveStatus)saveStatus.textContent='Save failed: '+(error&&error.message?error.message:'request failed');
+      showToast('Could not save editor settings: '+(error&&error.message?error.message:'request failed'));
+    }finally{
+      settingsApplyButton.disabled=false;
+      settingsApplyButton.textContent=originalLabel;
+    }
+  });
+  $('roi_settings_reset').addEventListener('click',resetEditorSettingsDraft);
   const settingsModalElement=$('roi_settings_dialog');settingsModalElement.addEventListener('click',e=>{if(e.target===settingsModalElement)closeEditorSettings(true);});settingsModalElement.querySelectorAll('input,select').forEach(el=>['input','change'].forEach(evt=>el.addEventListener(evt,previewEditorSettings)));
   const jpegQualityInput=$('roi_setting_jpeg_quality');
   if(jpegQualityInput)jpegQualityInput.addEventListener('input',function(){streamQualityDraftDirty=true;const label=$('roi_setting_jpeg_quality_value');if(label)label.textContent=this.value+' / 100';});
@@ -56,8 +128,8 @@ function installExtension(){
     if(typeof window.openStreamCommandTerminal==='function')window.openStreamCommandTerminal();
     else showToast('Command terminal is unavailable.');
   };
-  $('ext_crosswalk_hardcode_open').onclick=function(){openManeuverConfigDialog();};
-  $('ext_apply_hardcode_speed_legacy').onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
+  const maneuverOpener=$('ext_crosswalk_hardcode_open');if(maneuverOpener)maneuverOpener.onclick=function(){openManeuverConfigDialog();};
+  const legacyHardcodeApply=$('ext_apply_hardcode_speed_legacy');if(legacyHardcodeApply)legacyHardcodeApply.onclick=function(){applyMotionHardcodeSpeedSettings('ext_motion_hardcode_speed_legacy','ext_motion_hardcode_speed_legacy_status').catch(function(error){showToast('Could not apply HARDCODE_SPEED: '+error.message);const status=$('ext_motion_hardcode_speed_legacy_status');if(status)status.textContent=error.message;});};
   const hardcodeSpeedInput=$('maneuver_hardcode_speed');
   if(hardcodeSpeedInput)hardcodeSpeedInput.addEventListener('input',function(){
     const value=Number(this.value);
@@ -100,7 +172,7 @@ function installExtension(){
   $('ext_stream_exit_dialog').addEventListener('click',function(e){if(e.target===this)closeStreamExitDialog();});
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&$('ext_stream_exit_dialog').classList.contains('is-open')){e.preventDefault();e.stopImmediatePropagation();closeStreamExitDialog();}});
   $('active_tool_cancel').onclick=exitActiveTools;
-  $('ext_encoder_reset').onclick=async function(){if(!confirm('Reset only the displayed odometry origin? Hardware counters will not be reset.'))return;const r=await nativeFetch('/api/encoder-map/reset-origin',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));showToast('Displayed odometry origin reset');};
+  $('ext_encoder_reset').onclick=async function(){if(!await window.StreamUI.confirm({title:'Reset odometry display origin?',message:'Only the displayed origin will be reset. The Arduino hardware counters and physical odometry are not changed.',confirmLabel:'Reset origin',tone:'warning'}))return;const r=await nativeFetch('/api/encoder-map/reset-origin',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));showToast('Displayed odometry origin reset');};
   $('ext_frame_compare_close').onclick=function(){$('ext_frame_compare').style.display='none';};
   $('ext_frame_compare').addEventListener('click',function(e){if(e.target===this)this.style.display='none';});
   $('ext_command_palette').addEventListener('click',function(e){if(e.target===this)closeCommandPalette();});buildCommandPalette();installCommandTerminal();initializeResize();initializeConsoleResize();installWorkspaceKeyboardShortcuts();enableReadOnlyState();
@@ -146,6 +218,9 @@ function installExtension(){
   window.addEventListener('resize',drawPrecisionOverlay);
 }
 async function initializeExtension(){
+  /* The toolbar is part of the core workspace chrome; it must not wait for
+     the optional extended-config API to resolve before becoming responsive. */
+  initializeEditorToolbarResponsive();
   try{currentConfig=await readConfig();if(currentConfig.ui&&currentConfig.ui.opacity)ui.opacity=currentConfig.ui.opacity;}catch(err){if(typeof recordApiEvent==='function')recordApiEvent('warn','Extended config API unavailable: '+err.message);}
   syncLayerControls();syncLegacyLayerControls();installExtension();refreshAnnotationList();drawPrecisionOverlay();
   if(extensionPollingEnabled){

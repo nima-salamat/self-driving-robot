@@ -237,6 +237,15 @@ class StreamRuntimeMixin:
         enabled = body.get("enabled", active_enabled)
         if not isinstance(enabled, bool):
             return jsonify(success=False, message="enabled must be boolean"), 400
+        # Selecting a calibration changes the image geometry consumed by lane
+        # perception and steering. Upload/validation is harmless while moving,
+        # but activating a new calibration is a STOP-only maintenance action.
+        if run_level != "STOP":
+            return jsonify(
+                success=False,
+                message="Camera calibration can only be selected or activated while RUN_LVL=STOP.",
+                run_level=run_level,
+            ), 409
 
         try:
             path = calibration_path_from_reference(reference, require_exists=True)
@@ -365,9 +374,22 @@ class StreamRuntimeMixin:
                         raise ValueError(f"{key} must be between the camera-supported limits {float(lower):g} and {float(upper):g}")
                     controls[key] = int(round(number)) if key == "ExposureTime" else number
             before = self._full_config_snapshot()
-            previous_controls = dict(getattr(camera, "_dashboard_image_controls", {}))
+            default_controls = {
+                "ExposureTime": 10000,
+                "AnalogueGain": 6.0,
+                "AeEnable": False,
+                "AwbEnable": False,
+            }
+            raw_previous_controls = getattr(camera, "_dashboard_image_controls", default_controls)
+            if not isinstance(raw_previous_controls, dict):
+                raw_previous_controls = default_controls
+            previous_controls = {
+                key: value for key, value in raw_previous_controls.items()
+                if key in allowed and key in supported
+            }
+            controls_attempted = True
             camera.picam.set_controls(controls)
-            current = dict(getattr(camera, "_dashboard_image_controls", {}))
+            current = dict(raw_previous_controls)
             current.update(controls)
             if current.get("AeEnable") is True:
                 current.pop("ExposureTime", None)
@@ -386,10 +408,22 @@ class StreamRuntimeMixin:
             logger.info("Dashboard applied camera controls: %s", ", ".join(sorted(controls)))
             return jsonify(success=True, camera=self._camera_settings_snapshot(camera))
         except (TypeError, ValueError) as exc:
+            if locals().get("controls_attempted", False):
+                try:
+                    camera.picam.set_controls(previous_controls)
+                    setattr(camera, "_dashboard_image_controls", previous_controls)
+                except Exception:
+                    logger.exception("Could not roll back Picamera2 controls after a rejected update")
             return jsonify(success=False, message=str(exc)), 400
         except Exception:
+            if locals().get("controls_attempted", False):
+                try:
+                    camera.picam.set_controls(previous_controls)
+                    setattr(camera, "_dashboard_image_controls", previous_controls)
+                except Exception:
+                    logger.exception("Could not roll back Picamera2 controls after an unexpected failure")
             logger.exception("Failed to apply runtime Picamera2 controls")
-            return jsonify(success=False, message="camera rejected these controls"), 502
+            return jsonify(success=False, message="camera rejected these controls; previous controls were restored where possible"), 502
 
     @_config_transaction
     def processing_rate_api(self):
@@ -402,24 +436,61 @@ class StreamRuntimeMixin:
             return self._control_denied()
         if rate is None or not callable(getattr(rate, "set_target_fps", None)):
             return jsonify(success=False, message="the active runtime does not expose live processing-rate control"), 409
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or "target_fps" not in body:
+            return jsonify(success=False, message="request body must contain target_fps"), 400
         try:
             fps = float(body.get("target_fps"))
             if not math.isfinite(fps) or not 1.0 <= fps <= 60.0:
                 raise ValueError("target_fps must be between 1 and 60")
-            before = self._full_config_snapshot()
-            old_fps = float(rate.target_fps)
+        except (TypeError, ValueError, OverflowError) as exc:
+            return jsonify(success=False, message=str(exc)), 400
+
+        before = self._full_config_snapshot()
+        old_fps = float(getattr(rate, "target_fps", getattr(self.config, "TARGET_PROCESSING_FPS", fps)))
+        update_attempted = False
+
+        def restore_previous_rate():
+            if not update_attempted:
+                return
+            try:
+                rate.set_target_fps(old_fps)
+            except Exception:
+                logger.exception("Could not restore the previous processing-rate target")
+            setattr(self.config, "TARGET_PROCESSING_FPS", old_fps)
+
+        try:
+            update_attempted = True
             rate.set_target_fps(fps)
             setattr(self.config, "TARGET_PROCESSING_FPS", fps)
             if not self.save_conf_to_json():
-                rate.set_target_fps(old_fps)
-                setattr(self.config, "TARGET_PROCESSING_FPS", old_fps)
-                return jsonify(success=False, message="could not persist processing-rate change; previous rate restored"), 500
+                restore_previous_rate()
+                return jsonify(success=False, persisted=False,
+                               message="could not persist processing-rate change; previous rate restored"), 500
             self._record_config_history("before processing rate update", before)
             self._record_config_history("processing rate updated")
-            return jsonify(success=True, persisted=True, target_fps=rate.target_fps, diagnostics=rate.snapshot())
-        except (TypeError, ValueError) as exc:
-            return jsonify(success=False, message=str(exc)), 400
+            try:
+                diagnostics = rate.snapshot() if callable(getattr(rate, "snapshot", None)) else None
+            except Exception:
+                logger.exception("Processing-rate diagnostics could not be collected after a successful update")
+                diagnostics = None
+            return jsonify(
+                success=True,
+                persisted=True,
+                target_fps=getattr(rate, "target_fps", fps),
+                diagnostics=diagnostics,
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            restore_previous_rate()
+            return jsonify(success=False, persisted=False, message=str(exc)), 400
+        except Exception:
+            restore_previous_rate()
+            logger.exception("Failed to apply or persist processing-rate change")
+            return jsonify(
+                success=False,
+                persisted=False,
+                message="processing-rate change failed; previous rate restored where possible",
+            ), 502
 
     def safety_api(self):
         if request.method == "GET":
@@ -438,8 +509,17 @@ class StreamRuntimeMixin:
                 getattr(robot, "_firmware_safety_recovery_pending", False)
             ) if robot is not None else False
             firmware_operator_ack_required = bool(firmware_faults) or firmware_recovery_pending
+            motion_status = getattr(
+                self.config, "firmware_motion_status", None
+            )
+            if motion_status is None and robot is not None:
+                motion_status = getattr(
+                    getattr(robot, "runtime_config", None),
+                    "firmware_motion_status", None,
+                )
             return jsonify(
                 controls_enabled=self._control_allowed(),
+                arduino_motion_status=motion_status,
                 run_level=level,
                 software_stop_active=level == "STOP",
                 obstacle_state=obstacle_state,
@@ -987,6 +1067,115 @@ class StreamRuntimeMixin:
             }
         return jsonify(payload)
 
+    def middleware_graph(self):
+        """Return a bounded, read-only view of the process-local middleware."""
+        context = getattr(self.config, "middleware_context", None)
+        if context is None or bool(getattr(context, "closed", False)):
+            return jsonify(available=False, state="unavailable")
+        try:
+            graph = context.graph()
+            nodes = graph.get("nodes", ())
+            supervisor = graph.get("supervisor", {})
+            journal = graph.get("journal", ())
+            journal_events = context.journal.tail(limit=64)
+            journal_payload = [
+                {
+                    "sequence": event.sequence,
+                    "timestamp_ns": event.timestamp_ns,
+                    "event_type": event.event_type,
+                    "node": event.node,
+                    "topic": event.topic,
+                    "schema": event.schema,
+                    "schema_version": event.schema_version,
+                    "source_sequence": event.source_sequence,
+                    "config_version": event.config_version,
+                    "trace_id": event.trace_id,
+                    "details": dict(event.details),
+                }
+                for event in journal_events
+            ]
+            robot = getattr(self.config, "runtime_robot", None)
+            pipeline = getattr(robot, "_perception_middleware", None)
+            pipeline_snapshot = (
+                pipeline.graph()
+                if pipeline is not None and callable(getattr(pipeline, "graph", None))
+                else {}
+            )
+            latest_telemetry = (
+                pipeline.latest_hardware_telemetry()
+                if pipeline is not None
+                and callable(getattr(pipeline, "latest_hardware_telemetry", None))
+                else None
+            )
+            hardware_telemetry = None
+            if latest_telemetry is not None:
+                now_ns = context.clock.now_ns()
+                telemetry_timestamp_ns = latest_telemetry.header.timestamp_ns
+                telemetry_age_ns = (
+                    now_ns - telemetry_timestamp_ns
+                    if telemetry_timestamp_ns <= now_ns else None
+                )
+                hardware_telemetry = {
+                    "sequence": latest_telemetry.header.sequence,
+                    "timestamp_ns": telemetry_timestamp_ns,
+                    "age_ms": (
+                        telemetry_age_ns / 1_000_000
+                        if telemetry_age_ns is not None else None
+                    ),
+                    "fresh": (
+                        telemetry_age_ns is not None
+                        and telemetry_age_ns <= 500_000_000
+                    ),
+                    "received_at_ns": latest_telemetry.received_at_ns,
+                    "parsed_status": (
+                        dict(latest_telemetry.parsed_status)
+                        if latest_telemetry.parsed_status is not None else None
+                    ),
+                }
+            return jsonify(
+                available=True,
+                hardware_telemetry=hardware_telemetry,
+                nodes=nodes,
+                active_nodes=tuple(
+                    node.get("fully_qualified_name")
+                    for node in nodes if node.get("state") == "active"
+                ),
+                topics=graph.get("topics", {}),
+                services=graph.get("services", {}),
+                actions=graph.get("actions", {}),
+                runner=graph.get("runner", {}),
+                world_state=graph.get("state", {
+                    "version": 0,
+                    "key_count": 0,
+                    "values": {},
+                }),
+                supervisor={
+                    "started": bool(supervisor.get("started", False)),
+                    "nodes": supervisor.get("nodes", {}),
+                    "faults": supervisor.get("faults", ()),
+                    "faults_dropped": supervisor.get("faults_dropped", 0),
+                },
+                metrics=graph.get("metrics", {}),
+                schemas=graph.get("schemas", ()),
+                runtime_options=pipeline_snapshot.get("options", {}),
+                pipeline=pipeline_snapshot.get("pipeline", {}),
+                input_health=pipeline_snapshot.get("input_health", {}),
+                trace=graph.get("trace", {}),
+                transforms={
+                    "frames": graph.get("transform_frames", ()),
+                    "edges": graph.get("transforms", ()),
+                },
+                journal={
+                    "entries_in_snapshot": len(journal_events),
+                    "latest_sequence": context.journal.latest_sequence,
+                    "dropped": graph.get("journal_dropped", 0),
+                    "events": journal_payload,
+                },
+            )
+        except Exception:
+            logger.exception("Could not snapshot middleware diagnostics")
+            return jsonify(available=False, state="snapshot_error"), 503
+
     def arduino_output(self):
         without_arduino = bool(getattr(self.config, "WITHOUT_ARDUINO", False))
         automatic_commands_enabled = bool(
@@ -1047,8 +1236,24 @@ class StreamRuntimeMixin:
             reason = getattr(controller, "motion_inhibit_reason", None)
             suffix = f" ({reason})" if reason else ""
             return "The controller motion-inhibit gate is active" + suffix + "."
+        if bool(getattr(controller, "_motion_release_required", False)):
+            return "The controller requires a confirmed motion-release handshake."
 
         robot = getattr(self.config, "runtime_robot", None)
+        if bool(getattr(robot, "_crosswalk_stop_pending", False)):
+            return "A crosswalk STOP is pending confirmation."
+        if bool(getattr(robot, "_crosswalk_hardcode_failed", False)):
+            return "The crosswalk maneuver failed and requires operator recovery."
+        if bool(getattr(robot, "_crosswalk_hardcode_sent", False)):
+            return "A crosswalk pulse sequence owns the actuators."
+        try:
+            crosswalk_hold_active = float(
+                getattr(robot, "crosswalk_time_start", 0) or 0
+            ) > 0
+        except (TypeError, ValueError, OverflowError):
+            crosswalk_hold_active = True
+        if crosswalk_hold_active:
+            return "The robot is in a crosswalk hold."
         if bool(getattr(robot, "_mcu_stop_latched", False)):
             return "The mode STOP latch is active."
         hold = getattr(robot, "stop_hold", None)
@@ -1057,6 +1262,24 @@ class StreamRuntimeMixin:
         gate = getattr(robot, "race_start_gate", None)
         if gate is not None and not bool(getattr(robot, "_race_start_gate_motion_released", False)):
             return "The Race start gate has not released motion."
+
+        # The raw terminal is not a firmware recovery interface. Any MCU latch
+        # must be cleared through the explicit, operator-confirmed Resume flow.
+        connection = getattr(controller, "connection", None)
+        if connection is None:
+            connection = getattr(self.config, "arduino_connection", None)
+        fault_snapshot = getattr(connection, "firmware_faults_snapshot", None)
+        if callable(fault_snapshot):
+            try:
+                firmware_faults = list(fault_snapshot() or ())
+            except Exception:
+                return "Unable to verify MCU safety latches; manual motion is blocked."
+            if firmware_faults:
+                details = ", ".join(sorted(str(item) for item in firmware_faults))
+                return (
+                    "An MCU firmware safety latch requires explicit recovery "
+                    f"through the dashboard Resume flow ({details})."
+                )
         return None
 
     def _manual_arduino_command_is_safe_while_stopped(self, command):
@@ -1072,7 +1295,9 @@ class StreamRuntimeMixin:
             "stop",
             "status",
             "heartbeat",
-            "motor 0",
+            "motor 0",  # legacy neutral command
+            "pwm 0",     # canonical neutral PWM command
+            "rpm",       # read-only wheel telemetry request
             "lane manual",
             "lane stop",
             "save",
@@ -1168,7 +1393,7 @@ class StreamRuntimeMixin:
                     stop_reason
                     + " This command can move the robot or release a safety latch, so it was not sent. "
                     + "While stopped, diagnostics and non-motion maintenance commands are allowed "
-                    + "(status, heartbeat, stop, lane manual/stop, set left/right, save, encoder telemetry, LEDs)."
+                    + "(status, heartbeat, stop, pwm 0, rpm, lane manual/stop, set left/right, save, encoder telemetry, LEDs)."
                 ),
                 delivery_status="not_sent",
                 safety_blocked=True,
@@ -1201,6 +1426,229 @@ class StreamRuntimeMixin:
                 getattr(self.config, "SEND_AUTOMATIC_ARDUINO_COMMANDS", True)
             ),
         )
+
+    @staticmethod
+    def _execution_child_snapshot(worker):
+        if worker is None:
+            return None
+        alive = None
+        try:
+            checker = getattr(worker, "is_alive", None)
+            if callable(checker):
+                alive = bool(checker())
+        except Exception:
+            alive = None
+        is_process = hasattr(worker, "pid")
+        return {
+            "kind": "process" if is_process else "thread",
+            "alive": alive,
+            "pid": getattr(worker, "pid", None) if is_process else None,
+            "name": str(getattr(worker, "name", "") or "")[:100] or None,
+            "ident": getattr(worker, "ident", None) if not is_process else None,
+        }
+
+    def _execution_worker_snapshot(self, component, backend):
+        robot = getattr(self.config, "runtime_robot", None)
+        if robot is None:
+            return {"backend": backend, "state": "unavailable", "available": False}
+
+        if component == "camera_capture":
+            camera = getattr(robot, "camera", None)
+            if camera is None:
+                camera = getattr(self.config, "camera", None)
+            if camera is None:
+                return {
+                    "backend": backend,
+                    "state": "not_started",
+                    "available": False,
+                    "owner": "mode-main" if backend == "in-process" else "camera-child",
+                }
+
+            if backend == "process":
+                shared = getattr(camera, "_shared_capture", None)
+                process = getattr(shared, "_process", None) if shared is not None else None
+                child = self._execution_child_snapshot(process)
+                if child is None:
+                    return {
+                        "backend": backend,
+                        "state": "not_attached",
+                        "available": False,
+                        "owner": "camera-child",
+                    }
+                state = "running" if child["alive"] is True else (
+                    "stopped" if child["alive"] is False else "unknown"
+                )
+                return {
+                    "backend": backend,
+                    "state": state,
+                    "available": child["alive"] is not False,
+                    "owner": "camera-child",
+                    "worker": child,
+                }
+
+            initialized = bool(getattr(camera, "camera_initialized", False))
+            return {
+                "backend": backend,
+                "state": "running" if initialized else "not_initialized",
+                "available": initialized,
+                "owner": "mode-main",
+                "frame_sequence": getattr(camera, "frame_sequence", None),
+                "measured_fps": getattr(camera, "measured_frame_rate", None),
+            }
+
+        enabled = bool(getattr(self.config, "WITH_SIGN", False))
+        if not enabled:
+            return {
+                "backend": backend,
+                "state": "disabled",
+                "available": False,
+                "reason": "traffic-sign detection is disabled in the active mode configuration",
+            }
+        worker = getattr(robot, "_sign_worker", None)
+        if worker is None:
+            worker = getattr(self.config, "sign_detector", None)
+        if worker is None:
+            return {
+                "backend": backend,
+                "state": "not_started",
+                "available": False,
+            }
+
+        details = {}
+        status_reader = getattr(worker, "status", None)
+        if callable(status_reader):
+            try:
+                raw_status = status_reader()
+                if isinstance(raw_status, dict):
+                    for key in (
+                        "worker_alive", "queue_depth", "submitted", "completed",
+                        "failures", "replaced", "dropped", "last_latency_ms",
+                        "last_result_age_s", "last_result_input_age_s",
+                        "inference_in_flight", "paused", "requests_enabled",
+                    ):
+                        value = raw_status.get(key)
+                        if isinstance(value, (str, bool, int, float)) or value is None:
+                            details[key] = value
+                    if raw_status.get("last_error"):
+                        details["last_error"] = str(raw_status["last_error"])[:300]
+            except Exception:
+                details["status_error"] = "worker status could not be read"
+
+        child_worker = getattr(worker, "_worker", None)
+        if child_worker is None:
+            child_worker = getattr(worker, "_process", None)
+        child = self._execution_child_snapshot(child_worker)
+        alive = details.get("worker_alive")
+        if alive is None and child is not None:
+            alive = child.get("alive")
+        state = "running" if alive is True else (
+            "stopped" if alive is False else "unknown"
+        )
+        return {
+            "backend": backend,
+            "state": state,
+            "available": alive is not False,
+            "owner": "sign-worker",
+            "worker": child,
+            "details": details,
+        }
+
+    def runtime_execution_api(self):
+        """Read or save the next-launch worker topology and report active health."""
+        from utils import runtime_execution as execution
+
+        if request.method == "POST":
+            if not self._control_allowed():
+                return self._control_denied()
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return jsonify(success=False, message="Request body must be a JSON object."), 400
+            try:
+                requested = execution.RuntimeExecutionConfig.from_mapping(payload)
+                requested.validate_for_mode(self._mode_slug())
+            except (TypeError, ValueError) as exc:
+                return jsonify(success=False, message=str(exc)), 400
+            try:
+                execution.save_runtime_execution_config(requested)
+            except (OSError, ValueError, TypeError):
+                logger.exception("Could not save runtime execution profile")
+                return jsonify(
+                    success=False,
+                    message="Runtime execution profile could not be saved.",
+                ), 500
+
+        try:
+            saved = execution.load_runtime_execution_config()
+            active = getattr(
+                self.config,
+                "RUNTIME_EXECUTION_CONFIG",
+                execution.RuntimeExecutionConfig(),
+            )
+            if not isinstance(active, execution.RuntimeExecutionConfig):
+                active = execution.RuntimeExecutionConfig()
+            mode = self._mode_slug()
+            capabilities = execution.build_execution_capabilities(
+                mode,
+                active,
+                middleware_executor=getattr(
+                    self.config, "MIDDLEWARE_EXECUTOR", "cooperative"
+                ),
+            )
+            workers = {
+                "camera_capture": self._execution_worker_snapshot(
+                    "camera_capture", active.camera_backend
+                ),
+                "sign_inference": self._execution_worker_snapshot(
+                    "sign_inference", active.sign_backend
+                ),
+            }
+            robot = getattr(self.config, "runtime_robot", None)
+            pipeline = (
+                getattr(robot, "_perception_middleware", None)
+                if robot is not None else None
+            )
+            registry = (
+                getattr(pipeline, "worker_registry", None)
+                if pipeline is not None else None
+            )
+            registry_reader = getattr(registry, "snapshot", None)
+            try:
+                worker_registry = (
+                    registry_reader()
+                    if callable(registry_reader)
+                    else {
+                        "schema_version": 1,
+                        "worker_count": 0,
+                        "workers": [],
+                    }
+                )
+            except Exception:
+                logger.exception("Could not read the worker lifecycle registry")
+                worker_registry = {
+                    "schema_version": 1,
+                    "worker_count": 0,
+                    "workers": [],
+                    "snapshot_error": "Worker lifecycle registry is unavailable.",
+                }
+            return jsonify(
+                success=True,
+                schema_version=execution.RUNTIME_EXECUTION_SCHEMA_VERSION,
+                mode=mode,
+                saved=saved.to_mapping(),
+                active=active.to_mapping(),
+                restart_required=saved != active,
+                capabilities=capabilities,
+                workers=workers,
+                worker_registry=worker_registry,
+                controls_enabled=self._control_allowed(),
+                apply_policy="next_start_only",
+            )
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not read runtime execution profile")
+            return jsonify(
+                success=False,
+                message="Runtime execution profile could not be read.",
+            ), 500
 
     def mode(self):
         mode = getattr(self.config, "MODE", "mode")
@@ -1247,6 +1695,8 @@ def register_runtime_routes(app, streamer):
     app.add_url_rule("/api/arduino-output", "arduino_output", streamer.arduino_output)
     app.add_url_rule("/api/arduino-command", "arduino_command_api", streamer.arduino_command_api, methods=["POST"])
     app.add_url_rule("/api/health", "health", streamer.health)
+    app.add_url_rule("/api/middleware/graph", "middleware_graph", streamer.middleware_graph)
+    app.add_url_rule("/api/runtime-execution", "runtime_execution_api", streamer.runtime_execution_api, methods=["GET", "POST"])
     app.add_url_rule("/api/logs", "server_logs", streamer.server_logs)
     app.add_url_rule("/api/traffic-lights", "traffic_lights_api", streamer.traffic_lights_api)
     app.add_url_rule("/api/race", "race_status_api", streamer.race_status_api)

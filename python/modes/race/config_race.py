@@ -4,13 +4,18 @@ from utils.camera_defaults import (
     CAM_HEIGHT,
     CAM_WIDTH,
     CAMERA_FALLBACK_TO_OPENCV,
+    CAMERA_FOURCC,
     CAMERA_MODE,
+    CAMERA_OPENCV_BACKEND,
+    OPENCV_NUM_THREADS,
     USBCAM_ADDR,
     resize_height,
     resize_width,
 )
 
 MODE = "race"
+# Wake the single-owner middleware executor on topic publication, avoiding poll latency.
+MIDDLEWARE_PROFILE = "low-latency"
 # Settings marked [JSON] below are overridden by race.json at startup when CHANGE_WITH_JSON=True.
 # --- Camera Defaults ---
 CAMERA_PITCH_DEG = -40 # camera angle in real world
@@ -111,6 +116,11 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 
 # --- Speed Config ---
 SPEED = 255  # [JSON] default Race lane-following motor PWM command (-255..255)
+REVERSE_BRAKING_ENABLED = False  # [JSON] opt-in counter-torque stop method; disabled by default
+RACE_LANE_SAFETY_STOP_ENABLED = True  # [JSON] strict lane-loss STOP and confirmed recovery; enabled by default
+RACE_LANE_SAFETY_DISABLED_SPEED_LIMIT = 80  # hard PWM cap when lane STOP is disabled for bench tests
+RACE_FRONT_SENSOR_GUARD_ENABLED = True  # [JSON] Race forward-motion ultrasonic interlock; retains historic guarded default
+MOTOR_COMMAND_REFRESH_INTERVAL = 0.0  # Send requested motor PWM on every Race control-loop iteration
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
 OBSTACLE_LANE_LEFT_SEQUENCE = "f 230 48 60 f 230 48 120"  # [JSON] left/pass sequence; preserves the previous 48-pulse default
@@ -126,12 +136,23 @@ STREAM = False
 ENCODER_MAP_ENABLED = False
 # Physical geometry and initial effective steering model for the encoder map.
 # 25 degrees is a tunable starting estimate, not a measured wheel angle.
-ENCODER_PULSE_DISTANCE_CM = 0.4
-ENCODER_WHEELBASE_CM = 25.0
+# Race has no assumed physical encoder calibration. Fill these from measurements
+# before enabling the encoder map or adaptive obstacle planner.
+ENCODER_PULSE_DISTANCE_CM = None
+ENCODER_WHEELBASE_CM = None
+ENCODER_ROAD_ANGLE_MIN_DEG = None  # Measured signed road-wheel angle at MIN_SERVO_ANGLE
+ENCODER_ROAD_ANGLE_MAX_DEG = None  # Measured signed road-wheel angle at MAX_SERVO_ANGLE
 ENCODER_MAX_WHEEL_ANGLE_DEG = 25.0
 
-CONFIDENCE_AWARE_ENABLED = False
-ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+CONFIDENCE_AWARE_ENABLED = False  # [JSON] enable the startup-created confidence-aware speed limiter
+CONFIDENCE_SLOW_THRESHOLD = 0.65  # [JSON] speed reduction confidence threshold
+CONFIDENCE_STOP_THRESHOLD = 0.30  # [JSON] confirmed stop confidence threshold
+ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False  # [JSON] Race host-adaptive obstacle planner; requires ODOM2-capable Arduino
+OBSTACLE_TRIGGER_DISTANCE_CM = 35.0  # [JSON] begin host obstacle assessment at this front range
+OBSTACLE_STOP_DISTANCE_CM = 4.0  # [JSON] MCU emergency stop threshold; not a measured stopping-distance guarantee
+OBSTACLE_LANE_WIDTH_CM = None  # [JSON] measured traversable lane width; required for adaptive planner
+OBSTACLE_ROBOT_WIDTH_CM = None  # [JSON] measured robot width; required for adaptive planner
+OBSTACLE_CLEARANCE_CM = None  # [JSON] required measured side clearance; required for adaptive planner
 debug_frames_list = [] # global stream frame variable
 
 # tack snapshot and video of camera
@@ -158,6 +179,8 @@ WITH_SIGN = True  # [JSON] enable traffic-sign detection; false disables this ma
 WITH_APRILTAG = not WITH_SIGN  # [JSON] enable AprilTag detection; do not enable with WITH_SIGN
 
 READ_SIGN_THRESHOLD = 18  # [JSON] loop iterations between sign-inference submissions; higher reduces inference frequency
+YOLO_CONFIDENCE_THRESHOLD = 0.20  # [JSON] minimum YOLO class confidence required to accept a detection
+SVM_REJECTION_THRESHOLD = 1.0  # [JSON] multiplier for the calibrated SVM open-set distance envelope
 RACE_START_ON_STOP_SIGN = False
 RACE_STOP_ABSENCE_SECONDS = 1.0
 RACE_STOP_CONFIDENCE_THRESHOLD = 0.2
@@ -186,11 +209,21 @@ SERIAL_REBOOT_WAIT = 2.0
 SERIAL_RECONNECT_INTERVAL = 0.5
 SERIAL_RECONNECT_TIMEOUT = 0.5
 SERIAL_COMMAND_WRITE_TIMEOUT = 0.1
-LANE_FRAME_MAX_AGE = 0.25
-LANE_LOSS_MAX_SECONDS = 0.2
-LANE_SINGLE_SPEED_FACTOR = 0.5
-LANE_LOSS_SPEED_FACTOR = 0.25
-LANE_RECOVERY_SPEED_STEP = 10
+LANE_FRAME_MAX_AGE = 0.25  # [JSON] maximum age of a camera frame accepted for motion
+LANE_LOSS_MAX_SECONDS = 0.2  # [JSON] short lane-dropout grace before STOP when pulse recovery is off
+LANE_SINGLE_SPEED_FACTOR = 0.5  # [JSON] configured-speed fraction when only one boundary is visible
+LANE_LOSS_SPEED_FACTOR = 0.25  # [JSON] configured-speed fraction during a brief lane dropout
+LANE_RECOVERY_SPEED_STEP = 10  # [JSON] maximum PWM increase per distinct fresh lane frame
+LANE_RESUME_FULL_FRAMES = 1  # [JSON] distinct full-pair frames required to resume (historic Race default)
+LANE_RESUME_SINGLE_FRAMES = 1  # [JSON] distinct one-sided frames required to resume (historic Race default)
+LANE_STARTUP_MIN_SPEED = 0  # [JSON] zero keeps the incremental recovery ramp
+# Opt-in encoder-distance recovery after a previously observed lane is lost.
+# Enabling requires ODOM1-capable Arduino firmware and a mode restart.
+LANE_LOSS_PULSE_RECOVERY_ENABLED = False
+LANE_LOSS_RECOVERY_PULSES = 20
+LANE_LOSS_RECOVERY_SPEED = 80
+LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S = 3.0
+LANE_LOSS_RECOVERY_MAX_DURATION_S = 30.0
 SERIAL_TELEMETRY_BUFFER_SIZE = 100
 READ_ARDUINO_OUTPUT = False
 
@@ -249,6 +282,10 @@ DETECT_OBJECT = False
 
 # Traffic sign detector method
 SIGN_DETECTOR_METHOD = "yolo"  # "yolo" or "svm"
+# SVM-only confirmation across multiple frames. Disabled by default; YOLO ignores it.
+SVM_TEMPORAL_TRACKING_ENABLED = False  # [JSON] opt-in 2-of-3 temporal sign confirmation
+# Limit in-process ONNX threads so sign inference does not starve lane perception.
+YOLO_INTRA_OP_THREADS = 1  # [JSON] CPU threads used by the threaded YOLO detector (1..16)
 USE_SIGN = False
 OUTPUT_DIR = "output"
 MIN_FREE_DISK_MB = 256

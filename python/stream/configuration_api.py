@@ -196,10 +196,16 @@ class StreamConfigurationMixin:
             sorted(set(raw_advanced) & CITY_ONLY_ADVANCED_VARS)
             if self._mode_slug() != "city" else []
         )
+        race_only_in_city = (
+            sorted(set(raw_advanced) & RACE_ONLY_ADVANCED_VARS)
+            if self._mode_slug() != "race" else []
+        )
         if unknown_values or unknown_advanced:
             raise ValueError("unknown configuration keys: " + ", ".join(unknown_values + unknown_advanced))
         if city_only_in_race:
-            raise ValueError("City crosswalk settings are not available in Race mode: " + ", ".join(city_only_in_race))
+            raise ValueError("City-only settings are not available in Race mode: " + ", ".join(city_only_in_race))
+        if race_only_in_city:
+            raise ValueError("Race-only settings are not available in City mode: " + ", ".join(race_only_in_city))
         values = {}
         for key, value in raw_values.items():
             if isinstance(value, bool):
@@ -262,6 +268,30 @@ class StreamConfigurationMixin:
                     raise ValueError("OUTPUT_LIMITS must be ordered and within -255..255")
             elif key in PULSE_SEQUENCE_KEYS:
                 normalized = validate_pulse_sequence(key, value)
+            elif key in NULLABLE_SIGNED_NUMERIC_ADVANCED_VARS:
+                if value is None:
+                    normalized = None
+                else:
+                    if isinstance(value, bool):
+                        raise ValueError(f"{key} must be null or a finite angle between -45 and 45 degrees")
+                    try:
+                        normalized = float(value)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{key} must be null or a finite angle between -45 and 45 degrees") from None
+                    if not math.isfinite(normalized) or not -45.0 <= normalized <= 45.0:
+                        raise ValueError(f"{key} must be null or a finite angle between -45 and 45 degrees")
+            elif key in NULLABLE_NUMERIC_ADVANCED_VARS:
+                if value is None:
+                    normalized = None
+                else:
+                    if isinstance(value, bool):
+                        raise ValueError(f"{key} must be null or a positive finite number")
+                    try:
+                        normalized = float(value)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{key} must be null or a positive finite number") from None
+                    if not math.isfinite(normalized) or normalized <= 0:
+                        raise ValueError(f"{key} must be null or a positive finite number")
             elif type(default) is bool:
                 if not isinstance(value, bool):
                     raise ValueError(f"{key} must be boolean")
@@ -290,12 +320,34 @@ class StreamConfigurationMixin:
             if key in {"LANE_THRESHOLD", "CROSSWALK_THRESHOLD"} and not 0 <= normalized <= 255:
                 raise ValueError(f"{key} must be between 0 and 255")
             numeric_ranges = {
+                "LANE_LOSS_RECOVERY_PULSES": (1.0, 10000.0),
+                "LANE_LOSS_RECOVERY_SPEED": (1.0, 255.0),
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": (0.5, 20.0),
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S": (1.0, 120.0),
+                "LANE_FRAME_MAX_AGE": (0.05, 1.0),
+                "LANE_LOSS_MAX_SECONDS": (0.0, 1.0),
+                "LANE_SINGLE_SPEED_FACTOR": (0.0, 1.0),
+                "LANE_LOSS_SPEED_FACTOR": (0.0, 1.0),
+                "LANE_RECOVERY_SPEED_STEP": (1.0, 255.0),
+                "LANE_RESUME_FULL_FRAMES": (1.0, 30.0),
+                "LANE_RESUME_SINGLE_FRAMES": (1.0, 30.0),
+                "LANE_STARTUP_MIN_SPEED": (0.0, 160.0),
+                "CONFIDENCE_SLOW_THRESHOLD": (0.0, 1.0),
+                "CONFIDENCE_STOP_THRESHOLD": (0.0, 1.0),
+                "YOLO_CONFIDENCE_THRESHOLD": (0.0, 1.0),
+                "SVM_REJECTION_THRESHOLD": (0.25, 2.0),
+                "OBSTACLE_TRIGGER_DISTANCE_CM": (0.1, 10000.0),
+                "OBSTACLE_STOP_DISTANCE_CM": (0.1, 10000.0),
+                "OBSTACLE_LANE_WIDTH_CM": (0.1, 10000.0),
+                "OBSTACLE_ROBOT_WIDTH_CM": (0.1, 10000.0),
+                "OBSTACLE_CLEARANCE_CM": (0.1, 10000.0),
                 "KP": (-100.0, 100.0), "KI": (-100.0, 100.0),
                 "KD": (-100.0, 100.0), "KT": (0.0, 10.0),
                 "PID_MIN_DT": (0.0001, 1.0), "PID_MAX_DT": (0.001, 5.0),
                 "PID_DERIVATIVE_FILTER": (0.0, 1.0),
                 "SPEED": (-255.0, 255.0), "HARDCODE_SPEED": (0.0, 255.0),
                 "ENCODER_PULSE_DISTANCE_CM": (0.0001, 100.0),
+                "ENCODER_WHEELBASE_CM": (0.0001, 1000.0),
                 "CROSSWALK_CANNY_LOW_THRESHOLD": (0.0, 254.0),
                 "CROSSWALK_CANNY_HIGH_THRESHOLD": (1.0, 255.0),
                 "CROSSWALK_HOUGH_THRESHOLD": (1.0, 255.0),
@@ -307,7 +359,7 @@ class StreamConfigurationMixin:
                 "CROSSWALK_MIN_LINE_LENGTH_PX": (1.0, 500.0),
                 "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": (0.0, 1.0),
             }
-            if key in numeric_ranges and not numeric_ranges[key][0] <= normalized <= numeric_ranges[key][1]:
+            if key in numeric_ranges and normalized is not None and not numeric_ranges[key][0] <= normalized <= numeric_ranges[key][1]:
                 raise ValueError(f"{key} must be between {numeric_ranges[key][0]} and {numeric_ranges[key][1]}")
             if key in {"CROSSWALK_VERTICAL_MIN_LINES", "CROSSWALK_HORIZONTAL_MIN_LINES"} and not 0 <= normalized <= 1000:
                 raise ValueError(f"{key} must be between 0 and 1000")
@@ -328,6 +380,71 @@ class StreamConfigurationMixin:
                 normalized = str(value).strip()
                 calibration_path_from_reference(normalized, require_exists=True)
             advanced[key] = normalized
+
+        # Reuse the same schema as the live Vision endpoint for every
+        # perception field so Import/Undo/Profile and Settings Center agree.
+        vision_names = set(self._vision_setting_names())
+        vision_payload = {key: value for key, value in raw_advanced.items() if key in vision_names}
+        if vision_payload:
+            advanced.update(self._normalize_vision_settings(vision_payload))
+
+        current_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+        # A saved profile/configuration may contain RUN_LVL from the moment it
+        # was exported. Run state is not a restorable preference: never resume
+        # or stop the robot as a side effect of Import, Undo, or Profile loading.
+        if "RUN_LVL" in advanced:
+            advanced["RUN_LVL"] = current_run_level
+
+        for key in ("CROSSWALK_SLEEP", "CROSSWALK_THRESH_SPEND"):
+            if key in advanced and advanced[key] < 0:
+                raise ValueError(f"{key} must be non-negative")
+        if "READ_SIGN_THRESHOLD" in advanced and advanced["READ_SIGN_THRESHOLD"] < 0:
+            raise ValueError("READ_SIGN_THRESHOLD must be non-negative")
+        for key in ("TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP"):
+            value = advanced.get(key, getattr(self.config, key, ADVANCED_VARS[key]))
+            if value < 0:
+                raise ValueError(f"{key} AprilTag ID must be non-negative")
+        if bool(advanced.get("WITH_APRILTAG", getattr(self.config, "WITH_APRILTAG", False))):
+            tag_ids = [
+                advanced.get(key, getattr(self.config, key, ADVANCED_VARS[key]))
+                for key in ("TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP")
+            ]
+            if len(set(tag_ids)) != len(tag_ids):
+                raise ValueError("AprilTag route IDs (TURN_RIGHT, TURN_LEFT, STRAIGHT, STOP) must be unique")
+
+        if "SERVO_CENTER" in advanced:
+            minimum = float(getattr(self.config, "MIN_SERVO_ANGLE", 55))
+            maximum = float(getattr(self.config, "MAX_SERVO_ANGLE", 125))
+            if not minimum < advanced["SERVO_CENTER"] < maximum:
+                raise ValueError(f"SERVO_CENTER must be strictly between {minimum:g} and {maximum:g}")
+
+        if "SPEED" in advanced and advanced["SPEED"] != getattr(self.config, "SPEED", ADVANCED_VARS["SPEED"]):
+            if current_run_level != "STOP":
+                raise ValueError("SPEED may only be changed while RUN_LVL=STOP")
+        if "SERVO_CENTER" in advanced and advanced["SERVO_CENTER"] != getattr(self.config, "SERVO_CENTER", ADVANCED_VARS["SERVO_CENTER"]):
+            if current_run_level != "STOP":
+                raise ValueError("SERVO_CENTER may only be changed while RUN_LVL=STOP")
+        if "SERVO_DIRECTION" in advanced and advanced["SERVO_DIRECTION"] != getattr(self.config, "SERVO_DIRECTION", ADVANCED_VARS["SERVO_DIRECTION"]):
+            if current_run_level != "STOP":
+                raise ValueError("SERVO_DIRECTION may only be changed while RUN_LVL=STOP")
+        calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
+        if any(
+            key in advanced and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in calibration_fields
+        ) and current_run_level != "STOP":
+            raise ValueError("Camera calibration may only be changed while RUN_LVL=STOP")
+
+        lane_policy_tuning_keys = {
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+            "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+        }
+        if any(
+            key in advanced and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in lane_policy_tuning_keys
+        ) and current_run_level != "STOP":
+            raise ValueError("Lane-policy tuning may only be changed while RUN_LVL=STOP")
 
         canny_low = advanced.get(
             "CROSSWALK_CANNY_LOW_THRESHOLD",
@@ -362,7 +479,96 @@ class StreamConfigurationMixin:
         if advanced.get("WITH_SIGN", getattr(self.config, "WITH_SIGN", False)) and advanced.get("WITH_APRILTAG", getattr(self.config, "WITH_APRILTAG", False)):
             raise ValueError("WITH_SIGN and WITH_APRILTAG cannot both be enabled")
 
+        confidence_slow = float(advanced.get(
+            "CONFIDENCE_SLOW_THRESHOLD", getattr(self.config, "CONFIDENCE_SLOW_THRESHOLD", 0.65)
+        ))
+        confidence_stop = float(advanced.get(
+            "CONFIDENCE_STOP_THRESHOLD", getattr(self.config, "CONFIDENCE_STOP_THRESHOLD", 0.30)
+        ))
+        if not 0.0 <= confidence_stop < confidence_slow <= 1.0:
+            raise ValueError("confidence thresholds must satisfy 0 <= stop < slow <= 1")
+
+        adaptive_obstacle_enabled_for_validation = bool(advanced.get(
+            "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False),
+        ))
+        if adaptive_obstacle_enabled_for_validation and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError("ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED requires a physical Arduino with ODOM2 telemetry")
+        if adaptive_obstacle_enabled_for_validation:
+            trigger = float(advanced.get("OBSTACLE_TRIGGER_DISTANCE_CM", getattr(self.config, "OBSTACLE_TRIGGER_DISTANCE_CM", 35.0)))
+            emergency = float(advanced.get("OBSTACLE_STOP_DISTANCE_CM", getattr(self.config, "OBSTACLE_STOP_DISTANCE_CM", 4.0)))
+            lane_width = advanced.get("OBSTACLE_LANE_WIDTH_CM", getattr(self.config, "OBSTACLE_LANE_WIDTH_CM", None))
+            robot_width = advanced.get("OBSTACLE_ROBOT_WIDTH_CM", getattr(self.config, "OBSTACLE_ROBOT_WIDTH_CM", None))
+            clearance = advanced.get("OBSTACLE_CLEARANCE_CM", getattr(self.config, "OBSTACLE_CLEARANCE_CM", None))
+            if not (math.isfinite(trigger) and math.isfinite(emergency) and 0 < emergency < trigger):
+                raise ValueError("adaptive obstacle distances must satisfy 0 < emergency stop < trigger distance")
+            if None in (lane_width, robot_width, clearance):
+                raise ValueError("adaptive obstacle avoidance requires measured lane width, robot width and side clearance")
+            if float(lane_width) <= float(robot_width) + 2.0 * float(clearance):
+                raise ValueError("measured lane width must exceed robot width plus required clearance on both sides")
+            pulse_distance = advanced.get("ENCODER_PULSE_DISTANCE_CM", getattr(self.config, "ENCODER_PULSE_DISTANCE_CM", None))
+            wheelbase = advanced.get("ENCODER_WHEELBASE_CM", getattr(self.config, "ENCODER_WHEELBASE_CM", None))
+            road_min = advanced.get("ENCODER_ROAD_ANGLE_MIN_DEG", getattr(self.config, "ENCODER_ROAD_ANGLE_MIN_DEG", None))
+            road_max = advanced.get("ENCODER_ROAD_ANGLE_MAX_DEG", getattr(self.config, "ENCODER_ROAD_ANGLE_MAX_DEG", None))
+            if None in (pulse_distance, wheelbase, road_min, road_max):
+                raise ValueError("adaptive obstacle avoidance requires calibrated encoder pulse distance, wheelbase and both road-wheel angles")
+            if not float(road_min) < 0.0 < float(road_max):
+                raise ValueError("road-wheel calibration must have a negative minimum and positive maximum angle")
+            servo_min = float(getattr(self.config, "MIN_SERVO_ANGLE", 55))
+            servo_max = float(getattr(self.config, "MAX_SERVO_ANGLE", 125))
+            servo_center = float(advanced.get("SERVO_CENTER", getattr(self.config, "SERVO_CENTER", 95)))
+            if servo_max <= servo_min:
+                raise ValueError("servo limits must define a positive range")
+            center_angle = float(road_min) + (servo_center - servo_min) / (servo_max - servo_min) * (float(road_max) - float(road_min))
+            if abs(center_angle) > 5.0:
+                raise ValueError("road-wheel calibration must map SERVO_CENTER to approximately zero degrees")
+
+        # Optional safety policies, hardware interlocks and startup-owned
+        # planners may only be changed when the active mode is stopped. This
+        # also covers imports, presets, undo and redo.
+        safety_policy_keys = {
+            "CITY_LANE_SAFETY_STOP_ENABLED", "RACE_LANE_SAFETY_STOP_ENABLED",
+            "CITY_FRONT_SENSOR_GUARD_ENABLED", "RACE_FRONT_SENSOR_GUARD_ENABLED",
+            "CONFIDENCE_AWARE_ENABLED", "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            "CONFIDENCE_SLOW_THRESHOLD", "CONFIDENCE_STOP_THRESHOLD",
+            "OBSTACLE_TRIGGER_DISTANCE_CM", "OBSTACLE_STOP_DISTANCE_CM",
+            "OBSTACLE_LANE_WIDTH_CM", "OBSTACLE_ROBOT_WIDTH_CM",
+            "OBSTACLE_CLEARANCE_CM", "ENCODER_PULSE_DISTANCE_CM",
+            "ENCODER_WHEELBASE_CM", "ENCODER_ROAD_ANGLE_MIN_DEG",
+            "ENCODER_ROAD_ANGLE_MAX_DEG",
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+            "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+            "SERVO_DIRECTION",
+        }
+        changed_safety_policy = any(
+            key in advanced
+            and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in safety_policy_keys
+        )
+        if changed_safety_policy:
+            target_run_level = str(
+                advanced.get("RUN_LVL", getattr(self.config, "RUN_LVL", "MOVE"))
+            ).upper()
+            if target_run_level != "STOP":
+                raise ValueError("Safety-system and steering-orientation settings may only be changed while RUN_LVL=STOP")
+
         ui = json.loads(json.dumps(self.ui_settings))
+        stream_preferences = raw_ui.get("stream", ui.get("stream", {}))
+        if not isinstance(stream_preferences, dict):
+            raise ValueError("ui.stream must be an object")
+        raw_quality = stream_preferences.get(
+            "jpeg_quality",
+            ui.get("stream", {}).get("jpeg_quality", getattr(self.config, "STREAM_JPEG_QUALITY", 85)),
+        )
+        if (
+            isinstance(raw_quality, bool)
+            or not isinstance(raw_quality, int)
+            or not 30 <= raw_quality <= 100
+        ):
+            raise ValueError("ui.stream.jpeg_quality must be an integer between 30 and 100")
+        ui["stream"] = {"jpeg_quality": raw_quality}
         # Backfill the maneuver layers for UI profiles saved before these ROIs existed.
         ui.setdefault("colors", {}).setdefault("ML", "#38bdf8")
         ui.setdefault("colors", {}).setdefault("MR", "#f59e0b")
@@ -474,6 +680,91 @@ class StreamConfigurationMixin:
                     normalized_controls.pop("AnalogueGain", None)
                 if normalized_controls:
                     normalized_runtime["camera_controls"] = normalized_controls
+        if "CITY_CONTINUE_ON_LANE_LOSS" in advanced:
+            # Backward compatibility: accept old profiles, but never restore the
+            # deprecated unbounded lane-loss behavior.
+            advanced["CITY_CONTINUE_ON_LANE_LOSS"] = False
+
+        reverse_braking_changed = (
+            "REVERSE_BRAKING_ENABLED" in advanced
+            and advanced["REVERSE_BRAKING_ENABLED"]
+                != bool(getattr(self.config, "REVERSE_BRAKING_ENABLED", False))
+        )
+        if reverse_braking_changed:
+            if current_run_level != "STOP":
+                raise ValueError(
+                    "REVERSE_BRAKING_ENABLED may only be changed while RUN_LVL=STOP"
+                )
+        if bool(advanced.get(
+            "REVERSE_BRAKING_ENABLED",
+            getattr(self.config, "REVERSE_BRAKING_ENABLED", False),
+        )) and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError("REVERSE_BRAKING_ENABLED requires a physical Arduino")
+
+        recovery_keys = {
+            "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+            "LANE_LOSS_RECOVERY_PULSES",
+            "LANE_LOSS_RECOVERY_SPEED",
+            "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
+            "LANE_LOSS_RECOVERY_MAX_DURATION_S",
+        }
+        changed_recovery_settings = any(
+            key in advanced
+            and advanced[key] != getattr(self.config, key, ADVANCED_VARS[key])
+            for key in recovery_keys
+        )
+        if changed_recovery_settings:
+            if current_run_level != "STOP":
+                raise ValueError(
+                    "Lane-loss pulse recovery settings may only be changed while RUN_LVL=STOP"
+                )
+        pulse_recovery_enabled = bool(advanced.get(
+            "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+            getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False),
+        ))
+        if pulse_recovery_enabled and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError(
+                "Lane-loss pulse recovery requires a physical Arduino with ODOM1 encoder telemetry"
+            )
+        adaptive_obstacle_enabled = bool(advanced.get(
+            "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+            getattr(self.config, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False),
+        ))
+        if adaptive_obstacle_enabled and bool(getattr(self.config, "WITHOUT_ARDUINO", False)):
+            raise ValueError(
+                "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED requires a physical Arduino with ODOM2 telemetry"
+            )
+        if pulse_recovery_enabled and adaptive_obstacle_enabled:
+            raise ValueError(
+                "Lane-loss pulse recovery cannot be combined with adaptive obstacle actuator ownership"
+            )
+        recovery_no_progress = float(advanced.get(
+            "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
+            getattr(self.config, "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S", 3.0),
+        ))
+        recovery_max_duration = float(advanced.get(
+            "LANE_LOSS_RECOVERY_MAX_DURATION_S",
+            getattr(self.config, "LANE_LOSS_RECOVERY_MAX_DURATION_S", 30.0),
+        ))
+        recovery_speed = int(advanced.get(
+            "LANE_LOSS_RECOVERY_SPEED",
+            getattr(self.config, "LANE_LOSS_RECOVERY_SPEED", 80),
+        ))
+        configured_speed = int(advanced.get(
+            "SPEED", getattr(self.config, "SPEED", 175)
+        ))
+        if recovery_no_progress >= recovery_max_duration:
+            raise ValueError(
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S must be less than "
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S"
+            )
+        if pulse_recovery_enabled and (
+            configured_speed <= 0 or recovery_speed > configured_speed
+        ):
+            raise ValueError(
+                "LANE_LOSS_RECOVERY_SPEED must be positive and no greater than the configured forward SPEED"
+            )
+
         return {"schema_version": 1, "mode": self._mode_slug(), "values": values,
                 "advanced": advanced, "ui": ui, "runtime": normalized_runtime}
 
@@ -550,6 +841,21 @@ class StreamConfigurationMixin:
             "SERVO_DIRECTION" in normalized["advanced"]
             and normalized["advanced"]["SERVO_DIRECTION"] != before.get("advanced", {}).get("SERVO_DIRECTION")
         )
+        front_sensor_guard_key = (
+            "CITY_FRONT_SENSOR_GUARD_ENABLED"
+            if self._mode_slug() == "city"
+            else "RACE_FRONT_SENSOR_GUARD_ENABLED"
+        )
+        front_sensor_guard_changed = (
+            front_sensor_guard_key in normalized["advanced"]
+            and normalized["advanced"][front_sensor_guard_key]
+                != before.get("advanced", {}).get(front_sensor_guard_key)
+        )
+        reverse_braking_changed = (
+            "REVERSE_BRAKING_ENABLED" in normalized["advanced"]
+            and normalized["advanced"]["REVERSE_BRAKING_ENABLED"]
+                != before.get("advanced", {}).get("REVERSE_BRAKING_ENABLED")
+        )
         calibration_fields = {"CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION"}
         calibration_changed = any(
             key in normalized["advanced"]
@@ -578,6 +884,20 @@ class StreamConfigurationMixin:
                 self._sync_live_servo_center()
             if servo_direction_changed:
                 self._sync_live_servo_direction()
+            if front_sensor_guard_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_guard = getattr(controller, "sync_front_sensor_guard", None)
+                if callable(sync_guard) and not sync_guard(force=True):
+                    raise RuntimeError(
+                        "Arduino did not acknowledge the front-sensor guard setting"
+                    )
+            if reverse_braking_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_braking = getattr(controller, "sync_reverse_braking", None)
+                if callable(sync_braking) and not sync_braking(force=True):
+                    raise RuntimeError(
+                        "Arduino did not acknowledge the reverse-braking setting"
+                    )
             if calibration_changed and camera is not None:
                 switch = getattr(camera, "set_camera_calibration_file", None)
                 if not callable(switch):
@@ -588,6 +908,14 @@ class StreamConfigurationMixin:
                 )
             self.ui_settings = normalized["ui"]
             setattr(self.config, "stream_ui_settings", self.ui_settings)
+            imported_quality = int(self.ui_settings.get("stream", {}).get("jpeg_quality", 85))
+            setattr(self.config, "STREAM_JPEG_QUALITY", imported_quality)
+            jpeg_lock = getattr(self, "_jpeg_cache_lock", None)
+            if jpeg_lock is not None:
+                with jpeg_lock:
+                    self._jpeg_cache = None
+                    self._jpeg_cache_frame_id = None
+                    self._jpeg_cache_quality = None
             if not self.save_ui_settings():
                 raise RuntimeError("failed to persist UI settings")
             if "target_processing_fps" in normalized["runtime"]:
@@ -611,6 +939,22 @@ class StreamConfigurationMixin:
             for key, value in before.get("advanced", {}).items():
                 if key not in {"WITH_SIGN", "WITH_APRILTAG"}:
                     setattr(self.config, key, value)
+            if front_sensor_guard_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_guard = getattr(controller, "sync_front_sensor_guard", None)
+                if callable(sync_guard):
+                    try:
+                        sync_guard(force=True)
+                    except Exception:
+                        logger.exception("Could not restore the prior front-sensor guard firmware setting")
+            if reverse_braking_changed:
+                controller = getattr(self.config, "robot_controller", None)
+                sync_braking = getattr(controller, "sync_reverse_braking", None)
+                if callable(sync_braking):
+                    try:
+                        sync_braking(force=True)
+                    except Exception:
+                        logger.exception("Could not restore the prior reverse-braking firmware setting")
             connection = getattr(self.config, "arduino_connection", None)
             policy_setter = getattr(connection, "set_automatic_commands_enabled", None)
             if callable(policy_setter):
@@ -623,6 +967,14 @@ class StreamConfigurationMixin:
                     logger.exception("Could not roll back automatic Arduino command policy")
             self.ui_settings = before.get("ui", self.ui_settings)
             setattr(self.config, "stream_ui_settings", self.ui_settings)
+            previous_quality = int(self.ui_settings.get("stream", {}).get("jpeg_quality", 85))
+            setattr(self.config, "STREAM_JPEG_QUALITY", previous_quality)
+            jpeg_lock = getattr(self, "_jpeg_cache_lock", None)
+            if jpeg_lock is not None:
+                with jpeg_lock:
+                    self._jpeg_cache = None
+                    self._jpeg_cache_frame_id = None
+                    self._jpeg_cache_quality = None
             try:
                 set_marker_mode(self.config, "sign" if before["advanced"].get("WITH_SIGN") else "apriltag" if before["advanced"].get("WITH_APRILTAG") else "none")
             except Exception:

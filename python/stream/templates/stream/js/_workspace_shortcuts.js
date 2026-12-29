@@ -25,7 +25,7 @@ function toggleSettingsPanels(){
 function focusPanelNavigation(){
   const container=document.querySelector('.container');
   if(typeof window.ensureStreamDockVisible==='function')window.ensureStreamDockVisible();
-  else if(container&&(container.classList.contains('dock-hidden')||(window.matchMedia('(max-width: 720px)').matches&&!container.classList.contains('show-dock'))))toggleSettingsPanels();
+  else if(container&&(container.classList.contains('dock-hidden')||(window.matchMedia('(max-width: 1020px)').matches&&!container.classList.contains('show-dock'))))toggleSettingsPanels();
   window.requestAnimationFrame(function(){
     const first=document.querySelector('.right-panel details.dock-panel > summary');
     if(first)first.focus();
@@ -33,7 +33,7 @@ function focusPanelNavigation(){
   });
 }
 function adjustSettingsPanelWidth(direction){
-  if(window.innerWidth<721)return;
+  if(window.innerWidth<1021)return;
   const container=document.querySelector('.container');
   const panel=document.querySelector('.right-panel');
   if(!container||!panel||container.classList.contains('dock-hidden'))return;
@@ -50,9 +50,17 @@ function adjustSettingsPanelWidth(direction){
 }
 function consoleResizeLimits(){
   const mobile=window.matchMedia('(max-width: 720px)').matches;
-  const shortLandscape=window.matchMedia('(max-width: 900px) and (orientation: landscape) and (max-height: 520px)').matches;
-  const minimum=mobile?84:96;
-  const maximum=Math.max(minimum,Math.min(shortLandscape?200:(mobile?360:520),window.innerHeight*(shortLandscape?0.42:(mobile?0.55:0.62)),window.innerHeight-(mobile?80:120)));
+  const landscape=window.matchMedia('(orientation: landscape) and (max-height: 820px)').matches;
+  const shortLandscape=window.matchMedia('(orientation: landscape) and (max-height: 620px)').matches;
+  const minimum=shortLandscape?72:(landscape?84:(mobile?84:96));
+  const viewportHeight=Math.max(1,window.innerHeight||document.documentElement.clientHeight||1);
+  const reservedHeight=(landscape||mobile)?80:120;
+  const workspaceMain=dock.parentElement;
+  const verticalToolbar=window.matchMedia('(orientation: landscape) and (hover: none) and (max-height: 1100px), (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover)').matches
+    && !window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)').matches;
+  const bottomGap=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--landscape-console-height'))||(shortLandscape?34:38);
+  const workspaceLimit=verticalToolbar&&workspaceMain?workspaceMain.clientHeight-40-bottomGap-8:Number.POSITIVE_INFINITY;
+  const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight,workspaceLimit));
   return {minimum:minimum,maximum:maximum};
 }
 function changeConsoleHeight(direction){
@@ -88,9 +96,12 @@ function openTopMenu(menuId){
   const menu=document.querySelector('.app-menubar .menu-group[data-menu-id="'+menuId+'"]');
   if(!menu)return;
   document.querySelectorAll('.app-menubar .menu-group').forEach(function(item){item.open=item===menu;});
-  const first=menu.querySelector('.menu-dropdown button:not(:disabled)');
-  const summary=menu.querySelector(':scope > summary');
-  if(first)first.focus();else if(summary)summary.focus();
+  window.requestAnimationFrame(function(){
+    const dropdown=menu.__streamMenuDropdown||menu.querySelector(':scope > .menu-dropdown');
+    const first=dropdown&&dropdown.querySelector('button:not(:disabled)');
+    const summary=menu.querySelector(':scope > summary');
+    if(first)first.focus();else if(summary)summary.focus();
+  });
 }
 function installWorkspaceKeyboardShortcuts(){
   const menuKeyMap={KeyF:'file',KeyE:'edit',KeyV:'view',KeyT:'tools',KeyH:'help'};
@@ -118,8 +129,13 @@ function installWorkspaceKeyboardShortcuts(){
         return;
       }
       if(event.key==='Escape'){
-        event.preventDefault();event.stopPropagation();menu.open=false;
-        const summary=menu.querySelector(':scope > summary');if(summary)summary.focus();
+        event.preventDefault();event.stopPropagation();
+        const owner=menu.classList.contains('stream-menu-portal')
+          ?document.querySelector('.app-menubar .menu-group[data-menu-id="'+menu.dataset.menuId+'"]')
+          :menu;
+        if(owner)owner.open=false;
+        const summary=owner&&owner.querySelector(':scope > summary');
+        if(summary)summary.focus();
         return;
       }
     }
@@ -187,3 +203,50 @@ function installWorkspaceKeyboardShortcuts(){
   });
 }
 
+
+
+(function initializeResponsiveEditorToolbar(){
+  const toolbar=document.getElementById('editor_toolbar_overflow');
+  if(!toolbar)return;
+  const compact=window.matchMedia('(max-width: 1180px), (orientation: landscape) and (max-width: 1366px) and (max-height: 820px), (orientation: landscape) and (hover: none) and (max-height: 1100px)');
+  function sync(){
+    toolbar.open=!compact.matches;
+  }
+  sync();
+  if(typeof compact.addEventListener==='function')compact.addEventListener('change',sync);
+  else if(typeof compact.addListener==='function')compact.addListener(sync);
+})();
+
+(function initializeApplicationFullscreen(){
+  const button=document.getElementById('ext_toggle_fullscreen');
+  if(!button)return;
+  const root=document.documentElement;
+  function active(){
+    return document.fullscreenElement===root||document.webkitFullscreenElement===root;
+  }
+  function sync(){
+    const enabled=active();
+    button.classList.toggle('is-fullscreen',enabled);
+    button.setAttribute('aria-pressed',String(enabled));
+    button.setAttribute('aria-label',enabled?'Exit application fullscreen':'Enter application fullscreen');
+    button.title=enabled?'Exit application fullscreen':'Enter application fullscreen';
+  }
+  button.addEventListener('click',async function(){
+    try{
+      if(active()){
+        if(document.exitFullscreen)await document.exitFullscreen();
+        else if(document.webkitExitFullscreen)document.webkitExitFullscreen();
+        return;
+      }
+      if(root.requestFullscreen)await root.requestFullscreen({navigationUI:'hide'});
+      else if(root.webkitRequestFullscreen)root.webkitRequestFullscreen();
+      else if(typeof showToast==='function')showToast('Application fullscreen is not supported by this browser.');
+    }catch(error){
+      if(typeof showToast==='function')showToast('Could not change application fullscreen: '+(error&&error.message?error.message:'request denied'));
+    }
+    sync();
+  });
+  document.addEventListener('fullscreenchange',sync);
+  document.addEventListener('webkitfullscreenchange',sync);
+  sync();
+})();

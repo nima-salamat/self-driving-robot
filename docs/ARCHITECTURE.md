@@ -78,3 +78,12 @@ When adding a feature or changing a module contract:
 3. Preserve existing firmware compatibility and make new handshakes or protocol extensions explicit.
 4. Add hardware-free tests for deterministic logic and API contracts; use dedicated simulator or hardware validation for integration behavior.
 5. Update the relevant page in this directory and the corresponding component README when CLI usage or an externally visible contract changes.
+
+
+## Current middleware and runtime module ownership
+
+The process-local middleware communication layer separates publisher lifecycle/history, subscription queues and callback delivery, topic routing/QoS/schema checks, services, and cooperative actions. `communication.topics` and the older `middleware.bus` remain compatibility re-exports. Physical perception endpoints declare versioned schemas for image frames, lane results, detector requests/observations, read-only Arduino telemetry, odometry snapshots and safety status. The telemetry node samples the existing serial connection buffer and never owns serial I/O; the runtime-state node only reads existing state owners. `MiddlewareContext` registers those contracts before the graph creates endpoints.
+
+Lane boundary tracking is organized under `python/vision/lane_tracking/` by candidates, pairing, geometry, recovery and state, with `tracker.py` retaining orchestration. The old `vision.lane_boundary_tracking.LaneBoundaryTracker` import remains supported. City crosswalk, diagnostics, and Stream rendering, plus Race start/finish, obstacle, diagnostics, and Stream rendering, are focused mode mixins; mode objects keep their public `Robot` APIs and runtime loops. The Stream server exposes the middleware snapshot through its existing authentication guard at `/api/middleware/graph`.
+
+Controller steering, actuation, safety and status parsing now live in focused mixins behind `RobotController`; the controller still owns the single `ArduinoConnection` and serial writer. The migration does not connect middleware command validation to physical actuation, add a second camera or serial owner, or replace the firmware watchdog. Physical perception uses one managed cooperative ExecutorRunner; callback budgets cannot preempt blocking code, and execution is not hard real-time.

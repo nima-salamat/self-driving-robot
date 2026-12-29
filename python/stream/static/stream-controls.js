@@ -197,7 +197,19 @@ document.getElementById('clear_selection').addEventListener('click',()=>{select.
 const stopAllBtn = document.getElementById('stop_all_btn');
 function setDashboardRequestsActive(enabled, options) {
     const settings = options || {};
+    const wasActive = !!syncActive;
     syncActive = !!enabled;
+    if(syncActive && !wasActive) {
+        // A manual pause stops all probes. Clear the old result and bypass any
+        // pre-pause retry delay so resume performs a fresh connection check.
+        dashboardApiOnline = true;
+        dashboardApiFailureCount = 0;
+        dashboardApiRetryAt = 0;
+        dashboardApiProbeInFlight = false;
+        dashboardApiLastAttemptAt = 0;
+        dashboardApiLastSuccessAt = 0;
+    }
+    updateDashboardConnectionBadge();
     if (!syncActive) {
         clearInterval(fetchFrameTimer);fetchFrameTimer = null;
         clearInterval(valUpdateTimer);valUpdateTimer = null;
@@ -274,17 +286,25 @@ function loadAdvanced(){
             const motionFields = [
                 ['ext_motion_speed', 'SPEED'],
                 ['ext_motion_hardcode_speed', 'HARDCODE_SPEED'],
+                ['ext_lane_loss_recovery_pulses', 'LANE_LOSS_RECOVERY_PULSES'],
+                ['ext_lane_loss_recovery_speed', 'LANE_LOSS_RECOVERY_SPEED'],
+                ['ext_lane_loss_recovery_no_progress', 'LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S'],
+                ['ext_lane_loss_recovery_max_duration', 'LANE_LOSS_RECOVERY_MAX_DURATION_S'],
                 ['ext_motion_hardcode_speed_legacy', 'HARDCODE_SPEED'],
-                ['ext_servo_center', 'SERVO_CENTER']
+                ['ext_servo_center', 'SERVO_CENTER'],
+                ['ext_servo_direction', 'SERVO_DIRECTION'],
+                ['ext_servo_direction_legacy', 'SERVO_DIRECTION']
             ];
             motionFields.forEach(function (pair) {
                 const input = document.getElementById(pair[0]);
                 if (input && advanced[pair[1]] != null) input.value = String(advanced[pair[1]]);
             });
+            const laneLossEnabled = document.getElementById('ext_lane_loss_recovery_enabled');
+            if (laneLossEnabled) laneLossEnabled.checked = !!advanced.LANE_LOSS_PULSE_RECOVERY_ENABLED;
             updateShapeUIFromData();
             if (typeof window.captureRobotSettingsSavedValues === 'function') {
                 window.captureRobotSettingsSavedValues(
-                    ['crosswalk', 'signs', 'motion-speed', 'motion-hardcode', 'motion-servo'],
+                    ['crosswalk', 'signs', 'motion-speed', 'motion-hardcode', 'motion-servo', 'motion-lane-loss'],
                     true
                 );
             }
@@ -300,8 +320,8 @@ function loadAdvanced(){
     document.getElementById(id).addEventListener('change', (e) => {
         let key = id.replace('vis_', '').toUpperCase();
         ui.visible[key] = e.target.checked;
-        if(syncActive) {
-            fetch('/set_ui',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({visible: ui.visible})});
+        if(syncActive && typeof saveUILayers === 'function') {
+            saveUILayers().catch(err => showToast('Layer visibility could not be saved: ' + err.message));
         }
         drawOverlays();
     });
@@ -310,8 +330,8 @@ function loadAdvanced(){
     document.getElementById(id).addEventListener('change', (e) => {
         let key = id.replace('color_', '').toUpperCase();
         ui.colors[key] = e.target.value;
-        if(syncActive) {
-            fetch('/set_ui',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({colors: ui.colors})});
+        if(syncActive && typeof saveUILayers === 'function') {
+            saveUILayers().catch(err => showToast('Layer color could not be saved: ' + err.message));
         }
         drawOverlays();
     });

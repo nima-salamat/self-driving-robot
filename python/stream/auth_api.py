@@ -13,6 +13,7 @@ import threading
 import time
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 from utils.web_security import is_loopback_host, is_same_origin_request
 
 from flask import jsonify, redirect, render_template, request, session, url_for
@@ -22,6 +23,10 @@ _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _LOGIN_WINDOW_SECONDS = 60.0
 _LOGIN_MAX_FAILURES = 5
+
+
+class StreamSecurityConfigurationError(RuntimeError):
+    """Raised when Stream would expose an unprotected network dashboard."""
 
 
 def _load_env_file(path, environ):
@@ -63,9 +68,13 @@ def load_stream_credentials(env_file, environ=None):
     if not username_set and not password_set:
         return None, None
     if not username_set or not password_set:
-        raise RuntimeError(
-            "Stream authentication configuration is incomplete: set both "
-            "STREAM_USERNAME and STREAM_PASSWORD, or leave both unset."
+        raise StreamSecurityConfigurationError(
+            "Stream login configuration is incomplete: both STREAM_USERNAME and "
+            "STREAM_PASSWORD must be set. Complete both values in python/.env, "
+            "or remove both. To deliberately run without login on a network "
+            "interface, remove both values and pass --stream-insecure with "
+            "--stream-host <address>; this exposes the dashboard to every "
+            "device that can reach the Stream port."
         )
     return str(username), str(password)
 
@@ -78,8 +87,8 @@ class StreamAuthMixin:
         self.auth_enabled = self._auth_username is not None
 
         # The dashboard exposes live telemetry and (unless configured read-only)
-        # robot controls. Never publish it on a non-loopback interface without
-        # an explicit login configuration.
+        # robot controls. Network access without login is refused unless the
+        # operator explicitly acknowledges the risk on the command line.
         bind_host = str(getattr(self.config, "STREAM_HOST", None) or "127.0.0.1").strip()
         normalized_host = bind_host[1:-1] if bind_host.startswith("[") and bind_host.endswith("]") else bind_host
         if normalized_host.lower() != "localhost":
@@ -90,12 +99,29 @@ class StreamAuthMixin:
                 loopback_only = False
         else:
             loopback_only = True
-        if not self.auth_enabled and not loopback_only:
-            raise RuntimeError(
-                "Stream dashboard is bound to a non-loopback interface "
-                f"({bind_host!r}) but authentication is not configured. "
-                "Set both STREAM_USERNAME and STREAM_PASSWORD, or bind locally "
-                "with --stream-host 127.0.0.1."
+
+        allow_insecure_network = bool(
+            getattr(self.config, "STREAM_INSECURE", False)
+        )
+        self.unauthenticated_network_access_allowed = bool(
+            not self.auth_enabled and not loopback_only and allow_insecure_network
+        )
+        if not self.auth_enabled and not loopback_only and not allow_insecure_network:
+            raise StreamSecurityConfigurationError(
+                "Refusing to start the Stream dashboard on a non-loopback address "
+                f"({bind_host!r}) without authentication. The dashboard exposes "
+                "live robot telemetry and may provide robot/configuration controls.\n\n"
+                "Choose one of these options:\n"
+                "  1. Recommended: configure both STREAM_USERNAME and STREAM_PASSWORD "
+                "in python/.env or the process environment.\n"
+                "  2. Explicitly accept open network access with --stream-insecure "
+                "(for all interfaces, combine it with --stream-host 0.0.0.0). "
+                "Every device that can reach the Stream port will be able to open "
+                "the dashboard; with controls enabled, it may also change settings "
+                "or request robot motion. HTTP traffic is not encrypted. Use only "
+                "on a trusted, isolated LAN. Add --stream-read-only to disable "
+                "dashboard write endpoints; telemetry will still be visible.\n"
+                "  3. Local-only: bind with --stream-host 127.0.0.1."
             )
 
         self._auth_login_attempts = {}
@@ -127,7 +153,11 @@ class StreamAuthMixin:
         ), 403
 
     def _authentication_guard(self):
-        if not self.auth_enabled and not self._request_host_is_loopback():
+        if (
+            not self.auth_enabled
+            and not self.unauthenticated_network_access_allowed
+            and not self._request_host_is_loopback()
+        ):
             return jsonify(
                 success=False,
                 message="unauthenticated Stream access is restricted to loopback Host values",
@@ -145,6 +175,9 @@ class StreamAuthMixin:
 
         if self.auth_enabled and not session.get("stream_authenticated"):
             if request.method == "GET" and request.path in {"/", "/encoder-map"}:
+                requested_target = request.full_path.rstrip("?")
+                if requested_target != url_for("index"):
+                    return redirect(url_for("stream_login", next=requested_target))
                 return redirect(url_for("stream_login"))
             return jsonify(
                 success=False,
@@ -189,13 +222,37 @@ class StreamAuthMixin:
             self._auth_login_attempts[client_ip] = recent
             return len(recent) >= _LOGIN_MAX_FAILURES
 
+    @staticmethod
+    def _safe_login_next(target):
+        """Accept only same-origin, root-relative post-login return targets."""
+        value = str(target or "").strip()
+        if (
+            not value
+            or not value.startswith("/")
+            or value.startswith("//")
+            or "\\" in value
+            or "\r" in value
+            or "\n" in value
+        ):
+            return "/"
+        parsed = urlsplit(value)
+        if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+            return "/"
+        if parsed.path in {"/login", "/logout"}:
+            return "/"
+        return value
+
     def stream_login(self):
         if not self.auth_enabled:
             return redirect(url_for("index"))
+        next_url = self._safe_login_next(
+            request.args.get("next") if request.method == "GET"
+            else request.form.get("next") or request.args.get("next")
+        )
         if session.get("stream_authenticated"):
-            return redirect(url_for("index"))
+            return redirect(next_url)
         if request.method == "GET":
-            response = render_template("stream_login.html", error=None)
+            response = render_template("stream_login.html", error=None, next_url=next_url)
             return response
 
         client_ip = str(request.remote_addr or "unknown")
@@ -203,6 +260,7 @@ class StreamAuthMixin:
             return render_template(
                 "stream_login.html",
                 error="Too many failed attempts. Wait one minute and try again.",
+                next_url=next_url,
             ), 429
 
         candidate_username = request.form.get("username", "")
@@ -221,14 +279,14 @@ class StreamAuthMixin:
                 "Too many failed attempts. Wait one minute and try again."
                 if limited else "Invalid username or password."
             )
-            return render_template("stream_login.html", error=error), 429 if limited else 401
+            return render_template("stream_login.html", error=error, next_url=next_url), 429 if limited else 401
 
         with self._auth_login_lock:
             self._auth_login_attempts.pop(client_ip, None)
         session.clear()
         session.permanent = True
         session["stream_authenticated"] = True
-        return redirect(url_for("index"))
+        return redirect(next_url)
 
     def stream_logout(self):
         session.clear()

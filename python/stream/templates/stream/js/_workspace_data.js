@@ -133,12 +133,34 @@ function syncLayerControls(){
   root.appendChild(annotationRow);
 }
 let uiLayerSaveTimer=null;
+let uiLayerSaveChain=Promise.resolve();
 function scheduleUILayerSave(){if(uiLayerSaveTimer)clearTimeout(uiLayerSaveTimer);uiLayerSaveTimer=setTimeout(function(){saveUILayers().catch(function(err){showToast('Layer save failed: '+err.message);});},250);}
-async function saveUILayers(){
-  const before=currentConfig?jsonClone(currentConfig):await readConfig();
-  const response=await nativeFetch('/set_ui',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({colors:ui.colors,visible:ui.visible,opacity:ui.opacity||{}})});
-  const data=await response.json().catch(function(){return {};});if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
-  const after=await readConfig().catch(function(){return currentConfig;});rememberUndo(before,after);currentConfig=after;drawPrecisionOverlay();scheduleWorkspaceSave();return data;
+function saveUILayers(){
+  // Snapshot at invocation, then serialize writes so a slower earlier request
+  // cannot overwrite a newer colour/visibility/opacity selection.
+  const body=JSON.stringify({
+    colors:jsonClone(ui.colors||{}),
+    visible:jsonClone(ui.visible||{}),
+    opacity:jsonClone(ui.opacity||{})
+  });
+  const operation=uiLayerSaveChain.catch(function(){}).then(async function(){
+    const before=currentConfig?jsonClone(currentConfig):await readConfig();
+    const response=await nativeFetch('/set_ui',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:body
+    });
+    const data=await response.json().catch(function(){return {};});
+    if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
+    const after=await readConfig().catch(function(){return currentConfig;});
+    rememberUndo(before,after);
+    currentConfig=after;
+    drawPrecisionOverlay();
+    scheduleWorkspaceSave();
+    return data;
+  });
+  uiLayerSaveChain=operation.then(function(){},function(){});
+  return operation;
 }
 function applyConfigToUI(snapshot,settingsOptions){
   const cfg=normalizedConfig(snapshot);if(!cfg)return;
@@ -151,14 +173,54 @@ function applyConfigToUI(snapshot,settingsOptions){
   ui.colors=ui.colors||{};ui.visible=ui.visible||{};ui.opacity=ui.opacity||{};
   [['ML','#38bdf8'],['MR','#f59e0b']].forEach(function(item){if(ui.visible[item[0]]==null)ui.visible[item[0]]=true;if(!ui.colors[item[0]])ui.colors[item[0]]=item[1];if(ui.opacity[item[0]]==null)ui.opacity[item[0]]=1;});
   document.querySelectorAll('#inputs_container input[name]').forEach(function(input){if(Object.prototype.hasOwnProperty.call(values,input.name))input.value=String(values[input.name]);});
-  const advancedInputs={lane_threshold:'LANE_THRESHOLD',cross_thresh:'CROSSWALK_THRESHOLD',crosswalk_sleep:'CROSSWALK_SLEEP',crosswalk_thresh_spend:'CROSSWALK_THRESH_SPEND',read_sign_threshold:'READ_SIGN_THRESHOLD',turn_right:'TURN_RIGHT',turn_left:'TURN_LEFT',straight:'STRAIGHT',stop_lvl:'STOP'};
+  const advancedInputs={lane_threshold:'LANE_THRESHOLD',cross_thresh:'CROSSWALK_THRESHOLD',crosswalk_sleep:'CROSSWALK_SLEEP',crosswalk_thresh_spend:'CROSSWALK_THRESH_SPEND',read_sign_threshold:'READ_SIGN_THRESHOLD',yolo_confidence_threshold:'YOLO_CONFIDENCE_THRESHOLD',svm_rejection_threshold:'SVM_REJECTION_THRESHOLD',turn_right:'TURN_RIGHT',turn_left:'TURN_LEFT',straight:'STRAIGHT',stop_lvl:'STOP'};
   Object.keys(advancedInputs).forEach(function(id){if($(id)&&advanced[advancedInputs[id]]!=null)$(id).value=String(advanced[advancedInputs[id]]);});
   if($("ext_motion_speed")&&advanced.SPEED!=null)$("ext_motion_speed").value=String(advanced.SPEED);
   if($("ext_motion_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($("ext_motion_hardcode_speed_legacy")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed_legacy").value=String(advanced.HARDCODE_SPEED);
   if($("ext_servo_direction_legacy")&&advanced.SERVO_DIRECTION!=null)$("ext_servo_direction_legacy").value=String(advanced.SERVO_DIRECTION);
+  if($("ext_servo_direction")&&advanced.SERVO_DIRECTION!=null)$("ext_servo_direction").value=String(advanced.SERVO_DIRECTION);
   if($("maneuver_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("maneuver_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
   if($('with_sign'))$('with_sign').checked=!!advanced.WITH_SIGN;if($('with_apriltag'))$('with_apriltag').checked=!!advanced.WITH_APRILTAG;
+  if($('ext_city_lane_safety_stop_enabled'))$('ext_city_lane_safety_stop_enabled').checked=!!advanced.CITY_LANE_SAFETY_STOP_ENABLED;
+  if($('ext_race_lane_safety_stop_enabled'))$('ext_race_lane_safety_stop_enabled').checked=!!advanced.RACE_LANE_SAFETY_STOP_ENABLED;
+  if($('ext_confidence_aware_enabled'))$('ext_confidence_aware_enabled').checked=!!advanced.CONFIDENCE_AWARE_ENABLED;
+  if($('ext_adaptive_obstacle_avoidance_enabled'))$('ext_adaptive_obstacle_avoidance_enabled').checked=!!advanced.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED;
+  const featureTuningControls={
+    ext_confidence_slow_threshold:'CONFIDENCE_SLOW_THRESHOLD',
+    ext_confidence_stop_threshold:'CONFIDENCE_STOP_THRESHOLD',
+    ext_adaptive_trigger_distance:'OBSTACLE_TRIGGER_DISTANCE_CM',
+    ext_adaptive_stop_distance:'OBSTACLE_STOP_DISTANCE_CM',
+    ext_adaptive_lane_width:'OBSTACLE_LANE_WIDTH_CM',
+    ext_adaptive_robot_width:'OBSTACLE_ROBOT_WIDTH_CM',
+    ext_adaptive_clearance:'OBSTACLE_CLEARANCE_CM',
+    ext_adaptive_pulse_distance:'ENCODER_PULSE_DISTANCE_CM',
+    ext_adaptive_wheelbase:'ENCODER_WHEELBASE_CM',
+    ext_adaptive_road_angle_min:'ENCODER_ROAD_ANGLE_MIN_DEG',
+    ext_adaptive_road_angle_max:'ENCODER_ROAD_ANGLE_MAX_DEG'
+  };
+  Object.keys(featureTuningControls).forEach(function(id){
+    const control=$(id),key=featureTuningControls[id];
+    if(control)control.value=advanced[key]==null?'':String(advanced[key]);
+  });
+  if($('ext_city_front_sensor_guard_enabled'))$('ext_city_front_sensor_guard_enabled').checked=!!advanced.CITY_FRONT_SENSOR_GUARD_ENABLED;
+  if($('ext_race_front_sensor_guard_enabled'))$('ext_race_front_sensor_guard_enabled').checked=!!advanced.RACE_FRONT_SENSOR_GUARD_ENABLED;
+  if($('ext_reverse_braking_enabled'))$('ext_reverse_braking_enabled').checked=!!advanced.REVERSE_BRAKING_ENABLED;
+  if($('ext_lane_loss_recovery_enabled'))$('ext_lane_loss_recovery_enabled').checked=!!advanced.LANE_LOSS_PULSE_RECOVERY_ENABLED;
+  const laneTuningControls={
+    ext_lane_tune_frame_age:'LANE_FRAME_MAX_AGE',
+    ext_lane_tune_loss_grace:'LANE_LOSS_MAX_SECONDS',
+    ext_lane_tune_single_factor:'LANE_SINGLE_SPEED_FACTOR',
+    ext_lane_tune_loss_factor:'LANE_LOSS_SPEED_FACTOR',
+    ext_lane_tune_recovery_step:'LANE_RECOVERY_SPEED_STEP',
+    ext_lane_tune_resume_full:'LANE_RESUME_FULL_FRAMES',
+    ext_lane_tune_resume_single:'LANE_RESUME_SINGLE_FRAMES',
+    ext_lane_tune_startup_floor:'LANE_STARTUP_MIN_SPEED'
+  };
+  Object.keys(laneTuningControls).forEach(function(id){
+    const control=$(id),key=laneTuningControls[id];
+    if(control&&advanced[key]!=null)control.value=String(advanced[key]);
+  });
   if(typeof updateInputsFromValues==='function')updateInputsFromValues();
   if(typeof updateShapeUIFromData==='function')updateShapeUIFromData();
   const runtime=cfg.runtime||{};if(runtime.target_processing_fps!=null&&$('ext_target_fps'))$('ext_target_fps').value=String(runtime.target_processing_fps);

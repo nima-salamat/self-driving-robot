@@ -109,40 +109,6 @@
     border-radius: 0;
     box-shadow: none;
   }
-  .editor-controls {
-    flex: 0 0 34px;
-    height: 34px;
-    min-height: 34px;
-    max-height: 34px;
-    margin: 0 0 4px;
-    padding: 0 0 3px;
-    flex-wrap: nowrap !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    gap: 4px;
-    scrollbar-width: thin;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-  .editor-controls > * { flex: 0 0 auto; }
-  .editor-controls #variable_select {
-    width: 152px;
-    max-width: none;
-    min-width: 140px;
-    height: 28px;
-    min-height: 28px;
-    font-size: 12px;
-  }
-  .editor-controls .toolbar-icon-button,
-  .editor-controls .ghost {
-    min-height: 28px;
-    height: 28px;
-    padding: 3px 6px;
-  }
-  .editor-controls #toggle_dock_btn { margin-left: 0; }
-  .editor-controls #toggle_dock_label { font-size: 10px; }
-  .editor-controls #frame_mode { font-size: 9px; }
-
   .workspace-main {
     position: relative;
     display: flex !important;
@@ -474,7 +440,10 @@
   .bottom-console { flex-basis: 27px; height: 27px; min-height: 27px; }
   .bottom-console.console-open {
     position: absolute; left: 0; right: 0; bottom: 42px; z-index: 80;
-    flex-basis: auto; height: 95px; min-height: 95px; max-height: 130px;
+    flex-basis: auto;
+    height: var(--console-resize-height, clamp(84px, 42dvh, 220px));
+    min-height: 72px;
+    max-height: min(62dvh, 360px);
   }
   .console-titlebar { flex-basis: 25px; }
   .container .right-panel {
@@ -483,7 +452,7 @@
   }
 }
 
-/* Mobile polish: a true left-side settings drawer with a dismissible scrim. */
+/* Mobile polish: a true right-side settings drawer with a dismissible scrim. */
 .settings-drawer-backdrop[hidden] { display: none !important; }
 @media (max-width: 720px) {
   .settings-drawer-backdrop {
@@ -507,9 +476,9 @@
     visibility: hidden;
     opacity: 0;
     pointer-events: none;
-    left: max(4px, env(safe-area-inset-left, 0px)) !important;
-    right: auto !important;
-    transform: translate3d(calc(-100% - 14px), 0, 0);
+    left: auto !important;
+    right: max(4px, env(safe-area-inset-right, 0px)) !important;
+    transform: translate3d(calc(100% + 14px), 0, 0);
     transition: transform .22s cubic-bezier(.2, .75, .25, 1), opacity .16s ease, visibility .22s;
     will-change: transform;
   }
@@ -526,7 +495,7 @@
     visibility: hidden !important;
     opacity: 0 !important;
     pointer-events: none !important;
-    transform: translate3d(calc(-100% - 14px), 0, 0) !important;
+    transform: translate3d(calc(100% + 14px), 0, 0) !important;
   }
   .editor-controls #toggle_dock_btn {
     order: -1;
@@ -575,3 +544,52 @@
 @media (prefers-reduced-motion: reduce) {
   .container .right-panel { transition: none !important; }
 }
+
+
+/* Shared editor-toolbar primitives. Its responsive mode is selected from
+   the measured width of .editor-controls by initializeEditorToolbarResponsive(). */
+.editor-controls{
+  position:relative;
+  display:flex;
+  align-items:center;
+  flex-wrap:nowrap;
+  min-width:0;
+  width:100%;
+  overflow:visible;
+  gap:6px;
+}
+.editor-controls-left,
+.editor-controls-right,
+.editor-safety-controls,
+.editor-safety-status{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+  flex-wrap:nowrap;
+}
+.editor-controls-left{flex:0 1 auto;min-width:0}
+.editor-safety-status{flex:0 1 220px;max-width:220px}
+.editor-controls-right{flex:0 0 auto;margin-left:auto}
+.editor-control-group{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap}
+.editor-control-group>.small{display:inline-flex;align-items:center;gap:5px}
+.toolbar-label-icon{width:14px;height:14px;flex:0 0 14px}
+.editor-toolbar-overflow{display:contents}
+.editor-toolbar-overflow>.editor-toolbar-trigger{display:none}
+.editor-toolbar-popover{display:contents}
+.safety-state-icon{width:15px;height:15px;flex:0 0 15px;color:#75d8ef}
+.safety-state-tooltip{position:relative;display:block;flex:0 1 auto;min-width:0;max-width:205px;outline:none}
+.safety-state-readout{
+  display:block;min-width:0;max-width:100%;margin:0!important;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2;
+}
+.safety-state-tooltip:focus-visible{outline:1px solid #67c8ee;outline-offset:3px;border-radius:3px}
+.safety-state-tooltip::after{
+  content:attr(data-full-status);position:absolute;top:calc(100% + 8px);left:0;z-index:100020;
+  display:block;width:max-content;max-width:min(360px,calc(100vw - 20px));padding:8px 10px;
+  border:1px solid #3e617b;border-radius:8px;color:#e7f2fc;background:#101c29;
+  box-shadow:0 12px 32px rgba(0,0,0,.48);font:11px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+  white-space:normal;overflow-wrap:anywhere;opacity:0;visibility:hidden;transform:translateY(-2px);
+  pointer-events:none;transition:opacity .12s ease,transform .12s ease,visibility .12s ease;
+}
+.safety-state-tooltip:hover::after,.safety-state-tooltip:focus-visible::after{opacity:1;visibility:visible;transform:translateY(0)}

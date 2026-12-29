@@ -13,6 +13,8 @@ The Stream server is opt-in. Its default bind address is `127.0.0.1`, so the das
 
 The Stream server does not own the camera or replace the mode's control loop. It displays the latest published frame and exposes selected runtime state and controls through its API.
 
+The read-only `GET /api/middleware/graph` endpoint exposes the active process-local graph, node lifecycle/dependencies, topic QoS and queue counters, supervisor faults, bounded metrics, schemas, transform summary, and journal counters. It uses the same Stream authentication guard as the other API routes. It returns `available: false` when no middleware context is attached and never returns image or tensor payloads.
+
 ## Main implementation areas
 
 | Path | Responsibility |

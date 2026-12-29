@@ -11,10 +11,12 @@
 {% else %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/simulator-carla.css') }}">
 {% endif %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/simulator-responsive.css') }}">
 {% if auth_enabled %}<script src="{{ url_for('static', filename='stream-auth.js') }}"></script>{% endif %}
 </head>
 <body class="simulator-editor simulator-editor--{{ caps.simulator_backend }} simulator-profile--{{ mode }}{% if caps.simulator_backend == 'avis' %} avis-workbench{% endif %}">
 {% include "simulator/partials/_topbar.html" %}
+<button type="button" id="sim-settings-backdrop" class="sim-settings-backdrop" aria-label="Close simulator settings" hidden></button>
 <main class="sim-layout{% if caps.simulator_backend == 'avis' %} avis-layout{% endif %}">
 {% include "simulator/partials/_camera_stack.html" %}
 {% include "simulator/partials/_settings_stack.html" %}
@@ -37,8 +39,10 @@
 {% include "simulator/js/_carla_scene.js" %}
 {% include "simulator/js/_carla_camera.js" %}
 {% endif %}
+{% include "simulator/js/_responsive_layout.js" %}
 {% include "simulator/js/_simulator_init.js" %}
 })();
 </script>
+<script src="{{ url_for('static', filename='stream-tooltips.js') }}"></script>
 </body>
 </html>

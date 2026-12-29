@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from main import _apply_cli_overrides, _validate_opt_in_features
+from modes.race import race as race_module
 from traffic_sign_detector.race_start_gate import RaceFinishState, RaceStartGate
 from traffic_sign_detector.stop_hold import StopSignHold
 from traffic_sign_detector.async_detector import AsyncSignDetector
@@ -92,7 +93,12 @@ class RacePhaseModeTests(unittest.TestCase):
         robot._race_timer_started = False
         robot.control = Control()
         robot.camera = Mock()
+        # The health guard correctly rejects flat/featureless frames; this
+        # fixture needs visible image structure so the start-gate perception
+        # path can exercise sign-observation logic.
         frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        frame[::8, :, :] = 64
+        frame[:, ::8, :] = 48
         robot.camera.capture_frame.return_value = (frame, frame.copy())
         robot.camera.last_capture_valid = True
         robot._pace_control_loop = Mock()
@@ -245,11 +251,100 @@ class RacePhaseModeTests(unittest.TestCase):
         self.assertFalse(robot.stop_hold.active)
         self.assertFalse(robot.control.motion_inhibited)
 
+    def test_svm_stop_uses_calibrated_rejection_instead_of_confidence_score(self):
+        robot = self.make_robot("STOP", confidence=None)
+        robot.sign_detector.latest.return_value = (
+            2,
+            {
+                "coordinate": ((0, 0), (40, 40)),
+                "debug_frame": None,
+                "text": "STOP",
+                "sign_type": 1,
+                "confidence": None,
+                "rejection_enabled": True,
+            },
+            10.0,
+            10.01,
+        )
+        config = robot._mode_module.config_race
+        with patch.multiple(
+            config,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=100,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+            SIGN_AREA_FILTER_ENABLED=False,
+            SIGN_DETECTOR_METHOD="svm",
+            SVM_REJECTION_THRESHOLD=0.75,
+            RACE_STOP_CONFIDENCE_THRESHOLD=0.7,
+        ):
+            robot.handle_read_sign_or_tag(
+                np.zeros((240, 320, 3), dtype=np.uint8),
+                None,
+                phase_only="monitor",
+            )
+
+        self.assertTrue(robot.stop_hold.active)
+        self.assertTrue(robot.control.motion_inhibited)
+
     def test_stop_below_phase_confidence_threshold_cannot_finish(self):
         robot = self.make_robot("STOP")
         self.run_phase_result(robot, "STOP", threshold=0.7, confidence=0.69)
         self.assertFalse(robot.stop_hold.active)
         self.assertEqual(robot.control.stops, [])
+
+    def test_low_confidence_stop_does_not_count_as_fresh_absence_during_hold(self):
+        robot = self.make_robot("STOP", confidence=0.69)
+        robot.stop_hold_detector_kind = "sign"
+        robot.last_sign_result_id = 1
+        robot.stop_hold.observe(
+            stop_present=True,
+            fresh=True,
+            observation_time=10.0,
+            now=10.0,
+        )
+        self.assertTrue(robot.stop_hold.active)
+
+        robot.sign_detector.latest.return_value = (
+            2,
+            {
+                "coordinate": ((0, 0), (40, 40)),
+                "debug_frame": None,
+                "text": "STOP",
+                "sign_type": 1,
+                "confidence": 0.69,
+            },
+            11.0,
+            11.01,
+            11.0,
+        )
+        config = robot._mode_module.config_race
+        with patch.multiple(
+            config,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=100,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+            SIGN_AREA_FILTER_ENABLED=False,
+            RACE_STOP_CONFIDENCE_THRESHOLD=0.7,
+        ):
+            result = robot.handle_read_sign_or_tag(
+                np.zeros((240, 320, 3), dtype=np.uint8),
+                None,
+                force_check=True,
+                phase_only="monitor",
+            )
+
+        self.assertFalse(result[1])
+        self.assertFalse(robot.last_sign_observation_fresh)
+        self.assertEqual(robot.stop_hold.clear_observations, 0)
+        self.assertTrue(robot.stop_hold.active)
 
     def test_stop_is_monitored_before_finish_speed_phase(self):
         robot = self.make_robot("STOP")
@@ -350,6 +445,59 @@ class RacePhaseCliTests(unittest.TestCase):
         args = parse_args(["--mode", "race", "--race-finish-speed", "20"])
         with self.assertRaisesRegex(SystemExit, "requires --race-finish-after-seconds"):
             _validate_opt_in_features(types.SimpleNamespace(), args)
+
+
+class RaceDetectorCompatibilityTests(unittest.TestCase):
+    def test_svm_is_rejected_when_race_requires_confidence_scored_stop(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=False,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+        )
+        with self.assertRaisesRegex(ValueError, "confidence-scored sign detector"):
+            race_module._validate_race_sign_detector_policy(config)
+
+    def test_svm_cannot_be_used_for_stop_sign_start_gate_even_with_apriltag_mode(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=True,
+            WITH_SIGN=False,
+            WITH_APRILTAG=True,
+        )
+        with self.assertRaisesRegex(ValueError, "confidence-scored sign detector"):
+            race_module._validate_race_sign_detector_policy(config)
+
+    def test_svm_is_allowed_for_apriltag_only_race(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=False,
+            WITH_SIGN=False,
+            WITH_APRILTAG=True,
+        )
+        self.assertIsNone(race_module._validate_race_sign_detector_policy(config))
+
+    def test_yolo_remains_supported_for_confidence_gated_sign_use(self):
+        config = types.SimpleNamespace(
+            SIGN_DETECTOR_METHOD="yolo",
+            RACE_START_ON_STOP_SIGN=True,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+        )
+        self.assertIsNone(race_module._validate_race_sign_detector_policy(config))
+
+    def test_runtime_marker_switch_rejects_svm_sign_mode(self):
+        robot = race_module.Robot.__new__(race_module.Robot)
+        robot._marker_lock = __import__("threading").RLock()
+        with patch.multiple(
+            race_module.config_race,
+            SIGN_DETECTOR_METHOD="svm",
+            RACE_START_ON_STOP_SIGN=False,
+            WITH_SIGN=False,
+            WITH_APRILTAG=True,
+        ):
+            with self.assertRaisesRegex(ValueError, "confidence-scored sign detector"):
+                robot.apply_marker_mode("sign")
 
 
 if __name__ == "__main__":

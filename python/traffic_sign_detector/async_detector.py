@@ -24,8 +24,10 @@ class AsyncSignDetector:
         self._last_latency_ms = None
         self._last_error = None
         self._stop = threading.Event()
+        self._closed = False
         self._paused = False  # phase-owned pause, managed by pause()/resume()
         self._requests_enabled = True  # operator-owned gate, independent of phase state
+        self._hide_rejected_debug = False
         self._active = False
         self._idle_event = threading.Event()
         self._idle_event.set()
@@ -38,8 +40,8 @@ class AsyncSignDetector:
 
     def submit(
         self, frame, debug_frame=None, confidence_threshold=None,
-        target_sign_types=None,
-        frame_captured_at=None,
+        target_sign_types=None, frame_captured_at=None,
+        svm_rejection_threshold=None,
     ):
         if frame is None:
             return None
@@ -51,14 +53,15 @@ class AsyncSignDetector:
         except (TypeError, ValueError):
             frame_captured_at = submitted_at
         with self._lock:
-            if self._paused or not self._requests_enabled or self._stop.is_set():
+            if self._closed or self._paused or not self._requests_enabled or self._stop.is_set():
                 return None
             self._next_id += 1
             request_id = self._next_id
             self._last_submit_at = submitted_at
             request = (
                 request_id, frame, debug_frame, submitted_at,
-                confidence_threshold, target_sign_types, frame_captured_at,
+                confidence_threshold, svm_rejection_threshold,
+                target_sign_types, frame_captured_at,
             )
             try:
                 self._requests.put_nowait(request)
@@ -78,45 +81,49 @@ class AsyncSignDetector:
             self._idle_event.clear()
             return request_id
 
+    def _discard_queued_requests_locked(self):
+        while True:
+            try:
+                self._requests.get_nowait()
+            except queue.Empty:
+                break
+            else:
+                self._requests.task_done()
+        if not self._active and self._requests.empty():
+            self._idle_event.set()
+
     def pause(self):
         """Stop accepting requests and discard queued frames at a phase boundary."""
         with self._lock:
+            if self._closed:
+                return
             self._paused = True
-            while True:
-                try:
-                    self._requests.get_nowait()
-                except queue.Empty:
-                    break
-                else:
-                    self._requests.task_done()
-            if not self._active and self._requests.empty():
-                self._idle_event.set()
+            self._discard_queued_requests_locked()
 
     def resume(self):
         """Clear the phase pause; the independent operator request gate still applies."""
         with self._lock:
-            if not self._stop.is_set():
+            if not self._closed and not self._stop.is_set():
                 self._paused = False
 
     def pause_requests(self):
         """Reject new inference requests and discard queued frames without changing phase state."""
         with self._lock:
+            if self._closed:
+                return
             self._requests_enabled = False
-            while True:
-                try:
-                    self._requests.get_nowait()
-                except queue.Empty:
-                    break
-                else:
-                    self._requests.task_done()
-            if not self._active and self._requests.empty():
-                self._idle_event.set()
+            self._discard_queued_requests_locked()
 
     def resume_requests(self):
         """Re-enable operator-gated inference requests; phase pause still takes precedence."""
         with self._lock:
-            if not self._stop.is_set():
+            if not self._closed and not self._stop.is_set():
                 self._requests_enabled = True
+
+    def set_debug_overlay_options(self, *, hide_rejected=False):
+        """Update presentation-only sign diagnostics without changing inference."""
+        with self._lock:
+            self._hide_rejected_debug = bool(hide_rejected)
 
     def wait_until_idle(self, timeout=None):
         """Wait for any inference already in flight to finish."""
@@ -139,7 +146,7 @@ class AsyncSignDetector:
         while not self._stop.is_set():
             try:
                 (request_id, frame, debug_frame, submitted_at,
-                 confidence_threshold, target_sign_types,
+                 confidence_threshold, svm_rejection_threshold, target_sign_types,
                  frame_captured_at) = self._requests.get(timeout=0.1)
             except queue.Empty:
                 continue
@@ -158,12 +165,26 @@ class AsyncSignDetector:
 
             started = time.monotonic()
             try:
-                if confidence_threshold is None and target_sign_types is None:
+                with self._lock:
+                    hide_rejected_debug = self._hide_rejected_debug
+                overlay_setter = getattr(
+                    self.detector, "set_debug_overlay_options", None
+                )
+                if callable(overlay_setter):
+                    overlay_setter(hide_rejected=hide_rejected_debug)
+
+                if (
+                    confidence_threshold is None
+                    and svm_rejection_threshold is None
+                    and target_sign_types is None
+                ):
                     result = self.detector.process_frame(frame, debug_frame=debug_frame)
                 else:
                     options = {}
                     if confidence_threshold is not None:
                         options["confidence_threshold"] = confidence_threshold
+                    if svm_rejection_threshold is not None:
+                        options["svm_rejection_threshold"] = svm_rejection_threshold
                     if target_sign_types is not None:
                         options["target_sign_types"] = target_sign_types
                     result = self.detector.process_frame(
@@ -206,6 +227,7 @@ class AsyncSignDetector:
             )
             return {
                 "worker_alive": self._worker.is_alive(),
+                "closed": self._closed,
                 "paused": self._paused,
                 "requests_enabled": self._requests_enabled,
                 "queue_depth": self._requests.qsize(),
@@ -237,8 +259,40 @@ class AsyncSignDetector:
                 "last_latency_ms": self._last_latency_ms,
                 "last_error": self._last_error,
             }
-    def close(self):
-        self.pause()
-        self._stop.set()
-        if self._worker.is_alive() and self._worker is not threading.current_thread():
-            self._worker.join(timeout=1.0)
+    def close(self, timeout_s=1.0):
+        """Stop the worker and report whether its thread actually terminated.
+
+        Inference cannot be safely interrupted inside a Python thread. A timeout
+        therefore leaves the daemon worker to finish its current call and makes
+        the incomplete shutdown visible to the caller.
+        """
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or not math.isfinite(timeout_s)
+            or timeout_s < 0
+        ):
+            raise ValueError("timeout_s must be a finite non-negative number")
+
+        # Close the request gate and publish the stop event under the same
+        # lock used by submit()/resume(). No caller can reopen the worker in
+        # the gap between draining queued frames and signaling shutdown.
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._paused = True
+                self._requests_enabled = False
+                self._discard_queued_requests_locked()
+                self._stop.set()
+        if self._worker is threading.current_thread():
+            return False
+        if self._worker.is_alive():
+            self._worker.join(timeout=float(timeout_s))
+        stopped = not self._worker.is_alive()
+        if not stopped:
+            logging.getLogger(__name__).error(
+                "Async sign detector thread did not stop within %.3f seconds; "
+                "it will exit after the current inference returns",
+                float(timeout_s),
+            )
+        return stopped

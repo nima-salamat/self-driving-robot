@@ -27,7 +27,7 @@ function initializeResize(){
     scheduleWorkspaceSave();
   }
   handle.addEventListener('pointerdown',function(event){
-    if(window.innerWidth<721||(event.button!==0&&event.pointerType!=='touch'))return;
+    if(window.innerWidth<1021||(event.button!==0&&event.pointerType!=='touch'))return;
     active=true;
     startX=event.clientX;
     startWidth=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'))||panel.getBoundingClientRect().width;
@@ -42,7 +42,7 @@ function initializeResize(){
   handle.addEventListener('pointerup',finishResize);
   handle.addEventListener('pointercancel',finishResize);
   handle.addEventListener('keydown',function(event){
-    if(window.innerWidth<721)return;
+    if(window.innerWidth<1021)return;
     const bounds=limits();
     const current=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'))||panel.getBoundingClientRect().width;
     if(event.key==='ArrowLeft'){event.preventDefault();setWidth(current+24);scheduleWorkspaceSave();}
@@ -51,7 +51,7 @@ function initializeResize(){
     else if(event.key==='End'){event.preventDefault();setWidth(bounds.maximum);scheduleWorkspaceSave();}
   });
   window.addEventListener('resize',function(){
-    if(window.innerWidth<721)return;
+    if(window.innerWidth<1021)return;
     const saved=parseFloat(getComputedStyle(container).getPropertyValue('--right-pane-width'));
     if(Number.isFinite(saved))setWidth(saved);
     else announceWidth(panel.getBoundingClientRect().width);
@@ -64,17 +64,46 @@ function initializeConsoleResize(){
   let active=false,startY=0,startHeight=178,lastExpandedHeight=178;
   function limits(){
     const mobile=window.matchMedia('(max-width: 720px)').matches;
-    const shortLandscape=window.matchMedia('(max-width: 900px) and (orientation: landscape) and (max-height: 520px)').matches;
-    const minimum=mobile?84:96;
-    const maximum=Math.max(minimum,Math.min(
-      shortLandscape?200:(mobile?360:520),
-      window.innerHeight*(shortLandscape?0.42:(mobile?0.55:0.62)),
-      window.innerHeight-(mobile?80:120)
-    ));
-    return {minimum:minimum,maximum:maximum,mobile:mobile};
+    const landscape=window.matchMedia('(orientation: landscape) and (max-height: 820px)').matches;
+    const shortLandscape=window.matchMedia('(orientation: landscape) and (max-height: 620px)').matches;
+    const minimum=shortLandscape?72:(landscape?84:(mobile?84:96));
+    const viewportHeight=Math.max(1,window.innerHeight||document.documentElement.clientHeight||1);
+    const reservedHeight=(landscape||mobile)?80:120;
+    /* Let the console use roughly two thirds of the available viewport.
+       Keep the small-screen reserve for the workspace controls/status area. */
+    /* The console is an overlay on short landscape layouts. Constraining it
+       by the remaining workspace height a second time caused a sharp collapse
+       after a viewport resize; the quick-tool strip already adapts separately. */
+    const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight));
+    return {minimum:minimum,maximum:maximum,mobile:mobile,landscape:landscape,shortLandscape:shortLandscape};
   }
-  function closedHeight(bounds){return bounds.mobile?38:42;}
+  function closedHeight(bounds){return bounds.shortLandscape?34:(bounds.landscape?38:(bounds.mobile?56:52));}
   function isOpen(){return consoleDock.classList.contains('console-open');}
+  const workspaceMain=consoleDock.parentElement;
+  const quickToolbar=workspaceMain&&workspaceMain.querySelector(':scope > .left-toolbar');
+  const landscapeToolbarLayout=window.matchMedia('(orientation: landscape) and (hover: none) and (max-height: 1100px), (orientation: landscape) and (max-width: 1366px) and (min-height: 681px) and (max-height: 820px) and (hover: hover)');
+  const compactHorizontalToolbar=window.matchMedia('(min-width: 721px) and (max-height: 680px) and (hover: hover)');
+  function syncQuickToolbarHeight(){
+    if(!quickToolbar)return;
+    const verticalToolbar=getComputedStyle(quickToolbar).flexDirection==='column';
+    const consoleOverlaysWorkspace=getComputedStyle(consoleDock).position==='absolute';
+    if(!verticalToolbar||!consoleOverlaysWorkspace||!isOpen()){
+      quickToolbar.style.removeProperty('--quick-toolbar-available-height');
+      return;
+    }
+    const bounds=limits();
+    const panelHeight=consoleDock.getBoundingClientRect().height||parseFloat(consoleDock.style.getPropertyValue('--console-resize-height'))||bounds.minimum;
+    const rootStyle=getComputedStyle(document.documentElement);
+    const bottomGap=parseFloat(rootStyle.getPropertyValue('--landscape-console-height'))||(bounds.shortLandscape?34:38);
+    const available=Math.max(36,workspaceMain.clientHeight-panelHeight-bottomGap-4);
+    quickToolbar.style.setProperty('--quick-toolbar-available-height',Math.round(available)+'px');
+  }
+  if(quickToolbar){
+    const resizeObserver=new MutationObserver(syncQuickToolbarHeight);
+    resizeObserver.observe(consoleDock,{attributes:true,attributeFilter:['class','style']});
+    window.addEventListener('resize',syncQuickToolbarHeight,{passive:true});
+    syncQuickToolbarHeight();
+  }
   function toggleOpen(open){
     if(isOpen()!==open)toggle.click();
   }
@@ -204,3 +233,173 @@ function installCoordinatePairPaste(){
   });
 }
 
+/* Select a toolbar layout from the toolbar's own measured content width.
+   This replaces viewport breakpoints: resizing Side Settings, the workspace
+   card or the browser all converge on the same measurement path. */
+function initializeEditorToolbarResponsive(){
+  const toolbar=document.querySelector('.controls.editor-controls');
+  const menu=$('editor_toolbar_overflow');
+  const trigger=$('editor_toolbar_trigger');
+  const popover=$('editor_toolbar_popover');
+  const left=toolbar&&toolbar.querySelector('.editor-controls-left');
+  const status=toolbar&&toolbar.querySelector('.editor-safety-status');
+  const right=toolbar&&toolbar.querySelector('.editor-controls-right');
+  if(!toolbar||!menu||!trigger||!popover||!left||!status||!right)return;
+
+  let currentLayout='';
+  let frame=0;
+
+  function setExpanded(expanded){
+    if(menu.open!==expanded)menu.open=expanded;
+    trigger.setAttribute('aria-expanded',expanded?'true':'false');
+  }
+
+  function positionPopover(){
+    if(!menu.open||toolbar.dataset.toolbarLayout!=='overflow')return;
+    const rect=trigger.getBoundingClientRect();
+    const viewportWidth=Math.max(1,window.visualViewport?window.visualViewport.width:window.innerWidth);
+    const viewportHeight=Math.max(1,window.visualViewport?window.visualViewport.height:window.innerHeight);
+    const margin=10;
+    const width=Math.max(120,Math.min(320,viewportWidth-margin*2));
+    popover.style.setProperty('width',width+'px','important');
+    popover.style.setProperty('max-width',width+'px','important');
+    popover.style.setProperty('left',Math.max(margin,Math.min(rect.left,viewportWidth-width-margin))+'px','important');
+    popover.style.setProperty('right','auto','important');
+
+    const availableBelow=viewportHeight-rect.bottom-margin-8;
+    const maxHeight=Math.max(140,Math.min(460,availableBelow));
+    popover.style.setProperty('max-height',maxHeight+'px','important');
+    popover.style.setProperty('top',Math.max(margin,rect.bottom+8)+'px','important');
+
+    const popupRect=popover.getBoundingClientRect();
+    if(popupRect.bottom>viewportHeight-margin){
+      const above=Math.max(margin,rect.top-popupRect.height-8);
+      if(above<rect.top)popover.style.setProperty('top',above+'px','important');
+    }
+  }
+
+  function clearPopoverPosition(){
+    ['left','right','top','width','max-width','max-height'].forEach(function(property){
+      popover.style.removeProperty(property);
+    });
+  }
+
+  function fitsCurrentRow(){
+    const toolbarWidth=toolbar.clientWidth;
+    if(toolbarWidth<=0)return false;
+    const toolbarRect=toolbar.getBoundingClientRect();
+    const toolbarStyle=getComputedStyle(toolbar);
+    const gap=parseFloat(toolbarStyle.columnGap)||parseFloat(toolbarStyle.gap)||0;
+    const paddingLeft=parseFloat(toolbarStyle.paddingLeft)||0;
+    const paddingRight=parseFloat(toolbarStyle.paddingRight)||0;
+    const leftRect=left.getBoundingClientRect();
+    const statusRect=status.getBoundingClientRect();
+    const rightRect=right.getBoundingClientRect();
+
+    if(leftRect.width<=0||statusRect.width<=0||rightRect.width<=0)return false;
+
+    const requiredWidth=Math.max(left.scrollWidth,leftRect.width)
+      +statusRect.width
+      +Math.max(right.scrollWidth,rightRect.width)
+      +gap*2+paddingLeft+paddingRight;
+
+    const rowFits=requiredWidth<=toolbarWidth+1
+      &&toolbar.scrollWidth<=toolbarWidth+1
+      &&left.scrollWidth<=left.clientWidth+1
+      &&right.scrollWidth<=right.clientWidth+1
+      &&leftRect.left>=toolbarRect.left+paddingLeft-1
+      &&rightRect.right<=toolbarRect.right-paddingRight+1;
+    return rowFits;
+  }
+
+  function measureLayout(){
+    frame=0;
+    const wasOverflowMenuOpen=currentLayout==='overflow'&&menu.open;
+    const width=toolbar.getBoundingClientRect().width;
+    if(!Number.isFinite(width)||width<=0)return;
+
+    let selected='overflow';
+    ['full','tight','compact'].some(function(layout){
+      toolbar.dataset.toolbarLayout=layout;
+      setExpanded(true);
+      /* Force the candidate styles to settle before measuring actual overflow. */
+      void toolbar.offsetWidth;
+      if(fitsCurrentRow()){
+        selected=layout;
+        return true;
+      }
+      return false;
+    });
+
+    toolbar.dataset.toolbarLayout=selected;
+    toolbar.dataset.toolbarWidth=String(Math.round(toolbar.getBoundingClientRect().width));
+    if(selected==='overflow'){
+      /* Candidate layouts are measured with the disclosure temporarily open.
+         Restore exactly the state the user had before measurement. */
+      setExpanded(wasOverflowMenuOpen);
+      if(wasOverflowMenuOpen)positionPopover();
+    }else{
+      setExpanded(true);
+      clearPopoverPosition();
+    }
+    currentLayout=selected;
+  }
+
+  function scheduleMeasure(){
+    if(frame)return;
+    frame=window.requestAnimationFrame(measureLayout);
+  }
+
+  if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(scheduleMeasure);
+    observer.observe(toolbar);
+    toolbar.__editorToolbarResizeObserver=observer;
+  }
+  window.addEventListener('resize',scheduleMeasure,{passive:true});
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',function(){
+      scheduleMeasure();
+      positionPopover();
+    },{passive:true});
+    window.visualViewport.addEventListener('scroll',positionPopover,{passive:true});
+  }
+  window.addEventListener('scroll',positionPopover,true);
+
+  menu.addEventListener('toggle',function(){
+    trigger.setAttribute('aria-expanded',menu.open?'true':'false');
+    if(menu.open)window.requestAnimationFrame(positionPopover);
+    else clearPopoverPosition();
+  });
+
+  document.addEventListener('pointerdown',function(event){
+    if(toolbar.dataset.toolbarLayout==='overflow'
+      &&menu.open&&!menu.contains(event.target)){
+      setExpanded(false);
+    }
+  },true);
+
+  popover.addEventListener('click',function(event){
+    const action=event.target&&event.target.closest?event.target.closest('button,a'):null;
+    if(action)window.requestAnimationFrame(function(){
+      if(toolbar.dataset.toolbarLayout==='overflow')setExpanded(false);
+    });
+  });
+
+  popover.addEventListener('change',function(event){
+    if(event.target&&event.target.matches
+      &&event.target.matches('select,input[type="checkbox"]')
+      &&toolbar.dataset.toolbarLayout==='overflow'){
+      window.requestAnimationFrame(function(){setExpanded(false);});
+    }
+  });
+
+  document.addEventListener('keydown',function(event){
+    if(event.key!=='Escape'||!menu.open||toolbar.dataset.toolbarLayout!=='overflow')return;
+    event.preventDefault();
+    event.stopPropagation();
+    setExpanded(false);
+    trigger.focus({preventScroll:true});
+  },true);
+
+  scheduleMeasure();
+}

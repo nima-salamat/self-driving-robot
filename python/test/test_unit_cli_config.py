@@ -28,6 +28,98 @@ class CliConfigPrecedenceTests(unittest.TestCase):
             _apply_cli_overrides(config, args)
             self.assertEqual(config.TARGET_PROCESSING_FPS, float(target))
 
+    def test_settings_owned_features_and_thresholds_survive_absent_cli_overrides(self):
+        args = parse_args(["--mode", "race"])
+        self.assertIsNone(args.confidence_aware)
+        self.assertIsNone(args.adaptive_obstacle_avoidance)
+        self.assertIsNone(args.confidence_slow_threshold)
+        self.assertIsNone(args.confidence_stop_threshold)
+        self.assertIsNone(args.obstacle_trigger_distance_cm)
+        self.assertIsNone(args.obstacle_stop_distance_cm)
+
+        config = types.SimpleNamespace(
+            STREAM=True,
+            CONFIDENCE_AWARE_ENABLED=True,
+            CONFIDENCE_SLOW_THRESHOLD=0.72,
+            CONFIDENCE_STOP_THRESHOLD=0.24,
+            ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=True,
+            OBSTACLE_TRIGGER_DISTANCE_CM=42.0,
+            OBSTACLE_STOP_DISTANCE_CM=5.0,
+            OBSTACLE_LANE_WIDTH_CM=52.0,
+            OBSTACLE_ROBOT_WIDTH_CM=24.0,
+            OBSTACLE_CLEARANCE_CM=6.0,
+        )
+        _apply_cli_overrides(config, args)
+
+        self.assertTrue(config.CONFIDENCE_AWARE_ENABLED)
+        self.assertEqual(config.CONFIDENCE_SLOW_THRESHOLD, 0.72)
+        self.assertEqual(config.CONFIDENCE_STOP_THRESHOLD, 0.24)
+        self.assertTrue(config.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        self.assertEqual(config.OBSTACLE_TRIGGER_DISTANCE_CM, 42.0)
+        self.assertEqual(config.OBSTACLE_STOP_DISTANCE_CM, 5.0)
+        self.assertEqual(config.OBSTACLE_LANE_WIDTH_CM, 52.0)
+        self.assertEqual(config.OBSTACLE_ROBOT_WIDTH_CM, 24.0)
+        self.assertEqual(config.OBSTACLE_CLEARANCE_CM, 6.0)
+
+        explicit = parse_args([
+            "--mode", "race", "--confidence-aware", "--adaptive-obstacle-avoidance",
+            "--confidence-slow-threshold", "0.8", "--confidence-stop-threshold", "0.2",
+            "--obstacle-trigger-distance-cm", "48", "--obstacle-stop-distance-cm", "6",
+            "--obstacle-lane-width-cm", "60", "--obstacle-robot-width-cm", "26",
+            "--obstacle-clearance-cm", "7",
+        ])
+        _apply_cli_overrides(config, explicit)
+        self.assertTrue(config.CONFIDENCE_AWARE_ENABLED)
+        self.assertTrue(config.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        self.assertEqual(config.CONFIDENCE_SLOW_THRESHOLD, 0.8)
+        self.assertEqual(config.CONFIDENCE_STOP_THRESHOLD, 0.2)
+        self.assertEqual(config.OBSTACLE_TRIGGER_DISTANCE_CM, 48.0)
+        self.assertEqual(config.OBSTACLE_STOP_DISTANCE_CM, 6.0)
+        self.assertEqual(config.OBSTACLE_LANE_WIDTH_CM, 60.0)
+        self.assertEqual(config.OBSTACLE_ROBOT_WIDTH_CM, 26.0)
+        self.assertEqual(config.OBSTACLE_CLEARANCE_CM, 7.0)
+
+    def test_adaptive_obstacle_validation_uses_persisted_settings(self):
+        from main import _validate_opt_in_features
+
+        config = types.SimpleNamespace(
+            MIDDLEWARE_ENABLED=True,
+            WITHOUT_ARDUINO=False,
+            STREAM=True,
+            USE_ML_LANE_DETECTOR=False,
+            ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED=True,
+            CONFIDENCE_AWARE_ENABLED=True,
+            CONFIDENCE_SLOW_THRESHOLD=0.7,
+            CONFIDENCE_STOP_THRESHOLD=0.25,
+            ENCODER_PULSE_DISTANCE_CM=0.4,
+            ENCODER_WHEELBASE_CM=25.0,
+            ENCODER_ROAD_ANGLE_MIN_DEG=-25.0,
+            ENCODER_ROAD_ANGLE_MAX_DEG=25.0,
+            MIN_SERVO_ANGLE=55.0,
+            MAX_SERVO_ANGLE=125.0,
+            SERVO_CENTER=95,
+            OBSTACLE_TRIGGER_DISTANCE_CM=40.0,
+            OBSTACLE_STOP_DISTANCE_CM=5.0,
+            OBSTACLE_LANE_WIDTH_CM=55.0,
+            OBSTACLE_ROBOT_WIDTH_CM=25.0,
+            OBSTACLE_CLEARANCE_CM=5.0,
+        )
+        _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
+        config.OBSTACLE_LANE_WIDTH_CM = None
+        with self.assertRaisesRegex(SystemExit, "OBSTACLE_LANE_WIDTH_CM"):
+            _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
+        config.OBSTACLE_LANE_WIDTH_CM = 55.0
+        config.ENCODER_WHEELBASE_CM = -1.0
+        with self.assertRaisesRegex(SystemExit, "ENCODER_WHEELBASE_CM"):
+            _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
+        config.ENCODER_WHEELBASE_CM = 24.0
+        config.ENCODER_ROAD_ANGLE_MIN_DEG = float("nan")
+        with self.assertRaisesRegex(SystemExit, "road-wheel calibration"):
+            _validate_opt_in_features(config, parse_args(["--mode", "race", "--stream"]))
+
     def test_race_stop_start_and_finish_require_an_enabled_marker_detector(self):
         from main import _validate_opt_in_features
 
@@ -70,6 +162,49 @@ class CliConfigPrecedenceTests(unittest.TestCase):
             config, parse_args(["--mode", "race", "--race-start-on-stop-sign"])
         )
 
+    def test_auxiliary_process_pool_is_strictly_opt_in_and_cpu_limit_is_optional(self):
+        default_args = parse_args(["--mode", "city"])
+        self.assertFalse(default_args.process_pool)
+        self.assertIsNone(default_args.process_pool_max_workers)
+
+        config = types.SimpleNamespace(
+            AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED=True,
+            AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS=4,
+            MULTIPROCESS_CAMERA=True,
+            MULTIPROCESS_SIGN_DETECTOR=True,
+        )
+        _apply_cli_overrides(config, default_args)
+        self.assertFalse(config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED)
+        self.assertIsNone(config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS)
+        self.assertFalse(config.MULTIPROCESS_CAMERA)
+        self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
+
+        args = parse_args([
+            "--mode", "race", "--process-pool",
+            "--process-pool-max-workers", "2",
+        ])
+        self.assertTrue(args.process_pool)
+        self.assertEqual(args.process_pool_max_workers, 2)
+        _apply_cli_overrides(config, args)
+        self.assertTrue(config.AUXILIARY_DETECTOR_PROCESS_POOL_ENABLED)
+        self.assertEqual(config.AUXILIARY_DETECTOR_PROCESS_POOL_MAX_WORKERS, 2)
+        self.assertTrue(config.MULTIPROCESS_CAMERA)
+        self.assertTrue(config.MULTIPROCESS_SIGN_DETECTOR)
+        self.assertEqual(config.MULTIPROCESS_SIGN_INTRA_OP_THREADS, 1)
+
+    def test_auxiliary_process_pool_rejects_missing_flag_and_simulator_mode(self):
+        with self.assertRaises(SystemExit):
+            parse_args([
+                "--mode", "city", "--process-pool-max-workers", "2"
+            ])
+        with self.assertRaises(SystemExit):
+            parse_args(["--mode", "avis", "--process-pool"])
+        with self.assertRaises(SystemExit):
+            parse_args([
+                "--mode", "city", "--process-pool",
+                "--process-pool-max-workers", "65",
+            ])
+
     def test_multiprocess_camera_is_strictly_opt_in(self):
         config = types.SimpleNamespace(MULTIPROCESS_CAMERA=True)
 
@@ -108,6 +243,21 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertIsNone(args.camera_mode)
         self.assertIsNone(args.camera_index)
 
+    def test_stream_only_disables_local_debug_rendering_unless_explicitly_requested(self):
+        config = types.SimpleNamespace(DEBUG=True, STREAM=False)
+
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--stream"])
+        )
+        self.assertTrue(config.STREAM)
+        self.assertFalse(config.DEBUG)
+
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--stream", "--debug"])
+        )
+        self.assertTrue(config.STREAM)
+        self.assertTrue(config.DEBUG)
+
     def test_explicit_flags_are_recorded(self):
         with patch.object(
             sys,
@@ -127,38 +277,58 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         self.assertEqual(args.camera_mode, "webcam")
         self.assertEqual(args.camera_index, 2)
 
-    def test_multiprocess_alias_enables_camera_and_sign_worker(self):
-        for flag in ("--multiprocess-camera", "--multiprocess"):
+    def test_camera_and_sign_execution_backends_are_independent(self):
+        for flag, expected_camera, expected_sign in (
+            ("--multiprocess-camera", True, False),
+            ("--multiprocess", True, True),
+        ):
             with self.subTest(flag=flag):
                 with patch.object(sys, "argv", ["main.py", flag]):
                     args = parse_args()
-                config = types.SimpleNamespace(
-                    MULTIPROCESS_CAMERA=False,
-                    MULTIPROCESS_SIGN_DETECTOR=False,
-                )
+                config = types.SimpleNamespace()
                 _apply_cli_overrides(config, args)
                 self.assertTrue(args.multiprocess_camera)
-                self.assertTrue(config.MULTIPROCESS_CAMERA)
-                self.assertTrue(config.MULTIPROCESS_SIGN_DETECTOR)
-                self.assertEqual(config.MULTIPROCESS_SIGN_INTRA_OP_THREADS, 2)
+                self.assertEqual(config.MULTIPROCESS_CAMERA, expected_camera)
+                self.assertEqual(config.MULTIPROCESS_SIGN_DETECTOR, expected_sign)
+                self.assertEqual(
+                    config.MULTIPROCESS_SIGN_INTRA_OP_THREADS,
+                    1 if expected_sign else None,
+                )
 
-    def test_sign_threads_are_opt_in_and_require_multiprocessing(self):
+        config = types.SimpleNamespace()
+        _apply_cli_overrides(config, parse_args([
+            "--camera-execution", "process", "--sign-execution", "thread"
+        ]))
+        self.assertTrue(config.MULTIPROCESS_CAMERA)
+        self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
+
+        config = types.SimpleNamespace()
+        _apply_cli_overrides(config, parse_args([
+            "--camera-execution", "in-process", "--sign-execution", "process"
+        ]))
+        self.assertFalse(config.MULTIPROCESS_CAMERA)
+        self.assertTrue(config.MULTIPROCESS_SIGN_DETECTOR)
+
+    def test_sign_threads_require_selected_sign_process_backend(self):
         from main import _validate_opt_in_features
 
-        args = parse_args(["--multiprocess", "--sign-intra-op-threads", "1"])
         config = types.SimpleNamespace()
+        args = parse_args(["--sign-execution", "process", "--sign-intra-op-threads", "1"])
         _apply_cli_overrides(config, args)
         self.assertEqual(config.MULTIPROCESS_SIGN_INTRA_OP_THREADS, 1)
         _validate_opt_in_features(config, args)
 
+        config = types.SimpleNamespace()
+        args = parse_args(["--sign-intra-op-threads", "1"])
         with self.assertRaises(SystemExit):
-            _validate_opt_in_features(
-                config, parse_args(["--sign-intra-op-threads", "1"])
-            )
+            _apply_cli_overrides(config, args)
+
+        bad_args = parse_args(["--multiprocess", "--sign-intra-op-threads", "0"])
         with self.assertRaises(SystemExit):
-            _validate_opt_in_features(
-                config, parse_args(["--multiprocess", "--sign-intra-op-threads", "0"])
-            )
+            _apply_cli_overrides(types.SimpleNamespace(), bad_args)
+
+        with self.assertRaises(SystemExit):
+            parse_args(["--multiprocess", "--sign-execution", "thread"])
 
     def test_multiprocess_is_strictly_opt_in_even_if_config_is_true(self):
         with patch.object(sys, "argv", ["main.py"]):
@@ -170,6 +340,37 @@ class CliConfigPrecedenceTests(unittest.TestCase):
         _apply_cli_overrides(config, args)
         self.assertFalse(config.MULTIPROCESS_CAMERA)
         self.assertFalse(config.MULTIPROCESS_SIGN_DETECTOR)
+
+    def test_city_lane_safety_stop_is_an_explicit_cli_opt_in(self):
+        default_args = parse_args(["--mode", "city"])
+        self.assertIsNone(default_args.city_lane_safety_stop)
+
+        config = types.SimpleNamespace(CITY_LANE_SAFETY_STOP_ENABLED=False)
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--city-lane-safety-stop"])
+        )
+        self.assertTrue(config.CITY_LANE_SAFETY_STOP_ENABLED)
+
+        _apply_cli_overrides(
+            config, parse_args(["--mode", "city", "--no-city-lane-safety-stop"])
+        )
+        self.assertFalse(config.CITY_LANE_SAFETY_STOP_ENABLED)
+
+    def test_without_arduino_flag_is_a_boolean_cli_override(self):
+        config = types.SimpleNamespace(WITHOUT_ARDUINO=False)
+
+        args = parse_args(["--mode", "city", "--without-arduino"])
+        self.assertIs(args.without_arduino, True)
+        _apply_cli_overrides(config, args)
+        self.assertIs(config.WITHOUT_ARDUINO, True)
+
+        # Omitting the switch leaves the selected mode's saved configuration
+        # unchanged; it is not a three-state string/argument option.
+        args = parse_args(["--mode", "city"])
+        self.assertIsNone(args.without_arduino)
+        config.WITHOUT_ARDUINO = False
+        _apply_cli_overrides(config, args)
+        self.assertIs(config.WITHOUT_ARDUINO, False)
 
     def test_stream_is_disabled_unless_flag_is_supplied(self):
         for mode in ("city", "race"):

@@ -3,6 +3,126 @@
 #include <PulseQueue.h>
 #include "Encoder.h"
 #include <EEPROM.h>
+#include <stdint.h>
+// The header is used for normal repository builds. Keep this fallback so the
+// sketch also compiles when a user copies only main.ino into another sketch
+// folder (for example, Arduino IDE's default "blink" sketch).
+// The ultrasonic implementation is embedded so this firmware can also be
+// copied as a single .ino file into an Arduino IDE sketch folder.
+// BEGIN EMBEDDED ULTRASONIC FALLBACK (keep synchronized with UltrasonicSensor.h)
+// Non-blocking HC-SR04-style range acquisition. Kept separate from motor
+// control so the exact firmware sampler can also run in a host-side simulator.
+struct NBUltrasonic {
+  int trigPin;
+  int echoPin;
+  unsigned long lastReadMs;
+  int distanceCm;
+  unsigned long timeoutUs;
+  unsigned long intervalMs;
+  unsigned long sampleSeq;
+  bool sampleValid;
+  uint8_t invalidSamples;
+  uint8_t acquisitionState;
+  unsigned long acquisitionStartedUs;
+  unsigned long echoStartedUs;
+  unsigned long lastTriggerMs;
+
+  NBUltrasonic() {}
+
+  void begin(int tPin, int ePin, unsigned long timeout_us,
+             unsigned long interval_msec, unsigned long offset_ms) {
+    trigPin = tPin;
+    echoPin = ePin;
+    timeoutUs = timeout_us;
+    intervalMs = interval_msec;
+    lastReadMs = millis() + offset_ms;
+    distanceCm = -1;
+    sampleSeq = 0;
+    sampleValid = false;
+    invalidSamples = 0;
+    acquisitionState = 0;
+    lastTriggerMs = lastReadMs;
+    pinMode(trigPin, OUTPUT);
+    pinMode(echoPin, INPUT);
+    digitalWrite(trigPin, LOW);
+  }
+
+  void update(unsigned long nowMs) {
+    const unsigned long nowUs = micros();
+    if (acquisitionState == 0) {
+      if ((long)(nowMs - lastTriggerMs) < (long)intervalMs) return;
+      lastTriggerMs = nowMs;
+      digitalWrite(trigPin, LOW);
+      delayMicroseconds(2);
+      digitalWrite(trigPin, HIGH);
+      delayMicroseconds(10);
+      digitalWrite(trigPin, LOW);
+      acquisitionStartedUs = micros();
+      acquisitionState = 1;
+      return;
+    }
+    if (nowUs - acquisitionStartedUs >= timeoutUs) {
+      distanceCm = -1;
+      sampleValid = false;
+      if (invalidSamples < 255) invalidSamples++;
+      lastReadMs = nowMs;
+      sampleSeq++;
+      acquisitionState = 0;
+    } else if (acquisitionState == 1 && digitalRead(echoPin) == HIGH) {
+      echoStartedUs = nowUs;
+      acquisitionState = 2;
+    } else if (acquisitionState == 2 && digitalRead(echoPin) == LOW) {
+      const int cm = (int)((nowUs - echoStartedUs) / 58UL);
+      distanceCm = cm > 0 ? cm : -1;
+      sampleValid = cm > 0;
+      if (sampleValid) invalidSamples = 0;
+      else if (invalidSamples < 255) invalidSamples++;
+      lastReadMs = nowMs;
+      sampleSeq++;
+      acquisitionState = 0;
+    }
+  }
+
+  int getCm() { return distanceCm; }
+};
+
+enum FrontSensorGateResult {
+  FRONT_SENSOR_READY = 0,
+  FRONT_SENSOR_INVALID,
+  FRONT_SENSOR_STALE,
+  FRONT_SENSOR_TOO_CLOSE
+};
+
+inline FrontSensorGateResult evaluateFrontSensorGate(
+    bool sampleValid, int distanceCm, unsigned long sampleAgeMs,
+    unsigned long maxSampleAgeMs, int stopDistanceCm) {
+  if (!sampleValid) return FRONT_SENSOR_INVALID;
+  if (sampleAgeMs > maxSampleAgeMs) return FRONT_SENSOR_STALE;
+  if (distanceCm <= stopDistanceCm) return FRONT_SENSOR_TOO_CLOSE;
+  return FRONT_SENSOR_READY;
+}
+
+// A missing echo is not proof of an obstacle. When guarding is enabled,
+// tolerate a short dropout after a previously valid front sample. A measured
+// close obstacle still blocks immediately, while a never-working or persistently
+// unavailable sensor remains fail-closed until the operator disables the guard.
+inline FrontSensorGateResult evaluateFrontSensorGateWithGrace(
+    bool guardEnabled, bool sampleValid, int distanceCm,
+    unsigned long sampleAgeMs, unsigned long maxSampleAgeMs,
+    int stopDistanceCm, bool hasLastValidSample,
+    unsigned long lastValidAgeMs, unsigned long invalidGraceMs) {
+  if (!guardEnabled) return FRONT_SENSOR_READY;
+  if (sampleValid) {
+    return evaluateFrontSensorGate(
+        sampleValid, distanceCm, sampleAgeMs, maxSampleAgeMs, stopDistanceCm);
+  }
+  if (hasLastValidSample && lastValidAgeMs <= invalidGraceMs) {
+    return FRONT_SENSOR_READY;
+  }
+  return evaluateFrontSensorGate(
+      sampleValid, distanceCm, sampleAgeMs, maxSampleAgeMs, stopDistanceCm);
+}
+// END EMBEDDED ULTRASONIC FALLBACK
 
 /* ==========================================================================
    Motion Control Configuration
@@ -42,11 +162,11 @@ void sendCommandAck(unsigned long commandId, const char* status) {
   Serial.println(status);
 }
 
-uint16_t calculateChecksum(const LaneConfig& cfg) {
+uint16_t calculateChecksum() {
   uint16_t sum = 0;
-  const uint8_t* ptr = (const uint8_t*)&cfg;
-  // Sum all bytes except the checksum itself at the end of the struct
-  size_t len = sizeof(LaneConfig) - sizeof(cfg.checksum);
+  const uint8_t* ptr = (const uint8_t*)&currentConfig;
+  // Sum all bytes except the checksum itself at the end of the struct.
+  size_t len = sizeof(LaneConfig) - sizeof(currentConfig.checksum);
   for (size_t i = 0; i < len; i++) {
     sum += ptr[i];
   }
@@ -56,7 +176,7 @@ uint16_t calculateChecksum(const LaneConfig& cfg) {
 void loadConfig() {
   EEPROM.get(EEPROM_ADDR, currentConfig);
 
-  if (currentConfig.magic == CONFIG_MAGIC && currentConfig.checksum == calculateChecksum(currentConfig)) {
+  if (currentConfig.magic == CONFIG_MAGIC && currentConfig.checksum == calculateChecksum()) {
     Serial.println("LANE CONFIG LOADED");
   } else {
     // If invalid, corrupted, or first run, load defaults into RAM.
@@ -65,7 +185,7 @@ void loadConfig() {
     strncpy(currentConfig.rightSequence, "f 255 70 130 f 255 70 50", MAX_LANE_CMD_LEN);
     currentConfig.leftSequence[MAX_LANE_CMD_LEN - 1] = '\0';
     currentConfig.rightSequence[MAX_LANE_CMD_LEN - 1] = '\0';
-    currentConfig.checksum = calculateChecksum(currentConfig);
+    currentConfig.checksum = calculateChecksum();
 
     // Defaults are intentionally not written to EEPROM automatically.
     Serial.println("EEPROM DEFAULT CONFIG USED");
@@ -74,7 +194,7 @@ void loadConfig() {
 
 void saveConfig() {
   currentConfig.magic = CONFIG_MAGIC;
-  currentConfig.checksum = calculateChecksum(currentConfig);
+  currentConfig.checksum = calculateChecksum();
   // EEPROM.put() updates only bytes that have changed on common Arduino EEPROM implementations.
   EEPROM.put(EEPROM_ADDR, currentConfig);
   Serial.println("LANE CONFIG SAVED");
@@ -84,8 +204,9 @@ void saveConfig() {
 CONFIG
 ========================= */
 const unsigned long ULTRA_INTERVAL_MS = 120UL;
-// pulseIn timeout: 10,000 us (roughly 170 cm maximum round-trip range).
-const unsigned long ULTRA_TIMEOUT_US  = 10000UL;
+// HC-SR04 echoes take about 23.2 ms at 400 cm. 25 ms covers the nominal
+// range while remaining below the sensors' 40 ms trigger staggering.
+const unsigned long ULTRA_TIMEOUT_US  = 25000UL;
 const unsigned long STATUS_INTERVAL_MS = 50UL;
 
 /* =========================
@@ -127,6 +248,13 @@ ENCODER
 const int REED_PIN = 2;
 const unsigned long DEBOUNCE_US = 0;
 Encoder encoder(REED_PIN, DEBOUNCE_US, FALLING);
+// One FALLING-edge encoder count per slot; configure counts per wheel revolution.
+const uint8_t ENCODER_PULSES_PER_REVOLUTION = 8;
+const unsigned long RPM_SAMPLE_INTERVAL_MS = 250UL;
+float currentWheelRPM = 0.0f;
+long rpmLastRawCount = 0;
+unsigned long rpmLastSampleMs = 0;
+uint8_t rpmZeroWindows = 0;
 
 /* =========================
 ULTRASONIC PINS
@@ -423,96 +551,149 @@ private:
 TM1638Panel panel;
 
 /* =========================
-ACCURATE NON-BLOCKING ULTRASONIC
-========================= */
-struct NBUltrasonic {
-  int trigPin;
-  int echoPin;
-  unsigned long lastReadMs;
-  int distanceCm;
-  unsigned long timeoutUs;
-  unsigned long intervalMs;
-  unsigned long sampleSeq;
-  bool sampleValid;
-  uint8_t invalidSamples;
-  uint8_t acquisitionState;
-  unsigned long acquisitionStartedUs;
-  unsigned long echoStartedUs;
-  unsigned long lastTriggerMs;
-
-  NBUltrasonic() {}
-
-  void begin(int tPin, int ePin, unsigned long timeout_us, unsigned long interval_msec, unsigned long offset_ms) {
-    trigPin = tPin;
-    echoPin = ePin;
-    timeoutUs = timeout_us;
-    intervalMs = interval_msec;
-    lastReadMs = millis() + offset_ms;
-    distanceCm = -1;
-    sampleSeq = 0;
-    sampleValid = false;
-    invalidSamples = 0;
-    acquisitionState = 0;
-    lastTriggerMs = lastReadMs;
-    pinMode(trigPin, OUTPUT);
-    pinMode(echoPin, INPUT);
-    digitalWrite(trigPin, LOW);
-  }
-
-  void update(unsigned long nowMs) {
-    unsigned long nowUs = micros();
-    if (acquisitionState == 0) {
-      if ((long)(nowMs - lastTriggerMs) < (long)intervalMs) return;
-      lastTriggerMs = nowMs;
-      digitalWrite(trigPin, LOW);
-      delayMicroseconds(2);
-      digitalWrite(trigPin, HIGH);
-      delayMicroseconds(10);
-      digitalWrite(trigPin, LOW);
-      acquisitionStartedUs = micros();
-      acquisitionState = 1;
-      return;
-    }
-    if (nowUs - acquisitionStartedUs >= timeoutUs) {
-      distanceCm = -1;
-      sampleValid = false;
-      if (invalidSamples < 255) invalidSamples++;
-      lastReadMs = nowMs;
-      sampleSeq++;
-      acquisitionState = 0;
-    } else if (acquisitionState == 1 && digitalRead(echoPin) == HIGH) {
-      echoStartedUs = nowUs;
-      acquisitionState = 2;
-    } else if (acquisitionState == 2 && digitalRead(echoPin) == LOW) {
-      int cm = (int)((nowUs - echoStartedUs) / 58UL);
-      distanceCm = cm > 0 ? cm : -1;
-      sampleValid = cm > 0;
-      invalidSamples = sampleValid ? 0 : min(255, invalidSamples + 1);
-      lastReadMs = nowMs;
-      sampleSeq++;
-      acquisitionState = 0;
-    }
-  }
-
-  int getCm() { return distanceCm; }
-};
-
-/* =========================
 OBJECTS
 ========================= */
 NBUltrasonic ultraLeft;
 NBUltrasonic ultraRight;
 NBUltrasonic ultraSide;
 
+// The front sensor interlock is configurable by the host. Firmware starts
+// guarded until the active mode applies its explicit setting.
+bool frontSensorGuardEnabled = true;
+bool frontSensorHasValidSample = false;
+unsigned long frontSensorLastValidAtMs = 0;
+unsigned long frontSensorObservedSampleSeq = 0;
+const unsigned long FRONT_SENSOR_INVALID_GRACE_MS = 300UL;
+
+void refreshFrontSensorValidityWindow() {
+  if (ultraRight.sampleSeq == frontSensorObservedSampleSeq) return;
+  frontSensorObservedSampleSeq = ultraRight.sampleSeq;
+  if (ultraRight.sampleValid) {
+    frontSensorHasValidSample = true;
+    frontSensorLastValidAtMs = ultraRight.lastReadMs;
+  }
+}
+
+unsigned long ultrasonicSampleAgeMs(NBUltrasonic& sensor) {
+  return sensor.sampleSeq ? millis() - sensor.lastReadMs : 0xFFFFFFFFUL;
+}
+
+FrontSensorGateResult currentFrontSensorGate() {
+  refreshFrontSensorValidityWindow();
+  const unsigned long lastValidAgeMs = frontSensorHasValidSample
+      ? millis() - frontSensorLastValidAtMs
+      : 0xFFFFFFFFUL;
+  return evaluateFrontSensorGateWithGrace(
+      frontSensorGuardEnabled,
+      ultraRight.sampleValid,
+      ultraRight.getCm(),
+      ultrasonicSampleAgeMs(ultraRight),
+      2UL * ULTRA_INTERVAL_MS,
+      PULSE_STOP_DISTANCE_CM,
+      frontSensorHasValidSample,
+      lastValidAgeMs,
+      FRONT_SENSOR_INVALID_GRACE_MS);
+}
+
+const char* frontSensorGateReason(FrontSensorGateResult result) {
+  switch (result) {
+    case FRONT_SENSOR_READY: return "ready";
+    case FRONT_SENSOR_INVALID: return "invalid_or_no_echo";
+    case FRONT_SENSOR_STALE: return "stale_sample";
+    case FRONT_SENSOR_TOO_CLOSE: return "distance_at_or_below_stop_threshold";
+    default: return "unknown";
+  }
+}
+
+void printUltrasonicDiagnostic(const char* label, NBUltrasonic& sensor) {
+  Serial.print("SENSOR ");
+  Serial.print(label);
+  Serial.print(" trig_pin=");
+  Serial.print(sensor.trigPin);
+  Serial.print(" echo_pin=");
+  Serial.print(sensor.echoPin);
+  Serial.print(" timeout_us=");
+  Serial.print(sensor.timeoutUs);
+  Serial.print(" state=");
+  Serial.print(sensor.acquisitionState);
+  Serial.print(" valid=");
+  Serial.print(sensor.sampleValid ? 1 : 0);
+  Serial.print(" distance_cm=");
+  Serial.print(sensor.getCm());
+  Serial.print(" age_ms=");
+  if (sensor.sampleSeq) Serial.print(ultrasonicSampleAgeMs(sensor));
+  else Serial.print("never_sampled");
+  Serial.print(" invalid_samples=");
+  Serial.print(sensor.invalidSamples);
+  Serial.print(" sample_seq=");
+  Serial.println(sensor.sampleSeq);
+}
+
+void printFrontSensorDiagnostic() {
+  const FrontSensorGateResult result = currentFrontSensorGate();
+  Serial.print("FRONT SENSOR DIAG gate=");
+  Serial.print(frontSensorGateReason(result));
+  Serial.print(" enabled=");
+  Serial.print(frontSensorGuardEnabled ? 1 : 0);
+  Serial.print(" last_valid_age_ms=");
+  if (frontSensorHasValidSample) Serial.print(millis() - frontSensorLastValidAtMs);
+  else Serial.print("never");
+  Serial.print(" trig_pin=");
+  Serial.print(ultraRight.trigPin);
+  Serial.print(" echo_pin=");
+  Serial.print(ultraRight.echoPin);
+  Serial.print(" timeout_us=");
+  Serial.print(ultraRight.timeoutUs);
+  Serial.print(" valid=");
+  Serial.print(ultraRight.sampleValid ? 1 : 0);
+  Serial.print(" distance_cm=");
+  Serial.print(ultraRight.getCm());
+  Serial.print(" age_ms=");
+  if (ultraRight.sampleSeq) Serial.print(ultrasonicSampleAgeMs(ultraRight));
+  else Serial.print("never_sampled");
+  Serial.print(" invalid_samples=");
+  Serial.print(ultraRight.invalidSamples);
+  Serial.print(" sample_seq=");
+  Serial.println(ultraRight.sampleSeq);
+}
+
+
 /* =========================
 MOTOR STATE
 ========================= */
 bool movingByPulses = false;
-long targetPulses = 0;
+long targetPulses = 0; // Remaining pulses consumed by the active firmware step.
+long activePulseStepTargetPulses = 0; // Original target, preserved across obstacle pauses.
+long activePulseStepProgressBase = 0; // Progress accumulated before the current raw-counter epoch.
 int currentMotorSpeed = 0;
 int motorDirection = 1;
+
+// Reverse braking is deliberately opt-in and only applies to ordinary host
+// STOP / neutral-PWM requests. Watchdogs, latches and hardware E-stop still
+// call stopMotor() and cut motor power immediately.
+bool reverseBrakingEnabled = false;
+bool reverseBrakeActive = false;
+uint32_t reverseBrakePendingCommandId = 0;
+uint8_t reverseBrakePendingAckKind = 0; // 1=STOPPED, 2=PWM_APPLIED, 3=MOTOR_APPLIED
+unsigned long reverseBrakeStartedAtMs = 0;
+unsigned long reverseBrakeLastPulseAtMs = 0;
+unsigned long reverseBrakeQuietTimeoutMs = 600UL;
+long reverseBrakeLastRawCount = 0;
+int reverseBrakeAppliedPWM = 0;
+int reverseBrakeOriginalDirection = 1;
+
+const uint8_t REVERSE_BRAKE_PWM_PERCENT = 30;
+const int REVERSE_BRAKE_MIN_PWM = 20;
+const int REVERSE_BRAKE_MAX_PWM = 70;
+const unsigned long REVERSE_BRAKE_MIN_DURATION_MS = 80UL;
+const unsigned long REVERSE_BRAKE_DEFAULT_QUIET_MS = 600UL;
+const unsigned long REVERSE_BRAKE_MIN_QUIET_MS = 220UL;
+const unsigned long REVERSE_BRAKE_MAX_QUIET_MS = 1200UL;
+const unsigned long REVERSE_BRAKE_MAX_DURATION_MS = 1800UL;
+const float REVERSE_BRAKE_STOP_RPM = 4.0f;
+
 // Separate signed estimate; raw segment count remains resettable for PulseQueue.
-volatile long cumulativeSignedPulses = 0;
+int64_t cumulativeSignedPulses = 0;
 long lastRawForOdometry = 0;
 uint16_t odometryEpoch = 1; // host also declares a discontinuity on serial reconnect.
 bool encoderTelemetryEnabled = false;
@@ -523,12 +704,22 @@ bool hostWatchdogLatched = false;
 bool hostHeartbeatSeen = false;
 bool pulseFaultLatched = false;
 bool frontSensorFaultLatched = false;
+bool directMotorStartFaultLatched = false;
 int adaptiveEmergencyDistanceCm = 4;
 unsigned long lastHostHeartbeatMs = 0;
 const unsigned long ADAPTIVE_HEARTBEAT_TIMEOUT_MS = 500UL;
+
+// Serial heartbeat proves transport liveness. This separate lease proves that
+// the host completed a fresh camera/perception/safety/control cycle.
+bool controlProgressLeaseEnabled = true;
+bool controlProgressSeen = false;
+unsigned long lastControlProgressMs = 0;
+const unsigned long CONTROL_PROGRESS_TIMEOUT_MS = 500UL;
+
 unsigned long adaptiveFrontStopSampleSeq = 0;
 
 bool isPulsePaused = false;
+unsigned long pulsePausedAt = 0;
 int savedPulseSpeed = 0;
 
 /* =========================
@@ -562,10 +753,66 @@ int adaptiveDirectBoostPWM = 0;   // learned extra PWM above the current request
 /* =========================
 PULSE QUEUE
 ========================= */
+long getPulseCount();
+
 PulseQueue queue(16);
 
-// Ignore serial input for the full lifetime of a queued hardcoded sequence.
+// Hardcode route progress is kept independently from the pulse queue's live count.
+// The queue count falls as steps are dequeued, so it cannot represent total route size.
 bool hardcodeSequenceActive = false;
+uint32_t hardcodeSequenceId = 0;
+uint16_t hardcodeSequenceTotalSteps = 0;
+uint16_t hardcodeSequenceCompletedSteps = 0;
+uint16_t hardcodeSequenceCurrentStep = 0;
+// 0=idle/other pulse motion, 1=active, 2=completed, 3=aborted/faulted.
+uint8_t hardcodeSequenceState = 0;
+
+void beginHardcodeSequence() {
+  const int queuedSteps = queue.count();
+  if (queuedSteps <= 0) return;
+
+  hardcodeSequenceId++;
+  if (hardcodeSequenceId == 0) hardcodeSequenceId = 1;
+  hardcodeSequenceTotalSteps = (uint16_t)queuedSteps;
+  hardcodeSequenceCompletedSteps = 0;
+  hardcodeSequenceCurrentStep = 0;
+  hardcodeSequenceState = 1;
+  hardcodeSequenceActive = true;
+}
+
+void completeHardcodeStep() {
+  if (!hardcodeSequenceActive || hardcodeSequenceState != 1 ||
+      hardcodeSequenceCurrentStep == 0) return;
+  if (hardcodeSequenceCompletedSteps < hardcodeSequenceTotalSteps) {
+    hardcodeSequenceCompletedSteps++;
+  }
+  activePulseStepProgressBase = activePulseStepTargetPulses;
+  hardcodeSequenceCurrentStep = 0;
+}
+
+void finishHardcodeSequence() {
+  if (hardcodeSequenceState == 1) {
+    hardcodeSequenceCompletedSteps = hardcodeSequenceTotalSteps;
+    hardcodeSequenceCurrentStep = 0;
+    hardcodeSequenceState = 2;
+  }
+  hardcodeSequenceActive = false;
+}
+
+void abortHardcodeSequence() {
+  if (hardcodeSequenceState == 1) {
+    if (movingByPulses && hardcodeSequenceCurrentStep > 0) {
+      long progress = activePulseStepProgressBase + abs(getPulseCount());
+      if (progress > activePulseStepTargetPulses) {
+        progress = activePulseStepTargetPulses;
+      }
+      activePulseStepProgressBase = progress;
+    }
+    hardcodeSequenceState = 3;
+  }
+  // Retain currentStep and partial pulse progress for post-STOP diagnostics.
+  hardcodeSequenceActive = false;
+}
 
 /* =========================
 LANE LOGIC
@@ -575,6 +822,8 @@ bool lane_changing_mode = false;
 char lane = 'R';
 // A host stop must not be undone by the ultrasonic lane-change automation.
 bool hostStopRequested = false;
+// Preserve an unrelated host STOP across the physical emergency-stop button.
+bool hostStopRequestedBeforeForceStop = false;
 
 enum LaneState {
   LANE_NORMAL = 0,
@@ -602,6 +851,7 @@ bool serialOverflow = false;
 bool stringComplete = false;
 
 bool emergencyStopActive = false;
+bool hostAdaptiveModeBeforeForceStop = false;
 uint8_t lastKeyMask = 0;
 
 /* =========================
@@ -623,6 +873,9 @@ void safeMotorDirectionChange(int speed);
 void initiateAdaptiveStartup(int targetSpeed, bool isPulse);
 void setMotorSpeed(int speed);
 void stopMotor();
+bool beginReverseBrake(unsigned long commandId, uint8_t acknowledgementKind);
+void updateReverseBrake();
+void finishReverseBrake(bool acknowledgePendingCommand);
 void pausePulseMotor();
 void resumePulseMotor();
 void startServoMoveImmediate(int target);
@@ -636,6 +889,8 @@ char motionChar();
 void sendStatus();
 void serialEvent();
 void synchronizeOdometry();
+void updateWheelRPM(unsigned long nowMs);
+void resetWheelRPMBaseline();
 void enterForceStop();
 void exitForceStop();
 void clearSerialBuffers();
@@ -652,6 +907,21 @@ void setup() {
   Serial.begin(115200);
   while (!Serial) {}
 
+  Serial.print("FW ROBOT_MCU protocol=2 ultrasonic_timeout_us=");
+  Serial.print(ULTRA_TIMEOUT_US);
+  Serial.print(" left_trig=");
+  Serial.print(ULTRA_LEFT_TRIG);
+  Serial.print(" left_echo=");
+  Serial.print(ULTRA_LEFT_ECHO);
+  Serial.print(" right_trig=");
+  Serial.print(ULTRA_RIGHT_TRIG);
+  Serial.print(" right_echo=");
+  Serial.print(ULTRA_RIGHT_ECHO);
+  Serial.print(" side_trig=");
+  Serial.print(ULTRA_SIDE_TRIG);
+  Serial.print(" side_echo=");
+  Serial.println(ULTRA_SIDE_ECHO);
+
   // Initialize Lane Parameters from EEPROM
   loadConfig();
 
@@ -661,6 +931,9 @@ void setup() {
   pinMode(M2, OUTPUT);
 
   encoder.begin();
+  rpmLastRawCount = getPulseCount();
+  rpmLastSampleMs = millis();
+  currentWheelRPM = 0.0f;
   lastHostHeartbeatMs = millis();
 
   ultraLeft.begin(ULTRA_LEFT_TRIG, ULTRA_LEFT_ECHO, ULTRA_TIMEOUT_US, ULTRA_INTERVAL_MS, 0);
@@ -684,6 +957,12 @@ int clampPWM(int pwm) {
   return pwm;
 }
 
+bool controlProgressFresh() {
+  return !controlProgressLeaseEnabled ||
+      (controlProgressSeen &&
+       millis() - lastControlProgressMs <= CONTROL_PROGRESS_TIMEOUT_MS);
+}
+
 long getPulseCount() {
   return encoder.getCount();
 }
@@ -692,6 +971,13 @@ long getPulseCount() {
 // This is not quadrature direction sensing; coast/reversal pulses are uncertain.
 void synchronizeOdometry() {
   long raw = getPulseCount();
+  // The encoder has only one channel, so pulse direction is unknowable while
+  // counter-torque is applied. Exclude these samples from signed odometry and
+  // advance the epoch when braking starts to make the discontinuity explicit.
+  if (reverseBrakeActive) {
+    lastRawForOdometry = raw;
+    return;
+  }
   long delta = raw - lastRawForOdometry;
   // Encoder.h exposes AVR `int` storage (16-bit on the target Mega). Repair
   // only its natural signed wrap; discontinuities are otherwise left to host.
@@ -701,15 +987,68 @@ void synchronizeOdometry() {
     int direction = motorDirection;
     if (currentMotorSpeed < 0) direction = -1;
     else if (currentMotorSpeed > 0) direction = 1;
-    cumulativeSignedPulses += (long long)abs(delta) * direction;
+    cumulativeSignedPulses += (int64_t)abs(delta) * direction;
   }
   lastRawForOdometry = raw;
+}
+
+void updateWheelRPM(unsigned long nowMs) {
+  const unsigned long elapsedMs = nowMs - rpmLastSampleMs;
+  if (elapsedMs < RPM_SAMPLE_INTERVAL_MS) return;
+
+  const long raw = getPulseCount();
+  long delta = raw - rpmLastRawCount;
+  // Encoder.h stores a signed 16-bit count on Mega 2560; repair natural wrap.
+  if (delta > 30000L) delta -= 65536L;
+  else if (delta < -30000L) delta += 65536L;
+
+  if (delta != 0) {
+    // Reverse braking applies counter-torque, but the single-channel encoder
+    // cannot report the wheel's instantaneous rotation direction. Preserve
+    // the direction recorded immediately before braking and continue reporting
+    // the measured RPM magnitude while the wheel decelerates.
+    const int direction = reverseBrakeActive
+        ? reverseBrakeOriginalDirection
+        : (currentMotorSpeed < 0
+            ? -1
+            : (currentMotorSpeed > 0 ? 1 : motorDirection));
+    const float revolutions =
+        (float)abs(delta) / (float)ENCODER_PULSES_PER_REVOLUTION;
+    const float measuredRPM = revolutions * 60000.0f / (float)elapsedMs;
+    const float signedRPM = measuredRPM * (float)direction;
+    if (reverseBrakeActive) reverseBrakeLastPulseAtMs = nowMs;
+
+    if (currentWheelRPM == 0.0f ||
+        ((currentWheelRPM < 0.0f) != (signedRPM < 0.0f))) {
+      currentWheelRPM = signedRPM;
+    } else {
+      currentWheelRPM = (0.65f * currentWheelRPM) + (0.35f * signedRPM);
+    }
+    rpmZeroWindows = 0;
+  } else {
+    if (rpmZeroWindows < 4) rpmZeroWindows++;
+    currentWheelRPM *= 0.35f;
+    if (rpmZeroWindows >= 3 || abs((int)currentWheelRPM) < 1) {
+      currentWheelRPM = 0.0f;
+    }
+  }
+
+  rpmLastRawCount = raw;
+  rpmLastSampleMs = nowMs;
+}
+
+void resetWheelRPMBaseline() {
+  rpmLastRawCount = 0;
+  rpmLastSampleMs = millis();
+  currentWheelRPM = 0.0f;
+  rpmZeroWindows = 0;
 }
 
 void resetPulseCount() {
   synchronizeOdometry();
   encoder.reset();
   lastRawForOdometry = 0;
+  resetWheelRPMBaseline();
 }
 
 /**
@@ -829,10 +1168,158 @@ void setMotorSpeed(int speed) {
   safeMotorDirectionChange(requestedPositive ? effectivePWM : -effectivePWM);
 }
 
-void stopMotor() {
-  safeMotorDirectionChange(0);
+bool beginReverseBrake(unsigned long commandId, uint8_t acknowledgementKind) {
+  const bool safetyLatched =
+      emergencyStopActive || hostWatchdogLatched || adaptiveWatchdogLatched ||
+      adaptiveEmergencyLatched || pulseFaultLatched ||
+      frontSensorFaultLatched || directMotorStartFaultLatched;
+
+  if (reverseBrakeActive || !reverseBrakingEnabled || currentMotorSpeed == 0 ||
+      safetyLatched) {
+    return false;
+  }
+
+  const int previousSpeed = currentMotorSpeed;
+  // Attribute pulses up to the exact transition to the old commanded direction.
+  synchronizeOdometry();
+
   movingByPulses = false;
   isPulsePaused = false;
+  pulsePausedAt = 0;
+  inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
+  adaptiveDirectControlActive = false;
+  adaptiveRequestedSpeed = 0;
+  adaptiveDirectBoostPWM = 0;
+  targetPulses = 0;
+
+  reverseBrakeActive = true;
+  reverseBrakePendingCommandId = commandId;
+  reverseBrakePendingAckKind = acknowledgementKind;
+  reverseBrakeStartedAtMs = millis();
+  reverseBrakeLastPulseAtMs = reverseBrakeStartedAtMs;
+  reverseBrakeLastRawCount = getPulseCount();
+  reverseBrakeOriginalDirection = previousSpeed > 0 ? 1 : -1;
+
+  // Estimate how long a pulse should take at the last measured wheel RPM.
+  // Wait for roughly two expected pulse periods before treating silence as
+  // a stop. If RPM is not yet available, use a conservative fixed window.
+  const float initialRPM = abs((int)currentWheelRPM);
+  if (initialRPM >= 1.0f) {
+    const float expectedPulseMs =
+        60000.0f / ((float)ENCODER_PULSES_PER_REVOLUTION * initialRPM);
+    unsigned long quietMs = (unsigned long)(expectedPulseMs * 2.5f);
+    if (quietMs < REVERSE_BRAKE_MIN_QUIET_MS) quietMs = REVERSE_BRAKE_MIN_QUIET_MS;
+    if (quietMs > REVERSE_BRAKE_MAX_QUIET_MS) quietMs = REVERSE_BRAKE_MAX_QUIET_MS;
+    reverseBrakeQuietTimeoutMs = quietMs;
+  } else {
+    reverseBrakeQuietTimeoutMs = REVERSE_BRAKE_DEFAULT_QUIET_MS;
+  }
+
+  lastRawForOdometry = reverseBrakeLastRawCount;
+  rpmLastRawCount = reverseBrakeLastRawCount;
+  rpmLastSampleMs = reverseBrakeStartedAtMs;
+  odometryEpoch++;
+  if (odometryEpoch == 0) odometryEpoch = 1;
+
+  int brakePWM = (abs(previousSpeed) * (int)REVERSE_BRAKE_PWM_PERCENT) / 100;
+  if (brakePWM < REVERSE_BRAKE_MIN_PWM) brakePWM = REVERSE_BRAKE_MIN_PWM;
+  if (brakePWM > REVERSE_BRAKE_MAX_PWM) brakePWM = REVERSE_BRAKE_MAX_PWM;
+  reverseBrakeAppliedPWM = brakePWM;
+
+  // Counter-torque is limited in both magnitude and time. The 30 ms H-bridge
+  // direction-change dead-time remains enforced by safeMotorDirectionChange().
+  safeMotorDirectionChange(previousSpeed > 0 ? -brakePWM : brakePWM);
+  return true;
+}
+
+void finishReverseBrake(bool acknowledgePendingCommand) {
+  if (!reverseBrakeActive) return;
+
+  const uint32_t commandId = reverseBrakePendingCommandId;
+  const uint8_t acknowledgementKind = reverseBrakePendingAckKind;
+
+  // Keep reverseBrakeActive true while the PWM reaches zero so the last
+  // single-channel encoder edges are not assigned a false direction.
+  safeMotorDirectionChange(0);
+  reverseBrakeActive = false;
+  reverseBrakePendingCommandId = 0;
+  reverseBrakePendingAckKind = 0;
+  reverseBrakeAppliedPWM = 0;
+  motorDirection = reverseBrakeOriginalDirection;
+  movingByPulses = false;
+  isPulsePaused = false;
+  pulsePausedAt = 0;
+  inAdaptiveStartup = false;
+  pulseStartupRetryPending = false;
+  adaptiveDirectControlActive = false;
+  adaptiveRequestedSpeed = 0;
+  adaptiveDirectBoostPWM = 0;
+  targetPulses = 0;
+
+  // Re-anchor the RPM sampler at the end of the counter-torque interval.
+  // During braking, RPM remains a measured magnitude tagged with the original
+  // direction; post-stop residual coasting is not extrapolated across epochs.
+  rpmLastRawCount = getPulseCount();
+  rpmLastSampleMs = millis();
+  currentWheelRPM = 0.0f;
+  rpmZeroWindows = 0;
+
+  if (acknowledgePendingCommand && commandId != 0) {
+    sendCommandAck(commandId,
+        acknowledgementKind == 3 ? "MOTOR_APPLIED" :
+        (acknowledgementKind == 2 ? "PWM_APPLIED" : "STOPPED"));
+  }
+}
+
+void updateReverseBrake() {
+  if (!reverseBrakeActive) return;
+
+  const unsigned long nowMs = millis();
+  const unsigned long elapsedMs = nowMs - reverseBrakeStartedAtMs;
+  const long raw = getPulseCount();
+  long delta = raw - reverseBrakeLastRawCount;
+  // Encoder.h stores a signed 16-bit count on Mega 2560; repair natural wrap.
+  if (delta > 30000L) delta -= 65536L;
+  else if (delta < -30000L) delta += 65536L;
+  if (delta != 0) {
+    if (elapsedMs >= REVERSE_BRAKE_MIN_DURATION_MS &&
+        nowMs - reverseBrakeLastPulseAtMs >= reverseBrakeQuietTimeoutMs) {
+      // A late encoder edge after a full quiet window can mean the wheel has
+      // started reversing. Do not sustain counter-torque into that motion.
+      finishReverseBrake(true);
+      return;
+    }
+    reverseBrakeLastPulseAtMs = nowMs;
+  }
+
+  reverseBrakeLastRawCount = raw;
+  lastRawForOdometry = raw;
+
+  const bool encoderQuiet =
+      elapsedMs >= REVERSE_BRAKE_MIN_DURATION_MS &&
+      nowMs - reverseBrakeLastPulseAtMs >= reverseBrakeQuietTimeoutMs;
+  const bool rpmNearZero =
+      abs((int)currentWheelRPM) <= (int)REVERSE_BRAKE_STOP_RPM;
+  const bool maximumDurationReached = elapsedMs >= REVERSE_BRAKE_MAX_DURATION_MS;
+
+  // Encoder silence is the primary stop estimate. The quiet window is scaled
+  // from the RPM measured just before counter-torque, so slow wheel rotation
+  // is not mistaken for a stop after a single short sample. If a pulse arrives
+  // again after the full quiet window, the wheel may have crossed zero and
+  // started reversing; cut torque immediately instead of driving it farther.
+  if ((encoderQuiet && (rpmNearZero || elapsedMs >= REVERSE_BRAKE_MAX_DURATION_MS / 2)) ||
+      maximumDurationReached) {
+    finishReverseBrake(true);
+  }
+}
+
+void stopMotor() {
+  if (reverseBrakeActive) finishReverseBrake(true);
+  else safeMotorDirectionChange(0);
+  movingByPulses = false;
+  isPulsePaused = false;
+  pulsePausedAt = 0;
   inAdaptiveStartup = false;
   pulseStartupRetryPending = false;
   adaptiveDirectControlActive = false;
@@ -841,6 +1328,7 @@ void stopMotor() {
 }
 
 void pausePulseMotor() {
+  if (!isPulsePaused) pulsePausedAt = millis();
   safeMotorDirectionChange(0);
   isPulsePaused = true;
   inAdaptiveStartup = false;
@@ -848,6 +1336,10 @@ void pausePulseMotor() {
 
   // Track ONLY the remaining distance.
   long pulsesTravelled = abs(getPulseCount());
+  activePulseStepProgressBase += pulsesTravelled;
+  if (activePulseStepProgressBase > activePulseStepTargetPulses) {
+    activePulseStepProgressBase = activePulseStepTargetPulses;
+  }
   targetPulses = targetPulses - pulsesTravelled;
   if (targetPulses < 0) targetPulses = 0;
 
@@ -859,6 +1351,11 @@ void pausePulseMotor() {
 }
 
 void resumePulseMotor() {
+  if (isPulsePaused) {
+    // Intentional pauses do not consume the active step's wall-clock budget.
+    pulseStepStartedAt += millis() - pulsePausedAt;
+    pulsePausedAt = 0;
+  }
   pulseStartupInitialEncoderCount = getPulseCount();
   pulseStartupRetryPending = false;
   initiateAdaptiveStartup(savedPulseSpeed, true);
@@ -881,12 +1378,21 @@ void startMotorByPulses(char dirChar, int speedVal, int pulses, int servoAngle) 
   interrupts();
 
   targetPulses = pulses;
+  activePulseStepTargetPulses = pulses;
+  activePulseStepProgressBase = 0;
   movingByPulses = true;
+  if (hardcodeSequenceActive && hardcodeSequenceState == 1) {
+    hardcodeSequenceCurrentStep = hardcodeSequenceCompletedSteps + 1;
+    if (hardcodeSequenceCurrentStep > hardcodeSequenceTotalSteps) {
+      hardcodeSequenceCurrentStep = hardcodeSequenceTotalSteps;
+    }
+  }
   isPulsePaused = false;
   pulseStartupInitialEncoderCount = getPulseCount();
   pulseStartupRetryPending = false;
   pulseStartupRetries = 0;
   pulseStepStartedAt = millis();
+  pulsePausedAt = 0;
   pulseLastProgressAt = pulseStepStartedAt;
   pulseLastProgressCount = 0;
   adaptiveDirectControlActive = false;
@@ -912,12 +1418,20 @@ void clearSerialBuffers() {
 }
 
 void enterForceStop() {
+  if (emergencyStopActive) return;
+  hostStopRequestedBeforeForceStop = hostStopRequested;
   emergencyStopActive = true;
-  if (hostAdaptiveMode) adaptiveWatchdogLatched = true;
+
+  // The hardware E-stop itself blocks all motion while pressed. Do not create
+  // a second watchdog fault merely because adaptive mode was active; that
+  // synthetic latch used to survive the RESUME key and permanently reject
+  // MOTION ENABLE. Preserve the prior mode and restore it only when no
+  // independent safety latch was already present.
+  hostAdaptiveModeBeforeForceStop = hostAdaptiveMode;
   hostAdaptiveMode = false;
   hostStopRequested = true;
+  abortHardcodeSequence();
   queue.clear();
-  hardcodeSequenceActive = false;
   stopMotor();
   targetPulses = 0;
   laneState = LANE_NORMAL;
@@ -927,12 +1441,29 @@ void enterForceStop() {
   startServoMoveImmediate(SERVO_CENTER);
   clearSerialBuffers();
   panel.setForceStop();
+  Serial.println("HARDWARE_FORCE_STOP");
 }
 
 void exitForceStop() {
+  if (!emergencyStopActive) return;
   emergencyStopActive = false;
+  const bool canResumeHostMotion =
+      !hostStopRequestedBeforeForceStop &&
+      !hostWatchdogLatched &&
+      !adaptiveWatchdogLatched &&
+      !adaptiveEmergencyLatched &&
+      !pulseFaultLatched &&
+      !frontSensorFaultLatched &&
+      !directMotorStartFaultLatched;
+  hostStopRequested = !canResumeHostMotion;
+  hostAdaptiveMode = canResumeHostMotion && hostAdaptiveModeBeforeForceStop;
+  hostAdaptiveModeBeforeForceStop = false;
+  hostStopRequestedBeforeForceStop = false;
   clearSerialBuffers();
   panel.clearPanel();
+  Serial.println(canResumeHostMotion
+      ? "HARDWARE_FORCE_STOP_RESUMED"
+      : "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE");
 }
 
 /* =========================
@@ -952,10 +1483,11 @@ LANE FUNCTIONS
 ========================= */
 void startLaneChangeLeft() {
   if (laneState != LANE_NORMAL) return;
+  abortHardcodeSequence();
   queue.clear();
   // Use dynamically loaded sequence instead of hardcoded strings.
   queue.parseAndEnqueue(currentConfig.leftSequence);
-  if (queue.count() > 0) hardcodeSequenceActive = true;
+  beginHardcodeSequence();
   laneState = LANE_LEFT;
   lane = 'L';
   laneChangeStart = millis();
@@ -965,10 +1497,11 @@ void startLaneChangeLeft() {
 
 void startReturnToRightLane() {
   if (laneState == LANE_RETURNING) return;
+  abortHardcodeSequence();
   queue.clear();
   // Use dynamically loaded sequence instead of hardcoded strings.
   queue.parseAndEnqueue(currentConfig.rightSequence);
-  if (queue.count() > 0) hardcodeSequenceActive = true;
+  beginHardcodeSequence();
   laneState = LANE_RETURNING;
   laneChangeStart = millis();
   sidePassState = SIDE_WAITING_OBSTACLE;
@@ -981,7 +1514,9 @@ void finishLaneReturn() {
 }
 
 void startSideForwardPulseStep() {
-  if (movingByPulses) return;
+  // A host-accepted route has priority over autonomous side-pass generation.
+  // Do not start a second route while a queued/active sequence owns actuators.
+  if (movingByPulses || hardcodeSequenceActive || queue.count() > 0) return;
   startMotorByPulses('f', SIDE_PASS_FORWARD_SPEED, SIDE_PASS_FORWARD_PULSES, SERVO_CENTER);
   sidePassState = SIDE_MOVING_FORWARD_10_PULSES;
   panel.clearPanel();
@@ -994,6 +1529,25 @@ char motionChar() {
   if (currentMotorSpeed == 0) return 'S';
   if (currentMotorSpeed > 0) return 'F';
   return 'B';
+}
+
+// AVR Print has no portable long-long overload; emit the full signed 64-bit
+// cumulative pulse estimate as decimal without truncating it to 32 bits.
+void printSignedPulseTotal(int64_t value) {
+  uint64_t magnitude;
+  bool negative = value < 0;
+  if (negative) magnitude = (uint64_t)(-(value + 1)) + 1ULL;
+  else magnitude = (uint64_t)value;
+
+  char digits[20];
+  uint8_t length = 0;
+  do {
+    digits[length++] = (char)('0' + (magnitude % 10ULL));
+    magnitude /= 10ULL;
+  } while (magnitude > 0 && length < sizeof(digits));
+
+  if (negative) Serial.print('-');
+  while (length > 0) Serial.print(digits[--length]);
 }
 
 void sendStatus() {
@@ -1011,11 +1565,16 @@ void sendStatus() {
   Serial.print(' ');
   Serial.print(loopHz);
   Serial.print(' ');
-  Serial.print(movingByPulses ? 1 : 0);
+  // This flag describes actuator ownership, not only the instant a wheel is
+  // turning. A queued route owns the servos/motor between pulse segments too.
+  const bool pulseMotionOwned =
+      movingByPulses || isPulsePaused || pulseStartupRetryPending ||
+      hardcodeSequenceActive || queue.count() > 0;
+  Serial.print(pulseMotionOwned ? 1 : 0);
   if (encoderTelemetryEnabled) {
     synchronizeOdometry();
-    Serial.print(" ODOM1 ");
-    Serial.print(cumulativeSignedPulses);
+    Serial.print(" ODOM2 ");
+    printSignedPulseTotal(cumulativeSignedPulses);
     Serial.print(' ');
     Serial.print(getPulseCount());
     Serial.print(' ');
@@ -1034,6 +1593,31 @@ void sendStatus() {
     Serial.print(ultraSide.sampleSeq);
     Serial.print(' ');
     Serial.print(ultraSide.sampleSeq ? (unsigned long)(millis() - ultraSide.lastReadMs) : 0xFFFFFFFFUL);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceId);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceState);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceTotalSteps);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceCompletedSteps);
+    Serial.print(' ');
+    Serial.print(hardcodeSequenceCurrentStep);
+    Serial.print(' ');
+    Serial.print(queue.count());
+    Serial.print(' ');
+    const bool reportActiveStep =
+        (pulseMotionOwned && movingByPulses) ||
+        (hardcodeSequenceState == 3 && hardcodeSequenceCurrentStep > 0);
+    Serial.print(reportActiveStep ? activePulseStepTargetPulses : 0);
+    Serial.print(' ');
+    long activeProgress = reportActiveStep
+        ? activePulseStepProgressBase + (movingByPulses ? abs(getPulseCount()) : 0)
+        : 0;
+    if (activeProgress > activePulseStepTargetPulses) {
+      activeProgress = activePulseStepTargetPulses;
+    }
+    Serial.print(activeProgress);
   }
   Serial.println();
 }
@@ -1095,9 +1679,9 @@ void applyAdaptiveStartupPWM() {
         // then retry it. movingByPulses stays true, so later queue entries cannot
         // overtake this command. Progress already counted is preserved.
         if (pulseStartupRetries >= PULSE_MAX_STARTUP_RETRIES) {
+          abortHardcodeSequence();
           queue.clear();
           stopMotor();
-          hardcodeSequenceActive = false;
           targetPulses = 0;
           hostStopRequested = true;
           pulseFaultLatched = true;
@@ -1112,8 +1696,16 @@ void applyAdaptiveStartupPWM() {
           pulseStartupRetryAt = now + PULSE_STARTUP_RETRY_DELAY_MS;
         }
       } else {
-        // Keep the existing timeout behavior for direct/manual motor commands.
+        // A direct command has no queue step to retry. Latch the failure so a
+        // repeated host refresh cannot silently restart a stalled motor.
+        const bool directStartFailed = adaptiveDirectControlActive;
         stopMotor();
+        if (directStartFailed) {
+          directMotorStartFaultLatched = true;
+          hostStopRequested = true;
+          startServoMoveImmediate(SERVO_CENTER);
+          Serial.println("DIRECT_MOTOR_START_FAULT");
+        }
       }
     } else {
       int requestedPWM = adaptiveDirectControlActive ? abs(adaptiveRequestedSpeed) : 0;
@@ -1153,6 +1745,7 @@ void loop() {
 
   ultraLeft.update(nowMs);
   ultraRight.update(nowMs);
+  refreshFrontSensorValidityWindow();
   if (!movingByPulses && !emergencyStopActive) ultraSide.update(nowMs);
 
   applyAdaptiveStartupPWM();
@@ -1170,19 +1763,32 @@ void loop() {
   serialEvent();
 
   synchronizeOdometry();
-  if ((currentMotorSpeed != 0 || movingByPulses || isPulsePaused ||
-       pulseStartupRetryPending || hardcodeSequenceActive || queue.count() > 0) &&
-      (!hostHeartbeatSeen ||
-      millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+  updateWheelRPM(millis());
+  const bool motionActive =
+      currentMotorSpeed != 0 || movingByPulses || isPulsePaused ||
+      pulseStartupRetryPending || hardcodeSequenceActive || queue.count() > 0;
+  const bool hostHeartbeatExpired =
+      !hostHeartbeatSeen ||
+      millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS;
+  const bool controlProgressExpired =
+      controlProgressLeaseEnabled && !controlProgressFresh();
+  // A normal reverse-brake request is itself a bounded firmware-owned stop
+  // sequence. The host may be awaiting its correlated STOPPED/PWM_APPLIED ACK
+  // and therefore temporarily not renewing the camera/control-progress lease.
+  // Keep the independent serial heartbeat watchdog active throughout braking.
+  if (motionActive &&
+      (hostHeartbeatExpired || (controlProgressExpired && !reverseBrakeActive))) {
+    abortHardcodeSequence();
     queue.clear();
     stopMotor();
-    hardcodeSequenceActive = false;
     targetPulses = 0;
     startServoMoveImmediate(SERVO_CENTER);
     adaptiveWatchdogLatched = true;
     hostWatchdogLatched = true;
     hostStopRequested = true;
-    Serial.println("HOST_WATCHDOG_STOP");
+    Serial.println(controlProgressExpired
+        ? "CONTROL_PROGRESS_WATCHDOG_STOP"
+        : "HOST_WATCHDOG_STOP");
   }
 
   // Serial commands are processed here only when no hardcoded queue owns motion.
@@ -1212,17 +1818,69 @@ void loop() {
     serialLine[0] = '\0';
     stringComplete = false;
 
-    if (hardcodeSequenceActive && work != "stop" && work != "motor 0" &&
-        work != "heartbeat" && work != "status") {
-      // Keep exclusive motion ownership, but never block an emergency STOP.
+    if (hardcodeSequenceActive && work != "stop" &&
+        work != "heartbeat" && work != "status" && work != "rpm" &&
+        work != "control progress" && work != "control lease enable" &&
+        work != "front sensor gate on" && work != "front sensor gate off" &&
+        work != "set reverse braking" && work != "unset reverse braking") {
+      // The pulse queue owns motor and steering until it completes. Return an
+      // explicit deferred status rather than making the host mistake ownership
+      // contention for a lost actuator acknowledgement.
+      sendCommandAck(commandId, "BUSY_SEQUENCE");
+    }
+    else if (reverseBrakeActive && work == "stop") {
+      // A retry uses the same command id and must not restart the braking pulse.
+      if (commandId != reverseBrakePendingCommandId) {
+        finishReverseBrake(true);
+        sendCommandAck(commandId, "STOPPED");
+      }
+    }
+    else if (reverseBrakeActive && work == "pwm 0") {
+      if (commandId != reverseBrakePendingCommandId) {
+        finishReverseBrake(true);
+        sendCommandAck(commandId, "PWM_APPLIED");
+      }
+    }
+    else if (reverseBrakeActive && work == "unset reverse braking") {
+      reverseBrakingEnabled = false;
+      finishReverseBrake(true);
+      sendCommandAck(commandId, "REVERSE_BRAKING_DISABLED");
+    }
+    else if (reverseBrakeActive &&
+             work != "heartbeat" && work != "status" && work != "rpm" &&
+             work != "control progress" && work != "control lease enable") {
+      Serial.println("REVERSE BRAKING ACTIVE");
+      sendCommandAck(commandId, "REJECTED");
     }
     else if (work == "heartbeat") {
+      // Communication liveness only; this must not renew the motion lease.
       lastHostHeartbeatMs = millis();
       hostHeartbeatSeen = true;
+    }
+    else if (work == "control lease enable") {
+      controlProgressLeaseEnabled = true;
+      controlProgressSeen = false;
+      lastControlProgressMs = millis();
+      sendCommandAck(commandId, "CONTROL_LEASE_ENABLED");
+    }
+    else if (work == "control progress") {
+      if (controlProgressLeaseEnabled) {
+        controlProgressSeen = true;
+        lastControlProgressMs = millis();
+      }
+    }
+    else if (work == "front sensor gate on" ||
+             work == "front sensor gate off") {
+      frontSensorGuardEnabled = (work == "front sensor gate on");
+      Serial.print("FRONT_SENSOR_GATE ");
+      Serial.println(frontSensorGuardEnabled ? "ON" : "OFF");
+      sendCommandAck(commandId, frontSensorGuardEnabled
+          ? "FRONT_SENSOR_GATE_ON" : "FRONT_SENSOR_GATE_OFF");
     }
     else if (work == "watchdog reset") {
       if ((hostWatchdogLatched || adaptiveWatchdogLatched) && hostHeartbeatSeen &&
           millis() - lastHostHeartbeatMs <= ADAPTIVE_HEARTBEAT_TIMEOUT_MS &&
+          controlProgressFresh() &&
           !adaptiveEmergencyLatched && !emergencyStopActive &&
           currentMotorSpeed == 0 && !movingByPulses && queue.count() == 0) {
         hostWatchdogLatched = false;
@@ -1262,24 +1920,42 @@ void loop() {
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       }
     }
-    else if (hostWatchdogLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
+    else if (hostWatchdogLatched && work != "stop" && work != "status" &&
+             work != "rpm" && work != "lane adaptive release") {
       Serial.println("HOST_WATCHDOG_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
-    else if (pulseFaultLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
+    else if (pulseFaultLatched && work != "stop" && work != "status" &&
+             work != "rpm" && work != "lane adaptive release") {
       Serial.println("PULSE_FAULT_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
-    else if (frontSensorFaultLatched && work != "stop" && work != "status" && work != "lane adaptive release") {
+    else if (frontSensorFaultLatched && work != "stop" && work != "status" &&
+             work != "rpm" && work != "lane adaptive release") {
       Serial.println("FRONT_SENSOR_LATCHED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
     else if (work == "motion enable") {
-      if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive ||
-          !hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+      if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || emergencyStopActive) {
+        Serial.print("MOTION ENABLE REJECTED: SAFETY LATCH");
+        Serial.print(" adaptive_emergency="); Serial.print(adaptiveEmergencyLatched ? 1 : 0);
+        Serial.print(" adaptive_watchdog="); Serial.print(adaptiveWatchdogLatched ? 1 : 0);
+        Serial.print(" host_watchdog="); Serial.print(hostWatchdogLatched ? 1 : 0);
+        Serial.print(" pulse_fault="); Serial.print(pulseFaultLatched ? 1 : 0);
+        Serial.print(" front_sensor_fault="); Serial.print(frontSensorFaultLatched ? 1 : 0);
+        Serial.print(" direct_start_fault="); Serial.print(directMotorStartFaultLatched ? 1 : 0);
+        Serial.print(" emergency_stop="); Serial.println(emergencyStopActive ? 1 : 0);
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (!hostHeartbeatSeen ||
+                 millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+        Serial.println("MOTION ENABLE REJECTED: HOST HEARTBEAT STALE");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (!controlProgressFresh()) {
+        Serial.println("MOTION ENABLE REJECTED: CONTROL PROGRESS STALE");
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
         hostStopRequested = false;
+        directMotorStartFaultLatched = false;
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTION_RELEASED"); }
         Serial.println("MOTION ENABLED");
       }
@@ -1287,10 +1963,47 @@ void loop() {
     else if (work == "status") {
       sendStatus();
     }
+    else if (work == "set reverse braking") {
+      if (reverseBrakingEnabled) {
+        sendCommandAck(commandId, "REVERSE_BRAKING_ENABLED");
+      } else if (currentMotorSpeed != 0 || movingByPulses ||
+                 isPulsePaused || queue.count() > 0 || emergencyStopActive ||
+                 adaptiveEmergencyLatched ||
+                 adaptiveWatchdogLatched || hostWatchdogLatched ||
+                 pulseFaultLatched || frontSensorFaultLatched ||
+                 directMotorStartFaultLatched) {
+        Serial.println("REVERSE BRAKING SET REJECTED: MOTOR NOT IDLE");
+        sendCommandAck(commandId, "REJECTED");
+      } else {
+        reverseBrakingEnabled = true;
+        Serial.println("REVERSE BRAKING ENABLED");
+        sendCommandAck(commandId, "REVERSE_BRAKING_ENABLED");
+      }
+    }
+    else if (work == "unset reverse braking") {
+      reverseBrakingEnabled = false;
+      if (reverseBrakeActive) finishReverseBrake(true);
+      Serial.println("REVERSE BRAKING DISABLED");
+      sendCommandAck(commandId, "REVERSE_BRAKING_DISABLED");
+    }
+    else if (work == "rpm") {
+      updateWheelRPM(millis());
+      Serial.print("RPM ");
+      Serial.print(currentWheelRPM, 1);
+      Serial.print(" PPR ");
+      Serial.println(ENCODER_PULSES_PER_REVOLUTION);
+      sendCommandAck(commandId, "RPM_REPORTED");
+    }
+    else if (work == "sensor status") {
+      printUltrasonicDiagnostic("RIGHT", ultraRight);
+      printUltrasonicDiagnostic("LEFT", ultraLeft);
+      printUltrasonicDiagnostic("SIDE", ultraSide);
+      sendCommandAck(commandId, "SENSOR_STATUS");
+    }
     else if (work == "encoder telemetry on") {
       encoderTelemetryEnabled = true;
       synchronizeOdometry();
-      Serial.println("ENCODER TELEMETRY ODOM1 ON");
+      Serial.println("ENCODER TELEMETRY ODOM2 ON");
     }
     else if (work == "encoder telemetry off") {
       encoderTelemetryEnabled = false;
@@ -1331,18 +2044,22 @@ void loop() {
       }
     }
     else if (work == "stop") {
+      abortHardcodeSequence();
       queue.clear();
-      hardcodeSequenceActive = false;
-      stopMotor();
       targetPulses = 0;
       laneState = LANE_NORMAL;
       lane = 'R';
       laneChangeStart = 0;
       sidePassState = SIDE_WAITING_OBSTACLE;
       hostStopRequested = true;
+      inAdaptiveStartup = false;
+      pulseStartupRetryPending = false;
       startServoMoveImmediate(SERVO_CENTER);
       panel.setStop();
-      if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" STOPPED"); }
+      if (!beginReverseBrake(commandId, 1)) {
+        stopMotor();
+        sendCommandAck(commandId, "STOPPED");
+      }
     }
     else if (work == "lane manual" || work == "lane stop") {
       lane_changing_mode = false;
@@ -1399,12 +2116,16 @@ void loop() {
       }
     }
     else if (hostStopRequested && (work.startsWith("servo ") ||
-             (work.startsWith("motor ") && work != "motor 0") || looksLikePulseGroups(work))) {
+             (work.startsWith("pwm ") && work != "pwm 0") ||
+             (work.startsWith("motor ") && work != "motor 0") ||
+             looksLikePulseGroups(work))) {
       Serial.println("MOTION INHIBITED");
       if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
     }
     else if (movingByPulses) {
-      // Preserve ownership of motion by the active encoder pulse sequence.
+      // Side-pass pulse phases can outlive hardcodeSequenceActive. They still
+      // own the actuators and must report the same explicit deferred status.
+      sendCommandAck(commandId, "BUSY_SEQUENCE");
     }
     else if (work == "left") {
       panel.setLeft();
@@ -1421,40 +2142,61 @@ void loop() {
     else if (work == "resume") {
       exitForceStop();
     }
-    else if (work.startsWith("motor ")) {
-      int requestedSpeed = work.substring(6).toInt();
-      if (requestedSpeed == 0) {
-        queue.clear();
-        stopMotor();
-        targetPulses = 0;
-        laneState = LANE_NORMAL;
-        lane = 'R';
-        laneChangeStart = 0;
-        sidePassState = SIDE_WAITING_OBSTACLE;
-        hostStopRequested = true;
-        startServoMoveImmediate(SERVO_CENTER);
-        panel.setStop();
-        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
-      } else {
-        if (adaptiveEmergencyLatched || adaptiveWatchdogLatched || (hostAdaptiveMode && millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+    else if (work.startsWith("pwm ") || work.startsWith("motor ")) {
+      // PWM is canonical. "motor" remains a legacy alias for older hosts.
+      const bool legacyMotorCommand = work.startsWith("motor ");
+      const String pwmText = legacyMotorCommand ? work.substring(6) : work.substring(4);
+      int requestedPWM = pwmText.toInt();
+      const char* appliedAck = legacyMotorCommand ? "MOTOR_APPLIED" : "PWM_APPLIED";
+      if (requestedPWM == 0) {
+        // Neutral PWM may use the same bounded counter-torque sequence. It
+        // does not latch hostStopRequested; explicit STOP remains distinct.
+        const bool brakeStarted = beginReverseBrake(commandId, legacyMotorCommand ? 3 : 2);
+        if (!brakeStarted) {
           stopMotor();
-          Serial.println("MOTOR REJECTED ADAPTIVE LATCH");
-          requestedSpeed = 0;
+          if (!hostStopRequested) panel.clearPanel();
+          sendCommandAck(commandId, appliedAck);
+        }
+      } else {
+        if (adaptiveEmergencyLatched || adaptiveWatchdogLatched ||
+            (hostAdaptiveMode &&
+             millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS)) {
+          stopMotor();
+          Serial.println("PWM REJECTED ADAPTIVE LATCH");
+          requestedPWM = 0;
         }
       }
-      if (requestedSpeed != 0) {
-        if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
-          Serial.println("MOTOR REJECTED HOST HEARTBEAT");
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
-        } else if (requestedSpeed > 0 && (!ultraRight.sampleValid ||
-                   millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
-                   ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM)) {
-          Serial.println("MOTOR REJECTED FRONT SENSOR");
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      if (requestedPWM != 0) {
+        if (!hostHeartbeatSeen ||
+            millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
+          Serial.println("PWM REJECTED HOST HEARTBEAT");
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
+          }
+        } else if (!controlProgressFresh()) {
+          Serial.println("PWM REJECTED CONTROL PROGRESS");
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
+          }
+        } else if (requestedPWM > 0 &&
+                   currentFrontSensorGate() != FRONT_SENSOR_READY) {
+          Serial.println("PWM REJECTED FRONT SENSOR");
+          printFrontSensorDiagnostic();
+          if (currentMotorSpeed != 0) {
+            stopMotor();
+            Serial.println("PWM HELD FRONT SENSOR");
+          }
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId);
+            Serial.println(" FRONT_SENSOR_BLOCKED");
+          }
         } else {
           hostStopRequested = false;
-          setMotorSpeed(requestedSpeed);
-          if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" MOTOR_APPLIED"); }
+          setMotorSpeed(requestedPWM);
+          if (commandId) {
+            Serial.print("ACK "); Serial.print(commandId); Serial.print(' ');
+            Serial.println(appliedAck);
+          }
         }
       }
     }
@@ -1469,14 +2211,19 @@ void loop() {
       if (!hostHeartbeatSeen || millis() - lastHostHeartbeatMs > ADAPTIVE_HEARTBEAT_TIMEOUT_MS) {
         Serial.println("PULSE REJECTED HOST HEARTBEAT");
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
-      } else if (!ultraRight.sampleValid || millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS ||
-                 ultraRight.getCm() <= PULSE_STOP_DISTANCE_CM) {
+      } else if (!controlProgressFresh()) {
+        Serial.println("PULSE REJECTED CONTROL PROGRESS");
+        if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
+      } else if (currentFrontSensorGate() != FRONT_SENSOR_READY) {
         Serial.println("PULSE REJECTED FRONT SENSOR");
+        printFrontSensorDiagnostic();
         if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED"); }
       } else {
+        abortHardcodeSequence();
+        queue.clear();
         queue.parseAndEnqueue(work);
         if (queue.count() > 0) {
-          hardcodeSequenceActive = true;
+          beginHardcodeSequence();
           if (commandId) { Serial.print("ACK "); Serial.print(commandId); Serial.println(" PULSE_ACCEPTED"); }
         } else if (commandId) {
           Serial.print("ACK "); Serial.print(commandId); Serial.println(" REJECTED");
@@ -1485,24 +2232,31 @@ void loop() {
     }
   }
 
+  updateReverseBrake();
+
   int distSide = ultraSide.getCm();
   int dl = ultraLeft.getCm();
   int dr = ultraRight.getCm();
 
-  bool normalObstacle = (dl > 0 && dl <= STOP_DISTANCE_CM) || (dr > 0 && dr <= STOP_DISTANCE_CM);
-  bool pulseObstacle = (dl > 0 && dl <= PULSE_STOP_DISTANCE_CM) || (dr > 0 && dr <= PULSE_STOP_DISTANCE_CM);
+  bool normalObstacle = (dl > 0 && dl <= STOP_DISTANCE_CM) ||
+      (frontSensorGuardEnabled && dr > 0 && dr <= STOP_DISTANCE_CM);
+  bool pulseObstacle = (dl > 0 && dl <= PULSE_STOP_DISTANCE_CM) ||
+      (frontSensorGuardEnabled && dr > 0 && dr <= PULSE_STOP_DISTANCE_CM);
 
-  if ((currentMotorSpeed > 0 || (movingByPulses && savedPulseSpeed > 0)) &&
-      (ultraRight.sampleSeq == 0 || ultraRight.invalidSamples >= 2 ||
-       millis() - ultraRight.lastReadMs > 2 * ULTRA_INTERVAL_MS)) {
-    queue.clear();
-    stopMotor();
-    hardcodeSequenceActive = false;
-    targetPulses = 0;
-    hostStopRequested = true;
-    frontSensorFaultLatched = true;
-    startServoMoveImmediate(SERVO_CENTER);
-    Serial.println("FRONT_SENSOR_INVALID_STOP");
+  const FrontSensorGateResult frontGate = currentFrontSensorGate();
+  if (frontSensorGuardEnabled &&
+      (currentMotorSpeed > 0 ||
+       (movingByPulses && !isPulsePaused && savedPulseSpeed > 0)) &&
+      (frontGate == FRONT_SENSOR_INVALID || frontGate == FRONT_SENSOR_STALE)) {
+    // A prolonged missing echo holds forward drive without deleting the pulse
+    // step or remaining route. Pause preserves remaining encoder distance;
+    // existing obstacle logic resumes only after a fresh, clear sample.
+    if (movingByPulses && savedPulseSpeed > 0) {
+      pausePulseMotor();
+    } else {
+      stopMotor();
+    }
+    Serial.println("FRONT_SENSOR_UNAVAILABLE_HOLD");
   }
 
   if (movingByPulses) {
@@ -1511,12 +2265,13 @@ void loop() {
       pulseLastProgressCount = pulseCount;
       pulseLastProgressAt = millis();
     }
-    if (millis() - pulseStepStartedAt > PULSE_STEP_TIMEOUT_MS ||
-        (!isPulsePaused && !pulseStartupRetryPending &&
-         millis() - pulseLastProgressAt > PULSE_NO_PROGRESS_TIMEOUT_MS)) {
+    if (!isPulsePaused &&
+        (millis() - pulseStepStartedAt > PULSE_STEP_TIMEOUT_MS ||
+         (!pulseStartupRetryPending &&
+          millis() - pulseLastProgressAt > PULSE_NO_PROGRESS_TIMEOUT_MS))) {
+      abortHardcodeSequence();
       queue.clear();
       stopMotor();
-      hardcodeSequenceActive = false;
       targetPulses = 0;
       hostStopRequested = true;
       pulseFaultLatched = true;
@@ -1525,7 +2280,8 @@ void loop() {
     }
   }
 
-  if (hostAdaptiveMode && currentMotorSpeed != 0 && ultraRight.sampleValid &&
+  if (frontSensorGuardEnabled && hostAdaptiveMode && currentMotorSpeed != 0 &&
+      ultraRight.sampleValid &&
       (millis() - ultraRight.lastReadMs) <= (2 * ULTRA_INTERVAL_MS) &&
       ultraRight.getCm() <= adaptiveEmergencyDistanceCm) {
     adaptiveEmergencyLatched = true;
@@ -1537,7 +2293,7 @@ void loop() {
   }
 
   // The stricter stale/invalid front-range watchdog belongs to explicit host-adaptive mode.
-  if (hostAdaptiveMode && currentMotorSpeed != 0 &&
+  if (frontSensorGuardEnabled && hostAdaptiveMode && currentMotorSpeed != 0 &&
       (!ultraRight.sampleValid || (millis() - ultraRight.lastReadMs) > (2 * ULTRA_INTERVAL_MS))) {
     adaptiveEmergencyLatched = true;
     adaptiveWatchdogLatched = true;
@@ -1553,11 +2309,16 @@ void loop() {
     if (pulseObstacle) {
       if (!isPulsePaused) pausePulseMotor();
     } else {
-      if (isPulsePaused && ultraRight.sampleValid && ultraRight.getCm() > PULSE_STOP_DISTANCE_CM) {
+      if (isPulsePaused &&
+          (!frontSensorGuardEnabled ||
+           (ultraRight.sampleValid && ultraRight.getCm() > PULSE_STOP_DISTANCE_CM))) {
         resumePulseMotor();
       }
     }
-  } else if (!hostAdaptiveMode) {
+  } else if (!hostAdaptiveMode &&
+             !hardcodeSequenceActive && queue.count() == 0) {
+    // A host-accepted pulse route owns the queue from ACK until completion.
+    // Obstacle lane automation must not silently replace or clear that route.
     if (lane == 'R' && normalObstacle) {
       if (!lane_changing_mode || hostStopRequested) {
         stopMotor();
@@ -1597,13 +2358,21 @@ void loop() {
 
   if (laneState == LANE_RETURNING && millis() - laneChangeStart >= 1000UL) finishLaneReturn();
 
-  if (!movingByPulses && queue.count() > 0) {
+  const bool pulseStartBlocked =
+      pulseObstacle ||
+      (frontSensorGuardEnabled && frontGate != FRONT_SENSOR_READY);
+  if (!movingByPulses && queue.count() > 0 && pulseStartBlocked) {
+    // Keep the accepted route intact while an obstacle or invalid guarded
+    // front sample prevents the next segment from starting.
+    if (currentMotorSpeed != 0) stopMotor();
+  } else if (!movingByPulses && queue.count() > 0) {
     PulseCmd cmd;
     if (queue.dequeue(cmd)) startMotorByPulses(cmd.dir, cmd.speed, cmd.pulses, cmd.angle);
   }
 
   // Backward-compatible absolute completion logic check.
   if (movingByPulses && !isPulsePaused && abs(getPulseCount()) >= targetPulses) {
+    completeHardcodeStep();
     if (sidePassState == SIDE_MOVING_FORWARD_10_PULSES && laneState == LANE_LEFT) {
       startReturnToRightLane();
     } else if (queue.count() > 0) {
@@ -1625,7 +2394,7 @@ void loop() {
   // Release serial control only after the active pulse and queued commands finish.
   // Drain bytes received during the sequence so they cannot execute afterward.
   if (hardcodeSequenceActive && !movingByPulses && queue.count() == 0) {
-    hardcodeSequenceActive = false;
+    finishHardcodeSequence();
   }
 
   if (millis() - lastStatusSend >= STATUS_INTERVAL_MS) {

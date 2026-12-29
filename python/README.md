@@ -21,6 +21,30 @@ python main.py --mode race
 
 The default mode is \`city\`.
 
+### Upload firmware automatically before a physical run
+
+With Arduino CLI installed, add `--upload-arduino` to a physical City/Race startup to compile, flash and verify the repository's Mega2560 firmware before Python opens the serial connection:
+
+```bash
+python main.py --mode city --upload-arduino --stream
+```
+
+This flag is opt-in; regular runs do not reflash the board. See [Arduino Integration](../docs/ARDUINO_INTEGRATION.md#automatic-upload-at-python-startup) for setup and failure behavior.
+
+## Middleware foundation
+
+The `middleware/` package provides typed in-process topics, bounded freshness-aware queues,
+a cooperative executor with periodic timers, node lifecycle and cleanup,
+injectable clocks, atomic parameters, cancellable actions, typed services,
+a versioned world-state store, graph snapshots and bounded diagnostics.
+It is not ROS 2, does not implement DDS, and is not connected to motor actuation.
+
+Read [Robot Middleware Architecture](../docs/ROBOT_MIDDLEWARE.md) before
+integrating camera, perception, behavior, controller, or simulator components.
+The migration is incremental: current City/Race behavior, Picamera2 setup,
+shared-memory capture, Arduino serial transport, and simulator adapters remain
+unchanged.
+
 ## Command-line help
 
 The exact command-line interface is generated from the checked-out code. Run:
@@ -43,21 +67,44 @@ CLI options are grouped around:
 
 Do not copy an old help transcript as the authoritative interface: flags and accepted values evolve with the mode registry. The [Configuration guide](../docs/CONFIGURATION.md) explains configuration precedence and opt-in behavior, while [Simulator Modes](../docs/SIMULATORS.md) describes the simulator-specific switches.
 
-## Multiprocess camera and traffic-sign inference
+## Runtime execution topology
 
-The experimental process-isolated path remains off unless explicitly requested. `--multiprocess` and `--multiprocess-camera` are aliases. They run camera capture in a shared-memory latest-frame producer and sign inference in a separate process, while the main process still owns lane perception, STOP/phase handling, steering, speed decisions and Arduino I/O.
-
-The sign worker keeps one inference in flight and at most one waiting ROI descriptor. ROI pixels are handed off through a shared-memory latest-frame slot; only sequence/shape metadata and inference options cross the process queue. The worker snapshots the shared slot under a short lock and performs inference after releasing it. In this mode every active main-loop frame may be submitted; `READ_SIGN_THRESHOLD` is bypassed only as a frame-submission cadence limit. Detector confidence thresholds, Race STOP confidence checks, area filters and control safety rules are unchanged. Stale waiting descriptors are replaced or skipped rather than forming a backlog.
-
-Example (do not actuate Arduino during an initial performance comparison):
+Camera capture and traffic-sign inference have independent execution backends. Both process backends are experimental and remain disabled by default. In physical City/Race, `--process-pool` automatically selects both Process backends and enables the auxiliary detector pool; no separate sign-execution flag is required:
 
 ```bash
-python main.py --mode race --without-arduino --performance --target-fps 40 --multiprocess
+# Full process-perception topology: camera + sign + auxiliary detector pool:
+python main.py --mode city --process-pool
+
+# Camera only:
+python main.py --mode race --without-arduino --camera-execution process
+
+# Sign inference only:
+python main.py --mode race --without-arduino --sign-execution process --sign-intra-op-threads 1
+
+# Camera + sign without the auxiliary detector pool (legacy alias):
+python main.py --mode race --without-arduino --multiprocess
 ```
 
-Compare against the same command without `--multiprocess`. The multiprocessing YOLO worker defaults to two ONNX intra-op CPU threads to limit contention with capture and lane processing; test `--sign-intra-op-threads 1`, `2` and `3` on the Pi to find the best trade-off. This setting does not affect the legacy threaded detector. Performance output includes the loop/camera/perception/control/serial timings, lane and confidence time, sign submission/inference/input age, camera handoff and frame age, skipped camera frames, rate wait, synchronous AprilTag detection, and applicable stream/object/traffic-light stages. FPS is not guaranteed to reach `--target-fps`; use measured stage p95 and input-frame age to determine the current bottleneck.
+`--multiprocess-camera` is a camera-only shortcut. The deprecated `--multiprocess` flag enables camera and sign Process backends without the auxiliary detector pool. `--process-pool` is the recommended umbrella flag: camera and sign inference automatically use Process, while eligible AprilTag/traffic-light/object detectors are assigned to the auxiliary pool. Explicit `--camera-execution` and `--sign-execution` selectors can still override one backend for a mixed topology.
+
+An optional, versioned `runtime-execution.json` in the `python/` directory stores these worker selections separately from `city.json` and `race.json`. Start from `runtime-execution.example.json` if you want a persistent profile. CLI selections override the file for that run. Old mode JSON cannot silently turn on experimental process workers.
+
+The process camera uses a shared-memory latest-frame slot; the sign process replaces stale waiting requests rather than accumulating a backlog. Lane perception remains a serial worker, the middleware executor remains a single-dispatch-owner, and the mode's main thread retains PID/steering/STOP decisions and Arduino serial ownership. These controls are not configurable through the runtime profile.
+
+The sign process defaults to one ONNX intra-op thread to leave more CPU time for the camera and lane detector on small boards; use `--sign-intra-op-threads 2` or higher only after measuring the target device. The `READ_SIGN_THRESHOLD` setting controls sign submissions in control-loop frames for both thread and process backends. Process workers still keep one inference in flight and one replaceable pending request; this bounds ONNX load without introducing a separate wall-clock cadence. Measure complete-loop FPS, stage p95, frame age, CPU use and temperature. Do not actuate the robot during initial performance comparisons; use `--without-arduino`.
 
 See [Performance and frame freshness](../docs/PERFORMANCE.md) for the process layout, measurement workflow and current limitations.
+
+## Stream preview performance
+
+City Stream previews default to 2 FPS and are demand-driven. Using
+`--stream` without `--debug` disables the inherited local DEBUG renderer and
+uses a low-priority background thread instead. A bounded one-frame queue drops
+old previews, and the renderer pauses after 2.5 seconds without a browser frame
+request. This keeps closing or hiding the dashboard from consuming ongoing CPU
+in the City control runtime. With `--performance`, compare
+`debug_stream` (overlay rendering) and `stream_encode` (JPEG encoding) before
+raising `STREAM_PREVIEW_FPS` above its default.
 
 ## Stream request logging
 
@@ -84,6 +131,7 @@ Start the workspace with:
 ~~~bash
 python main.py --mode city --stream
 # Open the URL printed by the runtime, normally http://<robot-ip>:5000
+# Scan the private-LAN QR code printed below the URL to open it on a phone.
 ~~~
 
 The CAD-style workspace includes:
@@ -93,6 +141,7 @@ The CAD-style workspace includes:
 - Runtime-health charts/details, Arduino telemetry, sign-worker status, confidence/obstacle diagnostics, City traffic-light or Race lifecycle status, and an embedded encoder map when `--encoder-map` is enabled.
 - Picamera2-supported exposure/gain/auto-control settings, live processing-cycle FPS limiting, session-only frame snapshots/comparison, console filters/export, runtime log search, workspace profiles, and a command palette (`Ctrl+K`).
 - Runtime Stream JPEG quality (30–100) for smaller or clearer dashboard images; it is separate from browser display FPS, camera sensor FPS, and robot perception/processing.
+- Terminal QR codes for detected private LAN addresses. Each QR encodes the actual dashboard URL, including the server's selected port; loopback and public IP addresses are intentionally not encoded. QR output uses Unicode blocks on UTF-8 terminals and ASCII blocks on legacy Windows terminals.
 - `File → Exit · Stop Stream Server…` opens a custom confirmation dialog and then shuts down only the Stream HTTP server and its serving thread; it does not stop the City/Race runtime loop or robot motion.
 - The robot software STOP and Resume controls stay in the workspace toolbar, independently of the settings dock. STOP requests `RUN_LVL=STOP` through the active Python mode loop; it is not a hardware emergency stop. Resume remains confirmation-gated.
 - `Pause Dashboard Requests` pauses browser-side frame, configuration, health, Arduino and extension status polling. It never changes `RUN_LVL` or pauses the City/Race control loop. Runtime status charts share the core health response instead of polling `/api/health` independently.
@@ -119,11 +168,13 @@ control-mode flags are mutually exclusive.
 
 **Network and safety:** the dashboard binds to `127.0.0.1` by default and is
 available only from the same machine. Binding to a non-loopback address (including
-`0.0.0.0`) is refused unless both `STREAM_USERNAME` and `STREAM_PASSWORD` are set
-in `python/.env` or the process environment. For trusted LAN access, configure
-unique credentials and explicitly pass `--stream-host 0.0.0.0`. The built-in server
-uses HTTP, so login credentials and session cookies are not encrypted in transit
-without an HTTPS reverse proxy. **Force Stop** sets the robot's
+`0.0.0.0`) requires both `STREAM_USERNAME` and `STREAM_PASSWORD`, unless the
+operator explicitly opts into unauthenticated access with `--stream-insecure`.
+For normal trusted-LAN access, configure unique credentials and pass
+`--stream-host 0.0.0.0`. The insecure alternative is shown below and must be used
+only on a trusted, isolated LAN. The built-in server uses HTTP, so login credentials
+and session cookies are not encrypted in transit without an HTTPS reverse proxy.
+**Force Stop** sets the robot's
 `RUN_LVL=STOP` through the active Python mode loop. `Ctrl+Shift+Space` toggles
 motion: when the robot is moving it requests STOP; when already stopped it
 requests MOVE after explicit confirmation that the track is clear. Neither is a
@@ -151,7 +202,17 @@ chmod 600 .env
 python main.py --mode race --stream --stream-host 0.0.0.0
 ~~~
 
-The example explicitly enables LAN access; authentication is required for this non-loopback bind.
+The example explicitly enables authenticated LAN access. For a deliberate
+no-login setup on a trusted, isolated LAN, remove both credential values from
+`.env` (or leave both unset) and explicitly acknowledge the risk:
+
+~~~bash
+python main.py --mode race --stream --stream-host 0.0.0.0 --stream-insecure
+~~~
+
+Add `--stream-read-only` instead of enabling dashboard controls when you only need
+telemetry. Read-only mode disables dashboard write endpoints, but it does not hide
+telemetry from other devices on the network.
 
 Set both variables in `python/.env` (or in the process environment):
 
@@ -161,14 +222,19 @@ STREAM_PASSWORD=use-a-long-unique-password
 ~~~
 
 With both variables absent or empty, no-login access is allowed only when Stream
-is bound to a loopback address (the default). A non-loopback bind fails closed
-until both credentials are configured.
-If only one is set, Stream startup reports a configuration error rather than silently
-disabling authentication. Credentials are not committed: `.env` files are ignored by
-Git, while `.env.example` is only a template. The login is rate-limited, uses a
-server-side-verified signed session cookie, expires after 12 hours of inactivity, and rejects
-cross-origin state-changing requests. Restarting the Stream process invalidates
-existing sessions.
+is bound to a loopback address (the default), unless `--stream-insecure` is
+explicitly supplied. That flag disables login for every client that can reach the
+non-loopback Stream address; do not use it on public Wi-Fi, guest networks, or a
+network exposed to the internet. If dashboard controls are enabled, reachable
+clients can also use those controls. HTTP does not encrypt telemetry or requests.
+When valid credentials are configured, authentication remains enabled even if
+`--stream-insecure` is present. If only one credential is set, startup fails and
+asks you to configure both or remove both; the insecure flag does not override a
+partial login configuration. Credentials are not committed: `.env` files are
+ignored by Git, while `.env.example` is only a template. The login is rate-limited,
+uses a server-side-verified signed session cookie, expires after 12 hours of inactivity,
+and rejects cross-origin state-changing requests. Restarting the Stream process
+invalidates existing sessions.
 
 **Transport warning:** the built-in server uses HTTP, not HTTPS. Login credentials and
 session cookies are therefore not encrypted on the network. Use it only on a trusted
@@ -409,7 +475,7 @@ Calibration may be configured independently for each active mode in `modes/city/
 - `ENCODER_WHEELBASE_CM`: measured wheelbase.
 - `ENCODER_ROAD_ANGLE_MIN_DEG` and `ENCODER_ROAD_ANGLE_MAX_DEG`: measured road-wheel angles at that mode's minimum and maximum servo commands.
 
-The pulse-distance value is required. Wheelbase and both road-angle values are needed for 2D path estimation; without them, the map can still show pulse/distance telemetry but does not fabricate X/Y coordinates. No generic values are pre-filled because these measurements depend on the physical robot. Explicit `--encoder-*` CLI values override the active mode's JSON/config values.
+The pulse-distance value is required. Wheelbase and both road-angle values are needed for 2D path estimation; without them, the map can still show pulse/distance telemetry but does not fabricate X/Y coordinates. Race intentionally leaves pulse distance, wheelbase and road-angle calibration blank: Adaptive obstacle avoidance cannot start until these are measured and saved. The City profile retains its existing pulse-distance and wheelbase starting values for compatibility, but they must be checked against the physical robot and must not be assumed to be measurements. Explicit `--encoder-*` CLI values override the active mode's JSON/config values.
 
 Enable the map and Stream server with:
 
@@ -417,7 +483,7 @@ Enable the map and Stream server with:
 python main.py --mode race --stream --encoder-map
 ~~~
 
-The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` emits the `ODOM1` extension when requested.
+The selected mode's Arduino telemetry must support the explicit `encoder telemetry on` command. In this repository, `arduino/main/main.ino` emits the `ODOM2` extension when requested.
 
 ## Classical BLSF lane detection — City beta
 
@@ -455,7 +521,11 @@ unet_depthwise_small
 Run the hardware-free unit suite from the repository root:
 
 ~~~bash
+# Hardware-free application and unit suites
 PYTHONPATH=python python -m unittest discover -s python/test -p 'test_unit_*.py' -v
+
+# Middleware component, adapter, QoS and supervision regression suites
+PYTHONPATH=python python -m unittest discover -s python/test -p 'test_middleware_*.py' -v
 ~~~
 
 The GitHub Actions Arduino build compiles the single supported firmware sketch at `arduino/main/main.ino` for the Mega 2560.

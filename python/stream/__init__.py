@@ -3,6 +3,7 @@ import cv2
 import json
 import os
 import socket
+import sys
 import ipaddress
 import math
 import re
@@ -111,6 +112,18 @@ VARIABLES = [
     "MR_TOP_ROI", "MR_BOTTOM_ROI", "MR_LEFT_ROI", "MR_RIGHT_ROI"
 ]
 
+NULLABLE_NUMERIC_ADVANCED_VARS = frozenset({
+    "ENCODER_PULSE_DISTANCE_CM",
+    "ENCODER_WHEELBASE_CM",
+    "OBSTACLE_LANE_WIDTH_CM",
+    "OBSTACLE_ROBOT_WIDTH_CM",
+    "OBSTACLE_CLEARANCE_CM",
+})
+NULLABLE_SIGNED_NUMERIC_ADVANCED_VARS = frozenset({
+    "ENCODER_ROAD_ANGLE_MIN_DEG",
+    "ENCODER_ROAD_ANGLE_MAX_DEG",
+})
+
 ADVANCED_VARS = {
     "OLD_METHOD": False,
     "LANE_THRESHOLD": 180,
@@ -119,10 +132,40 @@ ADVANCED_VARS = {
     "CROSSWALK_THRESH_SPEND": 8.0,
     "RUN_LVL": "MOVE",
     "SPEED": 175,
+    "REVERSE_BRAKING_ENABLED": False,
+    "CITY_LANE_SAFETY_STOP_ENABLED": False,
+    "RACE_LANE_SAFETY_STOP_ENABLED": True,
+    "RACE_FRONT_SENSOR_GUARD_ENABLED": True,
+    "CONFIDENCE_AWARE_ENABLED": False,
+    "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED": False,
+    "CONFIDENCE_SLOW_THRESHOLD": 0.65,
+    "CONFIDENCE_STOP_THRESHOLD": 0.30,
+    "OBSTACLE_TRIGGER_DISTANCE_CM": 35.0,
+    "OBSTACLE_STOP_DISTANCE_CM": 4.0,
+    "OBSTACLE_LANE_WIDTH_CM": None,
+    "OBSTACLE_ROBOT_WIDTH_CM": None,
+    "OBSTACLE_CLEARANCE_CM": None,
+    "CITY_CONTINUE_ON_LANE_LOSS": False,
+    "LANE_LOSS_PULSE_RECOVERY_ENABLED": False,
+    "LANE_LOSS_RECOVERY_PULSES": 20,
+    "LANE_LOSS_RECOVERY_SPEED": 80,
+    "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": 3.0,
+    "LANE_LOSS_RECOVERY_MAX_DURATION_S": 30.0,
+    "LANE_FRAME_MAX_AGE": 0.25,
+    "LANE_LOSS_MAX_SECONDS": 0.2,
+    "LANE_SINGLE_SPEED_FACTOR": 0.5,
+    "LANE_LOSS_SPEED_FACTOR": 0.25,
+    "LANE_RECOVERY_SPEED_STEP": 10,
+    "LANE_RESUME_FULL_FRAMES": 4,
+    "LANE_RESUME_SINGLE_FRAMES": 8,
+    "LANE_STARTUP_MIN_SPEED": 80,
+    "CITY_FRONT_SENSOR_GUARD_ENABLED": False,
     "HARDCODE_SPEED": 220,
     "WITH_SIGN": True,
     "WITH_APRILTAG": False,
     "READ_SIGN_THRESHOLD": 5,
+    "YOLO_CONFIDENCE_THRESHOLD": 0.2,
+    "SVM_REJECTION_THRESHOLD": 1.0,
     "TURN_RIGHT": 2,
     "TURN_LEFT": 3,
     "STRAIGHT": 4,
@@ -144,6 +187,9 @@ ADVANCED_VARS = {
     "SERVO_CENTER": 95,
     "SERVO_DIRECTION": "ltr",
     "ENCODER_PULSE_DISTANCE_CM": 0.4,
+    "ENCODER_WHEELBASE_CM": 25.0,
+    "ENCODER_ROAD_ANGLE_MIN_DEG": None,
+    "ENCODER_ROAD_ANGLE_MAX_DEG": None,
     "APPLY_CAMERA_CALIBRATION": True,
     "CAMERA_CALIBRATION_FILE": "assets/camera_calibrations/camera_calibration.npz",
     "KP": 0.35, "KI": 0.0, "KD": 0.01, "KT": 0.01,
@@ -181,6 +227,9 @@ ADVANCED_VARS = {
 }
 
 CITY_ONLY_ADVANCED_VARS = frozenset({
+    "CITY_CONTINUE_ON_LANE_LOSS",
+    "CITY_FRONT_SENSOR_GUARD_ENABLED",
+    "CITY_LANE_SAFETY_STOP_ENABLED",
     "CITY_CROSSWALK_TURN_RIGHT_SEQUENCE",
     "CITY_CROSSWALK_TURN_LEFT_SEQUENCE",
     "CITY_CROSSWALK_STRAIGHT_SEQUENCE",
@@ -199,7 +248,26 @@ CITY_ONLY_ADVANCED_VARS = frozenset({
     "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO",
 })
 
-from .auth_api import StreamAuthMixin, register_auth_routes
+RACE_ONLY_ADVANCED_VARS = frozenset({
+    "RACE_LANE_SAFETY_STOP_ENABLED",
+    "RACE_FRONT_SENSOR_GUARD_ENABLED",
+    "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+    "OBSTACLE_TRIGGER_DISTANCE_CM",
+    "OBSTACLE_STOP_DISTANCE_CM",
+    "OBSTACLE_LANE_WIDTH_CM",
+    "OBSTACLE_ROBOT_WIDTH_CM",
+    "OBSTACLE_CLEARANCE_CM",
+    "ENCODER_PULSE_DISTANCE_CM",
+    "ENCODER_WHEELBASE_CM",
+    "ENCODER_ROAD_ANGLE_MIN_DEG",
+    "ENCODER_ROAD_ANGLE_MAX_DEG",
+})
+
+from .auth_api import (
+    StreamAuthMixin,
+    StreamSecurityConfigurationError,
+    register_auth_routes,
+)
 from .controls_api import StreamControlsMixin
 from .configuration_api import StreamConfigurationMixin
 from .workspace_api import StreamWorkspaceMixin, register_workspace_routes
@@ -217,6 +285,12 @@ class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin
 
         self.ui_settings = self.load_ui_settings()
         setattr(self.config, "stream_ui_settings", self.ui_settings)
+        stream_preferences = self.ui_settings.get("stream", {})
+        stream_quality = (
+            stream_preferences.get("jpeg_quality", getattr(config, "STREAM_JPEG_QUALITY", 85))
+            if isinstance(stream_preferences, dict) else getattr(config, "STREAM_JPEG_QUALITY", 85)
+        )
+        setattr(config, "STREAM_JPEG_QUALITY", self._normalize_stream_jpeg_quality(stream_quality))
 
         self._jpeg_cache_lock = threading.Lock()
         self._frame_lock = getattr(config, "stream_frame_lock", None)
@@ -226,8 +300,6 @@ class WebStreamer(StreamAuthMixin, StreamControlsMixin, StreamConfigurationMixin
         self._jpeg_cache_frame_id = None
         self._jpeg_cache = None
         self._jpeg_cache_quality = None
-        if not hasattr(config, "STREAM_JPEG_QUALITY"):
-            config.STREAM_JPEG_QUALITY = 85
         self._setup_routes()
 
     def _setup_routes(self):
@@ -290,6 +362,75 @@ def _stream_access_urls(bind_host, port):
     ]
 
 
+def _private_lan_qr_urls(urls):
+    """Return only private LAN URLs; never print QR codes for public IPs."""
+    candidates = []
+    for url in urls:
+        host = urlsplit(url).hostname or ""
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            continue
+        if (
+            address.is_private
+            and not address.is_loopback
+            and not address.is_link_local
+            and not address.is_unspecified
+            and not address.is_multicast
+        ):
+            candidates.append(url)
+    return list(dict.fromkeys(candidates))
+
+
+def _print_stream_qr_codes(urls):
+    """Print scannable terminal QR codes for private LAN dashboard URLs."""
+    lan_urls = _private_lan_qr_urls(urls)
+    if not lan_urls:
+        return
+
+    try:
+        import qrcode
+    except ImportError:
+        print(
+            "[Stream] QR codes are unavailable. Install the project dependencies "
+            "with: python -m pip install -r requirements.txt",
+            flush=True,
+        )
+        logger.warning("Stream LAN QR codes skipped because the 'qrcode' package is not installed")
+        return
+
+    encoding = str(getattr(sys.stdout, "encoding", "") or "").lower()
+    dark = "██" if "utf" in encoding else "##"
+    light = "  "
+
+    print(
+        "\n[Stream] Scan a LAN QR code with your phone to open the dashboard:",
+        flush=True,
+    )
+    for index, url in enumerate(lan_urls, start=1):
+        try:
+            qr = qrcode.QRCode(
+                version=None,
+                error_correction=qrcode.constants.ERROR_CORRECT_M,
+                box_size=1,
+                border=2,
+            )
+            qr.add_data(url)
+            qr.make(fit=True)
+            matrix = qr.get_matrix()
+            print(f"\n[Stream] LAN {index}: {url}", flush=True)
+            for row in matrix:
+                print(
+                    "".join(dark if module else light for module in row),
+                    flush=True,
+                )
+        except Exception:
+            # QR output is an operator convenience and must never prevent the
+            # Stream server from starting or serving its dashboard.
+            logger.warning("Could not render Stream QR code for %s", url, exc_info=True)
+            print(f"[Stream] QR unavailable for {url}", flush=True)
+
+
 def _make_stream_request_handler(log_requests=False):
     """Build a request handler that can suppress high-volume HTTP access logs.
 
@@ -316,6 +457,16 @@ def start_stream(config):
 
     try:
         streamer = WebStreamer(config)
+    except StreamSecurityConfigurationError as exc:
+        config.stream_start_error = f"{type(exc).__name__}: {exc}"
+        ready_event.set()
+        print(
+            "[Stream] SECURITY: dashboard startup was refused.\n"
+            f"{exc}",
+            flush=True,
+        )
+        logger.error("Stream dashboard refused to start: %s", exc)
+        return
     except Exception as exc:
         config.stream_start_error = f"{type(exc).__name__}: {exc}"
         ready_event.set()
@@ -374,6 +525,20 @@ def start_stream(config):
                 "encrypted in transit. Use only on a trusted network or place Stream "
                 "behind an HTTPS reverse proxy."
             )
+    elif streamer.unauthenticated_network_access_allowed:
+        exposure = (
+            "view live telemetry and use dashboard controls"
+            if controls_enabled else "view live telemetry"
+        )
+        warning = (
+            "INSECURE Stream access was explicitly enabled with --stream-insecure "
+            "and no login is configured. Any device that can reach this port can "
+            f"{exposure}. HTTP traffic is not encrypted. Use only on a trusted, "
+            "isolated LAN; --stream-read-only disables dashboard writes but does "
+            "not hide telemetry."
+        )
+        print(f"[Stream] SECURITY WARNING: {warning}", flush=True)
+        logger.warning(warning)
     elif wildcard_bind and controls_enabled:
         logger.warning(
             "Dashboard controls are enabled on all network interfaces without "
@@ -406,6 +571,8 @@ def start_stream(config):
             label = "Dashboard (LAN)"
 
         print(f"[Stream] {label}: {url}", flush=True)
+
+    _print_stream_qr_codes(urls)
 
     if not wildcard_bind:
         print(

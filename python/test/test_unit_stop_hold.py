@@ -1,3 +1,4 @@
+import importlib
 import sys
 import time
 import types
@@ -11,12 +12,23 @@ sys.path.insert(0, "python")
 from modes.city import city as city_module
 from modes.race import race as race_module
 from traffic_sign_detector.stop_hold import StopSignHold
+from middleware.pipeline import PerceptionRequestTimeout
 
 
 MODE_CASES = (
     ("city", city_module, city_module.config_city),
     ("race", race_module, race_module.config_race),
 )
+
+
+def structured_camera_frame(shape):
+    """Return a synthetic non-flat frame for camera-dependent behavior tests."""
+    frame = np.full(shape, 32, dtype=np.uint8)
+    frame[::8, :, :] = 64
+    frame[:, ::8, :] = 48
+    return frame
+
+
 
 
 class FakeControl:
@@ -210,7 +222,7 @@ class StopHoldModeTests(unittest.TestCase):
         robot.health = None
         robot.runtime_exception = None
         robot._next_control_time = 0.0
-        frame = np.full((48, 64, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((48, 64, 3))
         robot.fps = Mock()
         robot.camera = Mock()
         robot.camera.capture_frame.return_value = (frame, frame.copy())
@@ -234,7 +246,7 @@ class StopHoldModeTests(unittest.TestCase):
         robot.close.assert_called_once()
 
     def test_lane_overlay_exception_keeps_raw_stream_frame_available(self):
-        frame = np.full((48, 64, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((48, 64, 3))
 
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name):
@@ -261,14 +273,17 @@ class StopHoldModeTests(unittest.TestCase):
                     },
                 }
 
+                streaming_module = importlib.import_module(
+                    f"modes.{name}.streaming"
+                )
                 with patch.object(config, "STREAM", True), patch.object(
                     config, "DEBUG", False
                 ), patch.object(
-                    mode_module,
+                    streaming_module,
                     "render_lane_debug_overlay",
                     side_effect=RuntimeError("simulated overlay failure"),
                 ):
-                    with self.assertLogs(mode_module.__name__, level="ERROR"):
+                    with self.assertLogs(streaming_module.__name__, level="ERROR"):
                         if name == "city":
                             robot.handle_debug_stream(
                                 result, frame, 95, False, "running", ""
@@ -283,7 +298,7 @@ class StopHoldModeTests(unittest.TestCase):
                 )
 
     def test_inhibited_diagnostic_cycle_keeps_sensing_without_motion_commands(self):
-        frame = np.full((48, 64, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((48, 64, 3))
         result = {
             "steering_angle": 95,
             "error": 0,
@@ -323,8 +338,89 @@ class StopHoldModeTests(unittest.TestCase):
                 self.assertEqual(robot.control.commands, [])
                 robot.fps.update.assert_called_once()
 
+    def test_normal_lane_timeout_keeps_stream_frame_live_without_motion(self):
+        frame = structured_camera_frame((48, 64, 3))
+
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                robot.health = None
+                robot._consume_middleware_runtime_fault = Mock(return_value=False)
+                robot._set_mode_runtime_fault = Mock()
+                robot._maintain_perception_safety_stop = Mock(return_value=True)
+                robot._detect_lane = Mock(
+                    side_effect=PerceptionRequestTimeout(sequence=17, timeout_s=2.0)
+                )
+                robot.handle_debug_stream = Mock()
+
+                with patch.object(config, "STREAM", True), patch.object(
+                    config, "DEBUG", False
+                ), patch(
+                    "stream.publish_vision_debug"
+                ) as publish_debug:
+                    result = robot._detect_lane_or_hold(frame, frame.copy())
+
+                self.assertIsNone(result)
+                robot.handle_debug_stream.assert_called_once()
+                fallback = robot.handle_debug_stream.call_args.args[0]
+                self.assertEqual(fallback["lane_type"], "none")
+                self.assertFalse(fallback["perception_valid"])
+                if name == "city":
+                    self.assertEqual(
+                        robot.handle_debug_stream.call_args.args[4],
+                        "LANE PERCEPTION TIMEOUT — STOP HELD",
+                    )
+                else:
+                    self.assertEqual(
+                        robot.handle_debug_stream.call_args.args[3],
+                        "LANE PERCEPTION TIMEOUT — STOP HELD",
+                    )
+                publish_debug.assert_called_once_with(config, fallback)
+                self.assertEqual(robot.control.motion_calls, [])
+                self.assertEqual(robot.control.commands, [])
+
+    def test_inhibited_diagnostic_cycle_survives_recoverable_lane_timeout(self):
+        frame = structured_camera_frame((48, 64, 3))
+
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                robot.health = None
+                robot.metrics = None
+                robot.camera = Mock()
+                robot.camera.capture_frame.return_value = (frame.copy(), frame.copy())
+                robot.camera.last_capture_valid = True
+                robot._consume_middleware_runtime_fault = Mock(return_value=False)
+                robot._set_mode_runtime_fault = Mock()
+                robot._maintain_perception_safety_stop = Mock(return_value=True)
+                robot._detect_lane = Mock(
+                    side_effect=PerceptionRequestTimeout(sequence=17, timeout_s=2.0)
+                )
+                robot.handle_debug_stream = Mock()
+                robot.fps = Mock()
+
+                with patch.object(config, "STREAM", True), patch.object(
+                    config, "DEBUG", False
+                ), patch.object(mode_module, "publish_camera_frame_fallback"), patch(
+                    "stream.publish_vision_debug"
+                ):
+                    self.assertTrue(
+                        robot._run_inhibited_diagnostic_cycle(update_sign=False)
+                    )
+
+                robot._detect_lane.assert_called_once()
+                robot.handle_debug_stream.assert_called_once()
+                fallback = robot.handle_debug_stream.call_args.args[0]
+                self.assertEqual(fallback["lane_type"], "none")
+                self.assertFalse(fallback["perception_valid"])
+                self.assertEqual(
+                    robot.handle_debug_stream.call_args.args[4],
+                    "LANE PERCEPTION UNAVAILABLE — STOP HELD",
+                )
+                robot.camera.capture_frame.assert_called_once_with(with_resize=True)
+
     def test_completed_stop_is_consumed_without_threshold_submission_and_blocks_motion(self):
-        frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((240, 320, 3))
 
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name):
@@ -356,6 +452,14 @@ class StopHoldModeTests(unittest.TestCase):
                 robot.close = Mock()
 
                 if name == "city":
+                    # Keep the physical control path under test, but provide
+                    # the fresh MCU ownership sample required by the runtime.
+                    robot.control.encoder_telemetry = lambda limit=16: [{
+                        "received_at": time.monotonic(),
+                        "pulse_motion_owned": False,
+                        "doing_hardcode": False,
+                        "sequence_state": 0,
+                    }]
                     robot.crosswalk_time_start = 0
                     robot.crosswalk_last_seen = 0
                 else:
@@ -388,7 +492,7 @@ class StopHoldModeTests(unittest.TestCase):
                     robot.close.assert_called_once()
                     continue
 
-                robot.sign_detector.latest.assert_called_once()
+                robot.sign_detector.latest.assert_called_once_with(max_age_s=config.SIGN_RESULT_MAX_AGE)
                 robot.sign_detector.submit.assert_not_called()
                 self.assertTrue(robot.stop_hold.active)
                 self.assertEqual(robot.control.commands, ["stop\n"])
@@ -429,6 +533,43 @@ class StopHoldModeTests(unittest.TestCase):
                     robot.control.commands,
                     ["stop\n", "stop\n"],
                 )
+
+    def test_unacknowledged_stop_is_retried_even_when_periodic_refresh_is_disabled(self):
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                robot.control.connection.last_stop_acknowledged = False
+                robot._mcu_stop_latched = True
+                robot._stop_connection_state = True
+                robot._last_stop_command_at = time.monotonic() - 1.0
+
+                acknowledgements = iter((False, True))
+
+                def stop_with_correlated_ack(reason=None):
+                    robot.control.commands.append("stop\n")
+                    acknowledged = next(acknowledgements)
+                    robot.control.connection.last_stop_acknowledged = acknowledged
+                    return acknowledged
+
+                robot.control.stop = stop_with_correlated_ack
+                with patch.object(
+                    config, "SEND_TRAFFIC_STOP_COMMAND", False
+                ), patch.object(
+                    config, "STOP_COMMAND_REFRESH_INTERVAL", 0.25
+                ):
+                    self.assertFalse(robot._keep_stop_hold())
+                    self.assertTrue(robot.control.motion_inhibited)
+                    self.assertEqual(robot.control.commands, ["stop\n"])
+
+                    robot._last_stop_command_at -= 1.0
+                    self.assertTrue(robot._keep_stop_hold())
+                    self.assertEqual(
+                        robot.control.commands,
+                        ["stop\n", "stop\n"],
+                    )
+                    self.assertTrue(
+                        robot.control.connection.last_stop_acknowledged
+                    )
 
     def test_duplicate_completed_absence_result_counts_only_once(self):
         base = time.monotonic()
@@ -487,6 +628,84 @@ class StopHoldModeTests(unittest.TestCase):
         with patch.multiple(config, **settings):
             return robot.handle_read_sign_or_tag(frame, None, force_check=True)
 
+    def test_city_uses_sign_result_age_limit_outside_stop_monitoring(self):
+        robot = self.make_robot(city_module)
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        now = time.monotonic()
+        stale_result = (
+            7,
+            {
+                "coordinate": ((0, 0), (40, 40)),
+                "debug_frame": None,
+                "text": "TURN LEFT",
+                "sign_type": 3,
+            },
+            now - 2.0,
+            now - 1.9,
+            now - 2.0,
+        )
+        calls = []
+
+        def latest(*, max_age_s=None):
+            calls.append(max_age_s)
+            captured_at = stale_result[4]
+            if max_age_s is not None and time.monotonic() - captured_at >= max_age_s:
+                return None
+            return stale_result
+
+        robot.sign_detector = types.SimpleNamespace(
+            latest=latest,
+            submit=lambda *_args, **_kwargs: None,
+            multiprocess=False,
+        )
+
+        with patch.multiple(
+            city_module.config_city,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=10_000,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+            SIGN_RESULT_MAX_AGE=0.75,
+        ):
+            result = robot.handle_read_sign_or_tag(frame, None, force_check=False)
+
+        self.assertEqual(calls, [0.75])
+        self.assertIsNone(result[0])
+        self.assertFalse(robot.last_sign_observation_fresh)
+        self.assertIsNone(robot.last_tag)
+
+    def test_city_stop_monitor_keeps_unbounded_result_age_and_capture_time_filter(self):
+        robot = self.make_robot(city_module)
+        robot.stop_hold.observe(
+            stop_present=True,
+            fresh=True,
+            observation_time=time.monotonic() - 0.1,
+        )
+        robot.stop_hold_detector_kind = "sign"
+        calls = []
+        robot.sign_detector = types.SimpleNamespace(
+            latest=lambda **kwargs: calls.append(kwargs.get("max_age_s")) or None,
+            multiprocess=False,
+            submit=lambda *_args, **_kwargs: None,
+        )
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        with patch.multiple(
+            city_module.config_city,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=10_000,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+        ):
+            robot.handle_read_sign_or_tag(frame, None, force_check=True)
+
+        self.assertEqual(calls, [None])
+
     def test_area_filter_in_both_modes_blocks_small_stop_and_accepts_large_stop(self):
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name, size="small"):
@@ -535,6 +754,32 @@ class StopHoldModeTests(unittest.TestCase):
                 self.assertTrue(robot.stop_hold.active)
                 self.assertEqual(robot.stop_hold.clear_observations, 0)
                 self.assertEqual(robot.last_sign_result_id, 2)
+
+    def test_temporal_pending_stop_does_not_count_as_clearance(self):
+        for name, mode_module, config in MODE_CASES:
+            with self.subTest(mode=name):
+                robot = self.make_robot(mode_module)
+                started = time.monotonic()
+                robot.stop_hold.observe(
+                    stop_present=True,
+                    fresh=True,
+                    observation_time=started,
+                    now=started,
+                )
+                robot.stop_hold_detector_kind = "sign"
+                item = self.fresh_result(result_id=2, submitted_at=started + 0.01)
+                pending = (
+                    item[0],
+                    {**item[1], "temporal_pending_stop": True},
+                    item[2],
+                    item[3],
+                )
+
+                self._handle_sign_result(mode_module, config, robot, pending)
+
+                self.assertTrue(robot.stop_hold.active)
+                self.assertEqual(robot.stop_hold.clear_observations, 0)
+                self.assertFalse(robot.last_sign_observation_fresh)
 
     def test_non_target_small_sign_still_triggers_and_apriltag_is_unfiltered(self):
         for name, mode_module, config in MODE_CASES:
@@ -627,7 +872,7 @@ class StopHoldModeTests(unittest.TestCase):
                 )
 
     def test_stop_hold_repeats_without_motion_and_keeps_debug_stream_live(self):
-        frame = np.full((240, 320, 3), 32, dtype=np.uint8)
+        frame = structured_camera_frame((240, 320, 3))
         for name, mode_module, config in MODE_CASES:
             with self.subTest(mode=name):
                 robot = self.make_robot(mode_module)
@@ -675,13 +920,27 @@ class StopHoldModeTests(unittest.TestCase):
         class Connection:
             def __init__(self, *args, **kwargs):
                 self.connected = True
+                self.last_stop_acknowledged = True
                 self.commands = []
 
             def set_print_telemetry(self, enabled):
                 pass
 
+            def configure_front_sensor_guard(self, enabled):
+                return True
+
+            def configure_reverse_braking(self, enabled):
+                self.reverse_braking_enabled = bool(enabled)
+                return True
+
             def send_command(self, command):
                 self.commands.append(command)
+                return True
+
+            def send_confirmed_command(self, command, expected_status, timeout=0.5):
+                self.commands.append(command + "\n")
+                if command == "stop":
+                    self.last_stop_acknowledged = True
                 return True
 
             def close(self):
@@ -696,8 +955,15 @@ class StopHoldModeTests(unittest.TestCase):
             control = controller_module.RobotController(config)
         self.assertTrue(control.stop())
         self.assertFalse(control.motion_inhibited)
+        self.assertTrue(control._motion_release_required)
+        self.assertFalse(control.motor(100))
+        self.assertTrue(control.release_motion())
         self.assertTrue(control.motor(100))
-        self.assertEqual(control.connection.commands, ["stop\n", "motor 100\n"])
+        self.assertFalse(control.connection.reverse_braking_enabled)
+        self.assertEqual(
+            control.connection.commands,
+            ["stop\n", "motion enable\n", "pwm 100\n"],
+        )
 
 
 if __name__ == "__main__":

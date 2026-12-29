@@ -5,11 +5,19 @@ from utils.config_mode import set_race_mode
 
 from manager.output_manager import OutputManager
 from modes.physical_runtime import PhysicalModeRuntimeMixin
+from modes.race.behaviors import RaceStartFinishMixin, RaceObstacleBehaviorMixin
+from modes.race.diagnostics import RaceDiagnosticsMixin
+from modes.race.streaming import RaceStreamingMixin
 from vision.camera import Camera
 from vision.race_vision_processing import VisionProcessor
-from visualization.lane_debug_overlay import render_lane_debug_overlay, normalize_display_frame, resolve_visual_steering_angle, roi_color_bgr
-from visualization.frame_telemetry import build_frame_telemetry, draw_frame_telemetry
-from vision.apriltag import ApriltagDetector
+from visualization.lane_debug_overlay import roi_color_bgr
+from vision.apriltag import (
+    ApriltagDetector,
+    crop_debug_frame_roi,
+    merge_debug_frame_roi,
+    roi_bounds,
+    translate_apriltag_detections,
+)
 from vision.object_detector import ObjectDetector
 from traffic_sign_detector.svm_detector import TrafficSignDetector as SVMTrafficSignDetector
 from traffic_sign_detector.yolo_detector import TrafficSignDetector as YOLOTrafficSignDetector
@@ -19,7 +27,12 @@ from traffic_sign_detector.area_filter import (
     accepts_sign_detection,
     normalize_sign_name,
 )
+from traffic_sign_detector.overlay import (
+    draw_sign_result_overlay,
+    translate_sign_coordinate,
+)
 from traffic_sign_detector.stop_hold import StopSignHold
+from middleware.pipeline import PerceptionFrameRejected
 from traffic_sign_detector.race_start_gate import RaceStartGate, RaceFinishState
 from train_sign_detector.labels import SIGN_LABELS
 from controller import RobotController
@@ -27,15 +40,14 @@ from controller.odometry import EncoderOdometry
 from controller.perception_confidence import PerceptionConfidenceEstimator, ConfidenceSpeedLimiter
 from controller.physical_lane_policy import (
     apply_physical_lane_policy,
-    clear_camera_obscured_state,
-    maintain_camera_obscured_state,
+    handle_motor_command_result,
     stop_for_actuator_failure,
 )
 from controller.adaptive_obstacle import AdaptiveObstaclePlanner
 from modes.race.config_race import (
     SPEED, SERVO_CENTER,
     TURN_LEFT, TURN_RIGHT, STRAIGHT, STOP)
-from stream import publish_camera_frame_fallback, publish_debug_frame, publish_vision_debug, start_stream, stop_stream
+from stream import publish_camera_frame_fallback, publish_vision_debug, start_stream, stop_stream
 from vision.frame_health import is_camera_frame_obscured
 import logging
 import cv2
@@ -90,6 +102,32 @@ def _draw_process_sign_overlay(debug_frame, source_frame, coordinate, label, con
 logger = logging.getLogger(__name__)
 
 
+def _validate_race_sign_detector_policy(config, *, require_sign=False):
+    """Reject SVM when Race needs confidence-qualified STOP observations.
+
+    The SVM adapter currently returns a class label and geometry, not a
+    calibrated confidence value. Race deliberately refuses to infer confidence
+    from a hard class label; a missing score cannot be treated as STOP present.
+    """
+    method = str(getattr(config, "SIGN_DETECTOR_METHOD", "yolo")).strip().lower()
+    if method != "svm":
+        return
+
+    start_gate_requires_sign = bool(
+        getattr(config, "RACE_START_ON_STOP_SIGN", False)
+    )
+    sign_only_monitoring = bool(
+        getattr(config, "WITH_SIGN", False)
+        and not getattr(config, "WITH_APRILTAG", False)
+    )
+    if start_gate_requires_sign or require_sign or sign_only_monitoring:
+        raise ValueError(
+            "Race STOP detection requires a confidence-scored sign detector. "
+            "The SVM detector returns class labels without calibrated confidence; "
+            "select YOLO or use AprilTag-only marker detection instead."
+        )
+
+
 def _cleanup_failed_runtime_construction(config):
     """Release resources already created if Robot.__init__ aborts partway through."""
     resources = (
@@ -138,7 +176,10 @@ if not hasattr(config_race, "debug_frames_list") or not isinstance(config_race.d
 config_race.DEBUG = False
 
 
-class Robot(PhysicalModeRuntimeMixin):
+class Robot(
+    PhysicalModeRuntimeMixin, RaceStartFinishMixin, RaceObstacleBehaviorMixin,
+    RaceDiagnosticsMixin, RaceStreamingMixin,
+):
     @property
     def runtime_config(self):
         return config_race
@@ -148,6 +189,9 @@ class Robot(PhysicalModeRuntimeMixin):
         return ProcessingRateController
 
     def __init__(self):
+        # Validate this before opening camera/serial resources. A class-only SVM
+        # result cannot satisfy Race's confidence-qualified STOP policy.
+        _validate_race_sign_detector_policy(config_race)
         self.metrics = getattr(config_race, "runtime_metrics", None)
         self.health = getattr(config_race, "health_monitor", None)
         self.camera = Camera(config=config_race)
@@ -162,7 +206,11 @@ class Robot(PhysicalModeRuntimeMixin):
         )
         config_race.processing_rate_controller = self.processing_rate
         
-        if getattr(config_race, "ENCODER_MAP_ENABLED", False) or getattr(config_race, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False):
+        if (
+            getattr(config_race, "ENCODER_MAP_ENABLED", False)
+            or getattr(config_race, "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", False)
+            or getattr(config_race, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False)
+        ):
             self.odometry = EncoderOdometry(
                 config_race.ENCODER_PULSE_DISTANCE_CM,
                 wheelbase_cm=config_race.ENCODER_WHEELBASE_CM,
@@ -173,7 +221,7 @@ class Robot(PhysicalModeRuntimeMixin):
                 road_angle_max_deg=config_race.ENCODER_ROAD_ANGLE_MAX_DEG,
             )
             if not self.control.request_encoder_telemetry():
-                raise RuntimeError("Selected firmware did not acknowledge encoder telemetry ODOM1")
+                raise RuntimeError("Selected firmware did not acknowledge encoder telemetry ODOM2")
             self.control._encoder_telemetry_ready = True
             config_race.encoder_odometry = self.odometry
         else:
@@ -259,6 +307,7 @@ class Robot(PhysicalModeRuntimeMixin):
         # Initialize sign detector strictly based on USE_SIGN variable
         self._marker_lock = threading.RLock()
         self.sign_detector = None
+        self._sign_worker = None
         if config_race.WITH_SIGN:
             try:
                 self._ensure_sign_detector()
@@ -294,32 +343,62 @@ class Robot(PhysicalModeRuntimeMixin):
         config_race.runtime_robot = self
 
     def _ensure_sign_detector(self):
-        if self.sign_detector is not None:
-            return
-        if bool(getattr(config_race, "MULTIPROCESS_SIGN_DETECTOR", False)):
-            camera = getattr(self, "camera", None)
-            frame_width = int(getattr(camera, "width", getattr(config_race, "CAM_WIDTH", 640)))
-            frame_height = int(getattr(camera, "height", getattr(config_race, "CAM_HEIGHT", 480)))
-            self.sign_detector = ProcessSignDetector(
-                config_race.SIGN_DETECTOR_METHOD,
-                intra_op_num_threads=getattr(
-                    config_race, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 2
-                ),
-                max_frame_bytes=max(1, frame_width * frame_height * 3),
-            )
+        worker = getattr(self, "_sign_worker", None)
+        current = getattr(self, "sign_detector", None)
+        is_middleware_client = (
+            current is not None
+            and type(current).__name__ == "SignDetectionClient"
+            and type(current).__module__ == "middleware.adapters.detectors"
+        )
+        if worker is None and current is not None and not is_middleware_client:
+            worker = current
+        if worker is None:
+            if bool(getattr(config_race, "MULTIPROCESS_SIGN_DETECTOR", False)):
+                camera = getattr(self, "camera", None)
+                frame_width = int(getattr(camera, "width", getattr(config_race, "CAM_WIDTH", 640)))
+                frame_height = int(getattr(camera, "height", getattr(config_race, "CAM_HEIGHT", 480)))
+                worker = ProcessSignDetector(
+                    config_race.SIGN_DETECTOR_METHOD,
+                    intra_op_num_threads=getattr(
+                        config_race, "MULTIPROCESS_SIGN_INTRA_OP_THREADS", 1
+                    ),
+                    svm_temporal_tracking_enabled=bool(
+                        getattr(config_race, "SVM_TEMPORAL_TRACKING_ENABLED", False)
+                    ),
+                    max_frame_bytes=max(1, frame_width * frame_height * 3),
+                )
+            else:
+                detector = (
+                    SVMTrafficSignDetector(
+                        temporal_tracking_enabled=bool(
+                            getattr(config_race, "SVM_TEMPORAL_TRACKING_ENABLED", False)
+                        )
+                    )
+                    if config_race.SIGN_DETECTOR_METHOD == "svm"
+                    else YOLOTrafficSignDetector(
+                        intra_op_num_threads=getattr(
+                            config_race, "YOLO_INTRA_OP_THREADS", 1
+                        )
+                    )
+                )
+                worker = AsyncSignDetector(detector)
+            self._sign_worker = worker
+
+        pipeline = getattr(self, "_perception_middleware", None)
+        if pipeline is not None and not pipeline.closed:
+            pipeline.attach_sign_worker(worker)
+            self.sign_detector = pipeline.sign_client
         else:
-            detector = (
-                SVMTrafficSignDetector()
-                if config_race.SIGN_DETECTOR_METHOD == "svm"
-                else YOLOTrafficSignDetector()
-            )
-            self.sign_detector = AsyncSignDetector(detector)
+            self.sign_detector = worker
         setattr(config_race, "sign_detector", self.sign_detector)
 
     def apply_marker_mode(self, mode):
         mode = str(mode).lower()
         with self._marker_lock:
             if mode == "sign":
+                _validate_race_sign_detector_policy(
+                    config_race, require_sign=True
+                )
                 self._ensure_sign_detector()
             elif mode not in {"apriltag", "none"}:
                 raise ValueError(f"unsupported marker mode: {mode}")
@@ -332,132 +411,9 @@ class Robot(PhysicalModeRuntimeMixin):
 
 
 
-    def _latch_adaptive_obstacle_safe_stop(self, reason):
-        """Latch planner uncertainty until the operator explicitly resumes."""
-        reason = str(reason or "adaptive obstacle planner could not prove a safe path")
-        config_race.RUN_LVL = "STOP"
-        self._mcu_stop_latched = True
-        self._set_mode_runtime_fault(
-            "adaptive_obstacle_safe_stop",
-            True,
-            "Adaptive obstacle planner entered SAFE_STOP; operator acknowledgement is required. "
-            + reason,
-        )
-        inhibit = getattr(self.control, "set_motion_inhibited", None)
-        gate_ok = False
-        if callable(inhibit):
-            try:
-                gate_ok = bool(inhibit(True, reason="adaptive_obstacle_safe_stop"))
-            except Exception:
-                logger.exception("Could not latch the adaptive-obstacle controller gate")
-        try:
-            stop_confirmed = bool(self.control.stop(reason=reason))
-        except Exception:
-            logger.exception("Adaptive-obstacle STOP command raised an exception")
-            stop_confirmed = False
-        if not gate_ok or not stop_confirmed:
-            stop_for_actuator_failure(
-                self, config_race, "Adaptive-obstacle SAFE_STOP"
-            )
-            return False
-        return True
-
-    def _run_inhibited_diagnostic_cycle(self, update_sign=True):
-        """Refresh sensing/Stream while motion is gated; issue no actuator commands."""
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
-        self.camera.last_frame = frame
-        if (
-            not getattr(self.camera, "last_capture_valid", False)
-            or frame is None
-            or frame_resized is None
-        ):
-            return False
-        if is_camera_frame_obscured(frame):
-            self._handle_camera_obscured_frame(frame_resized)
-            return True
-
-        self._clear_camera_obscured_state()
-        publish_camera_frame_fallback(config_race, frame)
-        debug_frame = frame_resized.copy() if (config_race.STREAM or config_race.DEBUG) else None
-        perception_started = time.monotonic()
-        lane_started = time.monotonic()
-        result = self.vision.detect(frame_resized, debug_frame)
-        publish_vision_debug(config_race, result)
-        self.fps.update()
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_stage(
-                "lane", (time.monotonic() - lane_started) * 1000.0
-            )
-
-        if getattr(self, "confidence_estimator", None) is not None:
-            confidence_started = time.monotonic()
-            confidence = self.confidence_estimator.evaluate(
-                result,
-                frame_valid=self.camera.last_capture_valid,
-                frame_at=self.camera.last_capture_at,
-                observation_token=getattr(
-                    self.camera, "frame_sequence", self.camera.last_capture_at
-                ),
-            )
-            if getattr(self, "metrics", None) is not None:
-                self.metrics.record_stage(
-                    "confidence", (time.monotonic() - confidence_started) * 1000.0
-                )
-            config_race.perception_confidence = confidence
-
-        if getattr(self, "metrics", None) is not None:
-            self.metrics.record_perception(
-                (time.monotonic() - perception_started) * 1000.0,
-                bool(result.get("perception_valid", False)),
-            )
-
-        sign_text = "None"
-        if update_sign:
-            sign_text, debug_frame = self._read_stop_sign_if_active(frame, debug_frame)
-        stopped_for_sign = bool(
-            getattr(self, "stop_hold", None) and self.stop_hold.active
-        )
-        if stopped_for_sign:
-            self._keep_stop_hold()
-
-        if config_race.STREAM or config_race.DEBUG:
-            angle = result.get(
-                "steering_angle",
-                int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
-            )
-            self.handle_debug_stream(
-                result,
-                frame_resized,
-                angle,
-                "STOP HOLD" if stopped_for_sign else "motion inhibited — waiting for controller release",
-                "STOP" if stopped_for_sign else sign_text,
-            )
-        return True
-
-    def update_debug_frames(self, frame):
-        publish_debug_frame(config_race, frame)
-
-
-
-
-
-    def _handle_camera_obscured_frame(self, frame):
-        """Hold motion and publish diagnostics while the camera view is obscured."""
-        result, angle = maintain_camera_obscured_state(
-            self, config_race, frame
-        )
-        if result is not None:
-            self.handle_debug_stream(
-                result, frame, angle, "camera obscured; holding motion", ""
-            )
-
-    def _clear_camera_obscured_state(self):
-        clear_camera_obscured_state(self, logger)
-
-
     def _run_stop_hold_cycle(self):
         """Check STOP on every camera frame while keeping Debug/Stream alive."""
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+        frame, frame_resized = self._capture_camera_frame(with_resize=True)
         if not self.camera.last_capture_valid or frame_resized is None:
             self._keep_stop_hold()
             self._pace_control_loop()
@@ -477,6 +433,10 @@ class Robot(PhysicalModeRuntimeMixin):
             debug_frame,
             force_check=True,
         )
+        if self._consume_auxiliary_perception_error():
+            self._keep_stop_hold()
+            self._pace_control_loop()
+            return
         if self.stop_hold.active:
             self._release_stop_hold_if_ready()
         still_holding = self.stop_hold.active
@@ -506,168 +466,6 @@ class Robot(PhysicalModeRuntimeMixin):
 
    
 
-    def _set_race_inhibited(self, inhibited, reason):
-        inhibit = getattr(self.control, "set_motion_inhibited", None)
-        if not callable(inhibit):
-            logger.error("Race start/finish requires controller motion inhibition")
-            return False
-        try:
-            inhibited = bool(inhibited)
-            without_arduino = bool(getattr(self.control, "without_arduino", False))
-            has_connection_contract = hasattr(self.control, "connection")
-            connection = getattr(self.control, "connection", None)
-            # A real RobotController always exposes its serial connection. A
-            # connectionless control adapter may still provide an authoritative
-            # stop() result, but cannot claim a serial generation.
-            connectionless_adapter = not has_connection_contract
-            connected = (
-                without_arduino
-                or connectionless_adapter
-                or bool(getattr(connection, "connected", False))
-            )
-            generation = getattr(connection, "connection_generation", None)
-
-            # A STOP ACK is valid only for the connection generation on which
-            # it was received. Reconnects invalidate the previous confirmation.
-            if not inhibited:
-                stop_confirmed = bool(getattr(self, "_race_stop_acknowledged", False))
-                confirmed_generation = getattr(self, "_race_stop_connection_generation", None)
-                generation_matches = (
-                    connectionless_adapter and confirmed_generation is None
-                ) or (
-                    has_connection_contract and connected and confirmed_generation == generation
-                )
-                if not without_arduino and (
-                    not stop_confirmed or not generation_matches
-                ):
-                    return False
-
-            already_inhibited = bool(getattr(self.control, "motion_inhibited", False))
-            prior_reason = getattr(self.control, "motion_inhibit_reason", None)
-            if not inhibit(inhibited, reason=reason):
-                return False
-
-            if inhibited:
-                stop_confirmed = bool(getattr(self, "_race_stop_acknowledged", False))
-                confirmed_generation = getattr(self, "_race_stop_connection_generation", None)
-                generation_matches = (
-                    without_arduino
-                    or (connectionless_adapter and confirmed_generation is None)
-                    or (has_connection_contract and connected and confirmed_generation == generation)
-                )
-                stop_is_current = (
-                    stop_confirmed
-                    and generation_matches
-                    and getattr(self, "_race_stop_reason", None) == reason
-                )
-                if not stop_is_current or not already_inhibited or prior_reason != reason:
-                    if without_arduino:
-                        stop_confirmed = True
-                    elif connected:
-                        stop_confirmed = bool(self.control.stop(reason=reason))
-                    else:
-                        stop_confirmed = False
-                    self._race_stop_acknowledged = stop_confirmed
-                    self._race_stop_connection_generation = generation if stop_confirmed else None
-                    self._race_stop_reason = reason if stop_confirmed else None
-                return bool(stop_confirmed)
-
-            self._race_stop_acknowledged = False
-            self._race_stop_connection_generation = None
-            self._race_stop_reason = None
-            return True
-        except Exception:
-            logger.exception("Failed to apply Race motion inhibition (%s)", reason)
-            return False
-
-    def _run_race_start_gate_cycle(self):
-        stop_confirmed = self._set_race_inhibited(True, "race_start_gate")
-        gate = self.race_start_gate
-
-        # A gate may have reached its timing condition while an asynchronous
-        # inference is still active. Keep motion inhibited until queued work is
-        # discarded and any already-started inference has finished.
-        if gate.released:
-            if not stop_confirmed:
-                self._set_mode_runtime_fault(
-                    "motion_gate_release",
-                    True,
-                    "Race start-gate STOP is not confirmed by the current firmware connection; motion remains inhibited.",
-                )
-                if self._wait_for_processing_slot():
-                    self._run_inhibited_diagnostic_cycle(update_sign=False)
-                self._pace_control_loop()
-                return
-            detector = getattr(self, "sign_detector", None)
-            if detector is not None:
-                detector.pause()
-                if not detector.wait_until_idle(timeout=0.02):
-                    if self._wait_for_processing_slot():
-                        self._run_inhibited_diagnostic_cycle(update_sign=False)
-                    return
-            if self._set_race_inhibited(False, "race_start_gate_cleared"):
-                self._race_start_gate_motion_released = True
-                self._set_mode_runtime_fault(
-                    "motion_gate_release",
-                    False,
-                    "Race start gate released; diagnostic-only mode ended.",
-                )
-                self._pace_control_loop()
-                return
-            self._set_mode_runtime_fault(
-                "motion_gate_release",
-                True,
-                "Race start-gate release failed; motion remains inhibited while sensing diagnostics continue.",
-            )
-            if self._wait_for_processing_slot():
-                self._run_inhibited_diagnostic_cycle(update_sign=False)
-            self._pace_control_loop()
-            return
-
-        frame, frame_resized = self.camera.capture_frame(with_resize=True)
-        valid_frame = bool(
-            getattr(self.camera, "last_capture_valid", False)
-            and frame is not None and frame_resized is not None
-        )
-        stop_seen = False
-        if valid_frame and is_camera_frame_obscured(frame):
-            if bool(getattr(config_race, "STREAM", False)):
-                publish_debug_frame(config_race, frame_resized)
-            observation_id = getattr(self, "last_sign_result_id", None)
-            observation_at = getattr(self, "last_sign_observation_at", None)
-            gate.observe(
-                result_id=observation_id,
-                stop_present=False,
-                observation_at=observation_at,
-                now=time.monotonic(),
-                valid=False,
-            )
-            self._pace_control_loop()
-            return
-        if valid_frame:
-            _, stop_seen, _, _ = self.handle_read_sign_or_tag(
-                frame, None, force_check=True, phase_only="start"
-            )
-        observation_id = getattr(self, "last_sign_result_id", None)
-        observation_at = getattr(self, "last_sign_observation_at", None)
-        gate.observe(
-            result_id=observation_id,
-            stop_present=stop_seen,
-            observation_at=observation_at,
-            now=time.monotonic(),
-            valid=bool(valid_frame and self.last_sign_observation_fresh),
-        )
-        if gate.released:
-            detector = getattr(self, "sign_detector", None)
-            if detector is not None:
-                detector.pause()
-                if not detector.wait_until_idle(timeout=0.02):
-                    self._pace_control_loop()
-                    return
-            if self._set_race_inhibited(False, "race_start_gate_cleared"):
-                self._race_start_gate_motion_released = True
-        self._pace_control_loop()
-
     def _read_stop_sign_if_active(self, frame, debug_frame):
         """Monitor STOP after the timed Race phase begins, when configured."""
         finish_state = getattr(self, "race_finish", None)
@@ -693,6 +491,9 @@ class Robot(PhysicalModeRuntimeMixin):
             force_check=True,
             phase_only="monitor",
         )
+        if self._consume_auxiliary_perception_error():
+            self._maintain_perception_safety_stop()
+            return "", debug_frame
         return sign_text, debug_frame
 
     def _hold_last_steering_if_lane_missing(self, result):
@@ -717,6 +518,8 @@ class Robot(PhysicalModeRuntimeMixin):
         logger.info("starting")
         self.fps.start()
         try:
+            if getattr(self, "vision", None) is not None:
+                self._start_perception_middleware(self.vision, "race")
             if self.health is not None:
                 from utils.health import HealthState
                 self.health.set_lifecycle(HealthState.RUNNING)
@@ -727,6 +530,11 @@ class Robot(PhysicalModeRuntimeMixin):
             while not self._shutdown_requested():
                 self.fps.loop_update()
                 self.fps.maybe_log_performance()
+                if self._consume_middleware_runtime_fault():
+                    # Stop before traffic-light, crosswalk, race-gate, or
+                    # lane-loss branches can submit another motor command.
+                    self._pace_control_loop()
+                    continue
                 start_gate = getattr(self, "race_start_gate", None)
                 if (
                     start_gate is not None
@@ -745,7 +553,7 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._set_mcu_stop_latched(True)
 
                     if config_race.STREAM or config_race.DEBUG:
-                        frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                        frame, frame_resized = self._capture_camera_frame(with_resize=True)
                         if self.camera.last_capture_valid and frame_resized is not None:
                             # Match Vision output dimensions so frame text and guides keep a stable scale.
                             result = {
@@ -763,25 +571,8 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._pace_control_loop()
                     continue
 
-                # Do not enter normal steering/speed branches until the Python
-                # controller gate has released successfully.
-                latch_state = getattr(self, "_mcu_stop_latched", False)
-                if latch_state is True or latch_state is None:
-                    if not self._set_mcu_stop_latched(False):
-                        self._set_mode_runtime_fault(
-                            "motion_gate_release",
-                            True,
-                            "Controller motion-gate release failed; motion remains inhibited while sensing diagnostics continue.",
-                        )
-                        if not self._wait_for_processing_slot():
-                            break
-                        self._run_inhibited_diagnostic_cycle(update_sign=True)
-                        continue
-                self._set_mode_runtime_fault(
-                    "motion_gate_release",
-                    False,
-                    "Controller motion gate released; diagnostic-only mode ended.",
-                )
+                # The MCU stop latch stays closed until a fresh lane/control
+                # cycle renews the control-progress lease.
 
                 if config_race.SHOW_FPS:
                     self.fps.print_every_second(
@@ -802,7 +593,7 @@ class Robot(PhysicalModeRuntimeMixin):
                 
                 angle = int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER))
             
-                frame, frame_resized = self.camera.capture_frame(with_resize=True)
+                frame, frame_resized = self._capture_camera_frame(with_resize=True)
                 self.camera.last_frame = frame
                 if not self.camera.last_capture_valid or frame_resized is None:
                     if getattr(self, "_physical_lane_policy", None) is not None:
@@ -828,7 +619,10 @@ class Robot(PhysicalModeRuntimeMixin):
                 
                 perception_started = time.monotonic()
                 lane_started = time.monotonic()
-                result = self.vision.detect(frame_resized, debug_frame)
+                result = self._detect_lane_or_hold(frame_resized, debug_frame)
+                if result is None:
+                    self._pace_control_loop()
+                    continue
                 publish_vision_debug(config_race, result)
                 self.fps.update()
                 if getattr(self, "metrics", None) is not None:
@@ -877,28 +671,125 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._pace_control_loop()
                     continue
 
-                if self.odometry is not None:
-                    # Encoder mapping is independent of adaptive obstacle mode.
-                    # Consume extended records from the overlapping telemetry tail;
-                    # EncoderOdometry deduplicates by monotonic receive timestamp.
-                    for sample in self.control.encoder_telemetry(limit=8):
-                        if sample.get("extended"):
-                            self.odometry.ingest(
-                                sample, received_at=sample["received_at"]
+                firmware_status, firmware_status_fresh = (
+                    self._read_physical_motion_status()
+                )
+                firmware_hardcode_active = False
+                firmware_pulse_owned = False
+                if not getattr(self.control, "without_arduino", False):
+                    if not firmware_status_fresh:
+                        self._reset_lane_loss_pulse_recovery(
+                            "fresh Arduino motion-ownership telemetry unavailable"
+                        )
+                        self._maintain_perception_safety_stop()
+                        if config_race.STREAM or config_race.DEBUG:
+                            self.handle_debug_stream(
+                                result, frame,
+                                int(getattr(self.control, "last_angle", None)
+                                    or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+                                "Arduino motion status stale; STOP held", sign_text,
+                            )
+                        self._pace_control_loop()
+                        continue
+                    firmware_hardcode_active = (
+                        firmware_status.get("doing_hardcode") is True
+                    )
+                    firmware_pulse_owned = bool(
+                        firmware_status.get(
+                            "pulse_motion_owned", firmware_hardcode_active
+                        )
+                    )
+                    if firmware_pulse_owned:
+                        # STOP-sign perception remains active, but lane-loss
+                        # policy is suspended for all firmware-owned pulse
+                        # activity, not only multi-step hardcode routes.
+                        self._reset_lane_loss_pulse_recovery(
+                            "firmware-owned pulse motion"
+                        )
+                        if not self._report_control_progress():
+                            stop_for_actuator_failure(
+                                self, config_race, "Firmware pulse control-progress watchdog"
                             )
 
-                lane_missing = self._hold_last_steering_if_lane_missing(result)
-                lane_speed_limit, lane_state = apply_physical_lane_policy(
-                    self, config_race, result, getattr(config_race, "SPEED", SPEED)
+                lane_missing = (
+                    result.get("lane_type") == "none"
+                    if firmware_pulse_owned
+                    else self._hold_last_steering_if_lane_missing(result)
                 )
+                if firmware_pulse_owned:
+                    lane_state = (
+                        "HARD_CODE_MOTION"
+                        if firmware_hardcode_active
+                        else "FIRMWARE_PULSE_MOTION"
+                    )
+                    lane_speed_limit = abs(int(getattr(config_race, "SPEED", SPEED)))
+                    result["steering_angle"] = int(
+                        firmware_status.get(
+                            "servo",
+                            getattr(self.control, "last_angle", None)
+                            or getattr(config_race, "SERVO_CENTER", SERVO_CENTER),
+                        )
+                    )
+                else:
+                    lane_speed_limit, lane_state = apply_physical_lane_policy(
+                        self, config_race, result, getattr(config_race, "SPEED", SPEED)
+                    )
+                    if not lane_missing:
+                        recovery = getattr(self, "_lane_loss_pulse_recovery", None)
+                        if recovery is not None and (
+                            recovery.state != "IDLE"
+                            or bool(getattr(self, "_lane_loss_pulse_recovery_latched", False))
+                        ):
+                            self._reset_lane_loss_pulse_recovery(
+                                "fresh lane geometry reacquired"
+                            )
+                if lane_state == "PULSE_RECOVERY" and getattr(self, "obstacle_planner", None) is not None:
+                    # Adaptive obstacle planning is a separate actuator owner;
+                    # do not mix it with the fixed-distance lane-loss fallback.
+                    decision = self.obstacle_planner._safe(
+                        "lane-loss pulse recovery is incompatible with adaptive obstacle ownership"
+                    )
+                    self._trace_adaptive_obstacle_override(
+                        decision["reason"], source="lane_loss_pulse_recovery"
+                    )
+                    self._latch_adaptive_obstacle_safe_stop(decision["reason"])
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame,
+                            int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+                            "adaptive obstacle safety stop",
+                            decision["reason"],
+                        )
+                    self._pace_control_loop()
+                    continue
+
+                finish_state = getattr(self, "race_finish", None)
+                if lane_state == "PULSE_RECOVERY" and bool(
+                    getattr(finish_state, "finishing", False)
+                ):
+                    self._maintain_perception_safety_stop()
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame,
+                            int(getattr(config_race, "SERVO_CENTER", SERVO_CENTER)),
+                            "finish safety stop",
+                            "Lane loss during the finish phase; pulse recovery is inhibited.",
+                        )
+                    self._pace_control_loop()
+                    continue
+
                 if lane_state == "SAFE_STOP":
                     if getattr(self, "obstacle_planner", None) is not None:
                         decision = self.obstacle_planner._safe("lane perception unavailable")
-                        self._latch_adaptive_obstacle_safe_stop(decision["reason"])
-                    elif not self.control.stop(reason="perception_safety_stop"):
-                        stop_for_actuator_failure(
-                            self, config_race, "Perception safety STOP"
+                        self._trace_adaptive_obstacle_override(
+                            decision["reason"], source="lane_perception_unavailable"
                         )
+                        self._latch_adaptive_obstacle_safe_stop(decision["reason"])
+                    else:
+                        # Keep the host motion gate latched and retry an
+                        # unacknowledged firmware STOP at a bounded rate. Do
+                        # not flood the serial worker once per camera frame.
+                        self._maintain_perception_safety_stop()
                     if config_race.STREAM or config_race.DEBUG:
                         self.handle_debug_stream(
                             result,
@@ -910,8 +801,46 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._pace_control_loop()
                     continue
 
+                if lane_state in {"HARD_CODE_MOTION", "FIRMWARE_PULSE_MOTION"}:
+                    hardcode_angle = int(
+                        result.get("steering_angle")
+                        or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, hardcode_angle,
+                            self._format_firmware_motion_status(firmware_status),
+                            sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
+                if lane_state == "PULSE_RECOVERY":
+                    recovery_result = self._advance_lane_loss_pulse_recovery(
+                        firmware_status
+                    )
+                    recovery_angle = int(
+                        recovery_result.get("steering_angle")
+                        or getattr(config_race, "SERVO_CENTER", SERVO_CENTER)
+                    )
+                    result["steering_angle"] = recovery_angle
+                    recovery_status = (
+                        "LANE LOSS PULSE RECOVERY "
+                        f"· {recovery_result.get('progress_pulses', 0)}/"
+                        f"{recovery_result.get('target_pulses', 0)} pulses "
+                        f"· PWM {recovery_result.get('speed_pwm', 0)}"
+                        if recovery_result.get("state") == "ACTIVE"
+                        else "LANE LOSS STOP · " + str(recovery_result.get("reason", "recovery stopped"))
+                    )
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result, frame, recovery_angle,
+                            recovery_status, sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
                 angle = result.get("steering_angle")
-                
                 status = "running"
 
                 if config_race.DETECT_OBJECT:
@@ -919,7 +848,48 @@ class Robot(PhysicalModeRuntimeMixin):
 
                 if config_race.AUTO_UPDATE_KP:
                     self.control.update_kp(result["kp"])
-                
+
+                # Renew immediately before any operation that can release the
+                # MCU/host gate or emit steering/throttle commands.
+                if not self._report_control_progress():
+                    stop_for_actuator_failure(
+                        self, config_race, "Control progress watchdog"
+                    )
+                    self._pace_control_loop()
+                    continue
+
+                # Normal lane-following may release a prior perception STOP;
+                # pulse recovery deliberately must not clear a latched STOP.
+                if not self._release_perception_safety_stop():
+                    # Keep rendering the current valid lane result while the
+                    # MCU still owns a physical STOP latch.
+                    if config_race.STREAM or config_race.DEBUG:
+                        self.handle_debug_stream(
+                            result,
+                            frame,
+                            angle,
+                            "MOTION INHIBITED — WAITING FOR FIRMWARE RESUME",
+                            sign_text,
+                        )
+                    self._pace_control_loop()
+                    continue
+
+                latch_state = getattr(self, "_mcu_stop_latched", False)
+                if latch_state is True or latch_state is None:
+                    if not self._set_mcu_stop_latched(False):
+                        self._set_mode_runtime_fault(
+                            "motion_gate_release",
+                            True,
+                            "Controller motion-gate release failed after a fresh lane/control cycle; motion remains inhibited.",
+                        )
+                        self._pace_control_loop()
+                        continue
+                self._set_mode_runtime_fault(
+                    "motion_gate_release",
+                    False,
+                    "A fresh lane/control cycle renewed the MCU lease and released the motion gate.",
+                )
+
                 control_started = time.monotonic()
                 if not self.control.release_motion():
                     stop_for_actuator_failure(self, config_race, "Motion release")
@@ -975,6 +945,9 @@ class Robot(PhysicalModeRuntimeMixin):
                             getattr(self.control, "_connection_reestablished", False)):
                         self.odometry.mark_discontinuity("serial disconnect/reboot during active planner")
                         decision = self.obstacle_planner._safe("serial reconnect requires fresh initialization and new route decision")
+                        self._trace_adaptive_obstacle_override(
+                            decision["reason"], source="serial_reconnect"
+                        )
                         self._latch_adaptive_obstacle_safe_stop(decision["reason"])
                         config_race.obstacle_diagnostics = {"state": decision["state"], "reason": decision["reason"]}
                         self.control._connection_reestablished = False
@@ -987,8 +960,8 @@ class Robot(PhysicalModeRuntimeMixin):
                     self._pace_control_loop()
                     continue
                 self.handle_debug_stream(result, frame, angle, status, sign_text)
-                if not self.control.set_speed(target_speed):
-                    stop_for_actuator_failure(self, config_race, "Motor")
+                motor_applied = self.control.set_pwm(target_speed)
+                handle_motor_command_result(self, config_race, motor_applied)
                 if getattr(self, "metrics", None) is not None:
                     self.metrics.record_control(
                         (time.monotonic() - control_started) * 1000.0
@@ -1035,276 +1008,17 @@ class Robot(PhysicalModeRuntimeMixin):
                                     config_race.OBJ_LEFT_ROI, 
                                     config_race.OBJ_RIGHT_ROI
         )
-        detected = self.object_detector.detect(object_frame)[1]
+        try:
+            detection_result = self._detect_object(object_frame)
+            if detection_result is None:
+                return
+            detected = detection_result[1]
+        except PerceptionFrameRejected as exc:
+            logger.warning(
+                "Object observation was discarded for this frame: %s", exc
+            )
+            return
         logger.debug("Object detector result: %s", detected)
-
-    def _lane_fraction_under_camera(self, lane_segments_px, frame_shape):
-        """Estimate where the camera/vehicle center lies inside visible lane pixels."""
-        if frame_shape is None:
-            return None
-        height, width = frame_shape[:2]
-        # Race Hough segments are extracted inside the bottom 20% ROI.
-        lookahead_y = min(height - 1, max(1, int(height * 0.90)))
-        bounds = self.object_detector.lane_bounds_at_y(
-            lane_segments_px, frame_shape, lookahead_y
-        )
-        if bounds is None:
-            return None
-        left_bound, right_bound = bounds
-        span = right_bound - left_bound
-        if span <= 1:
-            return None
-        fraction = ((width / 2.0) - left_bound) / span
-        return fraction if math.isfinite(fraction) else None
-
-    def _path_servo_for_fraction(
-        self, lane_segments_px, frame_shape, target_fraction, lookahead_cm
-    ):
-        """Use calibrated bicycle geometry to steer toward a lane-relative target."""
-        if self.odometry is None or not self.odometry.calibrated or frame_shape is None:
-            return None
-        current_fraction = self._lane_fraction_under_camera(lane_segments_px, frame_shape)
-        if current_fraction is None or not 0.0 < float(target_fraction) < 1.0:
-            return None
-        wheelbase = self.odometry.wheelbase_cm
-        road_min = self.odometry.road_angle_min_deg
-        road_max = self.odometry.road_angle_max_deg
-        if (
-            wheelbase is None or wheelbase <= 0
-            or road_min is None or road_max is None
-            or not float(road_min) < 0 < float(road_max)
-        ):
-            return None
-        lane_width_cm = float(config_race.OBSTACLE_LANE_WIDTH_CM)
-        lateral_cm = (float(target_fraction) - current_fraction) * lane_width_cm
-        lookahead = max(
-            float(config_race.OBSTACLE_STOP_DISTANCE_CM) + self.obstacle_planner.clearance_cm,
-            float(lookahead_cm),
-            float(wheelbase) * 2.0,
-        )
-        wheel_angle_deg = math.degrees(math.atan2(
-            2.0 * float(wheelbase) * lateral_cm,
-            lookahead * lookahead + lateral_cm * lateral_cm,
-        ))
-        wheel_angle_deg = max(float(road_min), min(float(road_max), wheel_angle_deg))
-        ratio = (wheel_angle_deg - float(road_min)) / (float(road_max) - float(road_min))
-        servo = self.control.min_servo_angle + ratio * (
-            self.control.max_servo_angle - self.control.min_servo_angle
-        )
-        return int(round(max(
-            self.control.min_servo_angle,
-            min(self.control.max_servo_angle, servo),
-        )))
-
-    def _run_adaptive_obstacle_cycle(self, result, configured_speed, confidence):
-        """Collect distinct camera/sensor evidence and apply one planner-owned target."""
-        # ACK/status lines can interleave with ODOM1; select the newest parsed
-        # extended record rather than treating a non-status line as bad sonar data.
-        records = [
-            sample for sample in self.control.encoder_telemetry(limit=20)
-            if sample.get("extended")
-        ]
-        record = records[-1] if records else {}
-        connection = self.control.connection
-        front = record.get("right_ultrasonic_dist") if record.get("front_valid") else None
-        front_age = record.get("front_age_ms", 1_000_000) / 1000.0
-        if record.get("received_at") is not None:
-            front_age += max(0.0, time.monotonic() - record["received_at"])
-
-        frame = getattr(self.camera, "last_frame", None)
-        now = time.monotonic()
-        frame_captured_at = getattr(self.camera, "last_capture_at", None)
-        camera_fresh = bool(
-            getattr(self.camera, "last_capture_valid", False)
-            and isinstance(frame_captured_at, (int, float))
-            and not isinstance(frame_captured_at, bool)
-            and math.isfinite(float(frame_captured_at))
-            and 0.0 <= now - float(frame_captured_at) <= 0.25
-        )
-        lane_segments = list(result.get("lane_segments_px") or [])
-        if frame is None:
-            source_width = source_height = 1.0
-        else:
-            source_width = float(result.get("frame_width_px") or frame.shape[1])
-            source_height = float(result.get("frame_height_px") or frame.shape[0])
-            scale_x = frame.shape[1] / max(1.0, source_width)
-            scale_y = frame.shape[0] / max(1.0, source_height)
-            lane_segments = [
-                [float(x1) * scale_x, float(y1) * scale_y,
-                 float(x2) * scale_x, float(y2) * scale_y]
-                for x1, y1, x2, y2 in lane_segments
-            ]
-
-        observed_boundaries = result.get("observed_lane_boundaries", 0)
-        observed_pair = (
-            isinstance(observed_boundaries, int)
-            and not isinstance(observed_boundaries, bool)
-            and observed_boundaries >= 2
-        )
-        lane_bounds_ok = bool(
-            frame is not None and result.get("lane_type") == "both"
-            and result.get("perception_valid") and observed_pair
-            and self.object_detector.lane_bounds_at_y(
-                lane_segments, frame.shape,
-                max(1, int(frame.shape[0] * 0.90)),
-            ) is not None
-        )
-        current_fraction = (
-            self._lane_fraction_under_camera(lane_segments, frame.shape)
-            if frame is not None and lane_bounds_ok else None
-        )
-        obstacle = None
-        lane_relation = None
-        relation = None
-        passage_options = {}
-
-        if frame is not None and camera_fresh:
-            cropped = crop_image(
-                frame, config_race.OBJ_TOP_ROI, config_race.OBJ_BOTTOM_ROI,
-                config_race.OBJ_LEFT_ROI, config_race.OBJ_RIGHT_ROI,
-            )
-            _detected_by_global_area, _percent, mask = self.object_detector.detect(cropped)
-            obstacle = self.object_detector.localize(cropped, mask)
-            if obstacle is not None:
-                # localize() returns ROI-local pixels. Translate to raw-frame pixels.
-                obstacle["bbox_px"][0] += int(config_race.OBJ_LEFT_ROI * frame.shape[1])
-                obstacle["bbox_px"][1] += int(config_race.OBJ_TOP_ROI * frame.shape[0])
-                obstacle["centroid_px"][0] += int(config_race.OBJ_LEFT_ROI * frame.shape[1])
-                obstacle["centroid_px"][1] += int(config_race.OBJ_TOP_ROI * frame.shape[0])
-                lane_relation = self.object_detector.relates_to_lane(
-                    obstacle, lane_segments, frame.shape
-                )
-                component_ratio = float(obstacle.get("area_px", 0.0)) / max(
-                    1.0, float(frame.shape[0] * frame.shape[1])
-                )
-                object_confirmable = bool(
-                    obstacle.get("valid") and component_ratio >= 0.002
-                    and float(obstacle.get("quality", 0.0)) >= 0.10
-                )
-                if (
-                    object_confirmable and lane_relation.get("valid")
-                    and lane_relation.get("relation") == "inside_lane"
-                ):
-                    fraction = float(lane_relation["image_fraction_across_lane"])
-                    relation = "left" if fraction < 0.40 else (
-                        "right" if fraction > 0.60 else "center"
-                    )
-                    passage_options = self.object_detector.passage_options(
-                        obstacle, lane_segments, frame.shape,
-                        config_race.OBSTACLE_LANE_WIDTH_CM,
-                        config_race.OBSTACLE_ROBOT_WIDTH_CM,
-                        config_race.OBSTACLE_CLEARANCE_CM,
-                    )
-                elif lane_relation.get("valid") and lane_relation.get("relation") == "outside_lane":
-                    relation = "outside_path"
-
-        lane_servo = result.get("steering_angle", self.control.servo_center)
-        snapshot = self.odometry.snapshot() if self.odometry is not None else {"valid": False}
-        path_servo = {}
-        lookahead_cm = (
-            float(front) if isinstance(front, (int, float)) and front > 0
-            else float(config_race.OBSTACLE_TRIGGER_DISTANCE_CM)
-        )
-        for side, option in passage_options.items():
-            angle = self._path_servo_for_fraction(
-                lane_segments, frame.shape, float(option["target_fraction"]), lookahead_cm
-            ) if frame is not None else None
-            if angle is not None:
-                path_servo[side] = angle
-
-        target_fraction = self.obstacle_planner.target_fraction
-        selected_side = self.obstacle_planner.selected_side
-        if target_fraction is not None and lane_bounds_ok and frame is not None:
-            angle = self._path_servo_for_fraction(
-                lane_segments, frame.shape, target_fraction, lookahead_cm
-            )
-            if selected_side and angle is not None:
-                path_servo[selected_side] = angle
-        if lane_bounds_ok and frame is not None:
-            return_angle = self._path_servo_for_fraction(
-                lane_segments, frame.shape, 0.5, lookahead_cm
-            )
-            if return_angle is not None:
-                path_servo["return"] = return_angle
-
-        pass_path_acquired = bool(
-            current_fraction is not None and target_fraction is not None
-            and abs(current_fraction - target_fraction) <= 0.10
-        )
-        original_lane_reacquired = bool(
-            current_fraction is not None and abs(current_fraction - 0.5) <= 0.10
-        )
-        obstacle_detected_in_lane = bool(
-            obstacle and obstacle.get("valid") and frame is not None
-            and float(obstacle.get("area_px", 0.0)) / max(
-                1.0, float(frame.shape[0] * frame.shape[1])
-            ) >= 0.002
-            and lane_relation and lane_relation.get("valid")
-            and lane_relation.get("relation") == "inside_lane"
-        )
-        observation = {
-            "front_right_cm": front,
-            "front_age_s": front_age,
-            "front_sample_sequence": record.get("front_sequence"),
-            "orange_obstacle_detected": obstacle_detected_in_lane,
-            "obstacle_lane_relation": relation,
-            "camera_fresh": camera_fresh,
-            "camera_geometry_valid": lane_bounds_ok,
-            "frame_token": (
-                getattr(self.camera, "frame_sequence", None)
-                if camera_fresh else None
-            ),
-            "passage_options": passage_options,
-            "path_servo": path_servo,
-            "steering_calibrated": bool(self.odometry is not None and self.odometry.calibrated),
-            "odometry_valid": bool(snapshot.get("valid")),
-            "odometry_discontinuity": not bool(snapshot.get("valid")),
-            "travel_cm": snapshot.get("travel_cm"),
-            "pass_path_acquired": pass_path_acquired,
-            "original_lane_reacquired": original_lane_reacquired,
-            "lane_servo": lane_servo,
-            "servo_center": self.control.servo_center,
-            "configured_speed": configured_speed,
-            "slow_speed": min(abs(configured_speed), 70),
-            "connection_lost": not connection.connected,
-        }
-        decision = self.obstacle_planner.update(observation)
-        config_race.obstacle_diagnostics = {
-            "state": decision["state"],
-            "reason": decision["reason"],
-            "selected_side": decision.get("selected_side"),
-            "target_fraction": decision.get("target_fraction"),
-            "orange_component": obstacle,
-            "front_sensor_cm": front,
-            "front_sample_age_s": front_age,
-            "camera_lane_relation": lane_relation,
-            "passage_options": passage_options,
-            "current_lane_fraction": current_fraction,
-            "rear_left_sensor_used_for_forward_clearance": False,
-            "odometry": snapshot,
-            "confidence": confidence,
-        }
-
-        if decision["state"] == "SAFE_STOP":
-            self._latch_adaptive_obstacle_safe_stop(decision["reason"])
-            return
-        steering = max(
-            self.control.min_servo_angle,
-            min(self.control.max_servo_angle, decision["steering"]),
-        )
-        if not self.control.set_angle(steering):
-            decision = self.obstacle_planner._safe("steering target was not acknowledged")
-            stop_for_actuator_failure(self, config_race, "Steering")
-            config_race.obstacle_diagnostics.update(
-                {"state": decision["state"], "reason": decision["reason"]}
-            )
-            return
-        if not self.control.set_speed(decision["speed"]):
-            stop_for_actuator_failure(self, config_race, "Motor")
-            decision = self.obstacle_planner._safe("motor target was not acknowledged")
-            config_race.obstacle_diagnostics.update(
-                {"state": decision["state"], "reason": decision["reason"]}
-            )
 
     @_measure_stage("sign_consume")
     def handle_read_sign_or_tag(self, frame, debug_frame, force_check=False, phase_only=None):
@@ -1344,10 +1058,43 @@ class Robot(PhysicalModeRuntimeMixin):
 
         if use_apriltag:
             apriltag_started = time.monotonic()
-            _, debug_frame, largest_tag, coordinate = self.apriltag_detector.detect(
-                sign_tag_frame,
-                debug_frame,
-            )
+            try:
+                # The detector input is ST-ROI-cropped. Its debug canvas must be
+                # cropped identically, otherwise its local marker coordinates
+                # are drawn onto unrelated locations in the full camera frame.
+                tag_debug_frame, tag_debug_bounds = crop_debug_frame_roi(
+                    debug_frame,
+                    frame,
+                    config_race,
+                    prefix="ST",
+                )
+                detected_tags, tag_debug_frame, largest_tag, _local_coordinate = (
+                    self._detect_apriltag(sign_tag_frame, tag_debug_frame)
+                )
+                debug_frame = merge_debug_frame_roi(
+                    debug_frame,
+                    tag_debug_frame,
+                    tag_debug_bounds,
+                )
+                source_left, source_top, _source_right, _source_bottom = roi_bounds(
+                    frame.shape,
+                    config_race,
+                    prefix="ST",
+                )
+                translate_apriltag_detections(
+                    detected_tags,
+                    offset_x=source_left,
+                    offset_y=source_top,
+                )
+                coordinate = (
+                    largest_tag["coordinate"]
+                    if largest_tag is not None else None
+                )
+            except PerceptionFrameRejected as exc:
+                self._last_auxiliary_perception_error = exc
+                self._last_apriltag_provenance = None
+                return None, False, debug_frame, None
+            self._clear_auxiliary_perception_fault()
             if getattr(self, "metrics", None) is not None:
                 self.metrics.record_stage(
                     "apriltag",
@@ -1359,27 +1106,53 @@ class Robot(PhysicalModeRuntimeMixin):
             self.last_sign_observation_at = time.monotonic()
 
             if largest_tag is not None:
-                tag_id = largest_tag["id"]
+                tag_id = int(largest_tag["id"])
+                # This is explicitly a last-seen field for Stream telemetry.
+                # Update it for every current-frame marker, not only when one
+                # arbitrary corner passes a crop-local Y threshold.
+                self.last_tag = tag_id
                 if tag_id == STOP:
-                    # STOP must not be hidden by the old y-coordinate gate.
                     stop_seen = True
                     detector_kind = "apriltag"
-                    self.last_tag = tag_id
-                elif largest_tag["corners"][1][1] > 180:
-                    self.last_tag = tag_id
+
+            self._trace_auxiliary_decision_consumed(
+                "apriltag",
+                getattr(self, "_last_apriltag_provenance", None),
+                decision="tag_detected" if largest_tag is not None else "no_tag",
+                details={
+                    "tag_id": tag_id if isinstance(tag_id, int) and not isinstance(tag_id, bool) else None,
+                    "stop_seen": bool(stop_seen),
+                },
+            )
 
         elif use_sign:
             if self.sign_detector is None:
                 self._ensure_sign_detector()
 
+            # This preference changes only SVM debug drawing. It never removes
+            # rejected candidates from observations or changes STOP acceptance.
+            sign_worker = getattr(self, "_sign_worker", None)
+            debug_overlay_setter = getattr(
+                sign_worker, "set_debug_overlay_options", None
+            )
+            if callable(debug_overlay_setter):
+                ui_settings = getattr(config_race, "stream_ui_settings", {})
+                frame_overlay = (
+                    ui_settings.get("frame_overlay", {})
+                    if isinstance(ui_settings, dict) else {}
+                )
+                debug_overlay_setter(
+                    hide_rejected=frame_overlay.get("hide_reject_error", False) is True
+                )
+
             multiprocess_signs = bool(
                 getattr(config_race, "MULTIPROCESS_SIGN_DETECTOR", False)
             )
-            should_submit = bool(force_check or multiprocess_signs)
-            if force_check or multiprocess_signs:
-                # The process worker replaces a queued frame with the newest
-                # one, so this mode does not need READ_SIGN_THRESHOLD throttling.
-                self.read_sign_counter = 0
+            # Keep cadence semantics identical for thread and process workers.
+            # Process latest-frame replacement is backpressure, not a second-
+            # based schedule and must not silently override this frame setting.
+            if force_check:
+                should_submit = True
             else:
                 self.read_sign_counter += 1
                 should_submit = (
@@ -1389,20 +1162,35 @@ class Robot(PhysicalModeRuntimeMixin):
             if should_submit:
                 self.read_sign_counter = 0
                 submit_options = {}
-                if phase_only in {"start", "monitor"}:
-                    submit_options["confidence_threshold"] = float(
-                        getattr(config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2)
+                detector_method = str(
+                    getattr(config_race, "SIGN_DETECTOR_METHOD", "yolo")
+                ).lower()
+                if detector_method == "svm":
+                    submit_options["svm_rejection_threshold"] = float(
+                        getattr(config_race, "SVM_REJECTION_THRESHOLD", 1.0)
                     )
+                else:
+                    yolo_threshold = float(
+                        getattr(config_race, "YOLO_CONFIDENCE_THRESHOLD", 0.2)
+                    )
+                    if phase_only in {"start", "monitor"}:
+                        yolo_threshold = max(
+                            yolo_threshold,
+                            float(getattr(config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2)),
+                        )
+                    submit_options["confidence_threshold"] = yolo_threshold
+                if phase_only in {"start", "monitor"}:
                     submit_options["target_sign_types"] = (STOP_SIGN_CLASS_ID,)
                 submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
-                submit_debug = (
-                    None if multiprocess_signs
-                    else debug_frame.copy() if debug_frame is not None else None
-                )
+                # Worker coordinates are relative to the ST ROI. Draw structured
+                # detections on the current full-frame image after inference.
+                submit_debug = None
                 submit_started = time.monotonic()
                 submit_options["frame_captured_at"] = getattr(
                     getattr(self, "camera", None), "last_capture_at", None
                 )
+                if getattr(self, "_perception_middleware", None) is not None:
+                    submit_options["source_frame_key"] = self._current_camera_frame_key()
                 self.sign_detector.submit(
                     submit_frame, submit_debug, **submit_options,
                 )
@@ -1422,6 +1210,19 @@ class Robot(PhysicalModeRuntimeMixin):
                 else getattr(config_race, "SIGN_RESULT_MAX_AGE", 0.75)
             )
             latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
+            if latest_sign is not None:
+                ui_settings = getattr(config_race, "stream_ui_settings", {})
+                frame_overlay = (
+                    ui_settings.get("frame_overlay", {})
+                    if isinstance(ui_settings, dict) else {}
+                )
+                draw_sign_result_overlay(
+                    debug_frame,
+                    frame,
+                    latest_sign[1],
+                    config_race,
+                    hide_rejected=frame_overlay.get("hide_reject_error", False) is True,
+                )
             if (
                 latest_sign is not None
                 and latest_sign[0] > self.last_sign_result_id
@@ -1442,31 +1243,59 @@ class Robot(PhysicalModeRuntimeMixin):
                         max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
                     )
                 sign_result = latest_sign[1]
-                debug_frame = sign_result.get("debug_frame", debug_frame)
                 confidence = sign_result.get("confidence")
-                threshold = float(getattr(
-                    config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2
-                ))
-                confidence_ok = (
-                    isinstance(confidence, (int, float))
-                    and math.isfinite(float(confidence))
-                    and float(confidence) >= threshold
+                detector_method = str(
+                    getattr(config_race, "SIGN_DETECTOR_METHOD", "yolo")
+                ).lower()
+                if detector_method == "svm":
+                    # SVM has no probability score. Its calibrated open-set
+                    # envelope already decides whether this class is known.
+                    try:
+                        svm_sign_type = int(sign_result.get("sign_type", -1))
+                    except (TypeError, ValueError, OverflowError):
+                        svm_sign_type = -1
+                    confidence_ok = bool(
+                        sign_result.get("rejection_enabled") is True
+                        and svm_sign_type > 0
+                    )
+                else:
+                    threshold = max(
+                        float(getattr(config_race, "YOLO_CONFIDENCE_THRESHOLD", 0.2)),
+                        float(getattr(config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2)),
+                    )
+                    confidence_ok = (
+                        isinstance(confidence, (int, float))
+                        and math.isfinite(float(confidence))
+                        and float(confidence) >= threshold
+                    )
+                temporal_pending_stop = bool(
+                    sign_result.get("temporal_pending_stop", False)
                 )
                 detection_accepted = accepts_sign_detection(
                     sign_result,
                     enabled=getattr(config_race, "SIGN_AREA_FILTER_ENABLED", False),
                     targets=getattr(config_race, "SIGN_AREA_FILTER_TARGETS", []),
                     minimum_area_px2=getattr(config_race, "SIGN_AREA_MIN_PX2", 0),
-                )
-                filtered_stop_candidate = (
+                ) and not temporal_pending_stop
+                stop_candidate = (
                     normalize_sign_name(sign_result.get("text", "")) == "STOP"
-                    and not detection_accepted
+                )
+                filtered_stop_candidate = temporal_pending_stop or (
+                    stop_candidate and (
+                        not detection_accepted
+                        or (
+                            phase_only in {"start", "monitor"}
+                            and not confidence_ok
+                        )
+                    )
                 )
                 if not filtered_stop_candidate and (
                     detection_accepted or (hold_active and phase_only != "start")
                 ):
-                    # A rejected STOP candidate is not proof that STOP is absent.
-                    # Do not let a tiny/filtered STOP count toward hold clearance.
+                    # A STOP candidate rejected by either the area filter or the
+                    # phase confidence threshold is not proof that STOP is absent.
+                    # Do not let an uncertain STOP count toward start-gate clearance
+                    # or release an already active safety hold.
                     self.last_sign_observation_fresh = True
                     self.last_sign_observation_at = (
                         latest_sign[4]
@@ -1475,13 +1304,11 @@ class Robot(PhysicalModeRuntimeMixin):
                     )
 
                 if detection_accepted:
-                    coordinate = sign_result.get("coordinate")
-                    if getattr(self.sign_detector, "multiprocess", False):
-                        _draw_process_sign_overlay(
-                            debug_frame, frame, coordinate, sign_result.get("text", ""),
-                            config_race,
-                        )
-
+                    coordinate = translate_sign_coordinate(
+                        sign_result.get("coordinate"),
+                        frame.shape,
+                        config_race,
+                    )
                     sign_label = normalize_sign_name(sign_result.get("text", ""))
                     if phase_only in {"start", "monitor"}:
                         stop_seen = (
@@ -1507,129 +1334,35 @@ class Robot(PhysicalModeRuntimeMixin):
                     if tag_id is not None:
                         self.last_tag = tag_id
 
+                self._trace_sign_decision_consumed(
+                    latest_sign[0],
+                    sign_result,
+                    accepted=detection_accepted,
+                    uncertain_stop_candidate=filtered_stop_candidate,
+                    stop_seen=stop_seen,
+                    tag_id=tag_id,
+                    phase=phase_only,
+                    confidence_ok=confidence_ok,
+                )
+
         if phase_only in {None, "monitor"}:
             self._observe_stop_result(stop_seen, detector_kind=detector_kind)
         return tag_id, stop_seen, debug_frame, coordinate
 
 
     @_measure_stage("debug_stream")
-    def handle_debug_stream(self, result, frame, angle, status, sign_text):
-        if not (config_race.DEBUG or config_race.STREAM):
-            return
-        frame = normalize_display_frame(frame, config_race)
-        controller = getattr(self, "control", None)
-        fps_counter = getattr(self, "fps", None)
-        camera = getattr(self, "camera", None)
-        telemetry = {
-            "applied_angle": getattr(controller, "last_angle", None),
-            "processing_fps": getattr(fps_counter, "second_fps", None),
-            "camera_fps": getattr(camera, "measured_frame_rate", None),
-        }
-        debug = result.get("debug")
-        if not isinstance(debug, dict):
-            debug = {}
-            result["debug"] = debug
-        if config_race.STREAM:
-            diagnostics = []
-            confidence = getattr(config_race, "perception_confidence", None)
-            if confidence:
-                diagnostics.append(f"Confidence:{confidence['score']:.2f} {confidence['name']}")
-            obstacle = getattr(config_race, "obstacle_diagnostics", None)
-            if obstacle:
-                diagnostics.append(f"Obstacle:{obstacle['state']} {obstacle['reason']}")
-            debug["runtime_diagnostics"] = diagnostics
-        source_frame = debug.get("combined")
-        if source_frame is None:
-            source_frame = frame
-        else:
-            source_frame = normalize_display_frame(source_frame, config_race)
-        controller_angle = telemetry.get("applied_angle")
-        visual_angle = resolve_visual_steering_angle(
-            config_race, controller_angle, angle
-        )
-        if source_frame is not None:
-            try:
-                rendered = render_lane_debug_overlay(
-                    source_frame, debug.get("draw_data"), config_race, visual_angle
-                )
-                debug["combined"] = rendered if rendered is not None else source_frame
-                if getattr(self, "_lane_overlay_error_active", False):
-                    self._lane_overlay_error_active = False
-                    logger.info("Race lane debug overlay recovered")
-            except Exception:
-                debug["combined"] = source_frame
-                if not getattr(self, "_lane_overlay_error_active", False):
-                    logger.exception(
-                        "Race lane debug overlay failed; continuing with the clean camera frame"
-                    )
-                self._lane_overlay_error_active = True
-        debug = result.get("debug") or {}
-        display_source = debug.get("combined")
-        if display_source is None:
-            display_source = frame
-        if display_source is None:
-            return
-
-        texts = build_frame_telemetry(
-            config_race,
-            processing_fps=telemetry.get("processing_fps"),
-            camera_fps=telemetry.get("camera_fps"),
-            status=status,
-            applied_angle=controller_angle,
-            vision_angle=angle,
-            crosswalk=result.get("crosswalk"),
-            sign=sign_text,
-            last_tag=getattr(self, "last_tag", None),
-            error=result.get("error"),
-            lane_type=result.get("lane_type"),
-            speed=getattr(getattr(self, "control", None), "current_speed", None),
-            confidence=getattr(config_race, "perception_confidence", None),
-            obstacle=getattr(config_race, "obstacle_diagnostics", None),
-        )
-        display_frame = draw_frame_telemetry(display_source, texts)
-
-        if config_race.DEBUG:
-            if display_frame is not None:
-                cv2.imshow("combined", display_frame)
-            if frame is not None:
-                cv2.imshow("frame", frame)
-
-        if config_race.STREAM:
-            if display_frame is None:
-                return
-            self.update_debug_frames(display_frame)
-
-            if getattr(config_race, "TAKE_PICTURE", False):
-                try:
-                    self.output.save_image(display_frame)
-                except Exception as e:
-                    logger.error(f"save_image failed: {e}")
-                config_race.TAKE_PICTURE = False
-
-            if getattr(config_race, "RECORD_VIDEO", False):
-                if not self.output.is_recording():
-                    try:
-                        self.output.start_recording(display_frame.shape, fps=VIDEO_FPS, codec=VIDEO_CODEC)
-                    except Exception as e:
-                        logger.error(f"start_recording failed: {e}")
-                self.output.write_frame(display_frame)
-            else:
-                if self.output.is_recording():
-                    try:
-                        self.output.stop_recording()
-                    except Exception as e:
-                        logger.error(f"stop_recording failed: {e}")
-
     def close(self, keep_dashboard=False):
+        self._stop_actuators_before_teardown()
+        try:
+            self._shutdown_perception_middleware()
+        except Exception:
+            logger.exception("Cleanup failed: perception middleware")
+
         if self.health is not None and not keep_dashboard:
             from utils.health import HealthState
             self.health.set_lifecycle(HealthState.SHUTTING_DOWN)
 
         cleanup = [
-            # Firmware STOP also commands the calibrated servo center. A second
-            # servo command after STOP is intentionally rejected by the motion
-            # release latch, so do not queue a misleading no-op here.
-            ("stop", self.control.stop),
             ("camera release", self.camera.release),
             ("serial close", self.control.connection.close),
         ]
@@ -1644,11 +1377,10 @@ class Robot(PhysicalModeRuntimeMixin):
             except Exception:
                 logger.exception("Cleanup failed: %s", name)
 
-        if self.sign_detector is not None:
-            try:
-                self.sign_detector.close()
-            except Exception:
-                logger.exception("Cleanup failed: sign detector")
+        try:
+            self._close_sign_detector()
+        except Exception:
+            logger.exception("Cleanup failed: sign detector")
 
         try:
             self.output.close()

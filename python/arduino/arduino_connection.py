@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 import serial
 import threading
 import time
@@ -16,6 +17,7 @@ class ArduinoConnection:
     CONNECTED = "CONNECTED"
     DISCONNECTED = "DISCONNECTED"
     RECONNECTING = "RECONNECTING"
+    REQUIRED_FIRMWARE_PROTOCOL_VERSION = 2
 
     def __init__(
         self,
@@ -56,10 +58,17 @@ class ArduinoConnection:
         self._last_stop_acknowledged = False
         self._priority_lock = threading.Lock()
         self._priority_writers = 0
+        self._control_progress_lock = threading.Lock()
+        self._last_control_progress_at = None
         self._ack_lock = threading.Lock()
         self._pending_acks = {}
         self._next_ack_id = 1
+        # Each calling thread can inspect the exact correlated status returned
+        # by its most recent confirmed command without racing another caller.
+        self._confirmed_ack_local = threading.local()
         self._safety_recovery_lock = threading.Lock()
+        self._front_sensor_config_lock = threading.Lock()
+        self._reverse_braking_config_lock = threading.Lock()
         self._firmware_fault_lock = threading.Lock()
         self._firmware_faults = set()
         self._reconnect_lock = threading.Lock()
@@ -79,6 +88,9 @@ class ArduinoConnection:
         self._max_telemetry_line_bytes = 4096
         self._print_telemetry = False
         self._last_error = None
+        self._last_connection_failure = None
+        self._firmware_banner = None
+        self._firmware_protocol_version = None
         self._consecutive_reconnect_failures = 0
         self._telemetry_started_at = time.monotonic()
         self._telemetry_lines_received = 0
@@ -134,6 +146,35 @@ class ArduinoConnection:
         with self._state_lock:
             self._last_stop_acknowledged = False
 
+    def connection_diagnostics(self, telemetry_limit=8):
+        """Return actionable transport and firmware-handshake diagnostics."""
+        with self._state_lock:
+            state = self._state
+            last_error = self._last_error
+            last_failure = self._last_connection_failure
+            generation = self._connection_generation
+            reconnect_failures = self._consecutive_reconnect_failures
+            firmware_banner = self._firmware_banner
+            firmware_protocol_version = self._firmware_protocol_version
+        return {
+            "enabled": self.enabled,
+            "port": self.port,
+            "baudrate": self.baudrate,
+            "state": state,
+            "last_error": last_error,
+            "last_connection_failure": last_failure,
+            "firmware_banner": firmware_banner,
+            "firmware_protocol_version": firmware_protocol_version,
+            "required_firmware_protocol_version": self.REQUIRED_FIRMWARE_PROTOCOL_VERSION,
+            "reconnect_failures": reconnect_failures,
+            "connection_generation": generation,
+            "recent_firmware_lines": self.telemetry_snapshot(telemetry_limit),
+        }
+
+    def _record_connection_failure(self, detail):
+        with self._state_lock:
+            self._last_connection_failure = str(detail)[:1000]
+
     def set_print_telemetry(self, enabled):
         self._print_telemetry = bool(enabled)
 
@@ -187,6 +228,7 @@ class ArduinoConnection:
             self._last_error = str(error) if error else None
             if state == self.CONNECTED:
                 self._connection_generation += 1
+                self._last_connection_failure = None
             else:
                 self._last_stop_acknowledged = False
         if state == self.CONNECTED:
@@ -211,6 +253,9 @@ class ArduinoConnection:
             return False
 
         self._set_state(self.RECONNECTING)
+        with self._state_lock:
+            self._firmware_banner = None
+            self._firmware_protocol_version = None
         try:
             with self._serial_lock:
                 old = self.serial_connection
@@ -256,6 +301,10 @@ class ArduinoConnection:
         except (serial.SerialException, OSError) as exc:
             self.serial_connection = None
             self._consecutive_reconnect_failures += 1
+            self._record_connection_failure(
+                f"could not open {self.port} at {self.baudrate} baud: "
+                f"{type(exc).__name__}: {exc}"
+            )
             self._set_state(self.DISCONNECTED, exc)
             return False
 
@@ -296,62 +345,149 @@ class ArduinoConnection:
                 break
 
     def _establish_safe_state(self):
-        """Require a correlated MCU STOP acknowledgement before publishing CONNECTED.
+        """Require STOP confirmation and enable the MCU motion-progress lease.
 
         The reader thread deliberately ignores a RECONNECTING transport, so this
-        method drains lines itself until the command-ID STOPPED reply arrives.
-        Firmware STOP already centers the servo; sending a second servo command
-        would be rejected while the MCU motion latch is active.
+        handshake drains serial lines itself. A board that does not implement the
+        progress-lease protocol remains disconnected (fail closed).
         """
         connection = self.serial_connection
         if connection is None or not getattr(connection, "is_open", False):
-            return False
-
-        with self._ack_lock:
-            command_id = self._next_ack_id
-            self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
-            pending = {"event": threading.Event(), "status": None}
-            self._pending_acks[command_id] = pending
-
-        try:
-            with self._serial_lock:
-                if (
-                    self._stop_event.is_set()
-                    or self.serial_connection is not connection
-                    or not connection.is_open
-                ):
-                    return False
-                self._write_all(connection, f"@{command_id} stop\\n".encode("ascii"))
-
-            deadline = time.monotonic() + max(
-                0.5, min(1.5, self.reconnect_timeout + self.timeout)
+            self._record_connection_failure(
+                "startup handshake cannot run: serial port is not open"
             )
-            read_line = getattr(connection, "readline", None)
-            while not self._stop_event.is_set() and time.monotonic() < deadline:
-                if pending["event"].is_set():
-                    return pending["status"] == "STOPPED"
-
-                if callable(read_line):
-                    raw = read_line()
-                else:
-                    # Keep non-pySerial transports bounded. A transport without
-                    # a line reader must at least expose buffered bytes via read.
-                    waiting = int(getattr(connection, "in_waiting", 0) or 0)
-                    raw = connection.read(waiting) if waiting > 0 else b""
-
-                if raw:
-                    self._consume_bytes(raw)
-                else:
-                    time.sleep(0.005)
-
-            return pending["status"] == "STOPPED"
-        except Exception as exc:
-            if not self._stop_event.is_set():
-                self._mark_disconnected(exc, expected_connection=connection)
             return False
-        finally:
+
+        def fail(command, expected_status, received_status=None, detail=None):
+            received = (
+                received_status if received_status is not None else "no ACK"
+            )
+            reason = (
+                f"startup handshake failed for {command!r}: expected "
+                f"{expected_status}, received {received}"
+            )
+            if detail:
+                reason += f" ({detail})"
+            recent = self.telemetry_snapshot(limit=8)
+            self._record_connection_failure(reason)
+            logger.warning(
+                "Arduino %s @ %s baud did not complete startup handshake: %s; "
+                "recent firmware lines=%r",
+                self.port, self.baudrate, reason, recent,
+            )
+            return False
+
+        def send_and_wait(command, expected_status):
             with self._ack_lock:
-                self._pending_acks.pop(command_id, None)
+                command_id = self._next_ack_id
+                self._next_ack_id = 1 if command_id >= 999999999 else command_id + 1
+                pending = {"event": threading.Event(), "status": None}
+                self._pending_acks[command_id] = pending
+
+            try:
+                with self._serial_lock:
+                    if (
+                        self._stop_event.is_set()
+                        or self.serial_connection is not connection
+                        or not connection.is_open
+                    ):
+                        return fail(
+                            command, expected_status,
+                            detail="serial connection changed before the command was written",
+                        )
+                    self._write_all(
+                        connection,
+                        f"@{command_id} {command}\n".encode("ascii"),
+                    )
+
+                timeout_s = max(
+                    0.5, min(1.5, self.reconnect_timeout + self.timeout)
+                )
+                deadline = time.monotonic() + timeout_s
+                read_line = getattr(connection, "readline", None)
+                while not self._stop_event.is_set() and time.monotonic() < deadline:
+                    if pending["event"].is_set():
+                        break
+
+                    if callable(read_line):
+                        raw = read_line()
+                    else:
+                        waiting = int(getattr(connection, "in_waiting", 0) or 0)
+                        raw = connection.read(waiting) if waiting > 0 else b""
+
+                    if raw:
+                        self._consume_bytes(raw)
+                    else:
+                        time.sleep(0.005)
+
+                received_status = pending["status"]
+                if received_status != expected_status:
+                    detail = (
+                        f"timed out after {timeout_s:.3f}s"
+                        if received_status is None and not self._stop_event.is_set()
+                        else None
+                    )
+                    if self._stop_event.is_set():
+                        detail = "connection shutdown interrupted the handshake"
+                    return fail(
+                        command, expected_status,
+                        received_status=received_status, detail=detail,
+                    )
+                return True
+            except Exception as exc:
+                if not self._stop_event.is_set():
+                    self._mark_disconnected(exc, expected_connection=connection)
+                return fail(
+                    command, expected_status,
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+            finally:
+                with self._ack_lock:
+                    self._pending_acks.pop(command_id, None)
+
+        # STOP centers steering and establishes the MCU-side motion latch.
+        if not send_and_wait("stop", "STOPPED"):
+            return False
+
+        # Do not send control-protocol commands to a stale or unrelated board.
+        # Older firmware can route an unknown command into the pulse parser,
+        # where it is rejected for a missing host heartbeat. Require an
+        # explicit versioned startup banner before continuing the handshake.
+        protocol_version = self._firmware_protocol_version
+        required_version = self.REQUIRED_FIRMWARE_PROTOCOL_VERSION
+        if protocol_version is None:
+            self._record_connection_failure(
+                "firmware protocol mismatch: the connected board did not "
+                f"advertise protocol={required_version} in its FW ROBOT_MCU "
+                "startup banner; upload the current arduino/main/main.ino "
+                "firmware before starting the Python runtime"
+            )
+            logger.error(
+                "Arduino firmware compatibility check failed: expected "
+                "protocol >= %s, received no protocol version; banner=%r",
+                required_version, self._firmware_banner,
+            )
+            return False
+        if protocol_version < required_version:
+            self._record_connection_failure(
+                f"firmware protocol mismatch: board protocol={protocol_version}, "
+                f"required protocol>={required_version}; upload the current "
+                "arduino/main/main.ino firmware"
+            )
+            logger.error(
+                "Arduino firmware is too old: protocol=%s, required>=%s",
+                protocol_version, required_version,
+            )
+            return False
+
+        if not send_and_wait("control lease enable", "CONTROL_LEASE_ENABLED"):
+            return False
+
+        # Enabling the lease invalidates any progress timestamp from the previous
+        # serial generation. The first fresh runtime control cycle must renew it.
+        with self._control_progress_lock:
+            self._last_control_progress_at = None
+        return True
 
     def _mark_disconnected(self, error=None, expected_connection=None):
         with self._serial_lock:
@@ -441,8 +577,17 @@ class ArduinoConnection:
             if not line:
                 continue
 
+            if line.startswith("FW ROBOT_MCU "):
+                protocol_match = re.search(r"(?:^|\s)protocol=(\d+)(?:\s|$)", line)
+                with self._state_lock:
+                    self._firmware_banner = line
+                    self._firmware_protocol_version = (
+                        int(protocol_match.group(1)) if protocol_match else None
+                    )
+
             self._update_firmware_faults(line)
             parts = line.split()
+            pending_ack_event = None
             if len(parts) == 3 and parts[0] == "ACK" and parts[1].isdigit():
                 with self._ack_lock:
                     pending = self._pending_acks.get(int(parts[1]))
@@ -451,16 +596,24 @@ class ArduinoConnection:
                         if parts[2] == "STOPPED":
                             with self._state_lock:
                                 self._last_stop_acknowledged = True
-                        pending["event"].set()
+                        pending_ack_event = pending["event"]
 
+            # Store the descriptive firmware line before waking a command
+            # waiter on the correlated ACK. This prevents a race where the
+            # caller sees REJECTED before "PWM REJECTED CONTROL PROGRESS" or
+            # "FRONT SENSOR DIAG" has entered the telemetry buffer.
             with self._telemetry_lock:
+                received_at = time.monotonic()
                 self._telemetry_lines_received += 1
                 self._telemetry_bytes_received += len(raw) + 1
-                self._last_telemetry_at = time.monotonic()
+                self._last_telemetry_at = received_at
                 if len(self._telemetry) == self._telemetry.maxlen:
                     self._telemetry_dropped_lines += 1
                 self._telemetry.append(line)
-                self._telemetry_records.append({"line": line, "received_at": time.monotonic()})
+                self._telemetry_records.append({"line": line, "received_at": received_at})
+
+            if pending_ack_event is not None:
+                pending_ack_event.set()
 
             if self._print_telemetry:
                 print(f"[Arduino] {line}", flush=True)
@@ -468,8 +621,16 @@ class ArduinoConnection:
     def _update_firmware_faults(self, line):
         fault_events = {
             "HOST_WATCHDOG_STOP": ("host_watchdog",),
+            "CONTROL_PROGRESS_WATCHDOG_STOP": (
+                "host_watchdog", "control_progress",
+            ),
             "PULSE_STARTUP_FAULT": ("pulse",),
             "PULSE_PROGRESS_FAULT": ("pulse",),
+            "DIRECT_MOTOR_START_FAULT": ("direct_motor_start",),
+            "HARDWARE_FORCE_STOP": ("hardware_estop",),
+            "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE": (
+                "hardware_resume_required",
+            ),
             "FRONT_SENSOR_INVALID_STOP": ("front_sensor",),
             "ADAPTIVE FRONT SENSOR INVALID STOP": (
                 "front_sensor", "adaptive_emergency", "host_watchdog"
@@ -477,10 +638,17 @@ class ArduinoConnection:
             "ADAPTIVE EMERGENCY STOP": ("adaptive_emergency",),
         }
         reset_events = {
-            "HOST_WATCHDOG_RESET": ("host_watchdog",),
+            "HOST_WATCHDOG_RESET": ("host_watchdog", "control_progress"),
             "PULSE_FAULT_RESET": ("pulse",),
             "FRONT_SENSOR_RESET": ("front_sensor",),
             "LANE ADAPTIVE RELEASE ACK": ("adaptive_emergency",),
+            "MOTION ENABLED": ("direct_motor_start", "hardware_resume_required"),
+            "HARDWARE_FORCE_STOP_RESUMED": (
+                "hardware_estop", "hardware_resume_required",
+            ),
+            "HARDWARE_FORCE_STOP_RESUME_REQUIRES_HOST_RELEASE": (
+                "hardware_estop",
+            ),
         }
         with self._firmware_fault_lock:
             for fault in fault_events.get(line, ()):
@@ -525,6 +693,28 @@ class ArduinoConnection:
     def _send_heartbeat(self):
         return self._send_serial_command(b"heartbeat\n")
 
+    def report_control_progress(self):
+        """Renew the MCU motion lease after a completed, fresh control cycle.
+
+        This signal is independent from the background serial heartbeat and is
+        called by the physical mode loop, never by the communication thread.
+        It remains available when automatic actuator commands are disabled.
+        """
+        if not self.connected:
+            return False
+        now = time.monotonic()
+        with self._control_progress_lock:
+            interval = max(0.05, self.heartbeat_interval)
+            if (
+                self._last_control_progress_at is not None
+                and now - self._last_control_progress_at < interval
+            ):
+                return True
+            if not self._send_serial_command(b"control progress\n"):
+                return False
+            self._last_control_progress_at = now
+            return True
+
     def _heartbeat_loop(self):
         while not self._stop_event.is_set():
             self._send_heartbeat()
@@ -549,8 +739,14 @@ class ArduinoConnection:
 
     def send_confirmed_command(self, command, expected_status, timeout=0.5):
         """Send a correlated command only when automatic serial commands are enabled."""
+        self._confirmed_ack_local.value = None
         if not self.automatic_commands_enabled:
             return False
+        # Reverse braking is bounded by the firmware's 1.8 s maximum. Allow a
+        # normal STOP/neutral request to receive its ACK after the brake cycle
+        # without an early host timeout and an unnecessary duplicate command.
+        if str(command).strip().lower() in {"stop", "pwm 0", "motor 0"}:
+            timeout = max(float(timeout), 2.1)
         return self._send_confirmed_command(command, expected_status, timeout)
 
     def send_lane_manual_safety(self, timeout=0.5):
@@ -562,7 +758,51 @@ class ArduinoConnection:
         """
         return self._send_confirmed_command("lane manual", "LANE_MANUAL", timeout)
 
+    def configure_front_sensor_guard(self, enabled, timeout=0.75):
+        """Apply the front ultrasonic interlock setting with a correlated ACK.
+
+        It is an allow-listed configuration command, not a motion command, and
+        remains available when ordinary automatic Arduino sends are disabled.
+        """
+        if not isinstance(enabled, bool):
+            return False
+        if not self._front_sensor_config_lock.acquire(timeout=0.25):
+            return False
+        try:
+            command = "front sensor gate on" if enabled else "front sensor gate off"
+            expected = "FRONT_SENSOR_GATE_ON" if enabled else "FRONT_SENSOR_GATE_OFF"
+            return self._send_confirmed_command(command, expected, timeout)
+        finally:
+            self._front_sensor_config_lock.release()
+
+    def configure_reverse_braking(self, enabled, timeout=0.75):
+        """Synchronize opt-in reverse braking with the MCU using a correlated ACK.
+
+        This is a configuration command, not a motion command. It remains
+        available while ordinary automatic Arduino commands are disabled.
+        """
+        if not isinstance(enabled, bool):
+            return False
+        if not self._reverse_braking_config_lock.acquire(timeout=0.25):
+            return False
+        try:
+            command = "set reverse braking" if enabled else "unset reverse braking"
+            expected = (
+                "REVERSE_BRAKING_ENABLED"
+                if enabled else "REVERSE_BRAKING_DISABLED"
+            )
+            return self._send_confirmed_command(command, expected, timeout)
+        finally:
+            self._reverse_braking_config_lock.release()
+
+    @property
+    def last_confirmed_acknowledgement(self):
+        """Return this thread's most recent correlated command acknowledgement."""
+        acknowledgement = getattr(self._confirmed_ack_local, "value", None)
+        return dict(acknowledgement) if acknowledgement is not None else None
+
     def _send_confirmed_command(self, command, expected_status, timeout):
+        self._confirmed_ack_local.value = None
         try:
             timeout = float(timeout)
         except (TypeError, ValueError, OverflowError):
@@ -578,13 +818,108 @@ class ArduinoConnection:
             pending = {"event": threading.Event(), "status": None}
             self._pending_acks[command_id] = pending
         try:
-            if not self._send_serial_command(f"@{command_id} {command}\n"):
+            transmitted_at = time.monotonic()
+            transmitted = self._send_serial_command(
+                f"@{command_id} {command}\n"
+            )
+            if not transmitted:
+                logger.warning(
+                    "Arduino command %r (ACK id=%s) was not transmitted; "
+                    "connection_state=%s",
+                    command, command_id, self.state,
+                )
                 return False
-            pending["event"].wait(timeout)
-            return pending["status"] == expected_status
+
+            acknowledged = pending["event"].wait(timeout)
+            received_status = pending["status"]
+            if not acknowledged and received_status is None and self._is_safe_to_retry_confirmed_command(command):
+                # Retrying an absolute setpoint or STOP cannot enqueue a second
+                # movement sequence. Reuse the same ID so a delayed first ACK
+                # and the retransmission ACK are equivalent to this caller.
+                logger.warning(
+                    "Arduino command %r (ACK id=%s) timed out waiting for %s "
+                    "after %.3fs; retrying the idempotent command once",
+                    command, command_id, expected_status, timeout,
+                )
+                if self._send_serial_command(f"@{command_id} {command}\n"):
+                    acknowledged = pending["event"].wait(timeout)
+                    received_status = pending["status"]
+            diagnostic_keywords = (
+                "REJECTED", "BLOCKED", "STALE", "FAULT", "FRONT SENSOR",
+                "WATCHDOG", "MOTION ENABLE",
+            )
+            diagnostic_lines = []
+            if received_status != expected_status:
+                for record in self.telemetry_records():
+                    if not isinstance(record, dict):
+                        continue
+                    try:
+                        received_at = float(record.get("received_at", 0.0))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if received_at < transmitted_at:
+                        continue
+                    line = str(record.get("line", "")).strip()
+                    upper_line = line.upper()
+                    if line and any(key in upper_line for key in diagnostic_keywords):
+                        diagnostic_lines.append(line[:240])
+                diagnostic_lines = diagnostic_lines[-8:]
+
+            self._confirmed_ack_local.value = {
+                "command_id": command_id,
+                "command": str(command).strip(),
+                "status": received_status,
+                "received_at": time.monotonic(),
+                "diagnostics": list(diagnostic_lines),
+            }
+            if received_status != expected_status:
+                if received_status is None and not acknowledged:
+                    logger.warning(
+                        "Arduino command %r (ACK id=%s) timed out waiting for "
+                        "%s after %.3fs",
+                        command, command_id, expected_status, timeout,
+                    )
+                elif received_status is None:
+                    logger.warning(
+                        "Arduino command %r (ACK id=%s) lost its acknowledgement "
+                        "wait before receiving %s",
+                        command, command_id, expected_status,
+                    )
+                else:
+                    logger.warning(
+                        "Arduino command %r (ACK id=%s) was rejected: "
+                        "expected %s, received %s; firmware diagnostics: %s",
+                        command,
+                        command_id,
+                        expected_status,
+                        received_status,
+                        " | ".join(diagnostic_lines)
+                        if diagnostic_lines else
+                        "no correlated rejection detail was received before the ACK",
+                    )
+                    if (
+                        str(command).strip().lower() == "motion enable"
+                        and received_status == "REJECTED"
+                    ):
+                        logger.warning(
+                            "Firmware motion-enable interlock diagnostics: %r",
+                            self.telemetry_snapshot(limit=8),
+                        )
+            return received_status == expected_status
         finally:
             with self._ack_lock:
                 self._pending_acks.pop(command_id, None)
+
+    @staticmethod
+    def _is_safe_to_retry_confirmed_command(command):
+        """Return whether a retry is an idempotent absolute command."""
+        command = str(command).strip().lower()
+        if command == "stop" or command in {
+            "set reverse braking",
+            "unset reverse braking",
+        }:
+            return True
+        return bool(re.fullmatch(r"(?:motor|pwm|servo)\s+-?\d+", command))
 
     def _send_serial_command(self, command):
         if not self.enabled:
@@ -608,30 +943,59 @@ class ArduinoConnection:
             # until this exact command receives its own correlated STOPPED ACK.
             with self._state_lock:
                 self._last_stop_acknowledged = False
-        priority = verb in {b"stop", b"heartbeat"}
+        priority = verb in {b"stop", b"heartbeat", b"control progress"}
         if priority:
             with self._priority_lock:
                 self._priority_writers += 1
         connection = None
+        write_deadline = time.monotonic() + self.command_write_timeout * 2
         try:
-            if not self._serial_lock.acquire(timeout=self.command_write_timeout * 2):
-                return False
-            try:
-                with self._priority_lock:
-                    if not priority and self._priority_writers:
-                        return False
-                if self._stop_event.is_set() or not self.connected or generation != self.connection_generation:
+            while not self._stop_event.is_set():
+                remaining = write_deadline - time.monotonic()
+                if remaining <= 0:
                     return False
-                connection = self.serial_connection
-                if connection is None or not connection.is_open:
-                    raise serial.SerialException("Arduino connection is not open")
-                self._write_all(connection, command)
-                return True
-            except (serial.SerialException, OSError, TimeoutError) as exc:
-                self._mark_disconnected(exc, expected_connection=connection)
-                return False
-            finally:
-                self._serial_lock.release()
+                if not self._serial_lock.acquire(timeout=remaining):
+                    return False
+
+                wait_for_priority = False
+                try:
+                    with self._priority_lock:
+                        wait_for_priority = bool(
+                            not priority and self._priority_writers
+                        )
+                    if wait_for_priority:
+                        # A heartbeat/STOP already owns the write priority.
+                        # Yield the serial lock so it can go first, then retry
+                        # instead of dropping a valid steering/motor command.
+                        pass
+                    elif (
+                        self._stop_event.is_set()
+                        or not self.connected
+                        or generation != self.connection_generation
+                    ):
+                        return False
+                    else:
+                        connection = self.serial_connection
+                        if connection is None or not connection.is_open:
+                            raise serial.SerialException(
+                                "Arduino connection is not open"
+                            )
+                        self._write_all(connection, command)
+                        return True
+                except (serial.SerialException, OSError, TimeoutError) as exc:
+                    self._mark_disconnected(
+                        exc, expected_connection=connection
+                    )
+                    return False
+                finally:
+                    self._serial_lock.release()
+
+                # Let queued priority writers send. The wait is bounded by the
+                # same write deadline as acquiring the serial lock.
+                remaining = write_deadline - time.monotonic()
+                if remaining > 0:
+                    self._stop_event.wait(min(0.001, remaining))
+            return False
         finally:
             if priority:
                 with self._priority_lock:

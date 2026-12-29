@@ -65,7 +65,7 @@ class EncoderOdometry:
         return ratio * self.max_wheel_angle_deg
 
     def ingest(self, sample, received_at=None):
-        """Accept one parsed ODOM1 record; repeated pulse totals add no travel."""
+        """Accept one parsed ODOM1/ODOM2 record; repeated totals add no travel."""
         received_at = time.monotonic() if received_at is None else float(received_at)
         if not math.isfinite(received_at):
             return False
@@ -180,6 +180,10 @@ class EncoderOdometry:
                     "wheelbase_cm": self.wheelbase_cm,
                     "max_wheel_angle_deg": self.max_wheel_angle_deg,
                     "sample_age_s": age,
+                    "sample_timestamp_ns": (
+                        None if self._last_at is None
+                        else int(round(self._last_at * 1_000_000_000))
+                    ),
                     "history": list(self.history)}
 
     def reset_display_origin(self):

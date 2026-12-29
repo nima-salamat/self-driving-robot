@@ -1,0 +1,9 @@
+/* Stream login touch layout and viewport-safe spacing. */
+html{min-height:100%;min-height:100dvh}
+body{min-height:100vh;min-height:100svh;min-height:100dvh;padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+main{width:min(100%,420px);padding:clamp(20px,5vw,32px)}
+input,button{min-height:46px}
+label{margin-top:18px}
+button{margin-top:22px}
+@media(max-width:420px){main{width:100%;padding:22px 19px;border-radius:13px}.mark{margin-bottom:18px}p{font-size:.9rem;margin-bottom:20px}small{font-size:.78rem}}
+@media(max-height:520px) and (orientation:landscape){body{place-items:start center;padding-top:max(12px,env(safe-area-inset-top,0px))}main{margin:8px 0;padding:18px 22px}.mark{width:30px;height:30px;margin-bottom:10px}p{margin-bottom:12px}label{margin:9px 0 5px}button{margin-top:14px}small{margin-top:10px}}

@@ -830,7 +830,7 @@ class VisionProcessor:
             "perception_valid": bool(perception_valid),
             "debug": debug,
             "kp": kp
-            ,"perception_quality": (float(lane_tracking_result["perception_quality"]) if lane_tracking_result is not None else min(1.0, 0.65 + (0.2 if lane_type == "both" else 0.0)))
+            ,"perception_quality": (float(lane_tracking_result["perception_quality"]) if lane_tracking_result is not None else (0.0 if lane_type == "none" else min(1.0, 0.65 + (0.2 if lane_type == "both" else 0.0))))
             ,"observed_lane_boundaries": (int(lane_tracking_result["left"]["observed"]) + int(lane_tracking_result["right"]["observed"]) if lane_tracking_result is not None else (2 if lane_type == "both" else 1 if lane_type in ("only_left", "only_right") else 0))
             ,"lane_segments_px": lane_segments_px
             ,"frame_width_px": int(width)

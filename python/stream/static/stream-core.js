@@ -20,7 +20,7 @@ const STREAM_VIEW_ONLY_ACTIONS = new Set([
     'freeze', 'unfreeze', 'help'
 ]);
 const STREAM_VIEW_ONLY_IDS = new Set([
-    'refresh_vals', 'toggle_dock_btn', 'camera_fullscreen_btn', 'freeze_btn', 'unfreeze_btn',
+    'refresh_vals', 'toggle_dock_btn', 'camera_fullscreen_btn', 'ext_toggle_fullscreen', 'freeze_btn', 'unfreeze_btn',
     'workspace_view_lock', 'workspace_zoom', 'variable_select', 'clear_selection',
     'center_reset', 'prop_target', 'prop_revert_btn', 'tool_overlays_btn',
     'show_rects', 'console_toggle_btn', 'console_clear_btn', 'console_filter',
@@ -68,7 +68,7 @@ let gridMode = 'off', gridSpacing = 0.05, gridOpacity = 0.35, gridThickness = 1,
 function isEditorSnapEnabled(){return typeof window.__isEditorSnapEnabled === 'function' && window.__isEditorSnapEnabled();}
 function snapNormalized(value, spacing){const step=Math.max(0.001,Math.min(1,Number(spacing==null?gridSpacing:spacing)||0.05));return round01(Math.round(Number(value)/step)*step);}
 let fetchFrameTimer = null;
-let streamDisplayFps = 8.3; // Matches the previous 120 ms browser refresh cadence.
+let streamDisplayFps = 2.0; // Match the low-cost City preview producer budget on Raspberry Pi.
 let valUpdateTimer = null;
 let healthUpdateTimer = null;
 let arduinoUpdateTimer = null;
@@ -82,10 +82,63 @@ let syncActive = true;
 
 // Poll API endpoints through a shared circuit breaker. When the Python process
 // disappears, stop flooding it with requests and probe again with backoff.
+const DASHBOARD_API_STALE_AFTER_MS = 8000;
 let dashboardApiOnline = true;
 let dashboardApiFailureCount = 0;
 let dashboardApiRetryAt = 0;
 let dashboardApiProbeInFlight = false;
+let dashboardApiLastAttemptAt = 0;
+let dashboardApiLastSuccessAt = 0;
+let dashboardConnectionStatusTimer = null;
+
+function getDashboardApiConnectionState() {
+    // A user-requested pause is not a network failure: the server state is
+    // deliberately unknown until dashboard requests are resumed.
+    if(!syncActive) return 'paused';
+    if(!dashboardApiOnline && dashboardApiFailureCount > 0) return 'offline';
+    if(!dashboardApiLastSuccessAt) {
+        if(dashboardApiFailureCount > 0) return 'offline';
+        return dashboardApiLastAttemptAt && Date.now() - dashboardApiLastAttemptAt > DASHBOARD_API_STALE_AFTER_MS
+            ? 'stale' : 'checking';
+    }
+    if(Date.now() - dashboardApiLastSuccessAt > DASHBOARD_API_STALE_AFTER_MS) return 'stale';
+    return 'online';
+}
+
+function updateDashboardConnectionBadge() {
+    const el = document.getElementById('menu_live_status');
+    if(!el) return getDashboardApiConnectionState();
+
+    const label = el.querySelector('[data-mode-label]');
+    const state = getDashboardApiConnectionState();
+    const mode = String((window.STREAM_BOOTSTRAP && window.STREAM_BOOTSTRAP.mode) || el.dataset.mode || 'mode').toUpperCase();
+    const frozen = state === 'online' && isFrozen;
+    const stateLabels = {
+        checking: 'CHECKING',
+        online: frozen ? 'FROZEN' : 'ONLINE',
+        offline: 'OFFLINE',
+        stale: 'STALE',
+        paused: 'PAUSED'
+    };
+    const messages = {
+        checking: 'Checking the dashboard API connection. Camera and Arduino connectivity are reported separately.',
+        online: 'The dashboard API responded recently. This does not guarantee that the camera stream or Arduino serial link is available.',
+        offline: 'Dashboard API requests are failing. Automatic retries use backoff; camera and Arduino states may differ.',
+        stale: 'No successful dashboard API response has arrived recently. The connection may be stalled; polling will retry.',
+        paused: 'Dashboard requests are intentionally paused. Server availability is unknown until requests resume; robot motion is unchanged.'
+    };
+    const viewNote = isFrozen ? ' The displayed camera frame is frozen locally.' : '';
+    const text = stateLabels[state] + ' · ' + mode;
+    if(label) label.textContent = text;
+    else el.textContent = text;
+    el.dataset.connectionState = state;
+    el.dataset.viewState = isFrozen ? 'frozen' : 'live';
+    el.title = messages[state] + viewNote;
+    el.setAttribute('aria-label', 'Dashboard API ' + state + '; ' + mode + ' mode.');
+    return state;
+}
+window.getDashboardApiConnectionState = getDashboardApiConnectionState;
+window.updateDashboardConnectionBadge = updateDashboardConnectionBadge;
 
 function updateDashboardConnectionState(online) {
     const state = document.getElementById('health_state');
@@ -94,10 +147,11 @@ function updateDashboardConnectionState(online) {
         if(state) state.textContent = 'State: SERVER UNREACHABLE — retrying';
         if(faults) faults.textContent = 'Faults: waiting for the Python server to respond';
     }
+    updateDashboardConnectionBadge();
 }
 
 function noteDashboardApiFailure(err) {
-    const wasOnline = dashboardApiOnline;
+    const wasOnline = dashboardApiOnline && dashboardApiLastSuccessAt > 0;
     if(wasOnline){noteWorkspaceEvent('error','Robot dashboard connection lost: '+(err&&err.message?err.message:err));recordApiEvent('error','Dashboard request failed: '+(err&&err.message?err.message:err));}
     dashboardApiOnline = false;
     dashboardApiFailureCount += 1;
@@ -114,10 +168,12 @@ function noteDashboardApiFailure(err) {
 
 function noteDashboardApiSuccess() {
     const wasOffline = !dashboardApiOnline;
-    if(wasOffline){noteWorkspaceEvent('info','Robot dashboard connection restored');recordApiEvent('info','Dashboard requests responding again');}
     dashboardApiOnline = true;
     dashboardApiFailureCount = 0;
     dashboardApiRetryAt = 0;
+    dashboardApiLastSuccessAt = Date.now();
+    updateDashboardConnectionBadge();
+    if(wasOffline){noteWorkspaceEvent('info','Robot dashboard connection restored');recordApiEvent('info','Dashboard requests responding again');}
     if(wasOffline) {
         const state = document.getElementById('health_state');
         if(state) state.textContent = 'State: Connected; refreshing runtime status...';
@@ -143,6 +199,7 @@ async function fetchDashboardJson(url, options = {}) {
         if(isRecoveryProbe && dashboardApiProbeInFlight) return null;
         if(isRecoveryProbe) dashboardApiProbeInFlight = true;
         try {
+            dashboardApiLastAttemptAt = Date.now();
             const response = await fetch(url, options);
             const data = await response.json().catch(() => ({}));
             if(!response.ok) {
@@ -259,8 +316,7 @@ function fitWorkspaceView(log=true){
   if(log)noteWorkspaceEvent('info','View reset to fit camera frame');return true;
 }
 function updateZoomStatus(){
-  const el=document.getElementById('menu_live_status');
-  if(el)el.textContent=(isFrozen?'FROZEN':'LIVE')+' · '+String(window.STREAM_BOOTSTRAP.mode||'mode').toUpperCase();
+  updateDashboardConnectionBadge();
   const pct=document.getElementById('workspace_zoom_percent');
   // Preserve an in-progress edit while other UI events refresh the zoom state.
   if(pct&&document.activeElement!==pct)pct.value=Math.round(workspaceZoom*100)+'%';
@@ -374,12 +430,15 @@ if(cameraStage&&typeof ResizeObserver!=='undefined'){
 function clamp01(v){ return Math.max(0, Math.min(1, v)); }
 function round01(v){ return Math.round(v*1000)/1000; }
 function roundPixelNormalized(v){return Math.round(Number(v)*1000000)/1000000;} 
-function showToast(text, timeout=2500){
-    const t = document.getElementById('toast');
-    t.textContent = text;
-    t.style.display = 'block';
-    if(typeof noteWorkspaceEvent==='function')noteWorkspaceEvent('info',text);
-    setTimeout(()=> t.style.display='none', timeout);
+function showToast(text, timeout=2500, tone='info'){
+    const message = String(text == null ? '' : text);
+    if(window.StreamUI&&typeof window.StreamUI.toast==='function'){
+        window.StreamUI.toast(message,{duration:timeout,tone:tone});
+    }else{
+        const t = document.getElementById('toast');
+        if(t){t.textContent=message;t.style.display='block';setTimeout(()=>t.style.display='none',timeout);}
+    }
+    if(typeof noteWorkspaceEvent==='function')noteWorkspaceEvent('info',message);
 }
 function varColorByKey(key){
   let hex = key==='RL' ? ui.colors.RL : key==='LL' ? ui.colors.LL : key==='CW' ? ui.colors.CW :

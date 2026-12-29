@@ -24,8 +24,20 @@ RANGES = {
     "LANE_SINGLE_SPEED_FACTOR": (0.0, 1.0),
     "LANE_LOSS_SPEED_FACTOR": (0.0, 1.0),
     "LANE_RECOVERY_SPEED_STEP": (1, 255),
+    "LANE_RESUME_FULL_FRAMES": (1, 30),
+    "LANE_RESUME_SINGLE_FRAMES": (1, 30),
+    "LANE_STARTUP_MIN_SPEED": (0, 160),
+    "CONFIDENCE_SLOW_THRESHOLD": (0.0, 1.0),
+    "CONFIDENCE_STOP_THRESHOLD": (0.0, 1.0),
+    "OBSTACLE_TRIGGER_DISTANCE_CM": (0.1, 10000.0),
+    "OBSTACLE_STOP_DISTANCE_CM": (0.1, 10000.0),
+    "LANE_LOSS_RECOVERY_PULSES": (1, 10000),
+    "LANE_LOSS_RECOVERY_SPEED": (1, 255),
+    "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": (0.5, 20.0),
+    "LANE_LOSS_RECOVERY_MAX_DURATION_S": (1.0, 120.0),
     "SERIAL_TELEMETRY_BUFFER_SIZE": (1, 1000),
     "SIGN_RESULT_MAX_AGE": (0.05, 10.0),
+    "YOLO_INTRA_OP_THREADS": (1, 16),
     "STOP_COMMAND_REFRESH_INTERVAL": (0.05, 10.0),
     "KP": (-100.0, 100.0),
     "KI": (-100.0, 100.0),
@@ -46,6 +58,24 @@ RANGES = {
     "CROSSWALK_MIN_LINE_LENGTH_RATIO": (0.01, 1.0),
     "CROSSWALK_MIN_LINE_LENGTH_PX": (1, 500),
     "CROSSWALK_MIN_BOTTOM_DISTANCE_RATIO": (0.0, 1.0),
+    "CROSSWALK_THRESHOLD": (0, 255),
+    "BLSF_RANDOM_SEED": (0, 1000000),
+    "BLSF_MIN_SEGMENT_LENGTH": (1.0, 500.0),
+    "BLSF_ANGLE_LIMIT_DEG": (1.0, 89.0),
+    "BLSF_STRAIGHT_BAND_DEG": (0.0, 30.0),
+    "BLSF_MIN_ANGLE_VOTE": (0.0, 100000.0),
+    "BLSF_MEDIAN_KERNEL": (3, 31),
+    "BLSF_LOCAL_THRESHOLD": (0, 255),
+    "BLSF_NUM_WINDOWS": (3, 40),
+    "BLSF_WINDOW_WIDTH_FACTOR": (0.05, 1.0),
+    "BLSF_RANSAC_ITERATIONS": (1, 1000),
+    "BLSF_RANSAC_INLIER_THRESHOLD": (0.1, 100.0),
+    "BLSF_MIN_FIT_POINTS": (3, 10000),
+    "BLSF_DEFAULT_LANE_WIDTH": (0.05, 1.0),
+    "BLSF_FALLBACK_HALF_LANE_WIDTH": (0.05, 0.5),
+    "BLSF_STEERING_KP": (0.0, 5.0),
+    "BLSF_STEERING_SMOOTHING": (0.0, 1.0),
+    "BLSF_NO_LANE_STEERING": (0, 180),
     "MIN_SERVO_ANGLE": (0.0, 180.0),
     "MAX_SERVO_ANGLE": (0.0, 180.0),
     "SERVO_CENTER": (0.0, 180.0),
@@ -77,11 +107,21 @@ BOOL_KEYS = {
     "WITH_SIGN", "WITH_APRILTAG", "USE_SIGN", "RECORD_VIDEO", "TAKE_PICTURE",
     "STREAM_ALLOW_CONTROL", "PERFORMANCE", "CAMERA_FALLBACK_TO_OPENCV", "APPLY_CAMERA_CALIBRATION",
     "SEND_TRAFFIC_STOP_COMMAND", "TRAFFIC_LIGHTS_ENABLED", "TRAFFIC_LIGHT_WAIT_BEFORE_CHECK",
-    "HALL_LINE_TRACKING_ENABLED",
+    "HALL_LINE_TRACKING_ENABLED", "CITY_CONTINUE_ON_LANE_LOSS",
+    "LANE_LOSS_PULSE_RECOVERY_ENABLED", "CITY_FRONT_SENSOR_GUARD_ENABLED",
+    "CITY_LANE_SAFETY_STOP_ENABLED", "RACE_LANE_SAFETY_STOP_ENABLED",
+    "RACE_FRONT_SENSOR_GUARD_ENABLED", "CONFIDENCE_AWARE_ENABLED",
+    "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED",
+    "CW_TRAPEZOID_MODE", "ST_TRAPEZOID_MODE", "OBJ_TRAPEZOID_MODE",
+    "REVERSE_BRAKING_ENABLED", "SEND_AUTOMATIC_ARDUINO_COMMANDS",
+    "ENCODER_MAP_ENABLED", "CHANGE_WITH_JSON", "RACE_START_ON_STOP_SIGN",
+    "ROI_RESIZABLE", "SVM_TEMPORAL_TRACKING_ENABLED", "USE_ML_LANE_DETECTOR",
 }
 
 INT_KEYS = {
-    "LANE_RECOVERY_SPEED_STEP",
+    "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+    "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+    "LANE_LOSS_RECOVERY_PULSES", "LANE_LOSS_RECOVERY_SPEED",
     "SPEED", "HARDCODE_SPEED",
     "LANE_THRESHOLD", "HOUGH_THRESHOLD", "HOUGH_MIN_LINE_LENGTH",
     "HOUGH_MAX_LINE_GAP", "HOUGH_BLUR_KERNEL",
@@ -90,7 +130,18 @@ INT_KEYS = {
     "CROSSWALK_HOUGH_THRESHOLD", "CROSSWALK_HOUGH_MIN_LINE_LENGTH",
     "CROSSWALK_HOUGH_MAX_LINE_GAP", "CROSSWALK_MIN_LINE_LENGTH_PX", "SERVO_CENTER",
     "HALL_LINE_TRACKING_MAX_MISSED", "HALL_LINE_TRACKING_REACQUIRE_FRAMES",
+    "YOLO_INTRA_OP_THREADS", "CROSSWALK_THRESHOLD",
+    "READ_SIGN_THRESHOLD", "TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP",
+    "BLSF_RANDOM_SEED", "BLSF_MEDIAN_KERNEL", "BLSF_LOCAL_THRESHOLD",
+    "BLSF_NUM_WINDOWS", "BLSF_RANSAC_ITERATIONS",
+    "BLSF_MIN_FIT_POINTS", "BLSF_NO_LANE_STEERING",
 }
+
+NULLABLE_POSITIVE_NUMERIC_KEYS = frozenset({
+    "OBSTACLE_LANE_WIDTH_CM",
+    "OBSTACLE_ROBOT_WIDTH_CM",
+    "OBSTACLE_CLEARANCE_CM",
+})
 
 PULSE_SEQUENCE_KEYS = frozenset({
     "OBSTACLE_LANE_LEFT_SEQUENCE", "OBSTACLE_LANE_RIGHT_SEQUENCE",
@@ -98,7 +149,7 @@ PULSE_SEQUENCE_KEYS = frozenset({
     "CITY_CROSSWALK_STRAIGHT_SEQUENCE",
 })
 
-ROI_PREFIXES = ("RL", "LL", "CW", "ST", "OBJ", "AT", "TL")
+ROI_PREFIXES = ("RL", "LL", "ML", "MR", "CW", "ST", "OBJ", "AT", "TL")
 ROI_COORDINATE_KEYS = frozenset(
     f"{prefix}_{edge}_ROI"
     for prefix in ROI_PREFIXES
@@ -164,18 +215,45 @@ def _validate(name, value):
         if isinstance(value, bool) or not isinstance(value, int) or not 30 <= value <= 100:
             raise ValueError("STREAM_JPEG_QUALITY must be an integer between 30 and 100")
         return value
+    if name in {"CROSSWALK_SLEEP", "CROSSWALK_THRESH_SPEND"}:
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0):
+            raise ValueError(f"{name} must be a finite non-negative number")
+        return float(value)
+    if name == "READ_SIGN_THRESHOLD":
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("READ_SIGN_THRESHOLD must be a non-negative integer")
+    if name in {"TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP"}:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} AprilTag ID must be a non-negative integer")
+    if name == "SERVO_DIRECTION":
+        direction = str(value).strip().lower() if isinstance(value, str) else ""
+        if direction not in {"ltr", "rtl"}:
+            raise ValueError("SERVO_DIRECTION must be ltr or rtl")
+        return direction
+    if name == "LANE_ROI_MODE":
+        geometry = str(value).strip().lower() if isinstance(value, str) else ""
+        if geometry not in {"rectangle", "trapezoid"}:
+            raise ValueError("LANE_ROI_MODE must be rectangle or trapezoid")
+        return geometry
+    if name == "RUN_LVL":
+        level = str(value).strip().upper() if isinstance(value, str) else ""
+        if level not in {"MOVE", "STOP"}:
+            raise ValueError("RUN_LVL must be MOVE or STOP")
+        return level
     if name == "CAMERA_CALIBRATION_FILE":
         from calibration.asset_store import calibration_path_from_reference
         calibration_path_from_reference(value, require_exists=False)
         return value
     if name in PULSE_SEQUENCE_KEYS:
         return validate_pulse_sequence(name, value)
-    if name in {"ENCODER_PULSE_DISTANCE_CM", "ENCODER_WHEELBASE_CM"}:
+    if name in {"ENCODER_PULSE_DISTANCE_CM", "ENCODER_WHEELBASE_CM"} | NULLABLE_POSITIVE_NUMERIC_KEYS:
         if value is None:
             return value
         if (not isinstance(value, (int, float)) or isinstance(value, bool)
                 or not math.isfinite(value) or value <= 0):
             raise ValueError(f"{name} must be null or a positive finite number")
+        return float(value)
 
     if name in {"ENCODER_ROAD_ANGLE_MIN_DEG", "ENCODER_ROAD_ANGLE_MAX_DEG"}:
         if value is None:
@@ -195,8 +273,8 @@ def _validate(name, value):
         raise ValueError(f"{name} must be boolean")
     if name in INT_KEYS and (not isinstance(value, int) or isinstance(value, bool)):
         raise ValueError(f"{name} must be an integer")
-    if name == "HOUGH_BLUR_KERNEL" and value % 2 == 0:
-        raise ValueError("HOUGH_BLUR_KERNEL must be an odd integer")
+    if name in {"HOUGH_BLUR_KERNEL", "BLSF_MEDIAN_KERNEL"} and value % 2 == 0:
+        raise ValueError(f"{name} must be an odd integer")
 
     if name in RANGES:
         low, high = RANGES[name]
@@ -209,6 +287,16 @@ def _validate(name, value):
         if (not isinstance(value, (int, float)) or isinstance(value, bool)
                 or not math.isfinite(value) or not 0.0 <= value <= 1.0):
             raise ValueError(f"{name} must be a finite number between 0 and 1")
+        return float(value)
+    if name.endswith("_WIDTH_FACTOR"):
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(value) or not 0.0 <= value <= 1.0):
+            raise ValueError(f"{name} must be a finite number between 0 and 1")
+        return float(value)
+    if name.startswith("BEV_SRC_"):
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(value) or not -5.0 <= value <= 5.0):
+            raise ValueError(f"{name} must be a finite number between -5 and 5")
         return float(value)
     if name in {"TL_CONFIRMATION_WINDOW","TL_CONFIRMATION_GREEN_REQUIRED"} and (not isinstance(value,int) or isinstance(value,bool)): raise ValueError(f"{name} must be an integer")
     if name in {"TL_RED_HSV_RANGES","TL_GREEN_HSV_RANGES"}:
@@ -244,6 +332,12 @@ def _validate(name, value):
 
     if name == "CITY_LANE_DETECTOR" and value not in ("default", "blsf-beta"):
         raise ValueError("CITY_LANE_DETECTOR must be one of: default, blsf-beta")
+
+    if name == "SIGN_DETECTOR_METHOD":
+        method = str(value).strip().lower() if isinstance(value, str) else ""
+        if method not in {"svm", "yolo"}:
+            raise ValueError("SIGN_DETECTOR_METHOD must be one of: svm, yolo")
+        return method
 
     return value
 
@@ -281,7 +375,8 @@ def _load_into(config_module, filename):
                 filename,
             )
             continue
-        validated[name] = _validate(name, value)
+        normalized = _validate(name, value)
+        validated[name] = normalized
 
     def effective(name, default=None):
         return validated[name] if name in validated else getattr(config_module, name, default)
@@ -329,16 +424,39 @@ def _load_into(config_module, filename):
         else:
             marker_name = "none"
 
+    # AprilTag IDs drive direction/STOP branching. Duplicated IDs make a
+    # physical tag ambiguous, so reject this configuration before mutation.
+    if bool(effective("WITH_APRILTAG", False)):
+        tag_ids = [
+            effective(name, getattr(config_module, name, None))
+            for name in ("TURN_RIGHT", "TURN_LEFT", "STRAIGHT", "STOP")
+        ]
+        if len(set(tag_ids)) != len(tag_ids):
+            raise ValueError("AprilTag route IDs (TURN_RIGHT, TURN_LEFT, STRAIGHT, STOP) must be unique")
+
     if effective("CROSSWALK_CANNY_LOW_THRESHOLD", 100) >= effective("CROSSWALK_CANNY_HIGH_THRESHOLD", 150):
         raise ValueError("CROSSWALK_CANNY_HIGH_THRESHOLD must be greater than CROSSWALK_CANNY_LOW_THRESHOLD")
 
     if effective("TL_CONFIRMATION_GREEN_REQUIRED", 8) > effective("TL_CONFIRMATION_WINDOW", 10):
         raise ValueError("TL_CONFIRMATION_GREEN_REQUIRED cannot exceed TL_CONFIRMATION_WINDOW")
 
+    servo_min = float(effective("MIN_SERVO_ANGLE", 55))
+    servo_max = float(effective("MAX_SERVO_ANGLE", 125))
+    servo_center = float(effective("SERVO_CENTER", 95))
+    if not servo_min < servo_max or not servo_min < servo_center < servo_max:
+        raise ValueError(
+            "SERVO_CENTER must be strictly between MIN_SERVO_ANGLE and MAX_SERVO_ANGLE"
+        )
+
     pid_min_dt = effective("PID_MIN_DT", 0.001)
     pid_max_dt = effective("PID_MAX_DT", 0.2)
     if pid_max_dt < pid_min_dt:
         raise ValueError("PID_MAX_DT must be greater than or equal to PID_MIN_DT")
+
+    confidence_slow = effective("CONFIDENCE_SLOW_THRESHOLD", 0.65)
+    confidence_stop = effective("CONFIDENCE_STOP_THRESHOLD", 0.30)
+    if not 0.0 <= confidence_stop < confidence_slow <= 1.0:
+        raise ValueError("confidence thresholds must satisfy 0 <= stop < slow <= 1")
 
     # Apply only after type/range/cross-field checks succeed.
     for name, value in validated.items():

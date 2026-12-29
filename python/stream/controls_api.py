@@ -18,13 +18,19 @@ class StreamControlsMixin:
         res = {}
         active_mode = str(getattr(self.config, "MODE", "mode")).lower()
         for k, default_v in ADVANCED_VARS.items():
+            if k == "CITY_CONTINUE_ON_LANE_LOSS":
+                continue
             if active_mode != "city" and k in CITY_ONLY_ADVANCED_VARS:
+                continue
+            if active_mode != "race" and k in RACE_ONLY_ADVANCED_VARS:
                 continue
             val = getattr(self.config, k, default_v)
             if k == "OUTPUT_LIMITS":
                 if not isinstance(val, (tuple, list)) or len(val) != 2:
                     val = default_v
                 res[k] = [float(val[0]), float(val[1])]
+            elif k in NULLABLE_NUMERIC_ADVANCED_VARS or k in NULLABLE_SIGNED_NUMERIC_ADVANCED_VARS:
+                res[k] = None if val is None else float(val)
             elif type(default_v) == bool: res[k] = bool(val)
             elif type(default_v) == int: res[k] = int(val)
             elif type(default_v) == float: res[k] = float(val)
@@ -68,18 +74,23 @@ class StreamControlsMixin:
 
     def load_ui_settings(self):
         fname = self.ui_filename()
+        default_quality = self._normalize_stream_jpeg_quality(
+            getattr(self.config, "STREAM_JPEG_QUALITY", 85)
+        )
         default_ui = {
             "colors": {"RL":"#ff7b7b", "LL":"#7bffb8", "CW":"#ffd27b", "BEV":"#d946ef", "ST":"#bf7bff", "OBJ":"#ff5757", "ML":"#38bdf8", "MR":"#f59e0b"},
             "visible": {"RL":True, "LL":True, "CW":True, "BEV":True, "ST":True, "OBJ":True, "ML":True, "MR":True},
             "opacity": {"RL":1.0, "LL":1.0, "CW":1.0, "BEV":0.8, "ST":1.0, "OBJ":1.0, "ML":1.0, "MR":1.0},
             "frame_overlay": {
-            "fps": True, "realfps": False, "status": True,
-            "applied_angle": True, "vision_angle": True, "servo_center": True,
-            "crosswalk": False, "sign": False, "last_tag": False,
-            "error": False, "lane_type": False, "speed": False,
-            "confidence": False, "obstacle": False,
+                "fps": True, "realfps": False, "status": True,
+                "applied_angle": True, "vision_angle": True, "servo_center": True,
+                "crosswalk": False, "sign": False, "last_tag": False,
+                "error": False, "lane_type": False, "speed": False,
+                "confidence": False, "obstacle": False,
                 "servo_guide": True, "candidate_labels": True,
-        }
+                "hide_reject_error": False,
+            },
+            "stream": {"jpeg_quality": default_quality},
         }
         if os.path.exists(fname):
             try:
@@ -91,6 +102,18 @@ class StreamControlsMixin:
                         "opacity": data.get("opacity", default_ui["opacity"]),
                         "frame_overlay": data.get("frame_overlay", default_ui["frame_overlay"]),
                     }
+                    stream_settings = data.get("stream", {})
+                    if not isinstance(stream_settings, dict):
+                        stream_settings = {}
+                    raw_quality = stream_settings.get("jpeg_quality", default_quality)
+                    try:
+                        numeric_quality = float(raw_quality)
+                        if isinstance(raw_quality, bool) or not numeric_quality.is_integer() or not 30 <= numeric_quality <= 100:
+                            raise ValueError("invalid saved JPEG quality")
+                        saved_quality = int(numeric_quality)
+                    except (TypeError, ValueError, OverflowError):
+                        saved_quality = default_quality
+                    ui["stream"] = {"jpeg_quality": saved_quality}
                     if not isinstance(ui["frame_overlay"], dict):
                         ui["frame_overlay"] = dict(default_ui["frame_overlay"])
                     else:
@@ -170,7 +193,6 @@ class StreamControlsMixin:
                 data = request.form.to_dict()
             if not isinstance(data, dict):
                 return jsonify(success=False, message="request body must be an object"), 400
-
             # Validate the entire request before changing any runtime value.
             updated = {}
             for var in VARIABLES:
@@ -256,6 +278,14 @@ class StreamControlsMixin:
                 success=False,
                 message="request body must be a JSON object",
             ), 400
+        if "CITY_CONTINUE_ON_LANE_LOSS" in data:
+            return jsonify(
+                success=False,
+                message=(
+                    "CITY_CONTINUE_ON_LANE_LOSS is deprecated. "
+                    "Lane-loss recovery is always time-bounded and this setting cannot be changed."
+                ),
+            ), 409
 
         capabilities = mode_capabilities(self.config)
         unsupported = []
@@ -306,6 +336,37 @@ class StreamControlsMixin:
                 unsupported=unsupported,
             ), 409
 
+        # Run-level transitions have a dedicated safety endpoint which also
+        # synchronizes the stop/resume command and runtime state. A generic
+        # configuration write must never manufacture its own STOP precondition.
+        current_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+        if "RUN_LVL" in data:
+            requested_run_level = str(data["RUN_LVL"]).strip().upper()
+            if requested_run_level not in {"MOVE", "STOP"}:
+                return jsonify(success=False, message="RUN_LVL must be MOVE or STOP"), 400
+            if requested_run_level != current_run_level:
+                return jsonify(
+                    success=False,
+                    message="Run-level transitions must use the explicit /api/safety stop/resume action.",
+                ), 409
+
+        # Normal motor PWM changes the active City/Race loop immediately.
+        # Apply a new speed only after the actual runtime has reached STOP.
+        if "SPEED" in data:
+            try:
+                requested_speed = float(data["SPEED"])
+                current_speed = float(getattr(self.config, "SPEED", 0))
+                speed_changed = not math.isclose(
+                    requested_speed, current_speed, rel_tol=0.0, abs_tol=1e-9
+                )
+            except (TypeError, ValueError, OverflowError):
+                speed_changed = True
+            if speed_changed and current_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="SPEED may only be changed while RUN_LVL=STOP. Stop the robot, apply the new speed, then resume explicitly.",
+                ), 409
+
         # These changes have dedicated, guarded workflows. Keep them out of
         # the generic settings endpoint so they cannot bypass the safety gates.
         if any(key in data for key in ("CAMERA_CALIBRATION_FILE", "APPLY_CAMERA_CALIBRATION")):
@@ -313,6 +374,76 @@ class StreamControlsMixin:
                 success=False,
                 message="Use the Camera Calibration Profile controls to validate and apply calibration files.",
             ), 409
+        reverse_braking_keys = {"REVERSE_BRAKING_ENABLED"}
+        if any(key in data for key in reverse_braking_keys):
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="REVERSE_BRAKING_ENABLED may only be changed while RUN_LVL=STOP.",
+                ), 409
+            if (
+                data.get(
+                    "REVERSE_BRAKING_ENABLED",
+                    getattr(self.config, "REVERSE_BRAKING_ENABLED", False),
+                )
+                and bool(getattr(self.config, "WITHOUT_ARDUINO", False))
+            ):
+                return jsonify(
+                    success=False,
+                    message="Reverse braking requires a physical Arduino.",
+                ), 409
+
+        lane_policy_tuning_keys = {
+            "LANE_FRAME_MAX_AGE", "LANE_LOSS_MAX_SECONDS",
+            "LANE_SINGLE_SPEED_FACTOR", "LANE_LOSS_SPEED_FACTOR",
+            "LANE_RECOVERY_SPEED_STEP", "LANE_RESUME_FULL_FRAMES",
+            "LANE_RESUME_SINGLE_FRAMES", "LANE_STARTUP_MIN_SPEED",
+        }
+        if any(key in data for key in lane_policy_tuning_keys):
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="Lane-policy tuning may only be changed while RUN_LVL=STOP.",
+                ), 409
+
+        if "SERVO_DIRECTION" in data and (
+            data["SERVO_DIRECTION"] != getattr(self.config, "SERVO_DIRECTION", ADVANCED_VARS["SERVO_DIRECTION"])
+        ):
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="SERVO_DIRECTION may only be changed while RUN_LVL=STOP.",
+                ), 409
+
+        lane_loss_recovery_keys = {
+            "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+            "LANE_LOSS_RECOVERY_PULSES",
+            "LANE_LOSS_RECOVERY_SPEED",
+            "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S",
+            "LANE_LOSS_RECOVERY_MAX_DURATION_S",
+        }
+        if any(key in data for key in lane_loss_recovery_keys):
+            target_run_level = str(getattr(self.config, "RUN_LVL", "MOVE")).upper()
+            if target_run_level != "STOP":
+                return jsonify(
+                    success=False,
+                    message="Lane-loss pulse recovery settings may only be changed while RUN_LVL=STOP.",
+                ), 409
+            if (
+                data.get(
+                    "LANE_LOSS_PULSE_RECOVERY_ENABLED",
+                    getattr(self.config, "LANE_LOSS_PULSE_RECOVERY_ENABLED", False),
+                )
+                and bool(getattr(self.config, "WITHOUT_ARDUINO", False))
+            ):
+                return jsonify(
+                    success=False,
+                    message="Lane-loss pulse recovery requires a physical Arduino with ODOM1 encoder telemetry.",
+                ), 409
+
         if (
             str(getattr(self.config, "RUN_LVL", "MOVE")).upper() == "STOP"
             and data.get("RUN_LVL", "STOP") != "STOP"
@@ -339,6 +470,15 @@ class StreamControlsMixin:
                     success=False,
                     message=f"SERVO_CENTER must be strictly between {minimum:g} and {maximum:g}",
                 ), 400
+            current_center = float(getattr(self.config, "SERVO_CENTER", 95))
+            if (
+                not math.isclose(center, current_center, rel_tol=0.0, abs_tol=1e-9)
+                and current_run_level != "STOP"
+            ):
+                return jsonify(
+                    success=False,
+                    message="SERVO_CENTER may only be changed while RUN_LVL=STOP. Stop the robot before changing steering calibration.",
+                ), 409
         # Validate through the same schema used by full-config imports before
         # mutating runtime state or writing a file. This also rejects unknown
         # keys, non-finite numbers, invalid pulse sequences and cross-field
@@ -368,8 +508,8 @@ class StreamControlsMixin:
 
     @_config_transaction
     def set_ui(self):
-        if not self._control_allowed():
-            return self._control_denied()
+        # Layer visibility, colours, opacity and telemetry text are dashboard
+        # presentation preferences. They do not alter robot or camera control.
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify(success=False, message="request body must be a JSON object"), 400

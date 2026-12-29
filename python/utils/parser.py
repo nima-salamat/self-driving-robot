@@ -74,6 +74,75 @@ def parse_args(argv=None):
         help="Run mode: city/race for hardware; carla/avis/avis-race for simulators (default: city).",
     )
 
+    middleware_group = parser.add_mutually_exclusive_group()
+    middleware_group.add_argument(
+        "--middleware",
+        dest="middleware_enabled",
+        action="store_true",
+        default=None,
+        help="Enable the process-local middleware for physical City/Race modes.",
+    )
+    middleware_group.add_argument(
+        "--no-middleware",
+        dest="middleware_enabled",
+        action="store_false",
+        default=None,
+        help="Use the legacy direct perception path in physical City/Race modes.",
+    )
+    parser.add_argument(
+        "--middleware-profile",
+        choices=("balanced", "low-latency", "diagnostic"),
+        default=None,
+        help="Middleware profile: balanced (default), experimental event-wakeup, or detailed diagnostics.",
+    )
+    parser.add_argument(
+        "--middleware-executor",
+        choices=("cooperative", "event-wakeup"),
+        default=None,
+        help="Dispatch wakeup strategy; event-wakeup keeps the cooperative single-threaded executor.",
+    )
+    parser.add_argument(
+        "--middleware-trace",
+        choices=("off", "summary", "detailed"),
+        default=None,
+        help="Bounded metadata-only pipeline tracing (default depends on profile).",
+    )
+    parser.add_argument(
+        "--middleware-trace-file",
+        default=None,
+        metavar="PATH",
+        help="Write the retained trace window as JSONL on shutdown; requires tracing.",
+    )
+    parser.add_argument(
+        "--middleware-max-frame-age-ms",
+        type=_positive_finite_fps,
+        default=None,
+        metavar="MS",
+        help="Reject lane frames/results older than this age (default: 250 ms).",
+    )
+    parser.add_argument(
+        "--middleware-request-timeout-ms",
+        type=_positive_finite_fps,
+        default=None,
+        metavar="MS",
+        help="Maximum wait for a lane result (default: 2000 ms).",
+    )
+    middleware_telemetry_group = parser.add_mutually_exclusive_group()
+    middleware_telemetry_group.add_argument(
+        "--middleware-telemetry",
+        dest="middleware_telemetry_enabled",
+        action="store_true",
+        default=None,
+        help="Publish read-only buffered Arduino telemetry in the middleware graph.",
+    )
+    middleware_telemetry_group.add_argument(
+        "--no-middleware-telemetry",
+        dest="middleware_telemetry_enabled",
+        action="store_false",
+        default=None,
+        help="Disable the optional read-only Arduino telemetry node.",
+    )
+
     parser.add_argument(
         "--target-fps",
         type=_positive_finite_fps,
@@ -144,18 +213,18 @@ def parse_args(argv=None):
     parser.add_argument("--encoder-road-wheel-angle-at-servo-max-deg", type=float, default=None, metavar="FLOAT",
                         help="Measured signed road-wheel angle at configured maximum servo command; overrides active mode config.")
 
-    parser.add_argument("--confidence-aware", action="store_true", default=False,
+    parser.add_argument("--confidence-aware", action="store_true", default=None,
                         help="Enable heuristic confidence-aware speed limiting.")
-    parser.add_argument("--confidence-slow-threshold", type=float, default=0.65, metavar="FLOAT",
+    parser.add_argument("--confidence-slow-threshold", type=float, default=None, metavar="FLOAT",
                         help="Confidence score below which speed is limited (default: 0.65).")
-    parser.add_argument("--confidence-stop-threshold", type=float, default=0.30, metavar="FLOAT",
+    parser.add_argument("--confidence-stop-threshold", type=float, default=None, metavar="FLOAT",
                         help="Confidence score at/below which speed is stopped (default: 0.30).")
 
-    parser.add_argument("--adaptive-obstacle-avoidance", action="store_true", default=False,
+    parser.add_argument("--adaptive-obstacle-avoidance", action="store_true", default=None,
                         help="Explicitly request host-adaptive obstacle handling (Race only).")
-    parser.add_argument("--obstacle-trigger-distance-cm", type=float, default=35.0, metavar="FLOAT",
+    parser.add_argument("--obstacle-trigger-distance-cm", type=float, default=None, metavar="FLOAT",
                         help="Begin obstacle assessment at this front range (default: 35 cm).")
-    parser.add_argument("--obstacle-stop-distance-cm", type=float, default=4.0, metavar="FLOAT",
+    parser.add_argument("--obstacle-stop-distance-cm", type=float, default=None, metavar="FLOAT",
                         help="Firmware emergency stop threshold (default: 4 cm; not a proven safe stopping distance).")
     parser.add_argument("--obstacle-lane-width-cm", type=float, default=None, metavar="FLOAT",
                         help="Measured traversable lane width in cm.")
@@ -168,7 +237,16 @@ def parse_args(argv=None):
         "--stream-host",
         default=None,
         help=("Address to bind the dashboard to (default: 127.0.0.1, local-only). "
-              "Non-loopback addresses require STREAM_USERNAME and STREAM_PASSWORD."),
+              "Non-loopback addresses require login credentials or --stream-insecure."),
+    )
+    parser.add_argument(
+        "--stream-insecure",
+        action="store_true",
+        default=False,
+        help=(
+            "Explicitly allow unauthenticated Stream access on a non-loopback bind. "
+            "Use only on a trusted, isolated LAN; HTTP is not encrypted."
+        ),
     )
 
     stream_control_group = parser.add_mutually_exclusive_group()
@@ -192,6 +270,67 @@ def parse_args(argv=None):
         action="store_true",
         default=None,
         help="Run without opening the Arduino serial connection; overrides the mode configuration.",
+    )
+
+    city_lane_safety_group = parser.add_mutually_exclusive_group()
+    city_lane_safety_group.add_argument(
+        "--city-lane-safety-stop",
+        dest="city_lane_safety_stop",
+        action="store_true",
+        default=None,
+        help=(
+            "City only: opt in to strict lane-loss SAFE_STOP, reduced-speed "
+            "single-boundary operation and confirmed automatic lane reacquisition."
+        ),
+    )
+    city_lane_safety_group.add_argument(
+        "--no-city-lane-safety-stop",
+        dest="city_lane_safety_stop",
+        action="store_false",
+        default=None,
+        help="City only: keep lane-loss STOP/automatic resume disabled (default).",
+    )
+
+    lane_loss_group = parser.add_mutually_exclusive_group()
+    lane_loss_group.add_argument(
+        "--city-continue-on-lane-loss",
+        dest="city_continue_on_lane_loss",
+        action="store_true",
+        default=None,
+        help=(
+            "City only: allow up to 1 second of temporary lane loss after a valid "
+            "lane has been acquired, using the last acknowledged steering angle "
+            "and reduced speed; also requires --city-lane-safety-stop."
+        ),
+    )
+    lane_loss_group.add_argument(
+        "--strict-lane-loss-stop",
+        dest="city_continue_on_lane_loss",
+        action="store_false",
+        default=None,
+        help="City only: disable bounded continuation while --city-lane-safety-stop remains enabled.",
+    )
+    parser.add_argument(
+        "--city-relaxed-perception-test",
+        dest="city_relaxed_perception_test",
+        action="store_true",
+        default=False,
+        help=(
+            "City bench-test profile: continue with the last acknowledged "
+            "steering angle at a low capped speed when lane geometry is missing "
+            "or a recoverable lane request times out. Fresh camera frames and "
+            "Arduino/firmware emergency interlocks remain mandatory."
+        ),
+    )
+
+    parser.add_argument(
+        "--upload-arduino",
+        action="store_true",
+        default=False,
+        help=(
+            "Before starting physical City/Race, compile and upload the repository "
+            "Mega2560 firmware, then verify the uploaded binary."
+        ),
     )
 
     parser.add_argument(
@@ -230,16 +369,62 @@ def parse_args(argv=None):
     )
 
     parser.add_argument(
+        "--camera-execution",
+        choices=("in-process", "process"),
+        default=None,
+        metavar="BACKEND",
+        help="Camera capture backend: in-process (default) or experimental process isolation.",
+    )
+    parser.add_argument(
+        "--sign-execution",
+        choices=("thread", "process"),
+        default=None,
+        metavar="BACKEND",
+        help="Traffic-sign inference backend: thread (default) or experimental process isolation.",
+    )
+    parser.add_argument(
         "--multiprocess-camera",
-        "--multiprocess",
         dest="multiprocess_camera",
         action="store_true",
         default=False,
+        help="Compatibility shortcut for --camera-execution process (camera only).",
+    )
+    parser.add_argument(
+        "--multiprocess",
+        dest="multiprocess",
+        action="store_true",
+        default=False,
+        help="Deprecated compatibility alias: enable both camera and sign process backends.",
+    )
+
+    parser.add_argument(
+        "--async-perception",
+        action="store_true",
+        default=False,
         help=(
-            "Experimental: isolate camera capture and traffic-sign inference in "
-            "separate processes. Camera frames use a shared-memory latest-frame "
-            "slot; sign inference replaces queued frames instead of building a "
-            "backlog. Disabled by default."
+            "Enable frame-scoped asyncio coordination for independent perception "
+            "requests in physical City/Race modes; does not enable multiprocessing."
+        ),
+    )
+    parser.add_argument(
+        "--process-pool",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable the full process-perception topology in City/Race: camera "
+            "capture and traffic-sign inference use dedicated processes, and "
+            "eligible AprilTag/traffic-light/object detectors use the auxiliary "
+            "process pool. Lane tracking and control stay in the main runtime."
+        ),
+    )
+    parser.add_argument(
+        "--process-pool-max-workers",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help=(
+            "Maximum auxiliary process-pool workers (1..64); auto-sized to "
+            "available CPU capacity by default and requires --process-pool."
         ),
     )
 
@@ -249,8 +434,9 @@ def parse_args(argv=None):
         default=None,
         metavar="N",
         help=(
-            "CPU thread budget for ONNX traffic-sign inference in multiprocessing "
-            "mode (default: 2); requires --multiprocess."
+            "CPU thread budget for ONNX traffic-sign inference in process mode "
+            "(default: 1); requires --sign-execution process, --multiprocess, "
+            "or --process-pool."
         ),
     )
 
@@ -317,9 +503,32 @@ def parse_args(argv=None):
                         metavar="CM", help="Brake when the nearest forward range is at or below this distance; 0 disables the range stop.")
 
     args = parser.parse_args(argv)
+
+    if args.multiprocess and (
+        args.camera_execution is not None
+        or args.sign_execution is not None
+        or args.multiprocess_camera
+    ):
+        parser.error("--multiprocess cannot be combined with individual execution-backend selectors")
+    if args.multiprocess_camera and args.camera_execution is not None:
+        parser.error("--multiprocess-camera cannot be combined with --camera-execution")
+    if args.process_pool_max_workers is not None:
+        if not args.process_pool:
+            parser.error("--process-pool-max-workers requires --process-pool")
+        if args.process_pool_max_workers > 64:
+            parser.error("--process-pool-max-workers must be between 1 and 64")
+    if args.process_pool and args.mode not in {"city", "race"}:
+        parser.error("--process-pool is currently supported only in physical City/Race modes")
+
+    # Preserve the old attribute for callers that used it as an umbrella flag.
+    if args.multiprocess:
+        args.multiprocess_camera = True
+
     # A dashboard access-mode flag is an explicit request to run the dashboard.
     # Without this implication, --stream-read-only alone silently disables the
     # server because --stream defaults to False.
     if args.stream_control is not None:
         args.stream = True
+    if args.stream_insecure and not args.stream:
+        parser.error("--stream-insecure requires --stream (or --stream-read-only/--stream-control)")
     return args

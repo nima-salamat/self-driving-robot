@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ if str(PYTHON_ROOT) not in sys.path:
 
 from stream import WebStreamer, publish_camera_frame_fallback, publish_debug_frame
 from calibration.asset_store import CALIBRATION_ASSET_RELATIVE_DIR
+from utils.runtime_metrics import RuntimeMetrics
 
 
 class StreamApiTests(unittest.TestCase):
@@ -85,6 +87,7 @@ class StreamApiTests(unittest.TestCase):
             partials / "_dialogs.html",
             partials / "_command_terminal.html",
             partials / "_workspace_overlays.html",
+            partials / "_settings_center.html",
         ]
         files.extend(sorted((partials / "panels").glob("*.html")))
         return "\n".join(path.read_text(encoding="utf-8") for path in files)
@@ -394,9 +397,12 @@ class StreamApiTests(unittest.TestCase):
             connected = True
             def __init__(self):
                 self.commands = []
+                self.faults = []
             def send_custom_command(self, command):
                 self.commands.append(command)
                 return True
+            def firmware_faults_snapshot(self):
+                return list(self.faults)
 
         connection = Connection()
         config.arduino_connection = connection
@@ -417,6 +423,51 @@ class StreamApiTests(unittest.TestCase):
         )
         resume = client.post("/api/arduino-command", json={"command": "motion enable"})
         self.assertEqual(resume.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+
+        # A STOP can leave motion_inhibited false in a partial teardown path,
+        # but the controller's explicit release-required latch still blocks raw motion.
+        config.robot_controller = types.SimpleNamespace(
+            motion_inhibited=False,
+            _motion_release_required=True,
+        )
+        required_release = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(required_release.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+
+        config.robot_controller = types.SimpleNamespace(
+            motion_inhibited=False,
+            _motion_release_required=False,
+            connection=connection,
+        )
+        connection.faults = ["host_watchdog", "control_progress"]
+        firmware_fault = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(firmware_fault.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+        connection.faults = []
+
+        # This lock must also work before the mode controller is constructed.
+        config.robot_controller = None
+        config.arduino_connection = connection
+        connection.faults = ["host_watchdog"]
+        early_runtime_fault = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(early_runtime_fault.status_code, 409)
+        self.assertEqual(connection.commands, ["stop\n"])
+        connection.faults = []
+
+        config.runtime_robot = types.SimpleNamespace(
+            _crosswalk_stop_pending=True
+        )
+        crosswalk = client.post(
+            "/api/arduino-command", json={"command": "motor 100"}
+        )
+        self.assertEqual(crosswalk.status_code, 409)
         self.assertEqual(connection.commands, ["stop\n"])
 
     def test_city_race_speed_settings_are_exposed_persisted_and_live(self):
@@ -441,6 +492,269 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(persisted["SPEED"], 184)
         self.assertEqual(persisted["HARDCODE_SPEED"], 205)
 
+    def test_sign_detector_thresholds_are_independent_live_and_persisted(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        client = WebStreamer(config).app.test_client()
+
+        defaults = client.get("/get_advanced").get_json()["advanced"]
+        self.assertEqual(defaults["YOLO_CONFIDENCE_THRESHOLD"], 0.2)
+        self.assertEqual(defaults["SVM_REJECTION_THRESHOLD"], 1.0)
+
+        response = client.post(
+            "/set_advanced",
+            json={
+                "YOLO_CONFIDENCE_THRESHOLD": 0.67,
+                "SVM_REJECTION_THRESHOLD": 0.75,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(config.YOLO_CONFIDENCE_THRESHOLD, 0.67)
+        self.assertEqual(config.SVM_REJECTION_THRESHOLD, 0.75)
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted["YOLO_CONFIDENCE_THRESHOLD"], 0.67)
+        self.assertEqual(persisted["SVM_REJECTION_THRESHOLD"], 0.75)
+
+        invalid_yolo = client.post(
+            "/set_advanced", json={"YOLO_CONFIDENCE_THRESHOLD": 1.01}
+        )
+        self.assertEqual(invalid_yolo.status_code, 400)
+        self.assertEqual(config.YOLO_CONFIDENCE_THRESHOLD, 0.67)
+        invalid_svm = client.post(
+            "/set_advanced", json={"SVM_REJECTION_THRESHOLD": 2.01}
+        )
+        self.assertEqual(invalid_svm.status_code, 400)
+        self.assertEqual(config.SVM_REJECTION_THRESHOLD, 0.75)
+
+        template = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_signs.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn('id="yolo_confidence_threshold"', template)
+        self.assertIn('id="svm_rejection_threshold"', template)
+        workbench = (
+            PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("payload.YOLO_CONFIDENCE_THRESHOLD", workbench)
+        self.assertIn("payload.SVM_REJECTION_THRESHOLD", workbench)
+
+    def test_lane_loss_pulse_recovery_settings_are_stopped_only_and_bounded(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.SPEED = 175
+        config.WITHOUT_ARDUINO = False
+        config.LANE_LOSS_PULSE_RECOVERY_ENABLED = False
+        config.LANE_LOSS_RECOVERY_PULSES = 20
+        config.LANE_LOSS_RECOVERY_SPEED = 80
+        config.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S = 3.0
+        config.LANE_LOSS_RECOVERY_MAX_DURATION_S = 30.0
+        client = WebStreamer(config).app.test_client()
+
+        settings = client.get("/get_advanced").get_json()["advanced"]
+        self.assertFalse(settings["LANE_LOSS_PULSE_RECOVERY_ENABLED"])
+        self.assertEqual(settings["LANE_LOSS_RECOVERY_PULSES"], 20)
+        self.assertEqual(settings["LANE_LOSS_RECOVERY_SPEED"], 80)
+
+        moving_edit = client.post(
+            "/set_advanced",
+            json={"LANE_LOSS_PULSE_RECOVERY_ENABLED": True},
+        )
+        self.assertEqual(moving_edit.status_code, 409)
+        self.assertFalse(config.LANE_LOSS_PULSE_RECOVERY_ENABLED)
+
+        config.RUN_LVL = "STOP"
+        accepted = client.post(
+            "/set_advanced",
+            json={
+                "LANE_LOSS_PULSE_RECOVERY_ENABLED": True,
+                "LANE_LOSS_RECOVERY_PULSES": 35,
+                "LANE_LOSS_RECOVERY_SPEED": 90,
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": 4.0,
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S": 25.0,
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.get_json())
+        self.assertTrue(config.LANE_LOSS_PULSE_RECOVERY_ENABLED)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_PULSES, 35)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_SPEED, 90)
+
+        too_fast = client.post(
+            "/set_advanced",
+            json={"LANE_LOSS_RECOVERY_SPEED": 176},
+        )
+        self.assertEqual(too_fast.status_code, 400)
+        self.assertIn("no greater than", too_fast.get_json()["message"])
+        self.assertEqual(config.LANE_LOSS_RECOVERY_SPEED, 90)
+
+        invalid_watchdogs = client.post(
+            "/set_advanced",
+            json={
+                "LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S": 10.0,
+                "LANE_LOSS_RECOVERY_MAX_DURATION_S": 5.0,
+            },
+        )
+        self.assertEqual(invalid_watchdogs.status_code, 400)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S, 4.0)
+        self.assertEqual(config.LANE_LOSS_RECOVERY_MAX_DURATION_S, 25.0)
+
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted["LANE_LOSS_PULSE_RECOVERY_ENABLED"])
+        self.assertEqual(persisted["LANE_LOSS_RECOVERY_PULSES"], 35)
+        self.assertEqual(persisted["LANE_LOSS_RECOVERY_SPEED"], 90)
+
+    def test_lane_policy_tuning_is_stopped_only_bounded_and_persisted(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.LANE_FRAME_MAX_AGE = 0.25
+        config.LANE_LOSS_MAX_SECONDS = 0.2
+        config.LANE_SINGLE_SPEED_FACTOR = 0.5
+        config.LANE_LOSS_SPEED_FACTOR = 0.25
+        config.LANE_RECOVERY_SPEED_STEP = 10
+        config.LANE_RESUME_FULL_FRAMES = 4
+        config.LANE_RESUME_SINGLE_FRAMES = 8
+        config.LANE_STARTUP_MIN_SPEED = 80
+        client = WebStreamer(config).app.test_client()
+
+        settings = client.get("/get_advanced").get_json()["advanced"]
+        self.assertEqual(settings["LANE_FRAME_MAX_AGE"], 0.25)
+        self.assertEqual(settings["LANE_RESUME_FULL_FRAMES"], 4)
+        self.assertEqual(settings["LANE_STARTUP_MIN_SPEED"], 80)
+
+        moving_edit = client.post(
+            "/set_advanced", json={"LANE_SINGLE_SPEED_FACTOR": 0.8}
+        )
+        self.assertEqual(moving_edit.status_code, 409)
+        self.assertEqual(config.LANE_SINGLE_SPEED_FACTOR, 0.5)
+
+        config.RUN_LVL = "STOP"
+        accepted = client.post(
+            "/set_advanced",
+            json={
+                "LANE_FRAME_MAX_AGE": 0.3,
+                "LANE_LOSS_MAX_SECONDS": 0.15,
+                "LANE_SINGLE_SPEED_FACTOR": 0.6,
+                "LANE_LOSS_SPEED_FACTOR": 0.2,
+                "LANE_RECOVERY_SPEED_STEP": 14,
+                "LANE_RESUME_FULL_FRAMES": 5,
+                "LANE_RESUME_SINGLE_FRAMES": 9,
+                "LANE_STARTUP_MIN_SPEED": 70,
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.get_json())
+        self.assertEqual(config.LANE_FRAME_MAX_AGE, 0.3)
+        self.assertEqual(config.LANE_RESUME_FULL_FRAMES, 5)
+        self.assertEqual(config.LANE_STARTUP_MIN_SPEED, 70)
+
+        invalid = client.post(
+            "/set_advanced",
+            json={"LANE_LOSS_SPEED_FACTOR": 1.1},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(config.LANE_LOSS_SPEED_FACTOR, 0.2)
+
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted["LANE_FRAME_MAX_AGE"], 0.3)
+        self.assertEqual(persisted["LANE_RESUME_FULL_FRAMES"], 5)
+        self.assertEqual(persisted["LANE_STARTUP_MIN_SPEED"], 70)
+
+    def test_servo_direction_is_stopped_only_and_updates_live_controller(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.SERVO_DIRECTION = "ltr"
+        controller = types.SimpleNamespace(servo_direction="ltr", pid=None)
+        config.robot_controller = controller
+        client = WebStreamer(config).app.test_client()
+
+        rejected = client.post("/set_advanced", json={"SERVO_DIRECTION": "rtl"})
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(config.SERVO_DIRECTION, "ltr")
+        self.assertEqual(controller.servo_direction, "ltr")
+
+        config.RUN_LVL = "STOP"
+        applied = client.post("/set_advanced", json={"SERVO_DIRECTION": "rtl"})
+        self.assertEqual(applied.status_code, 200, applied.get_json())
+        self.assertEqual(config.SERVO_DIRECTION, "rtl")
+        self.assertEqual(controller.servo_direction, "rtl")
+
+    def test_reverse_braking_is_mode_specific_stopped_only_and_synced(self):
+        config = self.make_config()
+        config.STREAM_ALLOW_CONTROL = True
+        config.RUN_LVL = "MOVE"
+        config.WITHOUT_ARDUINO = False
+        config.REVERSE_BRAKING_ENABLED = False
+
+        class FakeReverseBrakingController:
+            def __init__(self):
+                self.sync_calls = []
+
+            def sync_reverse_braking(self, force=False):
+                self.sync_calls.append((bool(config.REVERSE_BRAKING_ENABLED), force))
+                return True
+
+        config.robot_controller = FakeReverseBrakingController()
+        client = WebStreamer(config).app.test_client()
+        self.assertFalse(client.get("/get_advanced").get_json()["advanced"]["REVERSE_BRAKING_ENABLED"])
+
+        moving_edit = client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": True},
+        )
+        self.assertEqual(moving_edit.status_code, 409)
+        self.assertFalse(config.REVERSE_BRAKING_ENABLED)
+        self.assertEqual(config.robot_controller.sync_calls, [])
+
+        config.RUN_LVL = "STOP"
+        enabled = client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": True},
+        )
+        self.assertEqual(enabled.status_code, 200, enabled.get_json())
+        self.assertTrue(config.REVERSE_BRAKING_ENABLED)
+        self.assertEqual(config.robot_controller.sync_calls[-1], (True, True))
+
+        persisted_city = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted_city["REVERSE_BRAKING_ENABLED"])
+
+        disabled = client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": False},
+        )
+        self.assertEqual(disabled.status_code, 200, disabled.get_json())
+        self.assertFalse(config.REVERSE_BRAKING_ENABLED)
+        self.assertEqual(config.robot_controller.sync_calls[-1], (False, True))
+
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "STOP"
+        race.WITHOUT_ARDUINO = False
+        race.REVERSE_BRAKING_ENABLED = False
+        race.robot_controller = FakeReverseBrakingController()
+        race_client = WebStreamer(race).app.test_client()
+        self.assertFalse(
+            race_client.get("/get_advanced").get_json()["advanced"]["REVERSE_BRAKING_ENABLED"]
+        )
+        race_enabled = race_client.post(
+            "/set_advanced",
+            json={"REVERSE_BRAKING_ENABLED": True},
+        )
+        self.assertEqual(race_enabled.status_code, 200, race_enabled.get_json())
+        persisted_race = json.loads(
+            (Path(self._stream_test_directory.name) / "race.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted_race["REVERSE_BRAKING_ENABLED"])
+
     def test_lane_speed_change_requires_software_stop(self):
         config = self.make_config()
         config.STREAM_ALLOW_CONTROL = True
@@ -459,7 +773,10 @@ class StreamApiTests(unittest.TestCase):
     def test_stream_settings_search_indexes_and_opens_modal_controls(self):
         search_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_search.js").read_text(encoding="utf-8")
         maneuver_js = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_maneuver_dialogs.js").read_text(encoding="utf-8")
-        motion_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_motion.html").read_text(encoding="utf-8")
+        motion_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_settings_motion.html").read_text(encoding="utf-8")
+        safety_panel = (PYTHON_ROOT / "stream" / "templates" / "stream" / "partials" / "panels" / "_settings_safety.html").read_text(encoding="utf-8")
+        settings_center = (PYTHON_ROOT / "stream" / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        workbench = (PYTHON_ROOT / "stream" / "static" / "stream-workbench.js").read_text(encoding="utf-8")
 
         self.assertIn("ext_pid_settings_dialog", search_js)
         self.assertIn("openPidConfigDialog", search_js)
@@ -469,7 +786,120 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("HARDCODE_SPEED", maneuver_js)
         self.assertIn("pwm:maneuverHardcodeSpeed", maneuver_js)
         self.assertIn("ext_motion_speed", motion_panel)
+        self.assertIn('id="ext_reverse_braking_enabled"', safety_panel)
+        self.assertIn("ext_reverse_braking_enabled:", settings_center)
+        self.assertIn("safety-reverse-braking", workbench)
+        self.assertIn("REVERSE_BRAKING_ENABLED", workbench)
         self.assertIn("async function navigateToPaletteSetting(entry)", search_js)
+
+        lane_loss_panel = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_safety.html"
+        ).read_text(encoding="utf-8")
+        for control_id in (
+            "ext_lane_loss_recovery_enabled",
+            "ext_lane_loss_recovery_pulses",
+            "ext_lane_loss_recovery_speed",
+            "ext_lane_loss_recovery_no_progress",
+            "ext_lane_loss_recovery_max_duration",
+        ):
+            with self.subTest(control_id=control_id):
+                self.assertIn(f'id="{control_id}"', lane_loss_panel)
+                self.assertIn(f"{control_id}:", settings_center)
+        self.assertIn("safety-lane-loss", workbench)
+        self.assertIn("safety-lane-policy", workbench)
+        self.assertIn("RACE_FRONT_SENSOR_GUARD_ENABLED", workbench)
+        self.assertIn("LANE_LOSS_RECOVERY_PULSES", workbench)
+
+    def test_city_lane_loss_continuation_is_deprecated_hidden_and_rejected(self):
+        city = self.make_config()
+        city.STREAM_ALLOW_CONTROL = True
+        city.CITY_CONTINUE_ON_LANE_LOSS = True
+        city.CITY_FRONT_SENSOR_GUARD_ENABLED = False
+        city.CITY_LANE_SAFETY_STOP_ENABLED = False
+        city.CONFIDENCE_AWARE_ENABLED = False
+        city.RUN_LVL = "STOP"
+
+        class FakeFrontSensorController:
+            def __init__(self):
+                self.sync_calls = []
+
+            def sync_front_sensor_guard(self, force=False):
+                self.sync_calls.append(
+                    (bool(getattr(city, "CITY_FRONT_SENSOR_GUARD_ENABLED", True)), force)
+                )
+                return True
+
+        city.robot_controller = FakeFrontSensorController()
+        city_client = WebStreamer(city).app.test_client()
+
+        advanced = city_client.get("/get_advanced").get_json()["advanced"]
+        self.assertNotIn("CITY_CONTINUE_ON_LANE_LOSS", advanced)
+        self.assertFalse(advanced["CITY_FRONT_SENSOR_GUARD_ENABLED"])
+
+        rejected = city_client.post(
+            "/set_advanced",
+            json={"CITY_CONTINUE_ON_LANE_LOSS": True},
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.get_json())
+        self.assertTrue(city.CITY_CONTINUE_ON_LANE_LOSS)
+
+        sensor_changed = city_client.post(
+            "/set_advanced",
+            json={"CITY_FRONT_SENSOR_GUARD_ENABLED": True},
+        )
+        self.assertEqual(sensor_changed.status_code, 200, sensor_changed.get_json())
+        self.assertTrue(city.CITY_FRONT_SENSOR_GUARD_ENABLED)
+        self.assertTrue(sensor_changed.get_json()["advanced"]["CITY_FRONT_SENSOR_GUARD_ENABLED"])
+        self.assertEqual(city.robot_controller.sync_calls[-1], (True, True))
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "city.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(persisted["CITY_FRONT_SENSOR_GUARD_ENABLED"])
+
+        motion_panel = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_motion.html"
+        ).read_text(encoding="utf-8")
+        safety_panel = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "partials"
+            / "panels" / "_settings_safety.html"
+        ).read_text(encoding="utf-8")
+        settings_js = (
+            PYTHON_ROOT / "stream" / "templates" / "stream" / "js"
+            / "_settings_center.js"
+        ).read_text(encoding="utf-8")
+        workbench_js = (
+            PYTHON_ROOT / "stream" / "static" / "stream-workbench.js"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn('id="ext_city_continue_on_lane_loss"', motion_panel)
+        self.assertIn('id="ext_city_front_sensor_guard_enabled"', safety_panel)
+        self.assertIn('id="ext_city_lane_safety_stop_enabled"', safety_panel)
+        self.assertIn('id="ext_confidence_aware_enabled"', safety_panel)
+        self.assertIn("CITY_FRONT_SENSOR_GUARD_ENABLED", workbench_js)
+        self.assertNotIn("motion-lane-loss", settings_js)
+
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "STOP"
+        race.RACE_LANE_SAFETY_STOP_ENABLED = True
+        race.RACE_FRONT_SENSOR_GUARD_ENABLED = True
+        race.CONFIDENCE_AWARE_ENABLED = False
+        race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+        race_client = WebStreamer(race).app.test_client()
+        race_advanced = race_client.get("/get_advanced").get_json()["advanced"]
+        self.assertNotIn("CITY_CONTINUE_ON_LANE_LOSS", race_advanced)
+        self.assertNotIn("CITY_FRONT_SENSOR_GUARD_ENABLED", race_advanced)
+        self.assertTrue(race_advanced["RACE_LANE_SAFETY_STOP_ENABLED"])
+        self.assertTrue(race_advanced["RACE_FRONT_SENSOR_GUARD_ENABLED"])
+        self.assertIn("CONFIDENCE_AWARE_ENABLED", race_advanced)
+        self.assertIn("ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED", race_advanced)
+        rejected = race_client.post(
+            "/set_advanced",
+            json={"CITY_FRONT_SENSOR_GUARD_ENABLED": True},
+        )
+        self.assertEqual(rejected.status_code, 400)
 
     def test_remote_stream_bind_is_rejected_without_credentials(self):
         config = self.make_config()
@@ -922,7 +1352,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertNotIn("ROBOT SYSTEM", settings_html)
         self.assertNotIn("City and Race keep separate robot configuration.", settings_html)
         self.assertIn('placeholder="Search settings…"', settings_html)
-        for action_id in ("ext_crosswalk_hardcode_open", "ext_pid_settings_open", "stream_settings_apply_all", "stream_settings_done"):
+        for action_id in ("ext_crosswalk_hardcode_open", "ext_pid_settings_open", "stream_settings_apply_all", "stream_settings_home"):
             self.assertIn('id="' + action_id + '"', settings_html)
         self.assertIn("settings-center-header-action", settings_html)
         self.assertIn("settings-action-icon", settings_html)
@@ -937,13 +1367,28 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("movePaletteResultFocus(event,direction)", palette_js)
         self.assertIn("items[next].focus()", palette_js)
         self.assertIn("items[next].focus()", settings_js)
+        self.assertIn("function ensureSettingsFieldReset(control,label)", settings_js)
+        self.assertIn("function restoreSavedSettingsControl(control)", settings_js)
+        self.assertIn("settings-field-reset", settings_css)
+        self.assertIn("box-shadow:0 0 0 3px rgba(34,197,94,.17)", settings_css)
+        self.assertNotIn("scheduleSettingsScrollSync", settings_js)
+        self.assertNotIn("url.searchParams.set('scroll'", settings_js)
+        self.assertNotIn("route.scroll", settings_js)
+        watch_css = (stream_dir / "static" / "css" / "stream-watch.css").read_text(encoding="utf-8")
+        stream_ui = (stream_dir / "static" / "stream-ui.js").read_text(encoding="utf-8")
+        self.assertIn("(max-width: 300px) and (max-height: 560px)", watch_css)
+        self.assertIn("(max-width: 300px) and (max-height: 560px)", stream_ui)
+        self.assertNotIn("(max-width: 480px) and (max-height: 560px)", watch_css)
+        self.assertNotIn("(max-width: 480px) and (max-height: 560px)", stream_ui)
         self.assertIn("const terminalOpen=!!(window.isStreamCommandTerminalOpen&&window.isStreamCommandTerminalOpen())", extension)
         self.assertIn("if(quickFindOpen){", extension)
         self.assertIn("if(window.isStreamSettingsCenterOpen&&window.isStreamSettingsCenterOpen())", extension)
         self.assertIn("const terminalOpener=$('ext_open_terminal')", extension)
         self.assertIn('id="ext_open_palette"', menubar)
         self.assertIn('id="ext_open_terminal"', menubar)
-        self.assertIn('class="toolbar-icon" aria-hidden="true"><rect', menubar)
+        self.assertIn('{% from "stream/partials/_icons.html" import icon %}', menubar)
+        self.assertIn("{{ icon('terminal', 'toolbar-icon') }}", menubar)
+        self.assertIn("{{ icon('search', 'toolbar-icon') }}", menubar)
         self.assertIn(".terminal-launch-button", workspace_css)
         self.assertIn(".palette-command-result:focus-visible", workspace_css)
         self.assertIn(".palette-setting-result:focus-visible", workspace_css)
@@ -1088,14 +1533,26 @@ class StreamApiTests(unittest.TestCase):
         client = WebStreamer(config).app.test_client()
         response = client.post(
             "/set_ui",
-            json={"frame_overlay": {"fps": False, "status": True, "servo_center": True}},
+            json={"frame_overlay": {
+                "fps": False,
+                "status": True,
+                "servo_center": True,
+                "hide_reject_error": True,
+            }},
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertFalse(config.stream_ui_settings["frame_overlay"]["fps"])
         self.assertTrue(config.stream_ui_settings["frame_overlay"]["servo_center"])
+        self.assertTrue(config.stream_ui_settings["frame_overlay"]["hide_reject_error"])
         saved = json.loads((Path(self._stream_test_directory.name) / "city_ui.json").read_text(encoding="utf-8"))
         self.assertFalse(saved["frame_overlay"]["fps"])
         self.assertTrue(saved["frame_overlay"]["servo_center"])
+        self.assertTrue(saved["frame_overlay"]["hide_reject_error"])
+
+        template = self.read_stream_template_source()
+        extensions = self.read_stream_extension_modules()
+        self.assertIn('id="ext_overlay_hide_reject_error"', template)
+        self.assertIn("'hide_reject_error'", extensions)
 
     def test_settings_panel_has_visible_bounded_keyboard_resizer(self):
         stream_dir = PYTHON_ROOT / "stream"
@@ -2310,15 +2767,31 @@ class StreamApiTests(unittest.TestCase):
         self.assertEqual(second.headers["X-Stream-Frame-Sequence"], "2")
         self.assertIn("no-store", second.headers["Cache-Control"])
 
+    def test_video_feed_frame_records_jpeg_encode_duration(self):
+        config = self.make_config()
+        config.runtime_metrics = RuntimeMetrics()
+        response = WebStreamer(config).app.test_client().get(
+            "/video_feed_frame"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        timing = config.runtime_metrics.snapshot()["timing"]["stream_encode"]
+        self.assertEqual(timing["count"], 1)
+        self.assertGreaterEqual(timing["p95_ms"], 0.0)
+
     def test_missing_video_frame_is_retryable_and_not_cacheable(self):
         config = self.make_config()
         config.debug_frames_list = []
         config.stream_frame_seq = 0
+        request_started = time.monotonic()
         response = WebStreamer(config).app.test_client().get(
             "/video_feed_frame"
         )
 
         self.assertEqual(response.status_code, 204)
+        self.assertGreaterEqual(
+            config.stream_last_viewer_request_at, request_started
+        )
         self.assertIn("no-store", response.headers["Cache-Control"])
 
     def test_camera_fallback_publishes_a_preview_before_debug_overlay_exists(self):
@@ -2481,7 +2954,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("extSettingsTimer=setInterval", extensions)
         self.assertIn("if(extensionPollingEnabled){", extensions)
         # The polling button must never send a RUN_LVL/safety mutation.
-        stop_handler = core.split("Pause Dashboard Requests Logic", 1)[1].split(
+        stop_handler = core.split("function setDashboardRequestsActive", 1)[1].split(
             "Advanced API Sync", 1
         )[0]
         self.assertNotIn("/api/safety", stop_handler)
@@ -2553,8 +3026,8 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("workspacePythonLogs", core)
         self.assertIn("console_python').hidden=consoleTab!=='python'", core)
         self.assertIn('id="settings_drawer_backdrop"', template)
-        self.assertIn("left: max(4px, env(safe-area-inset-left, 0px))", css)
-        self.assertIn("Mobile polish: a true left-side settings drawer", css)
+        self.assertIn("right: max(4px, env(safe-area-inset-right, 0px))", css)
+        self.assertIn("Mobile polish: a true right-side settings drawer", css)
         extensions = self.read_stream_extension_modules()
         self.assertIn("['events','api','python'].forEach(renderWorkspaceEventLog)", extensions)
         self.assertIn("python_logs:workspacePythonLogs", extensions)
@@ -2626,6 +3099,65 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('aria-label="Open Event Console" aria-pressed="false"', toolbar)
         self.assertIn('id="frame_mode" class="small status-line" hidden></div>', template)
 
+    def test_project_uses_one_custom_tooltip_system(self):
+        stream_dir = PYTHON_ROOT / "stream"
+        tooltip_js = (stream_dir / "static" / "stream-tooltips.js").read_text(encoding="utf-8")
+        tooltip_css = (stream_dir / "static" / "css" / "stream-tooltips.css").read_text(encoding="utf-8")
+        manifest = (stream_dir / "static" / "stream.css").read_text(encoding="utf-8")
+        scripts = (stream_dir / "templates" / "stream" / "partials" / "_scripts.html").read_text(encoding="utf-8")
+        simulator = (stream_dir / "templates" / "simulator_editor.html").read_text(encoding="utf-8")
+        runtime_panels = (stream_dir / "templates" / "stream" / "js" / "_runtime_panels.js").read_text(encoding="utf-8")
+        workspace_shortcuts = (stream_dir / "templates" / "stream" / "js" / "_workspace_shortcuts.js").read_text(encoding="utf-8")
+        design_system = (stream_dir / "static" / "css" / "stream-design-system.css").read_text(encoding="utf-8")
+
+        self.assertIn('css/stream-tooltips.css', manifest)
+        self.assertIn("filename='stream-tooltips.js'", scripts)
+        self.assertIn("filename='stream-tooltips.js'", simulator)
+        for behavior in ("MutationObserver", "pointerover", "pointerout", "focusin", "aria-describedby", "aria-description", "pendingTrigger", "keyboardFocusedTrigger", "document.documentElement.appendChild(portal)", "offsetWidth"):
+            self.assertIn(behavior, tooltip_js)
+        self.assertIn("stream-global-tooltip", tooltip_css)
+        self.assertIn("linear-gradient", tooltip_css)
+        self.assertIn("tooltip.dataset.streamTooltip=text", runtime_panels)
+        self.assertIn("removeAttribute('title')", runtime_panels)
+        self.assertIn("stream_global_tooltip", tooltip_js)
+        self.assertNotIn("installRunLevelStatusPortal", workspace_shortcuts)
+        self.assertNotIn("safety-status-portal", workspace_shortcuts + design_system)
+        self.assertIn("safety-state-tooltip::after", design_system)
+
+
+    def test_settings_center_deep_link_mobile_navigation_and_dirty_category_state(self):
+        stream_dir = PYTHON_ROOT / "stream"
+        settings_html = (stream_dir / "templates" / "stream" / "partials" / "_settings_center.html").read_text(encoding="utf-8")
+        settings_js = (stream_dir / "templates" / "stream" / "js" / "_settings_center.js").read_text(encoding="utf-8")
+        settings_css = (stream_dir / "static" / "css" / "stream-settings.css").read_text(encoding="utf-8")
+        auth_js = (stream_dir / "static" / "stream-auth.js").read_text(encoding="utf-8")
+        auth_api = (stream_dir / "auth_api.py").read_text(encoding="utf-8")
+
+        self.assertIn('id="stream_settings_menu_toggle"', settings_html)
+        self.assertIn('id="stream_settings_sidebar_backdrop"', settings_html)
+        self.assertIn('id="stream_settings_search_toggle"', settings_html)
+        self.assertIn('id="stream_settings_search_panel"', settings_html)
+        self.assertIn('id="stream_settings_home"', settings_html)
+        self.assertNotIn('id="stream_settings_done"', settings_html)
+        self.assertIn('data-settings-dirty="tracking"', settings_html)
+        self.assertIn("CATEGORY_ROUTE_SLUGS", settings_js)
+        self.assertIn("line-tracking", settings_js)
+        self.assertIn("aliases[slug]||aliases[normalize(slug)]", settings_js)
+        self.assertIn("'pid-tuning','pid tuning'", settings_js)
+        self.assertIn("open-dialogs", settings_js)
+        self.assertIn("scrollTop", settings_js)
+        self.assertIn("syncStreamSettingsDialogUrl", settings_js)
+        self.assertIn("CATEGORY_GROUPS", settings_js)
+        self.assertIn("motion:['motion-speed','motion-hardcode','motion-servo','pid','maneuver']", settings_js)
+        self.assertIn("control.id==='stream_settings_search'", settings_js)
+        self.assertIn("inTrackedDialog", settings_js)
+        self.assertIn(".settings-center.is-mobile-nav-open .settings-center-sidebar", settings_css)
+        self.assertIn("flex-direction:column!important", settings_css)
+        self.assertIn("height:56px!important", settings_css)
+        self.assertIn("translateX(-105%)", settings_css)
+        self.assertIn("background:transparent!important", settings_css)
+        self.assertIn("encodeURIComponent(currentTarget)", auth_js)
+        self.assertIn("_safe_login_next", auth_api)
 
     def test_header_controls_stay_left_while_panel_toggle_is_pinned_right(self):
         stream_dir = PYTHON_ROOT / "stream"
@@ -2652,6 +3184,175 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("border-left: 1px solid #344457", css)
         self.assertIn("@media (max-width: 720px)", css)
         self.assertIn("flex: 1 1 0 !important;", css)
+
+
+    def test_race_safety_settings_are_stopped_mode_scoped_and_firmware_synced(self):
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "STOP"
+        race.RACE_LANE_SAFETY_STOP_ENABLED = True
+        race.RACE_FRONT_SENSOR_GUARD_ENABLED = True
+        race.CONFIDENCE_AWARE_ENABLED = False
+        race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+
+        class FakeRaceController:
+            def __init__(self):
+                self.calls = []
+
+            def sync_front_sensor_guard(self, force=False):
+                self.calls.append((race.RACE_FRONT_SENSOR_GUARD_ENABLED, force))
+                return True
+
+        race.robot_controller = FakeRaceController()
+        client = WebStreamer(race).app.test_client()
+        updated = client.post("/set_advanced", json={
+            "RACE_LANE_SAFETY_STOP_ENABLED": False,
+            "RACE_FRONT_SENSOR_GUARD_ENABLED": False,
+        })
+        self.assertEqual(updated.status_code, 200, updated.get_json())
+        self.assertFalse(race.RACE_LANE_SAFETY_STOP_ENABLED)
+        self.assertFalse(race.RACE_FRONT_SENSOR_GUARD_ENABLED)
+        self.assertEqual(race.robot_controller.calls[-1], (False, True))
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "race.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(persisted["RACE_LANE_SAFETY_STOP_ENABLED"])
+        self.assertFalse(persisted["RACE_FRONT_SENSOR_GUARD_ENABLED"])
+
+    def test_confidence_and_adaptive_settings_are_saved_with_measured_geometry(self):
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "MOVE"
+        race.WITHOUT_ARDUINO = False
+        race.CONFIDENCE_AWARE_ENABLED = False
+        race.CONFIDENCE_SLOW_THRESHOLD = 0.65
+        race.CONFIDENCE_STOP_THRESHOLD = 0.30
+        race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+        race.OBSTACLE_TRIGGER_DISTANCE_CM = 35.0
+        race.OBSTACLE_STOP_DISTANCE_CM = 4.0
+        race.OBSTACLE_LANE_WIDTH_CM = None
+        race.OBSTACLE_ROBOT_WIDTH_CM = None
+        race.OBSTACLE_CLEARANCE_CM = None
+        race.ENCODER_PULSE_DISTANCE_CM = 0.42
+        race.ENCODER_WHEELBASE_CM = 24.0
+        race.ENCODER_ROAD_ANGLE_MIN_DEG = -18.0
+        race.ENCODER_ROAD_ANGLE_MAX_DEG = 18.0
+        race.MIN_SERVO_ANGLE = 55.0
+        race.MAX_SERVO_ANGLE = 125.0
+        race.SERVO_CENTER = 95.0
+        race.LANE_LOSS_PULSE_RECOVERY_ENABLED = False
+        client = WebStreamer(race).app.test_client()
+
+        settings = client.get("/get_advanced").get_json()["advanced"]
+        self.assertIsNone(settings["OBSTACLE_LANE_WIDTH_CM"])
+        self.assertEqual(settings["CONFIDENCE_SLOW_THRESHOLD"], 0.65)
+
+        moving = client.post(
+            "/set_advanced",
+            json={"CONFIDENCE_SLOW_THRESHOLD": 0.75},
+        )
+        self.assertEqual(moving.status_code, 400, moving.get_json())
+        self.assertEqual(race.CONFIDENCE_SLOW_THRESHOLD, 0.65)
+
+        race.RUN_LVL = "STOP"
+        tuned = client.post(
+            "/set_advanced",
+            json={
+                "CONFIDENCE_AWARE_ENABLED": True,
+                "CONFIDENCE_SLOW_THRESHOLD": 0.78,
+                "CONFIDENCE_STOP_THRESHOLD": 0.24,
+                "OBSTACLE_TRIGGER_DISTANCE_CM": 45.0,
+                "OBSTACLE_STOP_DISTANCE_CM": 6.0,
+                "OBSTACLE_LANE_WIDTH_CM": 60.0,
+                "OBSTACLE_ROBOT_WIDTH_CM": 28.0,
+                "OBSTACLE_CLEARANCE_CM": 6.0,
+                "ENCODER_PULSE_DISTANCE_CM": 0.43,
+                "ENCODER_WHEELBASE_CM": 25.0,
+                "ENCODER_ROAD_ANGLE_MIN_DEG": -19.0,
+                "ENCODER_ROAD_ANGLE_MAX_DEG": 19.0,
+            },
+        )
+        self.assertEqual(tuned.status_code, 200, tuned.get_json())
+        self.assertTrue(race.CONFIDENCE_AWARE_ENABLED)
+        self.assertEqual(race.CONFIDENCE_SLOW_THRESHOLD, 0.78)
+        self.assertEqual(race.CONFIDENCE_STOP_THRESHOLD, 0.24)
+        self.assertEqual(race.OBSTACLE_LANE_WIDTH_CM, 60.0)
+
+        bad_geometry = client.post(
+            "/set_advanced",
+            json={
+                "ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED": True,
+                "OBSTACLE_LANE_WIDTH_CM": None,
+            },
+        )
+        self.assertEqual(bad_geometry.status_code, 400, bad_geometry.get_json())
+        self.assertIn("measured lane width", bad_geometry.get_json()["message"])
+        self.assertFalse(race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+
+        enabled = client.post(
+            "/set_advanced",
+            json={"ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED": True},
+        )
+        self.assertEqual(enabled.status_code, 200, enabled.get_json())
+        self.assertTrue(race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
+        persisted = json.loads(
+            (Path(self._stream_test_directory.name) / "race.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted["CONFIDENCE_SLOW_THRESHOLD"], 0.78)
+        self.assertEqual(persisted["OBSTACLE_TRIGGER_DISTANCE_CM"], 45.0)
+        self.assertEqual(persisted["OBSTACLE_LANE_WIDTH_CM"], 60.0)
+        self.assertEqual(persisted["ENCODER_PULSE_DISTANCE_CM"], 0.43)
+        self.assertEqual(persisted["ENCODER_WHEELBASE_CM"], 25.0)
+        self.assertEqual(persisted["ENCODER_ROAD_ANGLE_MIN_DEG"], -19.0)
+        self.assertEqual(persisted["ENCODER_ROAD_ANGLE_MAX_DEG"], 19.0)
+        self.assertTrue(persisted["ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED"])
+
+    def test_settings_panel_contains_advanced_confidence_and_obstacle_tuning(self):
+        template = self.read_stream_template_source()
+        for control_id in (
+            "ext_confidence_slow_threshold",
+            "ext_confidence_stop_threshold",
+            "ext_adaptive_trigger_distance",
+            "ext_adaptive_stop_distance",
+            "ext_adaptive_lane_width",
+            "ext_adaptive_robot_width",
+            "ext_adaptive_clearance", "ext_adaptive_pulse_distance",
+            "ext_adaptive_wheelbase", "ext_adaptive_road_angle_min",
+            "ext_adaptive_road_angle_max",
+        ):
+            with self.subTest(control_id=control_id):
+                self.assertIn(f'id="{control_id}"', template)
+
+    def test_safety_settings_cannot_be_changed_while_moving(self):
+        city = self.make_config()
+        city.STREAM_ALLOW_CONTROL = True
+        city.RUN_LVL = "MOVE"
+        city.CITY_LANE_SAFETY_STOP_ENABLED = False
+        client = WebStreamer(city).app.test_client()
+        response = client.post("/set_advanced", json={"CITY_LANE_SAFETY_STOP_ENABLED": True})
+        self.assertEqual(response.status_code, 400, response.get_json())
+        self.assertIn("RUN_LVL=STOP", response.get_json()["message"])
+        self.assertFalse(city.CITY_LANE_SAFETY_STOP_ENABLED)
+
+    def test_race_adaptive_obstacle_requires_physical_arduino(self):
+        race = self.make_config()
+        race.MODE = "race"
+        race.STREAM_ALLOW_CONTROL = True
+        race.RUN_LVL = "STOP"
+        race.WITHOUT_ARDUINO = True
+        race.RACE_LANE_SAFETY_STOP_ENABLED = True
+        race.RACE_FRONT_SENSOR_GUARD_ENABLED = True
+        race.CONFIDENCE_AWARE_ENABLED = False
+        race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+        client = WebStreamer(race).app.test_client()
+        response = client.post(
+            "/set_advanced", json={"ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED": True}
+        )
+        self.assertEqual(response.status_code, 400, response.get_json())
+        self.assertIn("physical Arduino", response.get_json()["message"])
+        self.assertFalse(race.ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED)
 
 if __name__ == "__main__":
     unittest.main()

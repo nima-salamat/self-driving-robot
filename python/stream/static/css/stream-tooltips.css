@@ -1,0 +1,108 @@
+/* Shared custom tooltips for the Stream dashboard and simulator workbench. */
+.stream-global-tooltip[hidden] {
+  display: none !important;
+}
+
+.stream-global-tooltip {
+  position: fixed !important;
+  z-index: 2147483000 !important;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow: visible;
+  padding: 9px 12px;
+  border: 1px solid #47708b;
+  border-radius: 11px;
+  color: #e8f4fb;
+  background: linear-gradient(155deg, #1a3043, #0d1925 82%);
+  box-shadow: 0 16px 42px rgba(0,0,0,.68), 0 0 0 1px rgba(114,174,205,.08);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  font: 11px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: .01em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(3px) scale(.985);
+  transition: opacity 130ms ease, transform 150ms ease, visibility 130ms ease;
+}
+
+.stream-global-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+}
+
+.stream-global-tooltip::after {
+  content: "";
+  position: absolute;
+  left: var(--stream-tooltip-arrow-x, 50%);
+  width: 8px;
+  height: 8px;
+  border: 1px solid #47708b;
+  background: #14283a;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.stream-global-tooltip[data-placement="top"]::after {
+  bottom: -5px;
+  border-top: 0;
+  border-left: 0;
+}
+
+.stream-global-tooltip[data-placement="bottom"]::after {
+  top: -5px;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.stream-tooltip-mark {
+  display: block;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #72d8e8;
+  box-shadow: 0 0 0 3px rgba(114,216,232,.12), 0 0 12px rgba(114,216,232,.24);
+}
+
+.stream-tooltip-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(42dvh, 210px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.stream-tooltip-text::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.left-toolbar .tool-tip {
+  display: none !important;
+}
+
+@media (max-width: 720px) {
+  .stream-global-tooltip {
+    max-width: min(320px, calc(100vw - 16px));
+    padding: 8px 10px;
+    font-size: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-global-tooltip {
+    transition: none !important;
+  }
+}

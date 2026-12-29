@@ -15,17 +15,42 @@ class FakeSerial:
     def __init__(self, *args, **kwargs):
         self.is_open = True
         self.writes = []
+        self._read_buffer = bytearray()
         self.in_waiting = 0
 
     def write(self, data):
         self.writes.append(data)
+        if data.endswith(b"\n"):
+            command = data.decode("ascii").strip()
+            if command.startswith("@"):
+                command_id, body = command.split(maxsplit=1)
+                status = {
+                    "stop": "STOPPED",
+                    "control lease enable": "CONTROL_LEASE_ENABLED",
+                }.get(body)
+                if status:
+                    self._read_buffer.extend(
+                        f"ACK {command_id[1:]} {status}\n".encode("ascii")
+                    )
+                    self.in_waiting = len(self._read_buffer)
         return len(data)
 
     def flush(self):
         return None
 
+    def readline(self):
+        if not self._read_buffer:
+            return b""
+        data = bytes(self._read_buffer)
+        self._read_buffer.clear()
+        self.in_waiting = 0
+        return data
+
     def read(self, size):
-        return b""
+        data = bytes(self._read_buffer[:size])
+        del self._read_buffer[:size]
+        self.in_waiting = len(self._read_buffer)
+        return data
 
     def close(self):
         self.is_open = False
@@ -41,15 +66,17 @@ class SerialAdversarialTests(unittest.TestCase):
                 self.assertEqual(connection.state, ArduinoConnection.RECONNECTING)
                 self.assertFalse(connection.connected)
 
+                connection._consume_bytes(b"FW ROBOT_MCU protocol=2 boot\n")
                 self.assertTrue(connection._establish_safe_state())
                 self.assertEqual(
                     fake.writes,
-                    [b"stop\n", b"servo 95\n"],
+                    [b"@1 stop\n", b"@2 control lease enable\n"],
                 )
                 self.assertFalse(connection.connected)
 
                 connection._set_state(ArduinoConnection.CONNECTED)
                 self.assertTrue(connection.connected)
+                self.assertTrue(connection.last_stop_acknowledged)
             finally:
                 connection.close()
 
@@ -119,13 +146,24 @@ class SerialGenerationAdversarialTests(unittest.TestCase):
 
 class FakeControllerConnection:
     def __init__(self, *args, **kwargs):
-        self.connected = True
+        self.enabled = bool(kwargs.get("enabled", True))
+        self.connected = self.enabled
         self.closed = False
         self.result = True
+        self.last_stop_acknowledged = True
         self.commands = []
         self.confirmed_commands = []
         self.automatic_commands_enabled = kwargs.get("automatic_commands_enabled", True)
         self.safety_commands = []
+        self.front_sensor_guard_enabled = None
+
+    def configure_front_sensor_guard(self, enabled):
+        self.front_sensor_guard_enabled = bool(enabled)
+        return bool(self.result)
+
+    def configure_reverse_braking(self, enabled):
+        self.reverse_braking_enabled = bool(enabled)
+        return bool(self.result)
 
     def set_print_telemetry(self, enabled):
         self.print_telemetry = enabled
@@ -270,6 +308,61 @@ class ControllerAdversarialTests(unittest.TestCase):
             )
             self.assertEqual(controller.connection.commands, [])
 
+    def test_without_arduino_uses_virtual_actuators_without_serial_writes(self):
+        from controller import controller as controller_module
+
+        with patch.object(
+            controller_module, "ArduinoConnection", FakeControllerConnection
+        ):
+            config = make_controller_config("city")
+            config.WITHOUT_ARDUINO = True
+            controller = controller_module.RobotController(config=config)
+
+            self.assertTrue(controller.without_arduino)
+            self.assertFalse(controller.connection.enabled)
+            self.assertFalse(controller.connection.connected)
+            self.assertTrue(controller.release_motion())
+
+            self.assertTrue(controller.set_angle(105))
+            self.assertEqual(controller.last_angle, 105)
+            self.assertTrue(controller.set_pwm(80))
+            self.assertEqual(controller.current_pwm, 80)
+
+            self.assertTrue(controller.stop(reason="virtual_test_stop"))
+            self.assertEqual(controller.current_pwm, 0)
+            self.assertTrue(controller.last_command["simulated"])
+            self.assertEqual(controller.last_command["execution_mode"], "virtual")
+            self.assertIsNone(controller.last_command["firmware_acknowledged"])
+
+            # No Servo, PWM, STOP or other command reaches the disabled
+            # ArduinoConnection in --without-arduino mode.
+            self.assertEqual(controller.connection.commands, [])
+            self.assertEqual(controller.connection.confirmed_commands, [])
+
+    def test_without_arduino_does_not_bypass_motion_freshness_validation(self):
+        from controller import controller as controller_module
+
+        with patch.object(
+            controller_module, "ArduinoConnection", FakeControllerConnection
+        ):
+            config = make_controller_config("city")
+            config.WITHOUT_ARDUINO = True
+            controller = controller_module.RobotController(config=config)
+            self.assertTrue(controller.release_motion())
+            controller.set_motion_safety_context({
+                "timestamp_ns": 1,
+                "sequence": 1,
+                "source_node": "/perception/lane",
+                "source_epoch": "stale-frame",
+            })
+
+            self.assertFalse(controller.set_angle(105))
+            self.assertEqual(
+                controller.last_command["blocked_reason"], "source_stale"
+            )
+            self.assertEqual(controller.connection.commands, [])
+            self.assertEqual(controller.connection.confirmed_commands, [])
+
     def test_failed_commands_do_not_poison_actuator_cache(self):
         from controller import controller as controller_module
 
@@ -280,28 +373,43 @@ class ControllerAdversarialTests(unittest.TestCase):
 
             self.assertFalse(controller.set_angle(110))
             self.assertIsNone(controller.last_angle)
-            self.assertFalse(controller.motor(150))
-            self.assertEqual(controller.current_speed, 0)
+            self.assertFalse(controller.set_pwm(150))
+            self.assertEqual(controller.current_pwm, 0)
 
-    def test_unchanged_motor_speed_is_retried_after_refresh_interval(self):
+    def test_unchanged_pwm_is_sent_on_every_control_iteration(self):
         from controller import controller as controller_module
 
         with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
             config = make_controller_config()
+            config.MOTOR_COMMAND_REFRESH_INTERVAL = 0.0
             controller = controller_module.RobotController(config=config)
+            controller._motion_release_required = False
 
-            self.assertTrue(controller.motor(220))
-            self.assertEqual(controller.connection.commands.count("motor 220\n"), 1)
+            for expected_count in (1, 2, 3):
+                self.assertTrue(controller.set_pwm(220))
+                self.assertEqual(
+                    controller.connection.commands.count("pwm 220\n"),
+                    expected_count,
+                )
 
-            # Fast control-loop iterations can reuse the cached setpoint.
-            self.assertTrue(controller.motor(220))
-            self.assertEqual(controller.connection.commands.count("motor 220\n"), 1)
+    def test_missing_lane_without_prior_angle_establishes_servo_center(self):
+        from controller import controller as controller_module
 
-            # If the MCU discarded an earlier command during pulse motion, the
-            # same setpoint is sent again after the bounded refresh interval.
-            controller._last_motor_command_at -= 0.11
-            self.assertTrue(controller.motor(220))
-            self.assertEqual(controller.connection.commands.count("motor 220\n"), 2)
+        with patch.object(controller_module, "ArduinoConnection", FakeControllerConnection):
+            controller = controller_module.RobotController(config=make_controller_config())
+            controller._motion_release_required = False
+
+            self.assertTrue(controller.set_angle_by_error(999, "none"))
+            self.assertEqual(controller.last_angle, 95)
+            self.assertEqual(controller.current_angle, 95)
+            self.assertIn("servo 95\n", controller.connection.commands)
+
+            self.assertTrue(controller.set_angle_by_error(999, "none"))
+            self.assertEqual(
+                controller.connection.commands.count("servo 95\n"),
+                1,
+            )
+            self.assertNotIn("stop\n", controller.connection.commands)
 
     def test_missing_lane_holds_last_angle_without_sending_stop(self):
         from controller import controller as controller_module
@@ -325,17 +433,25 @@ class ControllerAdversarialTests(unittest.TestCase):
             config = make_controller_config()
             controller = controller_module.RobotController(config=config)
             controller.last_angle = 110
-            controller.current_speed = 150
+            controller.current_pwm = 150
 
             controller.connection.connected = False
             controller._sync_connection_state()
             self.assertIsNone(controller.last_angle)
-            self.assertEqual(controller.current_speed, 0)
+            self.assertEqual(controller.current_pwm, 0)
 
             controller.connection.connected = True
             controller.connection.commands.clear()
             controller.connection.result = True
+            self.assertFalse(controller.set_angle(110))
+            self.assertFalse(controller.release_motion())
+            self.assertTrue(
+                controller.set_motion_inhibited(
+                    False, reason="test_reconnect_confirmed"
+                )
+            )
             self.assertTrue(controller.set_angle(110))
+            self.assertIn("motion enable\n", controller.connection.commands)
             self.assertIn("servo 110\n", controller.connection.commands)
 
     def test_controllers_do_not_leak_configuration_between_modes(self):
@@ -367,7 +483,7 @@ class ControllerAdversarialTests(unittest.TestCase):
             controller = controller_module.RobotController(make_controller_config())
             controller.set_motion_inhibited(True, reason="traffic_stop")
 
-            self.assertFalse(controller.motor(200))
+            self.assertFalse(controller.set_pwm(200))
             self.assertFalse(controller.servo(110))
             self.assertFalse(controller.set_angle(110))
             self.assertFalse(controller.set_angle_by_error(20, "both"))
@@ -392,7 +508,7 @@ class ControllerAdversarialTests(unittest.TestCase):
                 controller.set_motion_inhibited(False, reason="traffic_sign_cleared")
             )
             self.assertTrue(controller.motion_inhibited)
-            self.assertFalse(controller.motor(120))
+            self.assertFalse(controller.set_pwm(120))
 
             controller.connection.result = True
             self.assertTrue(
@@ -403,8 +519,8 @@ class ControllerAdversarialTests(unittest.TestCase):
                 controller.connection.commands,
                 ["motion enable\n", "motion enable\n"],
             )
-            self.assertTrue(controller.motor(120))
-            self.assertEqual(controller.connection.commands[-1], "motor 120\n")
+            self.assertTrue(controller.set_pwm(120))
+            self.assertEqual(controller.connection.commands[-1], "pwm 120\n")
 
 
 class SignFreshnessAdversarialTests(unittest.TestCase):

@@ -1,3 +1,114 @@
+let lastFirmwareMotionRefreshAt=0;
+let firmwareMotionRefreshInFlight=false;
+let lastMiddlewareGraphRefreshAt=0;
+let middlewareGraphRefreshInFlight=false;
+let latestRuntimeHealthPayload=null;
+let latestMiddlewareGraph=null;
+
+function setRobotMotionStatus(message){
+  const text=String(message||'Robot motion status unavailable');
+  const state=$('ext_safety_state');
+  if(state&&state.textContent!==text)state.textContent=text;
+  const tooltip=$('ext_safety_tooltip');
+  if(tooltip){
+    tooltip.dataset.fullStatus=text;
+    tooltip.dataset.streamTooltip=text;
+    tooltip.removeAttribute('title');
+  }
+}
+
+function renderRuntimeDiagnosticsDetails(){
+  const target=$('ext_runtime_details');
+  if(!target)return;
+  target.textContent=JSON.stringify({
+    health:latestRuntimeHealthPayload,
+    middleware:latestMiddlewareGraph||{available:false,state:'not_loaded'}
+  },null,2);
+}
+
+async function refreshMiddlewareGraph(){
+  if(middlewareGraphRefreshInFlight
+    ||Date.now()-lastMiddlewareGraphRefreshAt<2000)return;
+  middlewareGraphRefreshInFlight=true;
+  lastMiddlewareGraphRefreshAt=Date.now();
+  try{
+    const response=await nativeFetch('/api/middleware/graph',{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
+    latestMiddlewareGraph={
+      available:!!data.available,
+      hardware_telemetry:data.hardware_telemetry||null,
+      active_nodes:data.active_nodes||[],
+      supervisor:data.supervisor||{},
+      world_state:data.world_state||{},
+      transforms:data.transforms||{},
+      metrics:data.metrics||{},
+      runtime_options:data.runtime_options||{},
+      pipeline:data.pipeline||{},
+      input_health:data.input_health||{},
+      trace:data.trace||{},
+      journal:data.journal?{
+        latest_sequence:data.journal.latest_sequence,
+        dropped:data.journal.dropped,
+        events:(data.journal.events||[]).slice(-10)
+      }:null
+    };
+  }catch(error){
+    latestMiddlewareGraph={
+      available:false,
+      state:'diagnostics_error',
+      message:String(error&&error.message||error)
+    };
+  }finally{
+    middlewareGraphRefreshInFlight=false;
+    renderRuntimeDiagnosticsDetails();
+  }
+}
+
+async function refreshFirmwareMotionStatus(){
+  const target=$('ext_firmware_motion_status');
+  if(!target||firmwareMotionRefreshInFlight||Date.now()-lastFirmwareMotionRefreshAt<750)return;
+  firmwareMotionRefreshInFlight=true;
+  lastFirmwareMotionRefreshAt=Date.now();
+  try{
+    const response=await nativeFetch('/api/safety',{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
+    const status=data.arduino_motion_status;
+    if(!status){
+      target.textContent='No Arduino motion telemetry has been received yet.';
+    }else{
+      const freshness=status.fresh?'FRESH':'STALE';
+      const ownership=status.pulse_motion_owned?'PULSE OWNED':'IDLE';
+      let summary=ownership+' · '+freshness;
+      if(status.doing_hardcode){
+        summary+='\nHardcode #'+status.sequence_id
+          +' · completed '+status.completed_steps+'/'+status.total_steps
+          +' · current step '+status.current_step+'/'+status.total_steps
+          +' · queued '+status.queued_steps
+          +'\nActive step pulses '+status.active_step_progress_pulses
+          +'/'+status.active_step_target_pulses
+          +' · remaining route steps '+status.remaining_steps;
+      }else if(status.pulse_motion_owned){
+        summary+='\nFirmware pulse step '+status.active_step_progress_pulses
+          +'/'+status.active_step_target_pulses+' pulses';
+      }else if(status.sequence_state==='COMPLETED'||status.sequence_state==='ABORTED'){
+        summary+='\nLast hardcode #'+status.sequence_id+' · '+status.sequence_state
+          +' · completed '+status.completed_steps+'/'+status.total_steps
+          +' · remaining '+status.remaining_steps;
+      }
+      summary+='\nCumulative signed pulses: '+status.signed_pulses
+        +' · raw segment count: '+status.raw_count
+        +' · servo command: '+status.servo_command;
+      if(status.sample_age_s!=null)summary+=' · sample age '+status.sample_age_s+' s';
+      target.textContent=summary;
+    }
+  }catch(error){
+    target.textContent='Arduino motion telemetry unavailable: '+error.message;
+  }finally{
+    firmwareMotionRefreshInFlight=false;
+  }
+}
 function refreshRuntime(snapshot){
   const health = snapshot && snapshot.payload ? snapshot.payload
     : snapshot || (window.__streamLatestHealth && window.__streamLatestHealth.payload);
@@ -7,10 +118,13 @@ function refreshRuntime(snapshot){
     const fps=Number(rate.achieved_fps)||Number(m.avg_fps)||0;extRuntimeSample.push({fps:fps,loop:Number(loop.mean_ms)||0,perception:Number(perception.mean_ms)||0});extRuntimeSample=extRuntimeSample.slice(-60);
     drawSparkline('ext_fps_chart',extRuntimeSample.map(function(v){return v.fps;}));drawSparkline('ext_latency_chart',extRuntimeSample.map(function(v){return v.loop;}));drawSparkline('ext_perception_chart',extRuntimeSample.map(function(v){return v.perception;}));
     const faults=h.faults||{};const faultNames=Object.keys(faults);$('ext_health_summary').textContent='State: '+(h.state||h.lifecycle||'UNKNOWN')+' · FPS: '+fps.toFixed(1)+' · Faults: '+faultNames.length;
-    $('ext_runtime_details').textContent=JSON.stringify({health:h,metrics:m,processing_rate:rate,control:health.control,camera:health.camera,stream:health.stream},null,2);
+    latestRuntimeHealthPayload={health:h,metrics:m,processing_rate:rate,control:health.control,camera:health.camera,stream:health.stream};
+    renderRuntimeDiagnosticsDetails();
+    refreshMiddlewareGraph();
     $('ext_sign_status').textContent=JSON.stringify(health.sign_detector||((h.resources||{}).sign_detector)||{active:false},null,2);
     $('ext_confidence_status').textContent=JSON.stringify({perception_confidence:health.perception_confidence,speed_decision:health.speed_decision},null,2);
     $('ext_obstacle_status').textContent=JSON.stringify(health.obstacle_diagnostics||null,null,2);
+    refreshFirmwareMotionStatus();
   }catch(err){$('ext_health_summary').textContent='Runtime telemetry unavailable: '+err.message;}
 }
 window.addEventListener('stream:health',function(event){
@@ -130,11 +244,11 @@ async function refreshSafety(){
     const response=await nativeFetch('/api/safety',{cache:'no-store'});
     const data=await response.json();if(!response.ok)throw new Error(data.message||('HTTP '+response.status));
     const safetyText='Robot motion: RUN_LVL='+data.run_level+' · '+(data.software_stop_active?'STOPPED':'MOVE');
-    if($('ext_safety_state').textContent!==safetyText)$('ext_safety_state').textContent=safetyText;
+    setRobotMotionStatus(safetyText);
     $('ext_software_stop').disabled=!data.controls_enabled||data.software_stop_active;
     $('ext_software_resume').disabled=!data.controls_enabled||!data.software_stop_active;
     
-  }catch(err){$('ext_safety_state').textContent='Robot motion status unavailable: '+err.message;}
+  }catch(err){setRobotMotionStatus('Robot motion status unavailable: '+err.message);}
 }
 async function refreshSignRequests(){
   try{
@@ -175,7 +289,24 @@ async function refreshServerLogs(){
 async function safetyAction(action,options){
   const settings=options||{};
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
-  if(action==='stop'&&!settings.skipConfirm&&!confirm('Request the active Python mode loop to stop robot motion? This is software control, not a hardware E-stop.'))return;
+  const confirmMotionAction=async function(config){
+    if(window.StreamUI&&typeof window.StreamUI.confirm==='function'){
+      return await window.StreamUI.confirm(config);
+    }
+    throw new Error('The application confirmation dialog is unavailable. No robot motion command was sent.');
+  };
+  if(action==='stop'&&!settings.skipConfirm){
+    const accepted=await confirmMotionAction({
+      title:'Stop robot motion?',
+      message:'This will send a software STOP request to the active Python mode loop (RUN_LVL=STOP). It is not a hardware emergency stop. Confirm only when you intend to stop the robot.',
+      confirmLabel:'Request STOP',
+      cancelLabel:'Keep running',
+      watchTitle:'Stop motion?',
+      watchMessage:'Send software STOP?',
+      tone:'danger'
+    });
+    if(!accepted)return false;
+  }
   let operatorConfirmed=false;
   if(action==='resume'){
     const stateResponse=await nativeFetch('/api/safety',{cache:'no-store'});
@@ -183,23 +314,36 @@ async function safetyAction(action,options){
     if(!stateResponse.ok)throw new Error(state.message||('HTTP '+stateResponse.status));
     const obstacleLocked=!!state.obstacle_operator_ack_required;
     const firmwareLocked=!!state.firmware_operator_ack_required;
-    if(obstacleLocked||firmwareLocked){
-      const prompt=[
+    const safetyLatchActive=obstacleLocked||firmwareLocked;
+    let message='Resume robot motion? Before continuing, verify that the route is clear, the robot is physically safe to move, the camera feed is current and all nearby people are clear.';
+    if(safetyLatchActive){
+      message=[
         obstacleLocked?'Adaptive obstacle SAFE_STOP is latched.':'',
         firmwareLocked?'A firmware watchdog, pulse or range-sensor safety latch requires recovery.':'',
-        'Resume only after manually checking that the route and obstacle area are clear, the front sonar is valid, the camera feed is current, and the vehicle is physically safe.',
-        'This acknowledges the fault; movement remains blocked until the firmware confirms its reset and the mode completes its normal release handshake.',
-        'Continue?'
+        'Before acknowledging, manually check that the route and obstacle area are clear, the front sonar is valid, the camera feed is current, and the vehicle is physically safe.',
+        'Movement remains blocked until the firmware confirms its reset and the mode completes its normal release handshake.',
+        'Do you acknowledge these conditions and request resume?'
       ].filter(Boolean).join(' ');
-      if(!confirm(prompt))return;
-      operatorConfirmed=true;
-    }else{
-      if(action==='resume'&&!confirm('Resume motion? Confirm the track is clear and the robot is safe to move.'))return;
     }
+    const accepted=await confirmMotionAction({
+      title:safetyLatchActive?'Acknowledge safety state':'Resume robot motion?',
+      message:message,
+      confirmLabel:safetyLatchActive?'Acknowledge & Resume':'Resume motion',
+      cancelLabel:'Stay stopped',
+      watchTitle:safetyLatchActive?'Safety lock active':'Resume motion?',
+      watchMessage:safetyLatchActive
+        ?'Check route, sonar & firmware status.'
+        :'Route clear? Camera live? People clear?',
+      tone:safetyLatchActive?'warning':'info'
+    });
+    if(!accepted)return false;
+    operatorConfirmed=safetyLatchActive;
   }
   const data=await nativeFetch('/api/safety',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,operator_confirmed:operatorConfirmed})}).then(async function(r){const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;});
-  
-  showToast(action==='stop'?'Force Stop requested · RUN_LVL=STOP':'Motion resume requested');noteWorkspaceEvent(action==='stop'?'warn':'info','Dashboard RUN_LVL '+(action==='stop'?'STOP':'MOVE')+' requested'+(settings.source==='keyboard'?' via Ctrl+Shift+Space':settings.source==='command-palette'?' via Command Palette':''));await Promise.all([refreshSafety(),refreshSignRequests()]);
+  showToast(action==='stop'?'Force Stop requested · RUN_LVL=STOP':'Motion resume requested');
+  noteWorkspaceEvent(action==='stop'?'warn':'info','Dashboard RUN_LVL '+(action==='stop'?'STOP':'MOVE')+' requested'+(settings.source==='keyboard'?' via Ctrl+Shift+Space':settings.source==='command-palette'?' via Command Palette':''));
+  await Promise.all([refreshSafety(),refreshSignRequests()]);
+  return data;
 }
 async function toggleMotionSafetyFromKeyboard(){
   if(motionHotkeyActionInFlight)return;
@@ -228,14 +372,15 @@ function openStreamExitDialog(){
   confirmButton.disabled=!STREAM_CONTROL_ALLOWED;
   $('ext_stream_exit_cancel').hidden=false;
   $('ext_stream_exit_close').disabled=false;
-  dialog.classList.add('is-open');dialog.setAttribute('aria-hidden','false');
-  $('ext_stream_exit_cancel').focus();
+  if(window.StreamUI&&window.StreamUI.dialog)window.StreamUI.dialog.open(dialog,{initialFocus:$('ext_stream_exit_cancel')});
+  else{dialog.classList.add('is-open');dialog.setAttribute('aria-hidden','false');$('ext_stream_exit_cancel').focus();}
 }
 window.openStreamExitDialog=openStreamExitDialog;
 function closeStreamExitDialog(){
   if(streamShutdownRequestedLocally)return;
   const dialog=$('ext_stream_exit_dialog');
-  dialog.classList.remove('is-open');dialog.setAttribute('aria-hidden','true');
+  if(window.StreamUI&&window.StreamUI.dialog)window.StreamUI.dialog.close(dialog);
+  else{dialog.classList.remove('is-open');dialog.setAttribute('aria-hidden','true');}
 }
 async function requestStreamShutdown(){
   if(!STREAM_CONTROL_ALLOWED)throw new Error('Stream shutdown is disabled in read-only mode.');
@@ -368,8 +513,7 @@ async function applyCameraCalibrationSelection(){
   await refreshCameraCalibrations();
 }
 async function saveFrameOverlaySettings(){
-  if(!STREAM_CONTROL_ALLOWED)throw new Error('Dashboard is read-only.');
-  const keys=['fps','realfps','status','applied_angle','vision_angle','servo_center','crosswalk','sign','last_tag','error','lane_type','speed','confidence','obstacle','servo_guide','candidate_labels'];
+  const keys=['fps','realfps','status','applied_angle','vision_angle','servo_center','crosswalk','sign','last_tag','error','lane_type','speed','confidence','obstacle','servo_guide','candidate_labels','hide_reject_error'];
   const frame_overlay={};
   keys.forEach(function(key){
     const input=$('ext_overlay_'+key);

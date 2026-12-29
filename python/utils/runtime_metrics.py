@@ -11,14 +11,16 @@ class RuntimeMetrics:
     """Low-overhead runtime measurements for the control process."""
 
     _TIMERS = (
-        "loop", "camera", "camera_undistort", "camera_resize",
+        "loop", "camera", "camera_read", "camera_undistort", "camera_resize",
         "perception", "control", "serial",
         "lane", "lane_bev", "lane_debug_copy", "lane_roi_setup",
         "lane_preprocess", "lane_crosswalk", "lane_select", "lane_tracking",
         "confidence", "sign_submit", "sign_consume",
         "sign_latency", "sign_input_age",
-        "object", "apriltag", "traffic_light", "debug_stream", "camera_wait",
-        "frame_age", "rate_wait",
+        "object", "apriltag", "traffic_light", "debug_stream", "stream_encode",
+        "camera_wait", "camera_handoff_copy", "camera_handoff_total",
+        "camera_shared_publish_copy", "frame_age", "rate_wait",
+        "middleware_publish", "middleware_aux_submit", "middleware_wait",
     )
 
     def __init__(self, window_size=DEFAULT_WINDOW_SIZE):

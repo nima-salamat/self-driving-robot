@@ -4,13 +4,18 @@ from utils.camera_defaults import (
     CAM_HEIGHT,
     CAM_WIDTH,
     CAMERA_FALLBACK_TO_OPENCV,
+    CAMERA_FOURCC,
     CAMERA_MODE,
+    CAMERA_OPENCV_BACKEND,
+    OPENCV_NUM_THREADS,
     USBCAM_ADDR,
     resize_height,
     resize_width,
 )
 
 MODE = "city"
+# Wake the single-owner middleware executor on topic publication, avoiding poll latency.
+MIDDLEWARE_PROFILE = "low-latency"
 # Settings marked [JSON] below are overridden by city.json at startup when CHANGE_WITH_JSON=True.
 
 # --- Camera Defaults ---
@@ -112,6 +117,20 @@ HALL_LINE_TRACKING_REACQUIRE_FRAMES = 1  # [JSON] one geometrically valid hit co
 
 # --- Speed Config ---
 SPEED = 175  # [JSON] default City lane-following motor PWM command (-255..255)
+REVERSE_BRAKING_ENABLED = False  # [JSON] opt-in counter-torque stop method; disabled by default
+# Lane detection remains active, but lane-loss SAFE_STOP/automatic resume is
+# opt-in. When false, City retains the last acknowledged steering angle if no
+# trustworthy lane is available and keeps the configured speed. Camera,
+# middleware, firmware and actuator interlocks remain independent and active.
+CITY_LANE_SAFETY_STOP_ENABLED = False  # [JSON] enable strict lane-loss STOP and confirmed auto-resume behavior
+CITY_CONTINUE_ON_LANE_LOSS = False  # [JSON] with lane safety enabled, allow <=1 s reduced-speed dropout after first valid lane
+# Explicit bench-test profile: keep lane perception diagnostics, but do not
+# stop solely because lane geometry is missing/untrusted or a recoverable lane
+# request timed out. Camera freshness and all MCU/actuator interlocks remain on.
+CITY_RELAXED_PERCEPTION_TEST = False  # [CLI] enabled only by --city-relaxed-perception-test
+CITY_TEST_SPEED_LIMIT = 80  # hard software cap while the test profile is enabled
+CITY_TEST_FALLBACK_SPEED = 40  # cap when lane geometry is unavailable
+CITY_FRONT_SENSOR_GUARD_ENABLED = False  # [JSON] City-only forward obstacle interlock; off by default for layouts without a usable front ultrasonic sensor
 HARDCODE_SPEED = 220  # [JSON] default PWM for newly added Stream maneuver-chain steps (0..255)
 # Arduino lane-change sequences sent during startup; format: f|b PWM PULSES SERVO.
 OBSTACLE_LANE_LEFT_SEQUENCE = "b 170 110 70 b 170 80 125"  # [JSON] startup sequence for the left lane maneuver
@@ -121,7 +140,7 @@ SEND_AUTOMATIC_ARDUINO_COMMANDS = True  # [JSON] allow automatic Python control/
 CITY_CROSSWALK_TURN_RIGHT_SEQUENCE = "f 220 80 95 f 220 80 120 b 220 80 65 f 220 85 110"  # [JSON] route for TURN RIGHT tags
 CITY_CROSSWALK_TURN_LEFT_SEQUENCE = "f 220 110 95 f 220 130 65"  # [JSON] route for TURN LEFT tags
 CITY_CROSSWALK_STRAIGHT_SEQUENCE = "f 220 220 95"  # [JSON] route for STRAIGHT tags
-MOTOR_COMMAND_REFRESH_INTERVAL = 0.1  # Retry steady motor setpoints every 100 ms
+MOTOR_COMMAND_REFRESH_INTERVAL = 0.0  # Send the requested motor PWM on every City control-loop iteration
 
 # --- Crosswalk Setting ---
 CROSSWALK_SLEEP = 3  # [JSON] delay after handling a crosswalk, in seconds
@@ -129,15 +148,22 @@ CROSSWALK_THRESH_SPEND = 8  # [JSON] crosswalk re-detection cooldown window, in 
 
 # Stream (enable/disable) 
 STREAM = False
+STREAM_PREVIEW_FPS = 2.0  # Low-cost asynchronous City dashboard preview rate; control FPS is independent.
+STREAM_VIEWER_IDLE_TIMEOUT_S = 2.5  # Stop rendering preview frames after the dashboard stops requesting them.
+STREAM_JPEG_QUALITY = 60  # Lower JPEG cost for the live Pi preview; adjustable in Stream settings.
 ENCODER_MAP_ENABLED = False
 # Physical geometry and initial effective steering model for the encoder map.
 # 25 degrees is a tunable starting estimate, not a measured wheel angle.
 ENCODER_PULSE_DISTANCE_CM = 0.4
 ENCODER_WHEELBASE_CM = 25.0
+ENCODER_ROAD_ANGLE_MIN_DEG = None  # Measured signed road-wheel angle at MIN_SERVO_ANGLE
+ENCODER_ROAD_ANGLE_MAX_DEG = None  # Measured signed road-wheel angle at MAX_SERVO_ANGLE
 ENCODER_MAX_WHEEL_ANGLE_DEG = 25.0
 
-CONFIDENCE_AWARE_ENABLED = False
-ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False
+CONFIDENCE_AWARE_ENABLED = False  # [JSON] enable the startup-created confidence-aware speed limiter
+CONFIDENCE_SLOW_THRESHOLD = 0.65  # [JSON] speed reduction confidence threshold
+CONFIDENCE_STOP_THRESHOLD = 0.30  # [JSON] confirmed stop confidence threshold
+ADAPTIVE_OBSTACLE_AVOIDANCE_ENABLED = False  # Not exposed in City; Race owns adaptive obstacle motion
 debug_frames_list = [] # global stream frame variable
 
 # tack snapshot and video of camera
@@ -176,6 +202,9 @@ WITH_SIGN = True  # [JSON] enable traffic-sign detection; false disables this ma
 WITH_APRILTAG = not WITH_SIGN  # [JSON] enable AprilTag detection; do not enable with WITH_SIGN
 
 READ_SIGN_THRESHOLD = 40  # [JSON] loop iterations between sign-inference submissions; higher reduces inference frequency
+YOLO_CONFIDENCE_THRESHOLD = 0.20  # [JSON] minimum YOLO class confidence required to accept a detection
+SVM_REJECTION_THRESHOLD = 1.0  # [JSON] multiplier for the calibrated SVM open-set distance envelope
+MULTIPROCESS_SIGN_MIN_INTERVAL_S = 0.75  # Minimum seconds between process-backed YOLO/SVM submissions
 
 # Targeted detector-box filter. Area uses detector pixel coordinates (px²);
 # 900 px² is a tunable 30×30 px starting point, not an empirical calibration.
@@ -194,16 +223,30 @@ WITHOUT_ARDUINO = os.name == "nt"
 
 # Serial recovery / telemetry
 SERIAL_MAX_RETRIES = 3
-SERIAL_STARTUP_WAIT = 3.0
+SERIAL_STARTUP_WAIT = 8.0  # Allow USB reset plus correlated STOP and control-lease ACKs.
 SERIAL_REBOOT_WAIT = 2.0
 SERIAL_RECONNECT_INTERVAL = 0.5
 SERIAL_RECONNECT_TIMEOUT = 0.5
 SERIAL_COMMAND_WRITE_TIMEOUT = 0.1
-LANE_FRAME_MAX_AGE = 0.25
-LANE_LOSS_MAX_SECONDS = 0.2
-LANE_SINGLE_SPEED_FACTOR = 0.5
-LANE_LOSS_SPEED_FACTOR = 0.25
-LANE_RECOVERY_SPEED_STEP = 10
+LANE_FRAME_MAX_AGE = 0.25  # [JSON] maximum age of a camera frame accepted for motion
+LANE_LOSS_MAX_SECONDS = 0.2  # [JSON] short lane-dropout grace before STOP when pulse recovery is off
+LANE_SINGLE_SPEED_FACTOR = 0.5  # [JSON] configured-speed fraction when only one boundary is visible
+LANE_LOSS_SPEED_FACTOR = 0.25  # [JSON] configured-speed fraction during a brief lane dropout
+LANE_RECOVERY_SPEED_STEP = 10  # [JSON] maximum PWM increase per distinct fresh lane frame
+# Require independent fresh observations before automatically releasing a
+# perception STOP. A one-sided line requires a longer confirmation window.
+LANE_RESUME_FULL_FRAMES = 4  # [JSON] distinct full-pair frames required to resume
+LANE_RESUME_SINGLE_FRAMES = 8  # [JSON] distinct one-sided frames required to resume
+# Give the MCU encoder-based direct-start controller a useful initial PWM floor
+# after a confirmed recovery; firmware still performs its own stall check.
+LANE_STARTUP_MIN_SPEED = 80  # [JSON] initial PWM floor after confirmed lane recovery
+# Opt-in encoder-distance recovery after a previously observed lane is lost.
+# Enabling requires ODOM1-capable Arduino firmware and a mode restart.
+LANE_LOSS_PULSE_RECOVERY_ENABLED = False
+LANE_LOSS_RECOVERY_PULSES = 20
+LANE_LOSS_RECOVERY_SPEED = 80
+LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S = 3.0
+LANE_LOSS_RECOVERY_MAX_DURATION_S = 30.0
 SERIAL_TELEMETRY_BUFFER_SIZE = 100
 READ_ARDUINO_OUTPUT = False
 
@@ -286,6 +329,10 @@ DETECT_OBJECT = False
 
 # Traffic sign detector method
 SIGN_DETECTOR_METHOD = "yolo"  # "yolo" or "svm"
+# SVM-only confirmation across multiple frames. Disabled by default; YOLO ignores it.
+SVM_TEMPORAL_TRACKING_ENABLED = False  # [JSON] opt-in 2-of-3 temporal sign confirmation
+# Limit in-process ONNX threads so sign inference does not starve lane perception.
+YOLO_INTRA_OP_THREADS = 1  # [JSON] CPU threads used by the threaded YOLO detector (1..16)
 
 OUTPUT_DIR = "output"
 MIN_FREE_DISK_MB = 256

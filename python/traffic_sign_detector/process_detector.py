@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import multiprocessing as mp
+import os
 import queue
 import signal
 import threading
@@ -41,23 +42,49 @@ def _replace_queue_item(target, item):
             return False
 
 
-def _make_detector(method, detector_factory=None, intra_op_num_threads=2):
+def _make_detector(
+    method,
+    detector_factory=None,
+    intra_op_num_threads=1,
+    svm_temporal_tracking_enabled=False,
+):
+    method = str(method).lower()
+    if not isinstance(svm_temporal_tracking_enabled, bool):
+        raise ValueError("svm_temporal_tracking_enabled must be a boolean")
     if detector_factory is not None:
-        return detector_factory()
-    if str(method).lower() == "svm":
+        detector = detector_factory()
+    elif method == "svm":
         from traffic_sign_detector.svm_detector import TrafficSignDetector
-        return TrafficSignDetector()
-    from traffic_sign_detector.yolo_detector import TrafficSignDetector
-    return TrafficSignDetector(intra_op_num_threads=intra_op_num_threads)
+        detector = TrafficSignDetector(
+            temporal_tracking_enabled=svm_temporal_tracking_enabled
+        )
+    else:
+        from traffic_sign_detector.yolo_detector import TrafficSignDetector
+        detector = TrafficSignDetector(intra_op_num_threads=intra_op_num_threads)
+
+    # Custom factories are used by tests/integrators; apply the SVM-only option
+    # when the returned detector exposes the same opt-in interface.
+    if method == "svm":
+        setter = getattr(detector, "set_temporal_tracking_enabled", None)
+        if callable(setter):
+            setter(svm_temporal_tracking_enabled)
+    return detector
 
 
-def _sign_worker(method, detector_factory, intra_op_num_threads, requests, results,
-                 ready, ready_payload, stop_event, paused_event, requests_enabled,
+def _sign_worker(method, detector_factory, intra_op_num_threads,
+                 svm_temporal_tracking_enabled, requests, results, ready,
+                 ready_payload, stop_event, paused_event, requests_enabled,
                  idle_event, active_event, shared_memory_name, frame_lock,
                  frame_sequence, generation, request_event, log_queue=None,
                  log_level="INFO"):
     """Infer from a shared-memory latest-frame slot; queues carry metadata only."""
     configure_worker_logging(log_queue, level=log_level)
+    # ONNX is an auxiliary task; let the main lane/control and camera workers
+    # run first when all processes compete for the Pi's small CPU budget.
+    try:
+        os.nice(8)
+    except (AttributeError, OSError):
+        pass
     try:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     except (AttributeError, ValueError):
@@ -71,7 +98,12 @@ def _sign_worker(method, detector_factory, intra_op_num_threads, requests, resul
             cv2.setNumThreads(1)
         except Exception:
             logger.debug("Could not bound OpenCV threads in sign worker", exc_info=True)
-        detector = _make_detector(method, detector_factory, intra_op_num_threads)
+        detector = _make_detector(
+            method,
+            detector_factory,
+            intra_op_num_threads,
+            svm_temporal_tracking_enabled,
+        )
         ready_payload.put((True, None), timeout=2.0)
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
@@ -118,7 +150,8 @@ def _sign_worker(method, detector_factory, intra_op_num_threads, requests, resul
                     idle_event.clear()
                     (
                         request_id, request_generation, frame_shape, submitted_at,
-                        frame_captured_at, confidence_threshold, target_sign_types,
+                        frame_captured_at, confidence_threshold,
+                        svm_rejection_threshold, target_sign_types,
                     ) = request
 
                     request_is_current = (
@@ -154,7 +187,10 @@ def _sign_worker(method, detector_factory, intra_op_num_threads, requests, resul
             started = time.monotonic()
             try:
                 if str(method).lower() == "svm":
-                    result = detector.process_frame(frame, debug_frame=None)
+                    options = {}
+                    if svm_rejection_threshold is not None:
+                        options["svm_rejection_threshold"] = svm_rejection_threshold
+                    result = detector.process_frame(frame, debug_frame=None, **options)
                 else:
                     options = {}
                     if confidence_threshold is not None:
@@ -220,10 +256,14 @@ class ProcessSignDetector:
     STARTUP_TIMEOUT_S = 45.0
 
     def __init__(
-        self, method="yolo", *, detector_factory=None, intra_op_num_threads=2,
+        self, method="yolo", *, detector_factory=None, intra_op_num_threads=1,
+        svm_temporal_tracking_enabled=False,
         max_frame_bytes=4 * 1024 * 1024,
     ):
         self.method = str(method).lower()
+        if not isinstance(svm_temporal_tracking_enabled, bool):
+            raise ValueError("svm_temporal_tracking_enabled must be a boolean")
+        self.svm_temporal_tracking_enabled = svm_temporal_tracking_enabled
         self.intra_op_num_threads = int(intra_op_num_threads)
         if self.intra_op_num_threads < 1:
             raise ValueError("intra_op_num_threads must be a positive integer")
@@ -264,12 +304,14 @@ class ProcessSignDetector:
         self._last_latency_ms = None
         self._last_error = None
         self._closed = False
+        self._resources_closed = False
 
         self._worker = self._context.Process(
             target=_sign_worker,
             name="robot-sign-detector",
             args=(
                 self.method, detector_factory, self.intra_op_num_threads,
+                self.svm_temporal_tracking_enabled,
                 self._requests, self._results,
                 self._ready, self._ready_payload, self._stop, self._paused,
                 self._requests_enabled, self._idle, self._active,
@@ -304,8 +346,11 @@ class ProcessSignDetector:
             self.method, self.intra_op_num_threads,
         )
 
-    def submit(self, frame, debug_frame=None, confidence_threshold=None,
-               target_sign_types=None, frame_captured_at=None):
+    def submit(
+        self, frame, debug_frame=None, confidence_threshold=None,
+        target_sign_types=None, frame_captured_at=None,
+        svm_rejection_threshold=None,
+    ):
         if frame is None or self._closed:
             return None
         if self._paused.is_set() or not self._requests_enabled.is_set() or self._stop.is_set():
@@ -361,6 +406,7 @@ class ProcessSignDetector:
                     submitted_at,
                     frame_captured_at,
                     confidence_threshold,
+                    svm_rejection_threshold,
                     tuple(target_sign_types) if target_sign_types is not None else None,
                 )
                 self._idle.clear()
@@ -458,41 +504,62 @@ class ProcessSignDetector:
             self._request_event.set()
 
     def pause(self):
-        with self._frame_lock:
-            self._generation.value += 1
-            self._paused.set()
-            self._discard_waiting_requests_locked()
-            self._refresh_idle_locked()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                self._generation.value += 1
+                self._paused.set()
+                self._discard_waiting_requests_locked()
+                self._refresh_idle_locked()
 
     def resume(self):
-        with self._frame_lock:
-            if not self._stop.is_set():
-                self._paused.clear()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                if not self._stop.is_set():
+                    self._paused.clear()
 
     def pause_requests(self):
-        with self._frame_lock:
-            self._generation.value += 1
-            self._requests_enabled.clear()
-            self._discard_waiting_requests_locked()
-            self._refresh_idle_locked()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                self._generation.value += 1
+                self._requests_enabled.clear()
+                self._discard_waiting_requests_locked()
+                self._refresh_idle_locked()
 
     def resume_requests(self):
-        with self._frame_lock:
-            if not self._stop.is_set():
-                self._requests_enabled.set()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                if not self._stop.is_set():
+                    self._requests_enabled.set()
 
     def _discard_waiting_requests(self):
-        with self._frame_lock:
-            self._discard_waiting_requests_locked()
-            self._refresh_idle_locked()
+        with self._submit_lock:
+            if self._closed:
+                return
+            with self._frame_lock:
+                self._discard_waiting_requests_locked()
+                self._refresh_idle_locked()
 
     def _discard_waiting_requests_locked(self):
         self._request_event.clear()
+        if self._closed:
+            return
         while True:
             try:
                 self._requests.get_nowait()
             except queue.Empty:
                 break
+            except (EOFError, OSError, ValueError):
+                if self._closed:
+                    break
+                raise
 
     def wait_until_idle(self, timeout=None):
         return self._idle.wait(timeout)
@@ -548,45 +615,86 @@ class ProcessSignDetector:
         }
 
     def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        self._stop.set()
-        self._request_event.set()
-        self._paused.clear()
-        self._requests_enabled.clear()
-        self._idle.set()
-        worker = getattr(self, "_worker", None)
-        if worker is not None:
-            try:
-                if worker.is_alive():
-                    worker.join(timeout=3.0)
-                if worker.is_alive():
-                    worker.terminate()
-                    worker.join(timeout=1.0)
-            except Exception:
-                logger.exception("Failed to stop process sign detector")
-        for channel in (
-            getattr(self, "_requests", None),
-            getattr(self, "_results", None),
-            getattr(self, "_ready_payload", None),
-        ):
-            if channel is not None:
-                try:
-                    channel.cancel_join_thread()
-                    channel.close()
-                except Exception:
-                    pass
+        """Stop the worker before releasing IPC and shared-memory resources.
 
-        shared_frame = getattr(self, "_shared_frame", None)
-        if shared_frame is not None:
-            try:
-                shared_frame.close()
-            except Exception:
-                logger.debug("Could not close parent sign shared memory", exc_info=True)
-            try:
-                shared_frame.unlink()
-            except FileNotFoundError:
-                pass
-            except Exception:
-                logger.exception("Could not unlink parent sign shared memory")
+        Serialize shutdown with submit() so the shared frame slot cannot be
+        closed/unlinked while a producer is still copying a new image into it.
+        A process that survives terminate/kill keeps its resources allocated;
+        a later close() call may retry the shutdown safely.
+        """
+        submit_lock = getattr(self, "_submit_lock", None)
+        if submit_lock is None:
+            logger.error(
+                "Cannot safely close process sign detector: submit lock is unavailable"
+            )
+            return False
+
+        # submit() takes this lock before _frame_lock. close() only takes the
+        # submit lock, then signals/stops the process and waits for it to exit.
+        # This preserves one lock order and prevents new shared-slot writes
+        # before queue/shared-memory teardown begins.
+        with submit_lock:
+            if getattr(self, "_resources_closed", False):
+                return True
+
+            self._closed = True
+            self._stop.set()
+            self._request_event.set()
+            self._paused.clear()
+            self._requests_enabled.clear()
+            self._idle.set()
+            worker = getattr(self, "_worker", None)
+            if worker is not None:
+                try:
+                    if worker.is_alive():
+                        worker.join(timeout=3.0)
+                    if worker.is_alive():
+                        worker.terminate()
+                        worker.join(timeout=1.0)
+                    if worker.is_alive():
+                        kill = getattr(worker, "kill", None)
+                        if callable(kill):
+                            kill()
+                            worker.join(timeout=1.0)
+                except Exception:
+                    logger.exception("Failed to stop process sign detector")
+
+                try:
+                    still_alive = worker.is_alive()
+                except Exception:
+                    logger.exception("Could not verify process sign detector shutdown")
+                    return False
+                if still_alive:
+                    logger.critical(
+                        "Process sign detector is still alive after terminate/kill; "
+                        "keeping its IPC queues and shared memory allocated for a safe retry"
+                    )
+                    return False
+
+            for channel in (
+                getattr(self, "_requests", None),
+                getattr(self, "_results", None),
+                getattr(self, "_ready_payload", None),
+            ):
+                if channel is not None:
+                    try:
+                        channel.cancel_join_thread()
+                        channel.close()
+                    except Exception:
+                        logger.exception("Could not close a process sign detector IPC queue")
+
+            shared_frame = getattr(self, "_shared_frame", None)
+            if shared_frame is not None:
+                try:
+                    shared_frame.close()
+                except Exception:
+                    logger.debug("Could not close parent sign shared memory", exc_info=True)
+                try:
+                    shared_frame.unlink()
+                except FileNotFoundError:
+                    pass
+                except Exception:
+                    logger.exception("Could not unlink parent sign shared memory")
+
+            self._resources_closed = True
+            return True

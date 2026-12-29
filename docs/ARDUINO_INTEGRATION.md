@@ -12,13 +12,33 @@ It targets an Arduino Mega 2560 and is the firmware used by Python City and Race
 
 Install the bundled `Encoder.zip` and `PulseQueue.zip` libraries from `arduino/libraries/` through **Sketch → Include Library → Add .ZIP Library**. The AVR core supplies `Servo` and `EEPROM`.
 
+## Automatic upload at Python startup
+
+Install **Arduino CLI** and make the `arduino-cli` executable available on `PATH` (or set the `ARDUINO_CLI` environment variable). The Python runtime can then prepare missing AVR core/libraries from the repository and flash the firmware without opening Arduino IDE.
+
+From the repository root:
+
+```bash
+python python/main.py --mode city --upload-arduino --stream
+```
+
+Or from the `python/` directory:
+
+```bash
+python main.py --mode city --upload-arduino --stream
+```
+
+The uploader uses the configured `SERIAL_PORT`, targets `arduino:avr:mega:cpu=atmega2560`, compiles the single supported `arduino/main` sketch, uploads it and asks Arduino CLI to verify the result. It runs before City/Race constructs `RobotController`, so the Python serial worker does not hold the port during programming. Missing AVR core and sketch libraries are installed on first use; existing installed versions are not upgraded.
+
+This is an explicit opt-in: ordinary starts do not flash the board. The option is unavailable in simulator modes and when Arduino is disabled. A missing CLI, missing port, compile error or upload/verification error aborts startup before the robot control loop is entered. The first run may need an internet connection to install the AVR core and libraries.
+
 ## Responsibility boundary
 
 Python owns camera capture, perception, lane/sign decisions, high-level route selection and steering requests. The Arduino owns low-level motor outputs, steering-servo writes, ultrasonic sensor polling, encoder pulse counting, pulse-sequence execution and firmware-side safety behavior.
 
 The main Python boundary consists of:
 
-- `python/arduino/arduino_connection.py`: serial transport, connection state, background telemetry draining, heartbeat/reconnect lifecycle and command writes.
+- `python/arduino/arduino_connection.py`: serial transport, connection state, background telemetry draining, serial heartbeat/reconnect lifecycle, host control-progress lease renewals and command writes.
 - `python/controller/controller.py`: high-level movement/steering methods and use of the serial transport.
 - `arduino/main/main.ino`: the single supported Mega 2560 firmware.
 
@@ -26,7 +46,13 @@ The transport is asynchronous. Command-write success means the host wrote bytes 
 
 ## Serial and pulse protocol
 
-The serial rate is 115200 baud. The firmware accepts newline-delimited ASCII commands, including motor/servo control, `stop`, `heartbeat`, left/right route configuration, `save` and lane-control commands.
+The serial rate is 115200 baud. The firmware accepts newline-delimited ASCII commands, including motor/servo control, `stop`, `heartbeat`, `control lease enable`, `control progress`, left/right route configuration, `save` and lane-control commands.
+
+### Connection and motion lease handshake
+
+A serial reconnect is not considered complete until the MCU returns correlated `STOPPED` and `CONTROL_LEASE_ENABLED` acknowledgements. Firmware without the control-progress protocol remains disconnected deliberately; upload the current `arduino/main/main.ino` rather than bypassing this handshake.
+
+The background heartbeat is only a transport watchdog. Python renews the separate 500 ms control-progress lease from the City/Race control loop after a fresh camera frame, perception result and safety arbitration. The MCU inhibits motion when that lease expires, even if the serial heartbeat thread is still running. It also rejects fresh motor/pulse starts until a control-progress renewal has been received.
 
 A pulse group uses four tokens:
 
@@ -66,13 +92,13 @@ Manual serial transmission reports the host-side write only. It does not confirm
 
 ## Telemetry and odometry
 
-The default status output is the legacy seven-field line consumed by the Python controller. The explicit `encoder telemetry on` command enables the optional `ODOM1` extension. This contains a cumulative signed pulse estimate, raw segment counter, last servo command, counter epoch and ultrasonic validity/sample-age metadata.
+The default status output is the legacy seven-field line consumed by the Python controller. The explicit `encoder telemetry on` command enables the optional `ODOM2` extension. It preserves the prior cumulative signed pulse estimate, raw segment counter, last servo command, counter epoch and ultrasonic validity/sample-age metadata, and appends hardcode route progress (sequence ID/state, total/completed/current/queued steps and active-step pulse target/progress). The legacy seventh field reports any pulse-motion ownership; the ODOM2 hardcode state distinguishes a queued hardcode route from an autonomous single-step pulse maneuver. The cumulative total is emitted as a signed 64-bit decimal value; raw segment count remains a resettable 16-bit counter.
 
 The signed pulse estimate uses the commanded motor direction at synchronization boundaries. It is not quadrature direction sensing; wheel slip, coast, reversal, missed encoder edges and host disconnection remain sources of uncertainty. Likewise, the servo field is the last command sent to the servo, not physical angle feedback.
 
 ## Startup and safety
 
-The firmware retains an active pulse step when encoder startup feedback is late. It increases PWM and retries that same step rather than moving to the next sequence entry. The separate host-heartbeat watchdog, obstacle pause logic, physical TM1638 force-stop (when wired), and external power cutoff remain safety controls.
+The firmware retains an active pulse step when encoder startup feedback is late. It increases PWM and retries that same step rather than moving to the next sequence entry. The separate serial-heartbeat and control-progress watchdogs, obstacle pause logic, physical TM1638 force-stop (when wired), and external power cutoff remain safety controls. A host-accepted pulse route keeps queue ownership until it finishes; obstacle handling pauses the route instead of replacing or clearing it.
 
 A pulse command cannot make a mechanically jammed motor move or repair a defective encoder. High-PWM repeated retries can heat the motor and driver. Perform initial validation with the wheels raised, direct supervision and a reachable physical power cutoff.
 
