@@ -1244,14 +1244,26 @@ class Robot(
                     )
                 sign_result = latest_sign[1]
                 confidence = sign_result.get("confidence")
-                threshold = float(getattr(
-                    config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2
-                ))
-                confidence_ok = (
-                    isinstance(confidence, (int, float))
-                    and math.isfinite(float(confidence))
-                    and float(confidence) >= threshold
-                )
+                detector_method = str(
+                    getattr(config_race, "SIGN_DETECTOR_METHOD", "yolo")
+                ).lower()
+                if detector_method == "svm":
+                    # SVM has no probability score. Its calibrated open-set
+                    # envelope already decides whether this class is known.
+                    confidence_ok = bool(
+                        sign_result.get("rejection_enabled") is True
+                        and int(sign_result.get("sign_type", -1)) > 0
+                    )
+                else:
+                    threshold = max(
+                        float(getattr(config_race, "YOLO_CONFIDENCE_THRESHOLD", 0.2)),
+                        float(getattr(config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2)),
+                    )
+                    confidence_ok = (
+                        isinstance(confidence, (int, float))
+                        and math.isfinite(float(confidence))
+                        and float(confidence) >= threshold
+                    )
                 temporal_pending_stop = bool(
                     sign_result.get("temporal_pending_stop", False)
                 )

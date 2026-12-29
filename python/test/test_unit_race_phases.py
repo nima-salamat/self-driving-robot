@@ -251,6 +251,45 @@ class RacePhaseModeTests(unittest.TestCase):
         self.assertFalse(robot.stop_hold.active)
         self.assertFalse(robot.control.motion_inhibited)
 
+    def test_svm_stop_uses_calibrated_rejection_instead_of_confidence_score(self):
+        robot = self.make_robot("STOP", confidence=None)
+        robot.sign_detector.latest.return_value = (
+            2,
+            {
+                "coordinate": ((0, 0), (40, 40)),
+                "debug_frame": None,
+                "text": "STOP",
+                "sign_type": 1,
+                "confidence": None,
+                "rejection_enabled": True,
+            },
+            10.0,
+            10.01,
+        )
+        config = robot._mode_module.config_race
+        with patch.multiple(
+            config,
+            WITH_SIGN=True,
+            WITH_APRILTAG=False,
+            READ_SIGN_THRESHOLD=100,
+            ST_TOP_ROI=0.0,
+            ST_BOTTOM_ROI=1.0,
+            ST_LEFT_ROI=0.0,
+            ST_RIGHT_ROI=1.0,
+            SIGN_AREA_FILTER_ENABLED=False,
+            SIGN_DETECTOR_METHOD="svm",
+            SVM_REJECTION_THRESHOLD=0.75,
+            RACE_STOP_CONFIDENCE_THRESHOLD=0.7,
+        ):
+            robot.handle_read_sign_or_tag(
+                np.zeros((240, 320, 3), dtype=np.uint8),
+                None,
+                phase_only="monitor",
+            )
+
+        self.assertTrue(robot.stop_hold.active)
+        self.assertTrue(robot.control.motion_inhibited)
+
     def test_stop_below_phase_confidence_threshold_cannot_finish(self):
         robot = self.make_robot("STOP")
         self.run_phase_result(robot, "STOP", threshold=0.7, confidence=0.69)
