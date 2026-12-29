@@ -56,14 +56,14 @@ For optional simulator dependencies and setup, see the [Simulator Modes guide](d
 
 ## 📚 Documentation
 
-- [Documentation index](docs/README.md)
-- [Python runtime](python/README.md)
-- [Arduino integration](docs/ARDUINO_INTEGRATION.md)
-- [Stream dashboard](docs/STREAM_DASHBOARD.md)
-- [Perception pipeline](docs/PERCEPTION.md)
-- [Simulator modes](docs/SIMULATORS.md)
-- [Performance](docs/PERFORMANCE.md)
-- [Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md)
+- [📖 Documentation index](docs/README.md)
+- [🐍 Python runtime](python/README.md)
+- [🔌 Arduino integration](docs/ARDUINO_INTEGRATION.md)
+- [🖥️ Stream dashboard](docs/STREAM_DASHBOARD.md)
+- [👁️ Perception pipeline](docs/PERCEPTION.md)
+- [🧪 Simulator modes](docs/SIMULATORS.md)
+- [⚡ Performance](docs/PERFORMANCE.md)
+- [🛠️ Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md)
 
 ## 📄 License
 
