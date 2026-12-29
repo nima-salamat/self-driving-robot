@@ -213,10 +213,22 @@ body .container > .card .controls.editor-controls > .editor-controls-right > #to
   gap: 3px !important;
 }
 
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-selection-group > label > span {
+  display: none !important;
+}
+
 .controls.editor-controls[data-toolbar-layout="compact"] #variable_select {
-  width: 126px !important;
-  min-width: 112px !important;
-  max-width: 126px !important;
+  width: 118px !important;
+  min-width: 104px !important;
+  max-width: 118px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] #refresh_vals {
+  flex: 0 0 30px !important;
+  width: 30px !important;
+  min-width: 30px !important;
+  max-width: 30px !important;
+  padding-inline: 4px !important;
 }
 
 .controls.editor-controls[data-toolbar-layout="compact"] #clear_selection,
@@ -231,12 +243,26 @@ body .container > .card .controls.editor-controls > .editor-controls-right > #to
 }
 
 .controls.editor-controls[data-toolbar-layout="compact"] .editor-safety-status {
-  flex-basis: 88px !important;
-  max-width: 88px !important;
+  flex-basis: 72px !important;
+  max-width: 72px !important;
 }
 
 .controls.editor-controls[data-toolbar-layout="compact"] .safety-state-tooltip {
   max-width: 64px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] > .editor-controls-right > .editor-safety-controls > #ext_software_stop {
+  width: 60px !important;
+  min-width: 60px !important;
+  max-width: 60px !important;
+  padding-inline: 6px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="compact"] > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+  width: 76px !important;
+  min-width: 76px !important;
+  max-width: 76px !important;
+  padding-inline: 6px !important;
 }
 
 /* Layout 4: only when the toolbar box itself is <=520px, disclose More.
