@@ -663,3 +663,38 @@ label.settings-check.settings-field-modified::after{top:13px}
   #stream_settings_center .settings-center-sidebar{transition:none!important}
   #stream_settings_center .settings-center-mobile-menu{transition:none!important}
 }
+
+/* Settings Center field sizing.
+   Give compact selectors a little more room for their selected value, while
+   keeping numeric tuning controls from stretching across an entire grid track.
+   Scoped to File > Settings; dashboard, toolbar and Side Panel controls are unchanged. */
+#stream_settings_center .robot-settings-fields > .settings-field-shell:has(.robot-settings-field select),
+#stream_settings_center .robot-settings-fields > .robot-settings-field:has(select) {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+#stream_settings_center .robot-settings-field select {
+  display: block !important;
+  box-sizing: border-box !important;
+  width: min(100%, 280px) !important;
+  min-width: min(100%, 260px) !important;
+  max-width: 100% !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  padding: 9px 40px 9px 12px !important;
+  border-radius: 9px !important;
+  font: 550 12px/1.35 Inter, "Segoe UI", Arial, sans-serif !important;
+}
+
+#stream_settings_center .robot-settings-field input[type="number"] {
+  box-sizing: border-box !important;
+  width: min(100%, 430px) !important;
+  max-width: 430px !important;
+  min-width: 0 !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  padding: 7px 10px !important;
+  border-radius: 8px !important;
+  font-size: 11px !important;
+}
