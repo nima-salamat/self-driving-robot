@@ -1250,9 +1250,13 @@ class Robot(
                 if detector_method == "svm":
                     # SVM has no probability score. Its calibrated open-set
                     # envelope already decides whether this class is known.
+                    try:
+                        svm_sign_type = int(sign_result.get("sign_type", -1))
+                    except (TypeError, ValueError, OverflowError):
+                        svm_sign_type = -1
                     confidence_ok = bool(
                         sign_result.get("rejection_enabled") is True
-                        and int(sign_result.get("sign_type", -1)) > 0
+                        and svm_sign_type > 0
                     )
                 else:
                     threshold = max(
