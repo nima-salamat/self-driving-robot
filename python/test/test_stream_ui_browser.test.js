@@ -214,6 +214,10 @@ async function waitForServer(child){
     await page.waitForFunction(()=>document.querySelector('[data-settings-dirty="tracking"]')?.hidden===true,
       {timeout:3000});
     await page.locator('.settings-center-main').evaluate(node=>{
+      node.style.height='380px';
+      node.style.flex='0 0 380px';
+      node.style.minHeight='0';
+      node.style.overflowY='auto';
       const spacer=document.createElement('div');
       spacer.dataset.settingsScrollFixture='true';
       spacer.style.height='720px';
@@ -280,6 +284,10 @@ async function waitForServer(child){
         const main=document.querySelector('.settings-center-main');
         if(!main||main.dataset.settingsScrollFixture==='true')return;
         main.dataset.settingsScrollFixture='true';
+        main.style.height='380px';
+        main.style.flex='0 0 380px';
+        main.style.minHeight='0';
+        main.style.overflowY='auto';
         const spacer=document.createElement('div');
         spacer.style.height='720px';
         spacer.setAttribute('aria-hidden','true');
