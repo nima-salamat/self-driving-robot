@@ -220,6 +220,12 @@
       if(node===document.documentElement)break;
       node=node.parentElement;
     }
+    // The vertical separator is a sibling of the settings pane. Its X position
+    // changes when that pane is resized, even though the outer grid may not.
+    if(activeTrigger.matches('.panel-resize-handle')){
+      const settingsPane=document.querySelector('.right-panel');
+      if(settingsPane)positionObserver.observe(settingsPane);
+    }
   }
 
   function finishSplitterDrag(event,cancelled){

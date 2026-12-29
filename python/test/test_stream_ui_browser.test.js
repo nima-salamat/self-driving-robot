@@ -179,7 +179,7 @@ async function waitForServer(child){
     await page.mouse.move(sideResizeBox.x+sideResizeBox.width/2,sideResizeBox.y+sideResizeBox.height/2);
     await page.waitForFunction(()=>{
       const popup=document.querySelector('#stream_global_tooltip');
-      return popup&&!popup.hidden&&popup.querySelector('.stream-tooltip-text')?.textContent.includes('Resize the settings panel');
+      return popup&&!popup.hidden&&popup.querySelector('.stream-tooltip-text')?.textContent.toLowerCase().includes('resize the settings panel');
     });
     const sideResizeStart=await page.evaluate(()=>{
       const handle=document.querySelector('#panel_resize_handle');
@@ -203,6 +203,8 @@ async function waitForServer(child){
       const arrow=parseFloat(popup.style.getPropertyValue('--stream-tooltip-arrow-x'))||0;
       return {anchorX:rect.left+rect.width/2,tooltipAnchorX:tip.left+arrow,visible:!popup.hidden};
     });
+    assert.ok(Math.abs(sideResizeFollow.anchorX-sideResizeStart.x)>20,
+      'The Side Settings splitter should actually move during the drag: '+JSON.stringify(sideResizeFollow));
     assert.ok(sideResizeFollow.visible&&Math.abs(sideResizeFollow.anchorX-sideResizeFollow.tooltipAnchorX)<4,
       'Side Settings tooltip must follow the resized vertical splitter: '+JSON.stringify(sideResizeFollow));
     await page.mouse.up();
@@ -237,6 +239,8 @@ async function waitForServer(child){
       const gap=popup.dataset.placement==='top'?anchor.top-tip.bottom:tip.top-anchor.bottom;
       return {anchorY:anchor.top+anchor.height/2,tooltipGap:gap,visible:!popup.hidden};
     });
+    assert.ok(Math.abs(consoleResizeFollow.anchorY-consoleResizeStart.y)>20,
+      'The Event Console splitter should actually move during the drag: '+JSON.stringify(consoleResizeFollow));
     assert.ok(consoleResizeFollow.visible&&consoleResizeFollow.tooltipGap>=-3&&consoleResizeFollow.tooltipGap<=18,
       'Event Console tooltip must stay beside the moving horizontal splitter: '+JSON.stringify(consoleResizeFollow));
     await page.mouse.up();
