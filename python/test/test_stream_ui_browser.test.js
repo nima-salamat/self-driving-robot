@@ -56,7 +56,7 @@ async function waitForServer(child){
       'Desktop should keep the full editor toolbar expanded');
     assert.equal(await toolbarTrigger.isVisible(),false,
       'The overflow trigger should stay hidden on wide screens');
-    assert.equal(await toolbarTrigger.locator('use').getAttribute('href'),'#stream-icon-more-horizontal',
+    assert.equal(await toolbarTrigger.locator('use').getAttribute('href'),'#stream-icon-menu',
       'The compact toolbar should use the local three-dot SVG icon');
     const safetyTooltip=page.locator('#ext_safety_tooltip');
     assert.ok(await safetyTooltip.getAttribute('title'),
