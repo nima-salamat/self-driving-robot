@@ -240,6 +240,16 @@ async function waitForServer(child){
       'Scrolling the Settings panel must not add horizontal scroll state to the URL');
 
     await page.setViewportSize({width:390,height:844});
+    const mobileMenuButtonWidths=await page.locator('.app-menu-groups>.menu-group>summary').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
+    assert.ok(mobileMenuButtonWidths.length>=4&&mobileMenuButtonWidths.every(width=>width>=49),
+      'Mobile top-level dropdown buttons should have a comfortable, consistent minimum width: '+JSON.stringify(mobileMenuButtonWidths));
+    await page.setViewportSize({width:360,height:844});
+    const narrowMenuButtonWidths=await page.locator('.app-menu-groups>.menu-group>summary').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
+    assert.ok(narrowMenuButtonWidths.length>=4&&narrowMenuButtonWidths.every(width=>width>=45),
+      'Narrow mobile dropdown buttons must stay wide enough rather than being compressed: '+JSON.stringify(narrowMenuButtonWidths));
+    assert.equal(await page.locator('.app-menu-groups').evaluate(node=>getComputedStyle(node).overflowX),'auto',
+      'The wider dropdown buttons should use horizontal menu scrolling on narrow screens');
+    await page.setViewportSize({width:390,height:844});
     assert.equal(await page.locator('#stream_settings_center .settings-center-header').evaluate(node=>node.getBoundingClientRect().height<=54),
       true,'Mobile Settings toolbar should stay one compact row');
     const settingsMenuButton=page.locator('#stream_settings_menu_toggle');
