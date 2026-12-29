@@ -123,6 +123,70 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
             detector_kind=None,
         )
 
+    def test_city_redraws_cached_roi_result_on_every_full_frame(self):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        robot._sign_worker_lock = threading.RLock()
+        robot._sign_worker = FakeSignWorker("yolo")
+        robot.sign_detector = Mock()
+        robot._perception_middleware = None
+        robot.stop_hold = SimpleNamespace(active=False)
+        robot.stop_hold_detector_kind = None
+        robot.last_sign_observation_fresh = False
+        robot.last_sign_observation_at = None
+        robot.last_sign_result_id = 0
+        robot.read_sign_counter = 0
+        robot.last_tag = None
+        robot.metrics = None
+        robot._observe_stop_result = Mock()
+        robot._trace_sign_decision_consumed = Mock()
+
+        now = city_module.time.monotonic()
+        result = {
+            "coordinate": ((10, 20), (50, 60)),
+            "sign_type": 3,
+            "text": "TURN LEFT",
+            "detections": [{
+                "coordinate": ((10, 20), (50, 60)),
+                "sign_type": 3,
+                "text": "TURN LEFT",
+            }],
+            "candidate_diagnostics": [],
+        }
+        robot.sign_detector.latest.return_value = (
+            1, result, now - 0.05, now, now - 0.05
+        )
+        robot.sign_detector.submit = Mock()
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        with patch.object(city_module.config_city, "WITH_SIGN", True), patch.object(
+            city_module.config_city, "WITH_APRILTAG", False
+        ), patch.object(
+            city_module.config_city, "READ_SIGN_THRESHOLD", 100
+        ), patch.object(
+            city_module.config_city, "SIGN_RESULT_MAX_AGE", 0.75
+        ), patch.object(
+            city_module.config_city, "ST_LEFT_ROI", 0.10
+        ), patch.object(
+            city_module.config_city, "ST_TOP_ROI", 0.25
+        ), patch.object(
+            city_module.config_city, "ST_RIGHT_ROI", 1.0
+        ), patch.object(
+            city_module.config_city, "ST_BOTTOM_ROI", 1.0
+        ), patch.object(
+            city_module.config_city, "stream_ui_settings", {}
+        ), patch.object(
+            city_module, "draw_sign_result_overlay", wraps=city_module.draw_sign_result_overlay
+        ) as draw_overlay:
+            first = robot.handle_read_sign_or_tag(frame, frame.copy())
+            second = robot.handle_read_sign_or_tag(frame, frame.copy())
+
+        self.assertEqual(first[0], 3)
+        self.assertEqual(first[3], [(74, 140), (114, 180)])
+        self.assertIsNone(second[0])  # Same request is not consumed twice as a new decision.
+        self.assertEqual(draw_overlay.call_count, 2)  # But it is rendered on both Stream frames.
+        self.assertEqual(robot.last_tag, 3)
+        robot.sign_detector.submit.assert_not_called()
+
     def test_hot_switch_replaces_worker_and_keeps_middleware_client_stable(self):
         old_worker = FakeSignWorker("yolo")
         client = FakeSignClient()
