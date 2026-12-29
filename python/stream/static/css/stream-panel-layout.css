@@ -15,11 +15,11 @@
 
 /* When the workspace has room, let Robot Motion use it instead of an arbitrary
    96px cap. It can show its entire current state on the same toolbar row. */
-@container stream-workspace (min-width: 821px) {
+@container stream-workspace (min-width: 961px) {
   .editor-controls .safety-state-tooltip {
     flex: 0 1 auto !important;
     width: auto !important;
-    max-width: min(40cqi, 360px) !important;
+    max-width: min(34cqi, 320px) !important;
   }
 
   .editor-controls .safety-state-readout {
@@ -34,7 +34,7 @@
    track gets tight, give the safety controls their own row rather than clipping
    Robot Motion or squeezing STOP/RESUME. This is desktop/tablet only; mobile
    keeps its intentionally centered STOP/RESUME-only arrangement. */
-@container stream-workspace (max-width: 820px) {
+@container stream-workspace (max-width: 960px) {
   @media (min-width: 721px) {
     .editor-controls {
       display: flex !important;

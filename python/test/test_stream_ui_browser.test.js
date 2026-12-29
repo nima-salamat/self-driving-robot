@@ -331,8 +331,8 @@ async function waitForServer(child){
       'Robot Motion should use the new row to show its complete status');
     assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
       'Restoring Side Settings to its default width should return workspace width');
-    assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('360px')
-      ||adaptiveWorkspace.wideTrack.statusMaxWidth.includes('40cqi'),
+    assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('320px')
+      ||adaptiveWorkspace.wideTrack.statusMaxWidth.includes('34cqi'),
       'A wide workspace should give Robot Motion a width based on available space');
     assert.equal(adaptiveWorkspace.wideColumns,4,
       'An expanded Side Settings panel should use four coordinate columns');
