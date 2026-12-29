@@ -201,7 +201,9 @@ CHANGE_WITH_JSON = True
 WITH_SIGN = True  # [JSON] enable traffic-sign detection; false disables this marker detector
 WITH_APRILTAG = not WITH_SIGN  # [JSON] enable AprilTag detection; do not enable with WITH_SIGN
 
-READ_SIGN_THRESHOLD = 40  # [JSON] loop iterations between threaded sign-inference submissions; higher reduces inference frequency
+READ_SIGN_THRESHOLD = 40  # [JSON] loop iterations between sign-inference submissions; higher reduces inference frequency
+YOLO_CONFIDENCE_THRESHOLD = 0.20  # [JSON] minimum YOLO class confidence required to accept a detection
+SVM_REJECTION_THRESHOLD = 1.0  # [JSON] multiplier for the calibrated SVM open-set distance envelope
 MULTIPROCESS_SIGN_MIN_INTERVAL_S = 0.75  # Minimum seconds between process-backed YOLO/SVM submissions
 
 # Targeted detector-box filter. Area uses detector pixel coordinates (px²);

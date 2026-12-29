@@ -334,6 +334,8 @@ class StreamConfigurationMixin:
                 "LANE_STARTUP_MIN_SPEED": (0.0, 160.0),
                 "CONFIDENCE_SLOW_THRESHOLD": (0.0, 1.0),
                 "CONFIDENCE_STOP_THRESHOLD": (0.0, 1.0),
+                "YOLO_CONFIDENCE_THRESHOLD": (0.0, 1.0),
+                "SVM_REJECTION_THRESHOLD": (0.25, 2.0),
                 "OBSTACLE_TRIGGER_DISTANCE_CM": (0.1, 10000.0),
                 "OBSTACLE_STOP_DISTANCE_CM": (0.1, 10000.0),
                 "OBSTACLE_LANE_WIDTH_CM": (0.1, 10000.0),

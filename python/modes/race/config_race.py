@@ -179,6 +179,8 @@ WITH_SIGN = True  # [JSON] enable traffic-sign detection; false disables this ma
 WITH_APRILTAG = not WITH_SIGN  # [JSON] enable AprilTag detection; do not enable with WITH_SIGN
 
 READ_SIGN_THRESHOLD = 18  # [JSON] loop iterations between sign-inference submissions; higher reduces inference frequency
+YOLO_CONFIDENCE_THRESHOLD = 0.20  # [JSON] minimum YOLO class confidence required to accept a detection
+SVM_REJECTION_THRESHOLD = 1.0  # [JSON] multiplier for the calibrated SVM open-set distance envelope
 RACE_START_ON_STOP_SIGN = False
 RACE_STOP_ABSENCE_SECONDS = 1.0
 RACE_STOP_CONFIDENCE_THRESHOLD = 0.2
