@@ -1676,10 +1676,11 @@
     .workspace-statusbar #cad_selected_area { max-width: 66px !important; }
     .left-toolbar .tool-tip { display: none !important; }
     .container .right-panel {
-      left: max(5px, env(safe-area-inset-left, 0px)) !important;
-      right: auto !important;
+      left: auto !important;
+      right: max(5px, env(safe-area-inset-right, 0px)) !important;
       width: min(440px, calc(100vw - 10px)) !important;
       max-width: calc(100vw - 10px) !important;
+      transform-origin: right center !important;
     }
   }
 }
