@@ -654,9 +654,14 @@ async function waitForServer(child){
     await page.evaluate(()=>{
       document.querySelector('.container').style.setProperty('--right-pane-width','560px');
     });
-    await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
+    await page.waitForFunction(()=>{
+      const toolbar=document.querySelector('.editor-controls');
+      return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
+    });
+    assert.ok(Number(await page.locator('.editor-controls').getAttribute('data-toolbar-width'))<=520,
+      'A wide viewport with a wide Side Settings panel should be classified from the actual toolbar width');
     assert.equal(await toolbarTrigger.isVisible(),true,
-      'The overflow trigger should appear only after the actual workspace column becomes narrow');
+      'The overflow trigger should appear only after the actual toolbar box becomes narrow');
     await toolbarTrigger.click();
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
     assert.ok(await page.locator('#variable_select').isVisible(),
@@ -691,7 +696,10 @@ async function waitForServer(child){
     for(const width of [720,390]){
       await page.setViewportSize({width,height:844});
       await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
-      await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout);
+      await page.waitForFunction(()=>{
+        const toolbar=document.querySelector('.editor-controls');
+        return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
+      });
       const compactLayout=await page.evaluate(()=>{
         const toolbar=document.querySelector('.editor-controls');
         const statusbar=document.querySelector('.workspace-statusbar');
