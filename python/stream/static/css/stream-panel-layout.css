@@ -323,10 +323,6 @@
     gap: 11px !important;
   }
 
-  .controls.editor-controls > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
-    display: grid !important;
-  }
-
   .editor-toolbar-popover::before {
     content: "EDITOR TOOLS";
     display: block;
