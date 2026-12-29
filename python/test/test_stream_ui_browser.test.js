@@ -232,8 +232,12 @@ async function waitForServer(child){
       node.dispatchEvent(new Event('scroll'));
       if(node.scrollTop<100)throw new Error('Settings test fixture did not create a scrollable main panel.');
     });
-    await page.waitForFunction(()=>!new URLSearchParams(location.search).has('scroll')
-      &&!new URLSearchParams(location.search).has('scroll-x'));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const routeAfterScroll=new URLSearchParams(new URL(page.url()).search);
+    assert.equal(routeAfterScroll.has('scroll'),false,
+      'Scrolling the Settings panel must not add vertical scroll state to the URL');
+    assert.equal(routeAfterScroll.has('scroll-x'),false,
+      'Scrolling the Settings panel must not add horizontal scroll state to the URL');
 
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.locator('#stream_settings_center .settings-center-header').evaluate(node=>node.getBoundingClientRect().height<=54),

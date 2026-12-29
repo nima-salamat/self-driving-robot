@@ -437,7 +437,7 @@ function writeSettingsRoute(push){
  const url=new URL(window.location.href);
  ['scroll','scroll-x','dialog-scroll'].forEach(function(key){url.searchParams.delete(key);});
  url.searchParams.set('page','settings');
- const selected=document.querySelector('.settings-center-nav-item[aria-current="page"]);
+ const selected=document.querySelector('.settings-center-nav-item[aria-current="page"]');
  const category=selected?selected.dataset.settingsCategory:'lane';
  url.searchParams.set('menu',CATEGORY_ROUTE_SLUGS[category]||'lane-crosswalk');
  const dialogs=[];
