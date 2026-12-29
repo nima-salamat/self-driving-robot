@@ -217,6 +217,14 @@ body .container > .card .controls.editor-controls > .editor-controls-right > #to
   display: none !important;
 }
 
+.controls.editor-controls[data-toolbar-layout="compact"] #clear_selection > span,
+.controls.editor-controls[data-toolbar-layout="compact"] #center_reset > span,
+.controls.editor-controls[data-toolbar-layout="compact"] #roi_settings_open > span,
+.controls.editor-controls[data-toolbar-layout="compact"] .editor-overlay-toggle > span,
+.controls.editor-controls[data-toolbar-layout="compact"] #toggle_dock_label {
+  display: none !important;
+}
+
 .controls.editor-controls[data-toolbar-layout="compact"] #variable_select {
   width: 118px !important;
   min-width: 104px !important;
