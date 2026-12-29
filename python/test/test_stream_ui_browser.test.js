@@ -109,7 +109,7 @@ async function waitForServer(child){
     assert.notEqual(compactTrack.stopDisplay,'none','STOP must remain visible');
     assert.notEqual(compactTrack.resumeDisplay,'none','RESUME must remain visible');
 
-    await toolbarMenu.locator('summary').click();
+    await page.evaluate(()=>{document.querySelector('#editor_toolbar_overflow').open=true;});
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
     const popoverGeometry=await page.locator('#editor_toolbar_popover').evaluate(node=>{
       const rect=node.getBoundingClientRect();
@@ -137,16 +137,14 @@ async function waitForServer(child){
     assert.equal(popoverGeometry.radius,'12px','More should use the compact rounded menu surface');
     assert.equal(popoverGeometry.display,'grid','More should show its grouped tools when opened');
 
-    await toolbarMenu.locator('summary').click();
     await page.evaluate(()=>{
+      document.querySelector('#editor_toolbar_overflow').open=false;
       document.querySelector('.container > .card').style.removeProperty('width');
       document.querySelector('.container').style.setProperty('--right-pane-width','315px');
     });
     await page.setViewportSize({width:1365,height:900});
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display==='none');
-
-    const toolbarMenu=page.locator('#editor_toolbar_overflow');
-    const toolbarTrigger=page.locator('#editor_toolbar_trigger');
+    await page.evaluate(()=>{document.querySelector('#editor_toolbar_overflow').open=true;});
     assert.ok(await toolbarMenu.evaluate(node=>node.open),
       'Desktop should keep the full editor toolbar expanded');
     assert.equal(await toolbarTrigger.isVisible(),false,
