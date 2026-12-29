@@ -221,6 +221,7 @@ function updateCategoryDirtyIndicators(){
    button.setAttribute('data-category-modified',modified?'true':'false');
   }
   if(indicator)indicator.hidden=!modified;
+ });
 }
 function refreshSettingsDirtyState(){
  dirtyGroups.clear();

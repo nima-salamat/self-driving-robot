@@ -13,6 +13,7 @@ import threading
 import time
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 from utils.web_security import is_loopback_host, is_same_origin_request
 
 from flask import jsonify, redirect, render_template, request, session, url_for
@@ -174,6 +175,9 @@ class StreamAuthMixin:
 
         if self.auth_enabled and not session.get("stream_authenticated"):
             if request.method == "GET" and request.path in {"/", "/encoder-map"}:
+                requested_target = request.full_path.rstrip("?")
+                if requested_target != url_for("index"):
+                    return redirect(url_for("stream_login", next=requested_target))
                 return redirect(url_for("stream_login"))
             return jsonify(
                 success=False,
@@ -218,13 +222,37 @@ class StreamAuthMixin:
             self._auth_login_attempts[client_ip] = recent
             return len(recent) >= _LOGIN_MAX_FAILURES
 
+    @staticmethod
+    def _safe_login_next(target):
+        """Accept only same-origin, root-relative post-login return targets."""
+        value = str(target or "").strip()
+        if (
+            not value
+            or not value.startswith("/")
+            or value.startswith("//")
+            or "\\" in value
+            or "\r" in value
+            or "\n" in value
+        ):
+            return "/"
+        parsed = urlsplit(value)
+        if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+            return "/"
+        if parsed.path in {"/login", "/logout"}:
+            return "/"
+        return value
+
     def stream_login(self):
         if not self.auth_enabled:
             return redirect(url_for("index"))
+        next_url = self._safe_login_next(
+            request.args.get("next") if request.method == "GET"
+            else request.form.get("next") or request.args.get("next")
+        )
         if session.get("stream_authenticated"):
-            return redirect(url_for("index"))
+            return redirect(next_url)
         if request.method == "GET":
-            response = render_template("stream_login.html", error=None)
+            response = render_template("stream_login.html", error=None, next_url=next_url)
             return response
 
         client_ip = str(request.remote_addr or "unknown")
@@ -232,6 +260,7 @@ class StreamAuthMixin:
             return render_template(
                 "stream_login.html",
                 error="Too many failed attempts. Wait one minute and try again.",
+                next_url=next_url,
             ), 429
 
         candidate_username = request.form.get("username", "")
@@ -250,14 +279,14 @@ class StreamAuthMixin:
                 "Too many failed attempts. Wait one minute and try again."
                 if limited else "Invalid username or password."
             )
-            return render_template("stream_login.html", error=error), 429 if limited else 401
+            return render_template("stream_login.html", error=error, next_url=next_url), 429 if limited else 401
 
         with self._auth_login_lock:
             self._auth_login_attempts.pop(client_ip, None)
         session.clear()
         session.permanent = True
         session["stream_authenticated"] = True
-        return redirect(url_for("index"))
+        return redirect(next_url)
 
     def stream_logout(self):
         session.clear()

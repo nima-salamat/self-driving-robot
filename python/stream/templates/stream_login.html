@@ -30,6 +30,7 @@ small{display:block;margin-top:18px;color:#8192a9;line-height:1.5}
 <p>Sign in to view robot telemetry and dashboard controls.</p>
 {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
 <form method="post" action="{{ url_for('stream_login') }}" autocomplete="on">
+<input type="hidden" name="next" value="{{ next_url|default('/') }}">
 <label for="username">Username</label>
 <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
 <label for="password">Password</label>

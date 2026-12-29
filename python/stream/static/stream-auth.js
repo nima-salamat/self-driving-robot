@@ -7,7 +7,8 @@
   window.fetch = function (input, init) {
     return nativeFetch(input, init).then(function (response) {
       if (response.status === 401 && window.location.pathname !== "/login") {
-        window.location.replace("/login");
+        const currentTarget = window.location.pathname + window.location.search + window.location.hash;
+        window.location.replace("/login?next=" + encodeURIComponent(currentTarget));
       }
       return response;
     });
