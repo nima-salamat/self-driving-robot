@@ -1405,10 +1405,39 @@ $("modal_delete").onclick=async()=>{
  catch(error){banner(error.message,"error");}
 };
 function setTrainingButtonState(running){
-  const button=$("train_model");
-  button.disabled=running;
-  $("directional_rotation_augmentation").disabled=running;
-  button.textContent=running?"Training…":"Train SVM";
+ const button=$("train_model");
+ button.disabled=running;
+ $("directional_rotation_augmentation").disabled=running;
+ button.textContent=running?"Training…":"Train SVM";
+}
+function updateTrainingPanel(training){
+ const status=training.status||"idle";
+ const running=status==="running";
+ const completed=status==="completed";
+ const failed=status==="failed";
+ const modelAvailable=!!training.model_available;
+ const modelType=String(training.model_type||"traffic-sign").toUpperCase();
+ $("model_dot").className="dot "+(running?"warn":(modelAvailable?"ok":(failed?"err":"")));
+ $("model_state").textContent=running
+  ?"Training · "+(training.phase||"Working")
+  :(modelAvailable?(modelType+" model ready"):(failed?"Training failed":"Saved model unavailable"));
+ const defaultMessage=modelAvailable
+  ?"Loaded the saved "+modelType+" model ("+
+   String(training.model_feature_version||"legacy feature contract")+
+   "). You can use Test Mode without training again."
+  :(training.model_load_error||("No compatible saved model found at "+
+   String(training.model_path||"the runtime model path")+". Train a model to create one."));
+ $("model_message").textContent=running||completed||failed
+  ?(training.message||defaultMessage)
+  :defaultMessage;
+ $("model_sample_count").innerHTML="Samples <b>"+Number(training.sample_count||0)+"</b>";
+ const accuracy=training.accuracy;
+ const hasAccuracy=accuracy!==null&&accuracy!==undefined&&Number.isFinite(Number(accuracy));
+ $("model_accuracy").innerHTML="Accuracy <b>"+(hasAccuracy?((Number(accuracy)*100).toFixed(1)+"%"):"—")+"</b>";
+ setTrainingButtonState(running);
+ if(running){
+  clearTimeout(trainingPollTimer);
+  trainingPollTimer=setTimeout(refreshTrainingStatus,900);
  }
 }
 async function refreshTrainingStatus(){
