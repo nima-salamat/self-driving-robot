@@ -305,16 +305,21 @@ async function waitForServer(child){
       const controls=document.querySelector('.editor-controls');
       const status=document.querySelector('#ext_safety_state');
       container.style.setProperty('--right-pane-width','560px');
+      container.style.setProperty('--right-pane-width','560px');
       const narrowTrack={
         width:card.getBoundingClientRect().width,
         flexWrap:getComputedStyle(controls).flexWrap,
+        toolbarHeight:controls.getBoundingClientRect().height,
         statusDisplay:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
-        overflowTrigger:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display
+        statusParent:document.querySelector('#ext_safety_status_group').parentElement.id,
+        overflowTrigger:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
+        stopVisible:getComputedStyle(document.querySelector('#ext_software_stop')).display!=='none'
       };
       container.style.setProperty('--right-pane-width','315px');
       const wideTrack={
         width:card.getBoundingClientRect().width,
         flexWrap:getComputedStyle(controls).flexWrap,
+        toolbarHeight:controls.getBoundingClientRect().height,
         statusMaxWidth:getComputedStyle(document.querySelector('#ext_safety_tooltip')).maxWidth
       };
       const sidePanel=document.querySelector('.right-panel');
@@ -325,12 +330,18 @@ async function waitForServer(child){
       const narrowColumns=getComputedStyle(wideGrid).gridTemplateColumns.split(' ').length;
       return {narrowTrack,wideTrack,wideColumns,narrowColumns,sidePanelWidth:sidePanel.getBoundingClientRect().width};
     });
-    assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'wrap',
-      'A narrow workspace track should reflow its top controls into two rows');
-    assert.equal(adaptiveWorkspace.narrowTrack.statusDisplay,'none',
-      'Robot Motion must leave the cramped toolbar and be disclosed from the overflow menu');
+    assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'nowrap',
+      'The editor toolbar must stay on exactly one row at every workspace width');
+    assert.ok(adaptiveWorkspace.narrowTrack.toolbarHeight<=36,
+      'The editor toolbar must never grow into a second row');
+    assert.notEqual(adaptiveWorkspace.narrowTrack.statusDisplay,'none',
+      'Robot Motion must remain visible in the main toolbar');
+    assert.equal(adaptiveWorkspace.narrowTrack.statusParent,'',
+      'Robot Motion must be outside the secondary-tools overflow menu');
     assert.notEqual(adaptiveWorkspace.narrowTrack.overflowTrigger,'none',
-      'Growing Side Settings should activate the toolbar overflow trigger from the actual workspace width');
+      'Only after compacting controls should a narrow workspace expose the secondary-tools menu');
+    assert.equal(adaptiveWorkspace.narrowTrack.stopVisible,true,
+      'The primary STOP action must remain visible in the toolbar');
     assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
       'Restoring Side Settings to its default width should return workspace width');
     assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('320px')
@@ -494,9 +505,12 @@ async function waitForServer(child){
     assert.equal(pointerRailStyle.webkitScrollbarDisplay,'none',
       'The non-touch quick-access rail must not paint a WebKit scrollbar');
     await page.setViewportSize({width:1024,height:900});
+    await page.evaluate(()=>{
+      document.querySelector('.container').style.setProperty('--right-pane-width','560px');
+    });
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
     assert.equal(await toolbarTrigger.isVisible(),true,
-      'The overflow trigger should replace the full tool row at tablet widths');
+      'The overflow trigger should appear only after the actual workspace column becomes narrow');
     await toolbarTrigger.click();
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
     assert.ok(await page.locator('#variable_select').isVisible(),
@@ -504,23 +518,25 @@ async function waitForServer(child){
     assert.ok(await page.locator('#roi_settings_open').isVisible(),
       'Settings should remain available inside the overflow panel');
     assert.ok(await page.locator('#ext_safety_tooltip').isVisible(),
-      'Robot Motion status should move into the overflow menu when the workspace card is narrow');
+      'Robot Motion status must remain visible outside the overflow menu');
+    assert.equal(await page.locator('#ext_safety_status_group').locator('xpath=..').getAttribute('id'),'',
+      'Robot Motion status must not be nested inside the secondary-tools popover');
     const menuStatusLayout=await page.locator('#ext_safety_state').evaluate(node=>({
       whiteSpace:getComputedStyle(node).whiteSpace,
       overflow:getComputedStyle(node).overflow,
       width:node.getBoundingClientRect().width
     }));
-    assert.equal(menuStatusLayout.whiteSpace,'normal',
-      'Robot Motion should show its complete status inside the overflow menu');
-    assert.ok(menuStatusLayout.width>0,'Robot Motion status must remain readable inside the menu');
+    assert.equal(menuStatusLayout.whiteSpace,'nowrap',
+      'Robot Motion status stays on one line and truncates gracefully in the toolbar');
+    assert.ok(menuStatusLayout.width>0,'Robot Motion status must remain readable in the toolbar');
 
     const menuOpenSafetyLayout=await page.evaluate(()=>{
       const toolbar=document.querySelector('.editor-controls').getBoundingClientRect();
       const safety=document.querySelector('.editor-safety-controls').getBoundingClientRect();
-      return Math.abs((safety.left+safety.width/2)-(toolbar.left+toolbar.width/2));
+      return safety.right<=toolbar.right+1 && safety.left>=toolbar.left-1;
     });
-    assert.ok(menuOpenSafetyLayout<=1.5,
-      'STOP and RESUME must stay centered while the three-line tools menu is open: '+menuOpenSafetyLayout+'px offset');
+    assert.equal(menuOpenSafetyLayout,true,
+      'STOP and RESUME must remain inside the single-row toolbar while More is open');
     await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
     assert.equal(await page.evaluate(()=>document.activeElement.id),'editor_toolbar_trigger',
