@@ -1427,3 +1427,59 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"
     z-index: 900 !important;
   }
 }
+
+/* File > Settings sizing override.
+   This stylesheet is loaded after stream-settings.css and stream-design-system.css.
+   Keep every generated field shell in one grid column and give the native
+   control a real 430px width; the grid's 1fr column must not shrink to the
+   select's intrinsic text width. */
+#stream_settings_center .robot-settings-fields > .settings-field-shell:not(.is-check-field),
+#stream_settings_center .robot-settings-fields > .robot-settings-field:not(.robot-settings-check) {
+  display: block !important;
+  box-sizing: border-box !important;
+  grid-column: auto !important;
+  justify-self: start !important;
+  align-self: start !important;
+  width: min(430px, 100%) !important;
+  min-width: 0 !important;
+  max-width: 430px !important;
+}
+
+#stream_settings_center .robot-settings-fields > .settings-field-shell > .robot-settings-field,
+#stream_settings_center .robot-settings-fields > .robot-settings-field:not(.robot-settings-check) {
+  display: flex !important;
+  flex-direction: column !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+#stream_settings_center .robot-settings-field > select,
+#stream_settings_center .robot-settings-field > input:not([type="checkbox"]),
+#stream_settings_center .robot-settings-field > textarea {
+  display: block !important;
+  box-sizing: border-box !important;
+  flex: 0 0 auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+#stream_settings_center .settings-field-shell.is-check-field,
+#stream_settings_center .robot-settings-fields > .robot-settings-check {
+  box-sizing: border-box !important;
+  width: min(430px, 100%) !important;
+  min-width: 0 !important;
+  max-width: 430px !important;
+}
+
+@media (max-width: 680px) {
+  #stream_settings_center .robot-settings-fields > .settings-field-shell:not(.is-check-field),
+  #stream_settings_center .robot-settings-fields > .robot-settings-field:not(.robot-settings-check),
+  #stream_settings_center .settings-field-shell.is-check-field,
+  #stream_settings_center .robot-settings-fields > .robot-settings-check {
+    width: 100% !important;
+    max-width: 430px !important;
+  }
+}
