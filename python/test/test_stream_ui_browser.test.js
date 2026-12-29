@@ -705,8 +705,8 @@ async function waitForServer(child){
       const toolbar=document.querySelector('.editor-controls');
       return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
     });
-    assert.ok(Number(await page.locator('.editor-controls').getAttribute('data-toolbar-width'))<=520,
-      'A wide viewport with a wide Side Settings panel should be classified from the actual toolbar width');
+    assert.equal(await page.locator('.editor-controls').getAttribute('data-toolbar-layout'),'overflow',
+      'A wide viewport with a wide Side Settings panel should enter More only when the toolbar controls fail to fit');
     assert.equal(await toolbarTrigger.isVisible(),true,
       'The overflow trigger should appear only after the actual toolbar box becomes narrow');
     await toolbarTrigger.click();
