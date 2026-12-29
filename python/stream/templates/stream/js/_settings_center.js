@@ -87,7 +87,22 @@ const TERMS={
 };
 const $=function(id){return document.getElementById(id);};
 let isOpen=false,opener=null,searchIndex=[];
+let settingsHistoryEntryPushed=false;
+let settingsRouteRestoreInProgress=false;
+let settingsScrollSyncPending=false;
 const dirtyGroups=new Set();
+const CATEGORY_ROUTE_SLUGS={
+ lane:'lane-crosswalk',tracking:'line-tracking',signs:'signs-tags',
+ motion:'motion-steering',safety:'safety-systems',runtime:'runtime-execution'
+};
+const CATEGORY_GROUPS={
+ lane:['perception','crosswalk'],
+ tracking:['tracking'],
+ signs:['signs','sign-vision'],
+ motion:['motion-speed','motion-hardcode','motion-servo','pid','maneuver'],
+ safety:['safety-lane-tuning','safety-lane-policy','safety-confidence','safety-adaptive','safety-front-sensor','safety-reverse-braking','safety-lane-loss'],
+ runtime:['runtime']
+};
 let settingsBaselineReady=false;
 const TRACKED_CONTROL_SELECTOR='input:not([type="hidden"]),select,textarea';
 const SETTINGS_GROUP_BY_ID={
@@ -100,6 +115,12 @@ const SETTINGS_GROUP_BY_ID={
  yolo_confidence_threshold:'signs',svm_rejection_threshold:'signs',
  ext_motion_speed:'motion-speed',ext_motion_hardcode_speed:'motion-hardcode',
  ext_servo_center:'motion-servo',ext_servo_direction:'motion-servo',
+ pid_kp:'pid',pid_ki:'pid',pid_kd:'pid',pid_kt:'pid',
+ pid_min_dt:'pid',pid_max_dt:'pid',pid_derivative_filter:'pid',
+ pid_output_min:'pid',pid_output_max:'pid',pid_use_enabled:'pid',pid_auto_update_kp:'pid',
+ maneuver_obstacle_left:'maneuver',maneuver_city_left:'maneuver',
+ maneuver_city_straight:'maneuver',maneuver_city_right:'maneuver',
+ maneuver_crosswalk_horizontal_min:'maneuver',maneuver_hardcode_speed:'maneuver',
  ext_lane_tune_frame_age:'safety-lane-tuning',ext_lane_tune_loss_grace:'safety-lane-tuning',
  ext_lane_tune_single_factor:'safety-lane-tuning',ext_lane_tune_loss_factor:'safety-lane-tuning',
  ext_lane_tune_recovery_step:'safety-lane-tuning',ext_lane_tune_resume_full:'safety-lane-tuning',
@@ -128,12 +149,22 @@ const SETTINGS_GROUP_BY_ID={
  runtime_camera_backend:'runtime',runtime_sign_backend:'runtime',runtime_sign_threads:'runtime',
 };
 function trackedSettingsControls(){
- const root=$('stream_settings_center');
- return root?Array.from(root.querySelectorAll(TRACKED_CONTROL_SELECTOR)):[];
+ const selectors=TRACKED_CONTROL_SELECTOR;
+ const roots=[$('stream_settings_center'),$('ext_pid_settings_dialog'),$('ext_maneuver_settings_dialog')].filter(Boolean);
+ const controls=[];
+ const seen=new Set();
+ roots.forEach(function(root){
+  root.querySelectorAll(selectors).forEach(function(control){
+   if(!seen.has(control)){seen.add(control);controls.push(control);}
+  });
+ });
+ return controls;
 }
 function settingsDirtyGroup(control){
  if(!control)return null;
  if(SETTINGS_GROUP_BY_ID[control.id])return SETTINGS_GROUP_BY_ID[control.id];
+ if(control.closest&&control.closest('#ext_pid_settings_dialog'))return 'pid';
+ if(control.closest&&control.closest('#ext_maneuver_settings_dialog'))return 'maneuver';
  const page=control.closest&&control.closest('[data-settings-page]');
  if(!page)return null;
  if(page.dataset.settingsPage==='lane')return 'perception';
@@ -163,7 +194,8 @@ function controlLabelElement(control){
 function paintControlChange(control){
  const label=controlLabelElement(control);
  if(label)label.classList.add('settings-field-trackable');
- const modified=!!control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue);
+ const modified=control.__robotSettingsForceModified===true
+  || (!!control.__robotSettingsBaselineReady&&!snapshotEqual(controlSnapshot(control),control.__robotSettingsSavedValue));
  if(label)label.classList.toggle('settings-field-modified',modified);
  control.classList.toggle('settings-field-modified-control',modified);
  control.setAttribute('data-settings-modified',modified?'true':'false');
@@ -176,6 +208,19 @@ function updateSaveState(){
  badge.dataset.state=!settingsBaselineReady?'loading':dirty?'unsaved':'saved';
  badge.classList.toggle('is-unsaved',settingsBaselineReady&&dirty);
  badge.title=!settingsBaselineReady?'Saved values have not been loaded yet.':dirty?'One or more settings differ from their last saved values.':'All Settings center fields match their last saved values.';
+ updateCategoryDirtyIndicators();
+}
+function updateCategoryDirtyIndicators(){
+ const root=$('stream_settings_center');if(!root)return;
+ Object.keys(CATEGORY_GROUPS).forEach(function(category){
+  const modified=CATEGORY_GROUPS[category].some(function(group){return dirtyGroups.has(group);});
+  const button=root.querySelector('[data-settings-category="'+category+'"]');
+  const indicator=root.querySelector('[data-settings-dirty="'+category+'"]');
+  if(button){
+   button.classList.toggle('has-unsaved-changes',modified);
+   button.setAttribute('data-category-modified',modified?'true':'false');
+  }
+  if(indicator)indicator.hidden=!modified;
 }
 function refreshSettingsDirtyState(){
  dirtyGroups.clear();
@@ -255,8 +300,15 @@ function installSettingsDirtyTracking(root){
 }
 function normalize(value){const raw=String(value==null?'':value);return (typeof raw.normalize==='function'?raw.normalize('NFKC'):raw).toLocaleLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();}
 function categorySpec(id){return CATEGORIES.find(function(category){return category.id===id;})||CATEGORIES[0];}
-function categoryFor(node){const page=node&&node.closest?node.closest('[data-settings-page]'):null;return page?page.dataset.settingsPage:'lane';}
+function categoryFor(node){
+ const page=node&&node.closest?node.closest('[data-settings-page]'):null;
+ if(page)return page.dataset.settingsPage;
+ const target=node&&node.closest?node.closest('[data-settings-category-target]'):null;
+ return target&&target.dataset.settingsCategoryTarget?target.dataset.settingsCategoryTarget:'lane';
+}
 function controlLabel(control){
+ const accessibleLabel=control.getAttribute&&control.getAttribute('aria-label');
+ if(accessibleLabel)return accessibleLabel;
  if(control.matches('button'))return control.textContent.replace(/\s+/g,' ').trim()||control.title||control.id;
  const labels=control.labels?Array.from(control.labels):[];
  if(labels.length)return labels.map(function(label){return label.textContent.replace(/\s+/g,' ').trim();}).join(' ').trim();
@@ -269,6 +321,9 @@ function buildSearchIndex(){
  const controls=Array.from(root.querySelectorAll('input:not([type="hidden"]),select,textarea,button[data-settings-searchable]'));
  const entries=[];
  controls.forEach(function(control){
+  // The search input's wrapping label contains the visual "Ctrl K" key hint.
+  // Indexing it made every query return the shortcut as a fake Lane setting.
+  if(control.id==='stream_settings_search'||control.hasAttribute('data-settings-search-ignore'))return;
   if(controlIsHidden(control)||control.disabled)return;
   const label=controlLabel(control);if(!label||label.length<2)return;
   const category=categoryFor(control),card=control.closest('.robot-settings-card');
@@ -292,14 +347,94 @@ function updateCategoryCounts(){
  });
  Object.keys(counts).forEach(function(id){const node=root.querySelector('[data-settings-count="'+id+'"]');if(node)node.textContent=String(counts[id]);});
 }
-function activateCategory(id){
+function routeCategoryId(value){
+ const normalized=normalize(value);
+ const aliases={
+  'lane-crosswalk':'lane','lane':'lane',
+  'line-tracking':'tracking','tracking':'tracking',
+  'signs-tags':'signs','signs':'signs',
+  'motion-steering':'motion','motion':'motion',
+  'safety-systems':'safety','safety':'safety',
+  'runtime-execution':'runtime','runtime':'runtime'
+ };
+ return aliases[normalized]||null;
+}
+function routeStateFromUrl(){
+ const params=new URLSearchParams(window.location.search);
+ const requestedDialogs=String(params.get('open-dialogs')||'').split(/[\s,]+/).map(function(item){
+  const name=normalize(item);
+  if(['pid','pid-tuning','kp-tuning'].includes(name))return 'pid';
+  if(['maneuver','manuver','manoeuvre','maneuvers','manuever'].includes(name))return 'maneuver';
+  return '';
+ }).filter(Boolean);
+ const category=routeCategoryId(params.get('menu'))||(requestedDialogs.length?'motion':'lane');
+ const scroll=Math.max(0,Math.min(1000000,Number(params.get('scroll'))||0));
+ const scrollX=Math.max(0,Math.min(1000000,Number(params.get('scroll-x'))||0));
+ return {open:params.get('page')==='settings',category,scroll,scrollX,dialogs:Array.from(new Set(requestedDialogs))};
+}
+function writeSettingsRoute(push,scrollOverride){
+ if(!isOpen)return;
+ const url=new URL(window.location.href);
+ url.searchParams.set('page','settings');
+ const selected=document.querySelector('.settings-center-nav-item[aria-current="page"]');
+ const category=selected?selected.dataset.settingsCategory:'lane';
+ url.searchParams.set('menu',CATEGORY_ROUTE_SLUGS[category]||'lane-crosswalk');
+ const dialogs=[];
+ if($('ext_pid_settings_dialog')&&$('ext_pid_settings_dialog').classList.contains('is-open'))dialogs.push('pid');
+ if($('ext_maneuver_settings_dialog')&&$('ext_maneuver_settings_dialog').classList.contains('is-open'))dialogs.push('maneuver');
+ if(dialogs.length)url.searchParams.set('open-dialogs',dialogs.join(','));
+ else url.searchParams.delete('open-dialogs');
+ const main=document.querySelector('.settings-center-main');
+ const scrollValue=scrollOverride&&Number.isFinite(scrollOverride.scroll)?scrollOverride.scroll:(main?main.scrollTop:0);
+ const scrollX=scrollOverride&&Number.isFinite(scrollOverride.scrollX)?scrollOverride.scrollX:(main?main.scrollLeft:0);
+ url.searchParams.set('scroll',String(Math.max(0,Math.round(scrollValue))));
+ if(scrollX>0)url.searchParams.set('scroll-x',String(Math.round(scrollX)));
+ else url.searchParams.delete('scroll-x');
+ const state=Object.assign({},history.state&&typeof history.state==='object'?history.state:{},{streamSettingsOpen:true});
+ if(push){
+  history.pushState(state,'',url.pathname+url.search+url.hash);
+  settingsHistoryEntryPushed=true;
+ }else{
+  history.replaceState(state,'',url.pathname+url.search+url.hash);
+ }
+}
+function clearSettingsRoute(){
+ const url=new URL(window.location.href);
+ ['page','menu','open-dialogs','scroll','scroll-x','dialog-scroll'].forEach(function(key){url.searchParams.delete(key);});
+ const state=Object.assign({},history.state&&typeof history.state==='object'?history.state:{},{streamSettingsOpen:false});
+ history.replaceState(state,'',url.pathname+url.search+url.hash);
+}
+function scheduleSettingsScrollSync(){
+ if(!isOpen||settingsRouteRestoreInProgress||settingsScrollSyncPending)return;
+ settingsScrollSyncPending=true;
+ requestAnimationFrame(function(){
+  settingsScrollSyncPending=false;
+  if(isOpen)writeSettingsRoute(false);
+ });
+}
+function setMobileSettingsNavigation(open){
+ const root=$('stream_settings_center'),button=$('stream_settings_menu_toggle'),backdrop=$('stream_settings_sidebar_backdrop');
+ if(!root)return;
+ const visible=!!open&&window.matchMedia('(max-width: 680px)').matches;
+ root.classList.toggle('is-mobile-nav-open',visible);
+ if(button){
+  button.setAttribute('aria-expanded',visible?'true':'false');
+  button.setAttribute('aria-label',visible?'Close settings navigation':'Open settings navigation');
+ }
+ if(backdrop)backdrop.hidden=!visible;
+}
+function activateCategory(id,options){
+ options=options||{};
  const category=categorySpec(id);
  document.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.setAttribute('aria-current',button.dataset.settingsCategory===category.id?'page':'false');});
  document.querySelectorAll('.robot-settings-page').forEach(function(page){page.classList.toggle('is-active',page.dataset.settingsPage===category.id);});
  const title=$('stream_settings_category_title'),description=$('stream_settings_category_description');
  if(title)title.textContent=category.label;if(description)description.textContent=category.description;
- const main=document.querySelector('.settings-center-main');if(main)main.scrollTop=0;
+ const main=document.querySelector('.settings-center-main');
+ if(main&&options.resetScroll!==false){main.scrollTop=0;main.scrollLeft=0;}
  updateCategoryCounts();searchIndex=buildSearchIndex();
+ if(isOpen&&options.syncUrl!==false)writeSettingsRoute(false);
+ if(options.closeMobileMenu!==false)setMobileSettingsNavigation(false);
 }
 function renderSearchResults(){
  const input=$('stream_settings_search'),host=$('stream_settings_search_results');if(!input||!host)return;
@@ -329,8 +464,11 @@ function renderSearchResults(){
  });
  host.hidden=false;input.setAttribute('aria-expanded','true');
 }
-async function openSettingsCenter(){
+async function openSettingsCenter(options){
+ options=options||{};
  const overlay=$('stream_settings_center');if(!overlay||isOpen)return;
+ const route=options.routeState||routeStateFromUrl();
+ const requestedCategory=options.category||route.category||'lane';
  opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
  const mode=String((window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode)||'city').toUpperCase();
  const modeLabel=$('stream_settings_mode');if(modeLabel)modeLabel.textContent=mode+' MODE';
@@ -338,7 +476,9 @@ async function openSettingsCenter(){
  if(typeof window.pauseStreamDashboardForSettings==='function')window.pauseStreamDashboardForSettings();
  if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(true);
  const search=$('stream_settings_search');if(search){search.value='';renderSearchResults();}
- activateCategory('lane');updateCategoryCounts();
+ activateCategory(requestedCategory,{syncUrl:false,resetScroll:false,closeMobileMenu:false});updateCategoryCounts();
+ if(!options.fromUrl)writeSettingsRoute(true,{scroll:0,scrollX:0});
+ else settingsHistoryEntryPushed=false;
  const hasDrafts=getRobotSettingsDirtyGroups().length>0;
  if(!hasDrafts&&typeof window.loadSettingsCenterValues==='function'){
   overlay.classList.add('is-loading');
@@ -358,10 +498,34 @@ async function openSettingsCenter(){
   captureRobotSettingsSavedValues(null,false);
   refreshSettingsDirtyState();
  }
+ settingsRouteRestoreInProgress=true;
+ const main=document.querySelector('.settings-center-main');
+ if(main){
+  main.scrollLeft=options.fromUrl?route.scrollX:0;
+  main.scrollTop=options.fromUrl?route.scroll:0;
+ }
+ settingsRouteRestoreInProgress=false;
+ writeSettingsRoute(false);
+ if(options.fromUrl&&route.dialogs&&route.dialogs.length){
+  for(const name of route.dialogs){
+   try{
+    if(name==='pid'&&typeof window.openPidConfigDialog==='function')await window.openPidConfigDialog();
+    if(name==='maneuver'&&typeof window.openManeuverConfigDialog==='function')await window.openManeuverConfigDialog();
+   }catch(error){if(typeof window.showToast==='function')window.showToast('Could not restore '+name+' dialog: '+error.message);}
+  }
+ }
 }
-function closeSettingsCenter(){
+function closeSettingsCenter(options){
+ options=options||{};
  const overlay=$('stream_settings_center');if(!overlay||!isOpen)return;
- overlay.classList.remove('is-open');overlay.hidden=true;overlay.setAttribute('aria-hidden','true');isOpen=false;
+ if(!options.fromPopstate&&!options.skipHistory&&settingsHistoryEntryPushed){
+  settingsHistoryEntryPushed=false;
+  history.back();
+  return;
+ }
+ overlay.classList.remove('is-open','is-mobile-nav-open');overlay.hidden=true;overlay.setAttribute('aria-hidden','true');isOpen=false;
+ setMobileSettingsNavigation(false);
+ if(!options.fromPopstate)clearSettingsRoute();
  if(typeof window.resumeStreamDashboardForSettings==='function')window.resumeStreamDashboardForSettings();
  if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(false);
  const host=$('stream_settings_search_results');if(host){host.hidden=true;host.replaceChildren();}
@@ -372,6 +536,8 @@ function closeSettingsCenter(){
 function focusSettingsSearch(){if(!isOpen)return false;const input=$('stream_settings_search');if(!input)return false;input.focus();input.select();return true;}
 function handleSettingsEscape(){
  if(!isOpen)return false;
+ const root=$('stream_settings_center');
+ if(root&&root.classList.contains('is-mobile-nav-open')){setMobileSettingsNavigation(false);return true;}
  const childModalOpen=Array.from(document.querySelectorAll('.settings-modal.is-open,.shortcut-modal.is-open')).length>0;
  if(childModalOpen)return false;
  const commandPalette=$('ext_command_palette');
@@ -382,6 +548,7 @@ function handleSettingsEscape(){
 }
 function initialize(){
  const root=$('stream_settings_center'),openButton=$('open-settings-center'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
+ const mobileMenuButton=$('stream_settings_menu_toggle'),sidebarBackdrop=$('stream_settings_sidebar_backdrop');
  if(!root||!openButton||!doneButton||!search)return;
  const isCityMode=String(window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='city';
  root.querySelectorAll('[data-city-only-setting]').forEach(function(section){
@@ -428,8 +595,38 @@ function initialize(){
  window.getRobotSettingsDirtyGroups=getRobotSettingsDirtyGroups;
  window.getRobotSettingsDrafts=getRobotSettingsDrafts;
  window.restoreRobotSettingsDrafts=restoreRobotSettingsDrafts;
- openButton.addEventListener('click',openSettingsCenter);doneButton.addEventListener('click',closeSettingsCenter);
+ openButton.addEventListener('click',function(){openSettingsCenter();});
+ doneButton.addEventListener('click',function(){closeSettingsCenter();});
+ if(mobileMenuButton)mobileMenuButton.addEventListener('click',function(){setMobileSettingsNavigation(!root.classList.contains('is-mobile-nav-open'));});
+ if(sidebarBackdrop)sidebarBackdrop.addEventListener('click',function(){setMobileSettingsNavigation(false);});
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
+ const settingsMain=root.querySelector('.settings-center-main');
+ if(settingsMain)settingsMain.addEventListener('scroll',scheduleSettingsScrollSync,{passive:true});
+ window.addEventListener('popstate',function(){
+  const route=routeStateFromUrl();
+  if(route.open){
+   if(isOpen){
+    activateCategory(route.category,{syncUrl:false,resetScroll:false});
+    settingsRouteRestoreInProgress=true;
+    if(settingsMain){settingsMain.scrollLeft=route.scrollX;settingsMain.scrollTop=route.scroll;}
+    settingsRouteRestoreInProgress=false;
+   }else{
+    openSettingsCenter({fromUrl:true,routeState:route});
+   }
+  }else if(isOpen){
+   settingsHistoryEntryPushed=false;
+   closeSettingsCenter({fromPopstate:true});
+  }
+ });
+ window.syncStreamSettingsDialogUrl=function(dialogId,open){
+  const supported=['ext_pid_settings_dialog','ext_maneuver_settings_dialog'].includes(dialogId);
+  if(!supported)return;
+  if(open&&!isOpen){
+   openSettingsCenter({category:'motion',fromDialog:true});
+  }else if(isOpen){
+   writeSettingsRoute(false);
+  }
+ };
  search.addEventListener('input',renderSearchResults);
  search.addEventListener('keydown',function(event){
   if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
@@ -448,7 +645,13 @@ function initialize(){
   event.preventDefault();items[next].focus();
  });
  const pipeline=$('wb_detector');if(pipeline)pipeline.addEventListener('change',function(){window.setTimeout(function(){updateCategoryCounts();searchIndex=buildSearchIndex();renderSearchResults();},0);});
- window.isStreamSettingsCenterOpen=function(){return isOpen;};window.focusStreamSettingsSearch=focusSettingsSearch;window.handleStreamSettingsEscape=handleSettingsEscape;window.openRobotSettingsCenter=openSettingsCenter;
+ window.isStreamSettingsCenterOpen=function(){return isOpen;};
+ window.focusStreamSettingsSearch=focusSettingsSearch;
+ window.handleStreamSettingsEscape=handleSettingsEscape;
+ window.openRobotSettingsCenter=openSettingsCenter;
+ window.getStreamSettingsRouteState=routeStateFromUrl;
+ const initialRoute=routeStateFromUrl();
+ if(initialRoute.open)openSettingsCenter({fromUrl:true,routeState:initialRoute});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialize,{once:true});else initialize();
 })();
