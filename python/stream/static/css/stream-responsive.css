@@ -449,7 +449,7 @@
   }
 }
 
-/* Mobile polish: a true left-side settings drawer with a dismissible scrim. */
+/* Mobile polish: a true right-side settings drawer with a dismissible scrim. */
 .settings-drawer-backdrop[hidden] { display: none !important; }
 @media (max-width: 720px) {
   .settings-drawer-backdrop {
@@ -473,9 +473,9 @@
     visibility: hidden;
     opacity: 0;
     pointer-events: none;
-    left: max(4px, env(safe-area-inset-left, 0px)) !important;
-    right: auto !important;
-    transform: translate3d(calc(-100% - 14px), 0, 0);
+    left: auto !important;
+    right: max(4px, env(safe-area-inset-right, 0px)) !important;
+    transform: translate3d(calc(100% + 14px), 0, 0);
     transition: transform .22s cubic-bezier(.2, .75, .25, 1), opacity .16s ease, visibility .22s;
     will-change: transform;
   }
@@ -492,7 +492,7 @@
     visibility: hidden !important;
     opacity: 0 !important;
     pointer-events: none !important;
-    transform: translate3d(calc(-100% - 14px), 0, 0) !important;
+    transform: translate3d(calc(100% + 14px), 0, 0) !important;
   }
   .editor-controls #toggle_dock_btn {
     order: -1;
