@@ -80,7 +80,9 @@ async function waitForServer(child){
         panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width,
         toolbarRect:toolbar.getBoundingClientRect().toJSON(),
         safetyRect:document.querySelector('.editor-safety-controls').getBoundingClientRect().toJSON(),
-        panelRect:document.querySelector('#toggle_dock_btn').getBoundingClientRect().toJSON()
+        panelRect:document.querySelector('#toggle_dock_btn').getBoundingClientRect().toJSON(),
+        statusRect:document.querySelector('#ext_safety_status_group').getBoundingClientRect().toJSON(),
+        statusReadoutRect:document.querySelector('#ext_safety_state').getBoundingClientRect().toJSON()
       };
     });
     assert.ok(roomyTrack.contentWidth>640,'The test workspace should be wider than the More threshold: '+JSON.stringify(roomyTrack));
@@ -137,6 +139,8 @@ async function waitForServer(child){
     assert.notEqual(compactTrack.motionTooltipDisplay,'none','Motion status tooltip must not be hidden in overflow mode');
     assert.ok(compactTrack.panelButtonWidth>=64,
       'Panel must retain a full labelled target in overflow mode: '+JSON.stringify(compactTrack));
+    assert.ok(compactTrack.statusRect.width>=112&&compactTrack.statusReadoutRect.width>=96,
+      'Robot Motion must use available toolbar width instead of a fixed narrow tooltip cap: '+JSON.stringify(compactTrack));
     assert.ok(Math.abs((compactTrack.safetyRect.left+compactTrack.safetyRect.width/2)
       -(compactTrack.toolbarRect.left+compactTrack.toolbarRect.width/2))<=2,
       'STOP and RESUME must be centred in the toolbar: '+JSON.stringify(compactTrack));
@@ -177,6 +181,23 @@ async function waitForServer(child){
     }
     const menuGroups=await page.locator('#editor_toolbar_popover .editor-controls-left > .editor-control-group').count();
     assert.equal(menuGroups,3,'More must show Selection, View and Appearance groups');
+    const menuStructure=await page.locator('#editor_toolbar_popover .editor-controls-left').evaluate(node=>{
+      const style=getComputedStyle(node);
+      const view=getComputedStyle(node.querySelector('.editor-view-group'));
+      const appearance=getComputedStyle(node.querySelector('.editor-settings-group'));
+      return {
+        direction:style.flexDirection,
+        viewColumns:view.gridTemplateColumns.split(' ').length,
+        appearanceColumns:appearance.gridTemplateColumns.split(' ').length,
+        groupCount:node.querySelectorAll(':scope > .editor-control-group').length
+      };
+    });
+    assert.equal(menuStructure.direction,'column',
+      'Editor Tools groups must stack vertically in one column');
+    assert.equal(menuStructure.viewColumns,2,
+      'Related View actions must stay together in one horizontal row');
+    assert.equal(menuStructure.appearanceColumns,2,
+      'ROI Overlays and Settings must stay together in one horizontal row');
 
     await page.evaluate(()=>{
       document.querySelector('#editor_toolbar_overflow').open=false;
@@ -845,12 +866,14 @@ async function waitForServer(child){
       'The Panel button should explicitly open the right-side Settings drawer');
     const drawerGeometry=await page.locator('#workspace_settings_drawer').evaluate(node=>{
       const rect=node.getBoundingClientRect();
-      return {left:rect.left,right:rect.right,width:rect.width,viewportWidth:innerWidth};
+      return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,viewportWidth:innerWidth,viewportHeight:innerHeight};
     });
     assert.ok(drawerGeometry.left>0&&drawerGeometry.right<=drawerGeometry.viewportWidth+1,
       'The narrow Settings drawer must be fully anchored to the right edge: '+JSON.stringify(drawerGeometry));
     assert.ok(drawerGeometry.viewportWidth-drawerGeometry.right<=12,
       'The Settings drawer should align with the right safe-area edge: '+JSON.stringify(drawerGeometry));
+    assert.ok(drawerGeometry.top<=1&&drawerGeometry.bottom>=drawerGeometry.viewportHeight-1,
+      'The Settings drawer must cover the full viewport height, including navbar and Event Console: '+JSON.stringify(drawerGeometry));
     await page.locator('#settings_drawer_close').click();
     assert.equal(await page.locator('.container').evaluate(node=>node.classList.contains('show-dock')),false,
       'Closing the Panel drawer should return to the camera workspace');
@@ -921,6 +944,12 @@ async function waitForServer(child){
       'The user must be able to scroll the quick-access rail to reach the final tool: '+JSON.stringify(lastQuickTool));
     assert.ok(lastQuickTool.top>=lastQuickTool.frameTop-1&&lastQuickTool.bottom<=lastQuickTool.frameBottom+1,
       'The final quick-access tool must stay inside its frame after scrolling: '+JSON.stringify(lastQuickTool));
+    const consoleHeightBeforeResize=await touchPage.locator('#bottom_console').evaluate(node=>node.getBoundingClientRect().height);
+    await touchPage.setViewportSize({width:720,height:420});
+    const consoleHeightAfterResize=await touchPage.locator('#bottom_console').evaluate(node=>node.getBoundingClientRect().height);
+    assert.ok(consoleHeightAfterResize>=consoleHeightBeforeResize-12&&consoleHeightAfterResize>=200,
+      'A small landscape resize must not suddenly collapse the user-sized Event Console: '
+        +JSON.stringify({before:consoleHeightBeforeResize,after:consoleHeightAfterResize}));
     assert.deepEqual(touchPageErrors,[],'Touch landscape Stream UI should not throw browser exceptions');
     await touchPage.close();
 
