@@ -71,13 +71,10 @@ function initializeConsoleResize(){
     const reservedHeight=(landscape||mobile)?80:120;
     /* Let the console use roughly two thirds of the available viewport.
        Keep the small-screen reserve for the workspace controls/status area. */
-    const verticalToolbar=landscapeToolbarLayout.matches&&!compactHorizontalToolbar.matches;
-    const rootStyle=getComputedStyle(document.documentElement);
-    const bottomGap=parseFloat(rootStyle.getPropertyValue('--landscape-console-height'))||(shortLandscape?34:38);
-    const workspaceLimit=verticalToolbar&&workspaceMain
-      ?workspaceMain.clientHeight-40-bottomGap-8
-      :Number.POSITIVE_INFINITY;
-    const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight,workspaceLimit));
+    /* The console is an overlay on short landscape layouts. Constraining it
+       by the remaining workspace height a second time caused a sharp collapse
+       after a viewport resize; the quick-tool strip already adapts separately. */
+    const maximum=Math.max(minimum,Math.min(viewportHeight*(2/3),viewportHeight-reservedHeight));
     return {minimum:minimum,maximum:maximum,mobile:mobile,landscape:landscape,shortLandscape:shortLandscape};
   }
   function closedHeight(bounds){return bounds.shortLandscape?34:(bounds.landscape?38:(bounds.mobile?56:52));}
