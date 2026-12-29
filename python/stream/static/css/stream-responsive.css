@@ -440,7 +440,10 @@
   .bottom-console { flex-basis: 27px; height: 27px; min-height: 27px; }
   .bottom-console.console-open {
     position: absolute; left: 0; right: 0; bottom: 42px; z-index: 80;
-    flex-basis: auto; height: 95px; min-height: 95px; max-height: 130px;
+    flex-basis: auto;
+    height: var(--console-resize-height, clamp(84px, 42dvh, 220px));
+    min-height: 72px;
+    max-height: min(62dvh, 360px);
   }
   .console-titlebar { flex-basis: 25px; }
   .container .right-panel {
