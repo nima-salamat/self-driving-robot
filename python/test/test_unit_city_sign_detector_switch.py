@@ -105,7 +105,7 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
         with patch.object(city_module.config_city, "WITH_SIGN", True), patch.object(
             city_module.config_city, "WITH_APRILTAG", False
         ), patch.object(
-            city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", False
+            city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", False, create=True
         ), patch.object(
             city_module.config_city, "READ_SIGN_THRESHOLD", 40
         ), patch.object(
@@ -173,7 +173,7 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
         ), patch.object(
             city_module.config_city, "ST_BOTTOM_ROI", 1.0
         ), patch.object(
-            city_module.config_city, "stream_ui_settings", {}
+            city_module.config_city, "stream_ui_settings", {}, create=True
         ), patch.object(
             city_module, "draw_sign_result_overlay", wraps=city_module.draw_sign_result_overlay
         ) as draw_overlay:
