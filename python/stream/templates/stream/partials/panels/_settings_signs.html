@@ -19,6 +19,10 @@
 <div class="robot-settings-fields" id="wb_sign_detector_method_container" hidden>
 <label class="robot-settings-field">Traffic sign detector<select id="wb_sign_detector_method" data-settings-search-terms="traffic sign detector model SVM YOLO switch live"><option value="yolo">YOLO · ONNX</option><option value="svm">SVM · classical</option></select><small>Apply to switch the active City sign detector. The current detector keeps running while the replacement model initializes.</small></label>
 </div>
+<div class="robot-settings-fields">
+<label class="robot-settings-field">YOLO confidence threshold · 0–1<input id="yolo_confidence_threshold" type="number" min="0" max="1" step="0.01"><small>Minimum class-confidence score required by YOLO. Higher values reject more low-confidence detections. Applies immediately to subsequent frames.</small></label>
+<label class="robot-settings-field">SVM rejection threshold multiplier · 0.25–2<input id="svm_rejection_threshold" type="number" min="0.25" max="2" step="0.05"><small>Scales the trained SVM open-set distance boundary: 1.0 uses the learned calibration, below 1.0 is stricter, above 1.0 is more permissive. This is not a probability; it requires a calibrated SVM model.</small></label>
+</div>
 <label class="robot-settings-check"><input id="wb_svm_temporal_tracking_enabled" type="checkbox" data-settings-search-terms="SVM temporal object tracking multi frame confirmation persistence debounce"> Enable multi-frame confirmation for SVM</label>
 <p class="robot-settings-help">SVM only. Disabled by default so an accepted sign is available immediately from each processed frame. YOLO ignores this option. Changing temporal confirmation still requires a restart; changing SVM/YOLO does not.</p>
 </section>

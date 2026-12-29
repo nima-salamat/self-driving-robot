@@ -48,7 +48,8 @@ function hydrateAdvancedSettings(response){
   ['crosswalk_canny_low','CROSSWALK_CANNY_LOW_THRESHOLD'],['crosswalk_canny_high','CROSSWALK_CANNY_HIGH_THRESHOLD'],
   ['crosswalk_hough_threshold','CROSSWALK_HOUGH_THRESHOLD'],['crosswalk_hough_min_line','CROSSWALK_HOUGH_MIN_LINE_LENGTH'],
   ['crosswalk_hough_max_gap','CROSSWALK_HOUGH_MAX_LINE_GAP'],
-  ['read_sign_threshold','READ_SIGN_THRESHOLD'],['turn_right','TURN_RIGHT'],['turn_left','TURN_LEFT'],['straight','STRAIGHT'],['stop_lvl','STOP'],
+  ['read_sign_threshold','READ_SIGN_THRESHOLD'],['yolo_confidence_threshold','YOLO_CONFIDENCE_THRESHOLD'],['svm_rejection_threshold','SVM_REJECTION_THRESHOLD'],
+  ['turn_right','TURN_RIGHT'],['turn_left','TURN_LEFT'],['straight','STRAIGHT'],['stop_lvl','STOP'],
   ['ext_motion_speed','SPEED'],['ext_motion_hardcode_speed','HARDCODE_SPEED'],['ext_motion_hardcode_speed_legacy','HARDCODE_SPEED'],
   ['ext_lane_loss_recovery_pulses','LANE_LOSS_RECOVERY_PULSES'],['ext_lane_loss_recovery_speed','LANE_LOSS_RECOVERY_SPEED'],
   ['ext_lane_loss_recovery_no_progress','LANE_LOSS_RECOVERY_NO_PROGRESS_TIMEOUT_S'],['ext_lane_loss_recovery_max_duration','LANE_LOSS_RECOVERY_MAX_DURATION_S'],
@@ -322,6 +323,8 @@ async function applyAllRobotSettings(){
    }
    if(safeGroups.indexOf('signs')>=0){
     payload.READ_SIGN_THRESHOLD=numberValue('read_sign_threshold','Read sign threshold',true);
+    payload.YOLO_CONFIDENCE_THRESHOLD=numberValue('yolo_confidence_threshold','YOLO confidence threshold',false);
+    payload.SVM_REJECTION_THRESHOLD=numberValue('svm_rejection_threshold','SVM rejection threshold multiplier',false);
     payload.TURN_RIGHT=numberValue('turn_right','Turn right level',true);
     payload.TURN_LEFT=numberValue('turn_left','Turn left level',true);
     payload.STRAIGHT=numberValue('straight','Straight level',true);

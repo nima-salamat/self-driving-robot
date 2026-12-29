@@ -173,7 +173,7 @@ function applyConfigToUI(snapshot,settingsOptions){
   ui.colors=ui.colors||{};ui.visible=ui.visible||{};ui.opacity=ui.opacity||{};
   [['ML','#38bdf8'],['MR','#f59e0b']].forEach(function(item){if(ui.visible[item[0]]==null)ui.visible[item[0]]=true;if(!ui.colors[item[0]])ui.colors[item[0]]=item[1];if(ui.opacity[item[0]]==null)ui.opacity[item[0]]=1;});
   document.querySelectorAll('#inputs_container input[name]').forEach(function(input){if(Object.prototype.hasOwnProperty.call(values,input.name))input.value=String(values[input.name]);});
-  const advancedInputs={lane_threshold:'LANE_THRESHOLD',cross_thresh:'CROSSWALK_THRESHOLD',crosswalk_sleep:'CROSSWALK_SLEEP',crosswalk_thresh_spend:'CROSSWALK_THRESH_SPEND',read_sign_threshold:'READ_SIGN_THRESHOLD',turn_right:'TURN_RIGHT',turn_left:'TURN_LEFT',straight:'STRAIGHT',stop_lvl:'STOP'};
+  const advancedInputs={lane_threshold:'LANE_THRESHOLD',cross_thresh:'CROSSWALK_THRESHOLD',crosswalk_sleep:'CROSSWALK_SLEEP',crosswalk_thresh_spend:'CROSSWALK_THRESH_SPEND',read_sign_threshold:'READ_SIGN_THRESHOLD',yolo_confidence_threshold:'YOLO_CONFIDENCE_THRESHOLD',svm_rejection_threshold:'SVM_REJECTION_THRESHOLD',turn_right:'TURN_RIGHT',turn_left:'TURN_LEFT',straight:'STRAIGHT',stop_lvl:'STOP'};
   Object.keys(advancedInputs).forEach(function(id){if($(id)&&advanced[advancedInputs[id]]!=null)$(id).value=String(advanced[advancedInputs[id]]);});
   if($("ext_motion_speed")&&advanced.SPEED!=null)$("ext_motion_speed").value=String(advanced.SPEED);
   if($("ext_motion_hardcode_speed")&&advanced.HARDCODE_SPEED!=null)$("ext_motion_hardcode_speed").value=String(advanced.HARDCODE_SPEED);
