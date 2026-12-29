@@ -3125,6 +3125,8 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn('data-settings-dirty="tracking"', settings_html)
         self.assertIn("CATEGORY_ROUTE_SLUGS", settings_js)
         self.assertIn("line-tracking", settings_js)
+        self.assertIn("aliases[slug]||aliases[normalize(slug)]", settings_js)
+        self.assertIn("'pid-tuning','pid tuning'", settings_js)
         self.assertIn("open-dialogs", settings_js)
         self.assertIn("scrollTop", settings_js)
         self.assertIn("syncStreamSettingsDialogUrl", settings_js)

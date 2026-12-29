@@ -349,22 +349,22 @@ function updateCategoryCounts(){
  Object.keys(counts).forEach(function(id){const node=root.querySelector('[data-settings-count="'+id+'"]');if(node)node.textContent=String(counts[id]);});
 }
 function routeCategoryId(value){
- const normalized=normalize(value);
+ const slug=String(value||'').trim().toLocaleLowerCase();
  const aliases={
   'lane-crosswalk':'lane','lane':'lane',
-  'line-tracking':'tracking','tracking':'tracking',
-  'signs-tags':'signs','signs':'signs',
-  'motion-steering':'motion','motion':'motion',
-  'safety-systems':'safety','safety':'safety',
-  'runtime-execution':'runtime','runtime':'runtime'
+  'line-tracking':'tracking','line tracking':'tracking','tracking':'tracking',
+  'signs-tags':'signs','signs tags':'signs','signs':'signs',
+  'motion-steering':'motion','motion steering':'motion','motion':'motion',
+  'safety-systems':'safety','safety systems':'safety','safety':'safety',
+  'runtime-execution':'runtime','runtime execution':'runtime','runtime':'runtime'
  };
- return aliases[normalized]||null;
+ return aliases[slug]||aliases[normalize(slug)]||null;
 }
 function routeStateFromUrl(){
  const params=new URLSearchParams(window.location.search);
  const requestedDialogs=String(params.get('open-dialogs')||'').split(/[\s,]+/).map(function(item){
-  const name=normalize(item);
-  if(['pid','pid-tuning','kp-tuning'].includes(name))return 'pid';
+  const name=String(item||'').trim().toLocaleLowerCase();
+  if(['pid','pid-tuning','pid tuning','kp-tuning','kp tuning'].includes(name))return 'pid';
   if(['maneuver','manuver','manoeuvre','maneuvers','manuever'].includes(name))return 'maneuver';
   return '';
  }).filter(Boolean);
