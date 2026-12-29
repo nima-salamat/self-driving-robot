@@ -141,3 +141,13 @@ python tools/lane_tuning_gui.py
 The tool can inspect the original frame, raw Hough candidates, selected lane candidates and edge maps. It exposes threshold/Hough settings, blur/preprocessing, morphology, BEV transform, lane ROI geometry and trapezoid widths. **Save preset to mode JSON** merges values into \`race.json\` or \`city.json\` and creates a sibling \`.bak\` backup first.
 
 The input PNG is resized to configured runtime dimensions by default. Turn that option off to inspect original dimensions. After saving a preset, inspect the diff and validate on more than one frame before a physical run.
+
+
+## Stream sign-detection thresholds
+
+The Stream Settings panel exposes separate thresholds for the active sign model in both City and Race modes:
+
+- `YOLO_CONFIDENCE_THRESHOLD` (0.00–1.00, default `0.20`) is YOLO's minimum class-confidence score. Increasing it filters more low-score detections.
+- `SVM_REJECTION_THRESHOLD` (0.25–2.00, default `1.00`) scales the calibrated SVM open-set distance envelope. `1.00` uses the learned per-class boundary; lower values are stricter, while higher values are more permissive. It is not a probability score and has an effect only when the loaded SVM model has valid open-set calibration.
+
+Both values are stored in the mode profile (`city.json` or `race.json`) and are read when each sign-inference request is submitted, so changing them takes effect on subsequent frames without restarting the detector. In Race STOP monitoring, YOLO must satisfy both the global YOLO threshold and the Race STOP threshold; SVM relies on its calibrated open-set acceptance instead of a nonexistent confidence probability.
