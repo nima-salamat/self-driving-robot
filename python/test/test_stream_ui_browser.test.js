@@ -881,12 +881,23 @@ async function waitForServer(child){
       const navbar=document.querySelector('.app-menubar');
       const backdrop=document.querySelector('#settings_drawer_backdrop');
       const drawer=document.querySelector('#workspace_settings_drawer');
+      const hamburger=document.querySelector('#editor_toolbar_trigger');
       const getLayer=node=>({
         zIndex:getComputedStyle(node).zIndex,
         position:getComputedStyle(node).position,
         rect:(()=>{const r=node.getBoundingClientRect();return {top:r.top,left:r.left,right:r.right,bottom:r.bottom};})()
       });
       const backdropStyle=getComputedStyle(backdrop);
+      const hamburgerRect=hamburger.getBoundingClientRect();
+      const hamburgerHit=document.elementFromPoint(
+        hamburgerRect.left+hamburgerRect.width/2,
+        hamburgerRect.top+hamburgerRect.height/2
+      );
+      const navbarRect=navbar.getBoundingClientRect();
+      const navbarHit=document.elementFromPoint(
+        navbarRect.left+Math.min(navbarRect.width/2,80),
+        navbarRect.top+navbarRect.height/2
+      );
       return {
         workspace:getLayer(workspace),
         navbar:getLayer(navbar),
@@ -895,6 +906,9 @@ async function waitForServer(child){
         blur:backdropStyle.backdropFilter,
         webkitBlur:backdropStyle.webkitBackdropFilter,
         backdropBackground:backdropStyle.backgroundColor,
+        hamburgerHit: hamburgerHit&&hamburgerHit.id,
+        navbarHit: navbarHit&&navbarHit.id,
+        hamburgerLayer:getLayer(hamburger),
         hidden:backdrop.hidden
       };
     });
@@ -904,6 +918,12 @@ async function waitForServer(child){
       'The settings scrim must be painted above the navbar: '+JSON.stringify(drawerLayering));
     assert.ok(Number(drawerLayering.drawer.zIndex)>Number(drawerLayering.backdrop.zIndex),
       'The Settings drawer must be above its backdrop: '+JSON.stringify(drawerLayering));
+    assert.ok(Number(drawerLayering.backdrop.zIndex)>Number(drawerLayering.hamburgerLayer.zIndex),
+      'The backdrop must cover the editor hamburger instead of leaving it sharp above the scrim: '+JSON.stringify(drawerLayering));
+    assert.equal(drawerLayering.hamburgerHit,'settings_drawer_backdrop',
+      'The scrim must paint over and intercept the hamburger while Settings is open: '+JSON.stringify(drawerLayering));
+    assert.equal(drawerLayering.navbarHit,'settings_drawer_backdrop',
+      'The scrim must paint over the navbar so its backdrop blur is visible: '+JSON.stringify(drawerLayering));
     assert.equal(drawerLayering.hidden,false,'The full-screen settings scrim must be visible while the drawer is open');
     assert.match(drawerLayering.blur,/blur\(/,'The scrim must blur the navbar and the editor hamburger behind it');
     assert.ok(drawerLayering.backdrop.rect.top<=1&&drawerLayering.backdrop.rect.left<=1
