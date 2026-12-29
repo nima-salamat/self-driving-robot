@@ -93,10 +93,10 @@
     {% endif %}
   </div>
   <span class="menu-spacer"></span>
-  <span class="menu-live" id="menu_live_status" data-mode="{{ mode|lower }}">
+  <span class="menu-live" id="menu_live_status" data-mode="{{ mode|lower }}" data-connection-state="checking" data-view-state="live" aria-label="Dashboard API checking; {{ mode|upper }} mode." title="Checking the dashboard API connection. Camera and Arduino connectivity are reported separately.">
     {{ icon('city' if mode == 'city' else 'flag', 'ui-icon mode-live-icon') }}
     <span class="mode-live-dot" aria-hidden="true"></span>
-    <span data-mode-label>LIVE · {{ mode|capitalize }} MODE</span>
+    <span data-mode-label>CHECKING · {{ mode|upper }}</span>
   </span>
   <button type="button" class="ghost command-launch-button app-fullscreen-toggle" id="ext_toggle_fullscreen" aria-label="Enter application fullscreen" aria-pressed="false" title="Enter application fullscreen">
     {{ icon('maximize', 'toolbar-icon app-fullscreen-enter-icon') }}{{ icon('minimize', 'toolbar-icon app-fullscreen-exit-icon') }}
