@@ -303,10 +303,10 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="compact"]
 }
 
 body .container > .card .controls.editor-controls[data-toolbar-layout="compact"] > .editor-controls-right > #toggle_dock_btn {
-  min-width: 76px !important;
-  width: 76px !important;
-  max-width: 76px !important;
-  padding-inline: 6px !important;
+  min-width: 82px !important;
+  width: 82px !important;
+  max-width: 82px !important;
+  padding-inline: 7px !important;
 }
 
 body .container > .card .controls.editor-controls[data-toolbar-layout="compact"] > .editor-controls-right > #toggle_dock_btn > #toggle_dock_label {
