@@ -51,6 +51,18 @@ class FrameTelemetryTests(unittest.TestCase):
         self.assertNotIn("Servo:95", text)
         self.assertNotIn("Lane:", text)
 
+    def test_current_tag_is_not_displayed_as_a_sticky_last_tag(self):
+        config = SimpleNamespace(
+            SERVO_CENTER=95,
+            stream_ui_settings={"frame_overlay": {"last_tag": True}},
+        )
+        rendered = " ".join(
+            build_frame_telemetry(config, last_tag=3)
+        )
+
+        self.assertIn("Tag:3", rendered)
+        self.assertNotIn("LastTag:3", rendered)
+
     def test_opencv_overlay_uses_ascii_separators(self):
         config = SimpleNamespace(
             SERVO_CENTER=95,
