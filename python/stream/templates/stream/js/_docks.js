@@ -236,3 +236,78 @@ function installCoordinatePairPaste(){
   });
 }
 
+/* Measure the real editor-controls box. Viewport width is not a reliable
+   proxy: the resizable Side Settings panel and layout mode change the space
+   that the toolbar actually receives. */
+function initializeEditorToolbarResponsive(){
+  const toolbar=document.querySelector('.controls.editor-controls');
+  const menu=$('editor_toolbar_overflow');
+  const trigger=$('editor_toolbar_trigger');
+  const popover=$('editor_toolbar_popover');
+  if(!toolbar||!menu||!trigger||!popover)return;
+
+  let lastLayout='';
+  function measureLayout(){
+    const width=toolbar.getBoundingClientRect().width;
+    if(!Number.isFinite(width)||width<=0)return;
+    const layout=width<=520?'overflow':width<=720?'compact':width<=980?'tight':'full';
+    toolbar.dataset.toolbarLayout=layout;
+    toolbar.dataset.toolbarWidth=String(Math.round(width));
+    if(lastLayout&&lastLayout!==layout&&layout!=='overflow'&&menu.open)menu.open=false;
+    lastLayout=layout;
+    if(menu.open&&layout==='overflow')positionPopover();
+  }
+  function positionPopover(){
+    if(!menu.open||toolbar.dataset.toolbarLayout!=='overflow')return;
+    const triggerRect=trigger.getBoundingClientRect();
+    const viewportWidth=Math.max(1,window.visualViewport?window.visualViewport.width:window.innerWidth);
+    const viewportHeight=Math.max(1,window.visualViewport?window.visualViewport.height:window.innerHeight);
+    const margin=10;
+    const maxWidth=Math.max(240,Math.min(320,viewportWidth-margin*2));
+    popover.style.setProperty('width',maxWidth+'px','important');
+    popover.style.setProperty('max-width',maxWidth+'px','important');
+    popover.style.setProperty('left',Math.max(margin,Math.min(triggerRect.left,viewportWidth-maxWidth-margin))+'px','important');
+    popover.style.setProperty('right','auto','important');
+    popover.style.setProperty('top',Math.max(margin,triggerRect.bottom+8)+'px','important');
+    popover.style.setProperty('max-height',Math.max(150,Math.min(460,viewportHeight-triggerRect.bottom-20))+'px','important');
+    const rect=popover.getBoundingClientRect();
+    if(rect.bottom>viewportHeight-margin){
+      const above=Math.max(margin,triggerRect.top-rect.height-8);
+      if(above<triggerRect.top)popover.style.setProperty('top',above+'px','important');
+    }
+  }
+
+  if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(measureLayout);
+    observer.observe(toolbar);
+  }
+  window.addEventListener('resize',measureLayout,{passive:true});
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',positionPopover,{passive:true});
+    window.visualViewport.addEventListener('scroll',positionPopover,{passive:true});
+  }
+  window.addEventListener('scroll',positionPopover,true);
+  menu.addEventListener('toggle',function(){
+    if(menu.open)window.requestAnimationFrame(positionPopover);
+    else{
+      popover.style.removeProperty('left');
+      popover.style.removeProperty('right');
+      popover.style.removeProperty('top');
+      popover.style.removeProperty('width');
+      popover.style.removeProperty('max-width');
+      popover.style.removeProperty('max-height');
+    }
+  });
+  document.addEventListener('pointerdown',function(event){
+    if(menu.open&&!menu.contains(event.target))menu.open=false;
+  },true);
+  document.addEventListener('keydown',function(event){
+    if(event.key!=='Escape'||!menu.open)return;
+    event.preventDefault();
+    event.stopPropagation();
+    menu.open=false;
+    trigger.focus({preventScroll:true});
+  },true);
+  measureLayout();
+}
+
