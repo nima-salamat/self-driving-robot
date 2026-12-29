@@ -72,6 +72,12 @@ async function waitForServer(child){
       return popup&&!popup.hidden&&popup.classList.contains('is-visible')
         &&popup.querySelector('.stream-tooltip-text')?.textContent===status?.dataset.streamTooltip;
     });
+    assert.equal(await page.locator('#ext_safety_status_popup').count(),0,
+      'The retired Robot Motion-only popup must not be created');
+    assert.equal(await page.locator('.safety-status-portal').count(),0,
+      'Only the shared global tooltip may render a Robot Motion status popup');
+    assert.equal(await page.locator('.stream-global-tooltip.is-visible').count(),1,
+      'Robot Motion Status should show exactly one shared tooltip');
     const tooltipVisual=await page.locator('#stream_global_tooltip').evaluate(node=>{
       const style=getComputedStyle(node);
       return {role:node.getAttribute('role'),radius:style.borderTopLeftRadius,

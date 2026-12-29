@@ -3094,6 +3094,8 @@ class StreamApiTests(unittest.TestCase):
         scripts = (stream_dir / "templates" / "stream" / "partials" / "_scripts.html").read_text(encoding="utf-8")
         simulator = (stream_dir / "templates" / "simulator_editor.html").read_text(encoding="utf-8")
         runtime_panels = (stream_dir / "templates" / "stream" / "js" / "_runtime_panels.js").read_text(encoding="utf-8")
+        workspace_shortcuts = (stream_dir / "templates" / "stream" / "js" / "_workspace_shortcuts.js").read_text(encoding="utf-8")
+        design_system = (stream_dir / "static" / "css" / "stream-design-system.css").read_text(encoding="utf-8")
 
         self.assertIn('css/stream-tooltips.css', manifest)
         self.assertIn("filename='stream-tooltips.js'", scripts)
@@ -3104,6 +3106,10 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("linear-gradient", tooltip_css)
         self.assertIn("tooltip.dataset.streamTooltip=text", runtime_panels)
         self.assertIn("removeAttribute('title')", runtime_panels)
+        self.assertIn("stream_global_tooltip", tooltip_js)
+        self.assertNotIn("installRunLevelStatusPortal", workspace_shortcuts)
+        self.assertNotIn("safety-status-portal", workspace_shortcuts + design_system)
+        self.assertIn("safety-state-tooltip::after", design_system)
 
 
     def test_header_controls_stay_left_while_panel_toggle_is_pinned_right(self):

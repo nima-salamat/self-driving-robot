@@ -2544,43 +2544,11 @@
 }
 
 
-/* The RUN_LVL status tooltip is portalled to body; keep it above fixed drawers,
-   overflow-clipped workspace cards, and all in-app overlays. */
+/* Disable the retired inline pseudo-tooltip for Robot Motion Status.
+   Its only visible help bubble is now provided by the shared global tooltip. */
 .editor-controls .safety-state-tooltip::after {
   content: none !important;
   display: none !important;
-}
-.safety-status-portal[hidden] { display: none !important; }
-.safety-status-portal {
-  position: fixed !important;
-  z-index: 2147483000 !important;
-  box-sizing: border-box !important;
-  width: max-content;
-  max-width: min(360px, calc(100vw - 20px));
-  max-height: min(48dvh, 240px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 9px 11px;
-  border: 1px solid #47708b;
-  border-radius: 9px;
-  color: #e8f4fb;
-  background: linear-gradient(155deg, #1a3043, #0d1925 82%);
-  box-shadow: 0 16px 42px rgba(0,0,0,.68), 0 0 0 1px rgba(114,174,205,.08);
-  font: 11px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateY(3px);
-  transition: opacity 120ms ease, transform 140ms ease;
-}
-.safety-status-portal.is-visible {
-  opacity: 1;
-  transform: translateY(0);
-}
-@media (prefers-reduced-motion: reduce) {
-  .safety-status-portal { transition: none !important; }
 }
 
 /* Align every Event Console action to one shared vertical control size.
