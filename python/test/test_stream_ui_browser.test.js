@@ -77,7 +77,10 @@ async function waitForServer(child){
         triggerDisplay:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
         motionTextDisplay:getComputedStyle(document.querySelector('#ext_safety_state')).display,
         motionTooltipDisplay:getComputedStyle(document.querySelector('#ext_safety_tooltip')).display,
-        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width
+        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width,
+        toolbarRect:toolbar.getBoundingClientRect().toJSON(),
+        safetyRect:document.querySelector('.editor-safety-controls').getBoundingClientRect().toJSON(),
+        panelRect:document.querySelector('#toggle_dock_btn').getBoundingClientRect().toJSON()
       };
     });
     assert.ok(roomyTrack.contentWidth>640,'The test workspace should be wider than the More threshold: '+JSON.stringify(roomyTrack));
@@ -96,6 +99,8 @@ async function waitForServer(child){
 
     await card.evaluate(node=>node.style.setProperty('width','500px','important'));
     await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='overflow');
+    assert.equal(await toolbarMenu.evaluate(node=>node.open),false,
+      'Entering overflow after a resize must not automatically open the More menu');
     const compactTrack=await card.evaluate(node=>{
       const style=getComputedStyle(node);
       const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
@@ -127,8 +132,14 @@ async function waitForServer(child){
     assert.notEqual(compactTrack.resumeDisplay,'none','RESUME must remain visible');
     assert.notEqual(compactTrack.motionTextDisplay,'none','Motion text must remain visible in overflow mode');
     assert.notEqual(compactTrack.motionTooltipDisplay,'none','Motion status tooltip must not be hidden in overflow mode');
-    assert.ok(compactTrack.panelButtonWidth>=44,
-      'Hide Panels must retain a usable touch target in overflow mode: '+JSON.stringify(compactTrack));
+    assert.ok(compactTrack.panelButtonWidth>=64,
+      'Panel must retain a full labelled target in overflow mode: '+JSON.stringify(compactTrack));
+    assert.ok(Math.abs((compactTrack.safetyRect.left+compactTrack.safetyRect.width/2)
+      -(compactTrack.toolbarRect.left+compactTrack.toolbarRect.width/2))<=2,
+      'STOP and RESUME must be centred in the toolbar: '+JSON.stringify(compactTrack));
+    assert.ok(compactTrack.panelRect.right<=compactTrack.toolbarRect.right+1
+      &&compactTrack.panelRect.left>compactTrack.safetyRect.right,
+      'Panel must stay on the right, separate from the centred STOP/RESUME pair: '+JSON.stringify(compactTrack));
 
     await page.evaluate(()=>{document.querySelector('#editor_toolbar_overflow').open=true;});
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
@@ -157,6 +168,12 @@ async function waitForServer(child){
       'More should open below the toolbar, not over it: '+JSON.stringify(popoverGeometry));
     assert.equal(popoverGeometry.radius,'11px','More should use the compact rounded menu surface');
     assert.equal(popoverGeometry.display,'grid','More should show its grouped tools when opened');
+    for(const selector of ['#variable_select','#clear_selection','#center_reset','#refresh_vals','#show_rects','#roi_settings_open']){
+      assert.ok(await page.locator(selector).isVisible(),
+        'More must retain every editor option, including '+selector);
+    }
+    const menuGroups=await page.locator('#editor_toolbar_popover .editor-controls-left > .editor-control-group').count();
+    assert.equal(menuGroups,3,'More must show Selection, View and Appearance groups');
 
     await page.evaluate(()=>{
       document.querySelector('#editor_toolbar_overflow').open=false;
@@ -817,6 +834,27 @@ async function waitForServer(child){
       assert.equal(await toolbarTrigger.isVisible(),compactLayout.toolbarLayout==='overflow',
         'More visibility should follow actual control fit at '+width+'px: '+JSON.stringify(compactLayout));
     }
+    assert.equal(await page.locator('.container').evaluate(node=>node.classList.contains('show-dock')),false,
+      'Resizing from desktop into the narrow drawer breakpoint must not automatically open Settings');
+    const savedDockPanels=await page.locator('.right-panel > details.dock-panel').evaluateAll(nodes=>nodes.map(node=>({id:node.id,open:node.open})));
+    await page.locator('#toggle_dock_btn').click();
+    assert.equal(await page.locator('.container').evaluate(node=>node.classList.contains('show-dock')),true,
+      'The Panel button should explicitly open the right-side Settings drawer');
+    const drawerGeometry=await page.locator('#workspace_settings_drawer').evaluate(node=>{
+      const rect=node.getBoundingClientRect();
+      return {left:rect.left,right:rect.right,width:rect.width,viewportWidth:innerWidth};
+    });
+    assert.ok(drawerGeometry.left>0&&drawerGeometry.right<=drawerGeometry.viewportWidth+1,
+      'The narrow Settings drawer must be fully anchored to the right edge: '+JSON.stringify(drawerGeometry));
+    assert.ok(drawerGeometry.viewportWidth-drawerGeometry.right<=12,
+      'The Settings drawer should align with the right safe-area edge: '+JSON.stringify(drawerGeometry));
+    await page.locator('#settings_drawer_close').click();
+    assert.equal(await page.locator('.container').evaluate(node=>node.classList.contains('show-dock')),false,
+      'Closing the Panel drawer should return to the camera workspace');
+    const restoredDockPanels=await page.locator('.right-panel > details.dock-panel').evaluateAll(nodes=>nodes.map(node=>({id:node.id,open:node.open})));
+    assert.deepEqual(restoredDockPanels,savedDockPanels,
+      'Resizing and opening/closing the drawer must not expand or collapse unrelated Settings sections');
+
     await page.setViewportSize({width:1365,height:900});
 
     const touchPage=await browser.newPage({
