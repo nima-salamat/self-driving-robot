@@ -439,6 +439,7 @@ async function waitForServer(child){
       const controls=document.querySelector('.editor-controls');
       const status=document.querySelector('#ext_safety_state');
       card.style.setProperty('width','500px','important');
+      window.dispatchEvent(new Event('resize'));
       const narrowTrack={
         width:card.getBoundingClientRect().width,
         contentWidth:card.clientWidth-parseFloat(getComputedStyle(card).paddingLeft)-parseFloat(getComputedStyle(card).paddingRight),
@@ -450,6 +451,7 @@ async function waitForServer(child){
         stopVisible:getComputedStyle(document.querySelector('#ext_software_stop')).display!=='none'
       };
       card.style.setProperty('width','1000px','important');
+      window.dispatchEvent(new Event('resize'));
       const wideTrack={
         width:card.getBoundingClientRect().width,
         contentWidth:card.clientWidth-parseFloat(getComputedStyle(card).paddingLeft)-parseFloat(getComputedStyle(card).paddingRight),
