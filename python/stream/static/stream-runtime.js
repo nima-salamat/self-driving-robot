@@ -222,11 +222,14 @@ document.querySelectorAll('.left-toolbar .tool-button[title]').forEach(function(
     button.removeAttribute('title');
   }
 });
-const narrow=()=>window.matchMedia('(max-width:1020px)').matches;
+const dockBreakpoint=window.matchMedia('(max-width:1020px)');
+const narrow=()=>dockBreakpoint.matches;
 const drawer=workspace.querySelector('.right-panel');
 const drawerClose=document.getElementById('settings_drawer_close');
 const drawerBackdrop=document.getElementById('settings_drawer_backdrop');
-let dockIsOpen=!narrow();
+let wasNarrow=narrow();
+let desktopDockIsOpen=true;
+let dockIsOpen=!wasNarrow;
 const dockVisible=()=>dockIsOpen;
 function drawerFocusableItems(){
   if(!drawer)return [];
@@ -235,7 +238,9 @@ function drawerFocusableItems(){
 }
 function setDock(open,focusOptions){
   dockIsOpen=Boolean(open);
-  const isNarrow=narrow(),drawerOpen=isNarrow&&dockIsOpen;
+  const isNarrow=narrow();
+  if(!isNarrow)desktopDockIsOpen=dockIsOpen;
+  const drawerOpen=isNarrow&&dockIsOpen;
   workspace.classList.toggle('show-dock',drawerOpen);
   workspace.classList.toggle('dock-hidden',!isNarrow&&!dockIsOpen);
   document.body.classList.toggle('settings-drawer-open',drawerOpen);
@@ -357,7 +362,20 @@ const shortcutDialog=document.getElementById('shortcut_dialog'),shortcutClose=do
 if(shortcutClose)shortcutClose.addEventListener('click',closeStreamShortcuts);
 if(shortcutDone)shortcutDone.addEventListener('click',closeStreamShortcuts);
 if(shortcutDialog)shortcutDialog.addEventListener('click',e=>{if(e.target===shortcutDialog)closeStreamShortcuts();});
-window.addEventListener('resize',()=>setDock(dockIsOpen));
+function syncDockAtResponsiveBreakpoint(){
+  const nextNarrow=narrow();
+  if(nextNarrow===wasNarrow)return;
+  wasNarrow=nextNarrow;
+  /* Desktop dock visibility must not become an automatically opened mobile
+     drawer. Remember desktop preference, but start the narrow drawer closed. */
+  setDock(nextNarrow?false:desktopDockIsOpen);
+}
+if(typeof dockBreakpoint.addEventListener==='function'){
+  dockBreakpoint.addEventListener('change',syncDockAtResponsiveBreakpoint);
+}else if(typeof dockBreakpoint.addListener==='function'){
+  dockBreakpoint.addListener(syncDockAtResponsiveBreakpoint);
+}
+window.addEventListener('resize',syncDockAtResponsiveBreakpoint,{passive:true});
 setDock(dockIsOpen);
 let pythonLogPollTimer=null,pythonLogRequestInFlight=false,pythonLogsClearedAfter=0;
 async function refreshPythonLogs(){
