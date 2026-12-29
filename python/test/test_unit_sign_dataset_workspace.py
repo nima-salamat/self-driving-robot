@@ -30,6 +30,9 @@ from train_sign_detector.classification import (
     V4_HOG_FEATURE_COUNT,
     _compute_hog,
     _lighting_variants,
+    _augment_training_data,
+    _directional_rotation_features,
+    _directional_rotation_variants,
     _stratified_split,
     extract_features,
     load_dataset,
@@ -2282,6 +2285,76 @@ class SignDatasetTrainingInputTests(unittest.TestCase):
                 {"open_set_rejection": {**settings, "fingerprint": "stale-artifact"}},
             )
             self.assertIsNone(mismatched)
+
+    def test_directional_rotation_variants_map_to_the_correct_classes(self):
+        image = np.zeros((24, 28, 3), dtype=np.uint8)
+        image[2:9, 12:16] = (20, 140, 230)
+        image[10:14, 8:20] = (220, 80, 15)
+        original = image.copy()
+
+        straight_variants = _directional_rotation_variants(image, 4)
+        self.assertEqual([label for _sample, label in straight_variants], [2, 3])
+        np.testing.assert_array_equal(
+            straight_variants[0][0],
+            cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE),
+        )
+        np.testing.assert_array_equal(
+            straight_variants[1][0],
+            cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE),
+        )
+
+        left_variants = _directional_rotation_variants(image, 3)
+        self.assertEqual([label for _sample, label in left_variants], [2])
+        np.testing.assert_array_equal(
+            left_variants[0][0],
+            cv2.rotate(image, cv2.ROTATE_180),
+        )
+
+        right_variants = _directional_rotation_variants(image, 2)
+        self.assertEqual([label for _sample, label in right_variants], [3])
+        np.testing.assert_array_equal(
+            right_variants[0][0],
+            cv2.rotate(image, cv2.ROTATE_180),
+        )
+        np.testing.assert_array_equal(image, original)
+
+    def test_directional_rotation_training_augmentation_adds_target_labels(self):
+        rng = np.random.default_rng(2718)
+        images = [
+            rng.integers(0, 256, size=(24, 28, 3), dtype=np.uint8)
+            for _ in range(4)
+        ]
+        labels = np.asarray([4, 3, 2, 5], dtype=np.int32)
+
+        base_features, base_labels = _augment_training_data(images, labels)
+        rotated_features, rotated_labels = _augment_training_data(
+            images,
+            labels,
+            directional_rotation=True,
+        )
+        calibration_features, calibration_labels = _directional_rotation_features(
+            images,
+            labels,
+        )
+
+        self.assertEqual(base_features.shape, (12, FEATURE_COUNT))
+        self.assertEqual(rotated_features.shape, (24, FEATURE_COUNT))
+        self.assertEqual(calibration_features.shape, (4, FEATURE_COUNT))
+        np.testing.assert_array_equal(
+            base_labels,
+            np.repeat(labels, 3),
+        )
+        self.assertEqual(
+            {
+                class_id: int(np.sum(rotated_labels == class_id))
+                for class_id in (2, 3, 4, 5)
+            },
+            {2: 9, 3: 9, 4: 3, 5: 3},
+        )
+        np.testing.assert_array_equal(
+            calibration_labels,
+            np.asarray([2, 3, 2, 3], dtype=np.int32),
+        )
 
     def test_lighting_augmentation_is_deterministic_and_keeps_shape(self):
         image = np.full((24, 28, 3), 127, dtype=np.uint8)
