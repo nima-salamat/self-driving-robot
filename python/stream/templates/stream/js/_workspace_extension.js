@@ -175,7 +175,7 @@ function installExtension(){
   $('ext_encoder_reset').onclick=async function(){if(!await window.StreamUI.confirm({title:'Reset odometry display origin?',message:'Only the displayed origin will be reset. The Arduino hardware counters and physical odometry are not changed.',confirmLabel:'Reset origin',tone:'warning'}))return;const r=await nativeFetch('/api/encoder-map/reset-origin',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));showToast('Displayed odometry origin reset');};
   $('ext_frame_compare_close').onclick=function(){$('ext_frame_compare').style.display='none';};
   $('ext_frame_compare').addEventListener('click',function(e){if(e.target===this)this.style.display='none';});
-  $('ext_command_palette').addEventListener('click',function(e){if(e.target===this)closeCommandPalette();});buildCommandPalette();installCommandTerminal();initializeResize();initializeEditorToolbarResponsive();initializeConsoleResize();installWorkspaceKeyboardShortcuts();enableReadOnlyState();
+  $('ext_command_palette').addEventListener('click',function(e){if(e.target===this)closeCommandPalette();});buildCommandPalette();installCommandTerminal();initializeResize();initializeConsoleResize();installWorkspaceKeyboardShortcuts();enableReadOnlyState();
   document.addEventListener('keydown',function(e){
     // Toggle robot motion with Ctrl+Shift+Space: stop while moving; resume while stopped.
     // Resume still requires confirmation. This is separate from /api/sign-requests.
@@ -218,6 +218,9 @@ function installExtension(){
   window.addEventListener('resize',drawPrecisionOverlay);
 }
 async function initializeExtension(){
+  /* The toolbar is part of the core workspace chrome; it must not wait for
+     the optional extended-config API to resolve before becoming responsive. */
+  initializeEditorToolbarResponsive();
   try{currentConfig=await readConfig();if(currentConfig.ui&&currentConfig.ui.opacity)ui.opacity=currentConfig.ui.opacity;}catch(err){if(typeof recordApiEvent==='function')recordApiEvent('warn','Extended config API unavailable: '+err.message);}
   syncLayerControls();syncLegacyLayerControls();installExtension();refreshAnnotationList();drawPrecisionOverlay();
   if(extensionPollingEnabled){
