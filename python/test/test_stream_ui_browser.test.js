@@ -876,6 +876,40 @@ async function waitForServer(child){
       'The Settings drawer should align with the right safe-area edge: '+JSON.stringify(drawerGeometry));
     assert.ok(drawerGeometry.top<=1&&drawerGeometry.bottom>=drawerGeometry.viewportHeight-1,
       'The Settings drawer must cover the full viewport height, including navbar and Event Console: '+JSON.stringify(drawerGeometry));
+    const drawerLayering=await page.evaluate(()=>{
+      const workspace=document.querySelector('.container');
+      const navbar=document.querySelector('.app-menubar');
+      const backdrop=document.querySelector('#settings_drawer_backdrop');
+      const drawer=document.querySelector('#workspace_settings_drawer');
+      const getLayer=node=>({
+        zIndex:getComputedStyle(node).zIndex,
+        position:getComputedStyle(node).position,
+        rect:(()=>{const r=node.getBoundingClientRect();return {top:r.top,left:r.left,right:r.right,bottom:r.bottom};})()
+      });
+      const backdropStyle=getComputedStyle(backdrop);
+      return {
+        workspace:getLayer(workspace),
+        navbar:getLayer(navbar),
+        backdrop:getLayer(backdrop),
+        drawer:getLayer(drawer),
+        blur:backdropStyle.backdropFilter,
+        webkitBlur:backdropStyle.webkitBackdropFilter,
+        backdropBackground:backdropStyle.backgroundColor,
+        hidden:backdrop.hidden
+      };
+    });
+    assert.ok(Number(drawerLayering.workspace.zIndex)>Number(drawerLayering.navbar.zIndex),
+      'The open mobile workspace must escape its own stacking context and paint above the navbar: '+JSON.stringify(drawerLayering));
+    assert.ok(Number(drawerLayering.backdrop.zIndex)>Number(drawerLayering.navbar.zIndex),
+      'The settings scrim must be painted above the navbar: '+JSON.stringify(drawerLayering));
+    assert.ok(Number(drawerLayering.drawer.zIndex)>Number(drawerLayering.backdrop.zIndex),
+      'The Settings drawer must be above its backdrop: '+JSON.stringify(drawerLayering));
+    assert.equal(drawerLayering.hidden,false,'The full-screen settings scrim must be visible while the drawer is open');
+    assert.match(drawerLayering.blur,/blur\(/,'The scrim must blur the navbar and the editor hamburger behind it');
+    assert.ok(drawerLayering.backdrop.rect.top<=1&&drawerLayering.backdrop.rect.left<=1
+      &&drawerLayering.backdrop.rect.bottom>=innerHeight-1
+      &&drawerLayering.backdrop.rect.right>=innerWidth-1,
+      'The scrim must cover the complete viewport, including the navbar and hamburger: '+JSON.stringify(drawerLayering));
     await page.locator('#settings_drawer_close').click();
     assert.equal(await page.locator('.container').evaluate(node=>node.classList.contains('show-dock')),false,
       'Closing the Panel drawer should return to the camera workspace');
