@@ -808,8 +808,8 @@ async function waitForServer(child){
         'The mobile safety group must not paint an extra background panel');
       assert.equal(compactLayout.statusTextOverflow,'ellipsis',
         'Robot motion text should truncate rather than push controls off-screen');
-      assert.equal(await toolbarTrigger.isVisible(),compactLayout.toolbarWidth<=520,
-        'More visibility should follow measured toolbar width at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.equal(await toolbarTrigger.isVisible(),compactLayout.toolbarLayout==='overflow',
+        'More visibility should follow actual control fit at '+width+'px: '+JSON.stringify(compactLayout));
     }
     await page.setViewportSize({width:1365,height:900});
 
