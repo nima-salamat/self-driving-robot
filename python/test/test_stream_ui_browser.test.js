@@ -478,13 +478,17 @@ async function waitForServer(child){
     const laneDetectorLayout=await laneDetectorShell.evaluate(shell=>{
       const field=shell.querySelector('.robot-settings-field');
       const select=field?.querySelector('select');
+      const numericInput=document.querySelector('#wb_lane_threshold');
       return {
         gridColumnStart:getComputedStyle(shell).gridColumnStart,
         gridColumnEnd:getComputedStyle(shell).gridColumnEnd,
         shellWidth:shell.getBoundingClientRect().width,
         gridWidth:shell.parentElement.getBoundingClientRect().width,
         fieldWidth:field?.getBoundingClientRect().width||0,
-        selectWidth:select?.getBoundingClientRect().width||0
+        selectWidth:select?.getBoundingClientRect().width||0,
+        selectHeight:select?.getBoundingClientRect().height||0,
+        numericWidth:numericInput?.getBoundingClientRect().width||0,
+        numericHeight:numericInput?.getBoundingClientRect().height||0
       };
     });
     assert.equal(laneDetectorLayout.gridColumnStart,'1',
@@ -492,9 +496,14 @@ async function waitForServer(child){
     assert.equal(laneDetectorLayout.gridColumnEnd,'-1',
       'Lane detection dropdown shell should span the complete settings-grid row');
     assert.ok(laneDetectorLayout.shellWidth>=laneDetectorLayout.gridWidth-2
-      &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2
-      &&laneDetectorLayout.selectWidth>=laneDetectorLayout.fieldWidth-2,
-      'Lane detection select button should fill the expanded shell: '+JSON.stringify(laneDetectorLayout));
+      &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2,
+      'Lane detection dropdown wrapper should keep its full row: '+JSON.stringify(laneDetectorLayout));
+    assert.ok(laneDetectorLayout.selectWidth>=260&&laneDetectorLayout.selectWidth<=281
+      &&laneDetectorLayout.selectHeight>=43&&laneDetectorLayout.selectHeight<=45,
+      'Settings dropdowns should be comfortably sized without stretching across the full row: '+JSON.stringify(laneDetectorLayout));
+    assert.ok(laneDetectorLayout.numericWidth>=280&&laneDetectorLayout.numericWidth<=431
+      &&laneDetectorLayout.numericHeight>=37&&laneDetectorLayout.numericHeight<=39,
+      'Numeric tuning fields should have a readable but bounded width: '+JSON.stringify(laneDetectorLayout));
     // Change the card track while keeping the viewport fixed. The measured
     // toolbar should move into More only when its own controls no longer fit.
     await card.evaluate(node=>node.style.setProperty('width','500px','important'));
