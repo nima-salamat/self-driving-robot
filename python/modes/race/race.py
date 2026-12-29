@@ -1148,11 +1148,11 @@ class Robot(
             multiprocess_signs = bool(
                 getattr(config_race, "MULTIPROCESS_SIGN_DETECTOR", False)
             )
-            should_submit = bool(force_check or multiprocess_signs)
-            if force_check or multiprocess_signs:
-                # The process worker replaces a queued frame with the newest
-                # one, so this mode does not need READ_SIGN_THRESHOLD throttling.
-                self.read_sign_counter = 0
+            # Keep cadence semantics identical for thread and process workers.
+            # Process latest-frame replacement is backpressure, not a second-
+            # based schedule and must not silently override this frame setting.
+            if force_check:
+                should_submit = True
             else:
                 self.read_sign_counter += 1
                 should_submit = (
