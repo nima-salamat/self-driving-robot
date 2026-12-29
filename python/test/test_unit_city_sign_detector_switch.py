@@ -1,6 +1,8 @@
 import sys
 import threading
 import unittest
+
+import numpy as np
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -82,6 +84,44 @@ class CitySignDetectorSwitchTests(unittest.TestCase):
         yolo_factory.assert_called_once_with(intra_op_num_threads=1)
         async_factory.assert_called_once_with(detector)
         self.assertIs(result, worker)
+
+    def test_expired_async_sign_result_clears_the_current_tag(self):
+        robot = city_module.Robot.__new__(city_module.Robot)
+        robot._sign_worker_lock = threading.RLock()
+        robot._sign_worker = FakeSignWorker("yolo")
+        robot.sign_detector = robot._sign_worker
+        robot._perception_middleware = None
+        robot.stop_hold = SimpleNamespace(active=False)
+        robot.stop_hold_detector_kind = None
+        robot.last_sign_observation_fresh = False
+        robot.last_sign_observation_at = None
+        robot.last_sign_result_id = 0
+        robot.read_sign_counter = 0
+        robot.last_tag = 3
+        robot.metrics = None
+        robot._observe_stop_result = Mock()
+
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        with patch.object(city_module.config_city, "WITH_SIGN", True), patch.object(
+            city_module.config_city, "WITH_APRILTAG", False
+        ), patch.object(
+            city_module.config_city, "MULTIPROCESS_SIGN_DETECTOR", False
+        ), patch.object(
+            city_module.config_city, "READ_SIGN_THRESHOLD", 40
+        ), patch.object(
+            city_module.config_city, "SIGN_RESULT_MAX_AGE", 0.75
+        ):
+            tag_id, stop_seen, _debug_frame, _coordinate = (
+                robot.handle_read_sign_or_tag(frame, None)
+            )
+
+        self.assertIsNone(tag_id)
+        self.assertFalse(stop_seen)
+        self.assertIsNone(robot.last_tag)
+        robot._observe_stop_result.assert_called_once_with(
+            False,
+            detector_kind=None,
+        )
 
     def test_hot_switch_replaces_worker_and_keeps_middleware_client_stable(self):
         old_worker = FakeSignWorker("yolo")
