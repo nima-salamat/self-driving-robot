@@ -478,7 +478,9 @@ async function openSettingsCenter(options){
  overlay.hidden=false;overlay.classList.add('is-open');overlay.setAttribute('aria-hidden','false');isOpen=true;
  if(typeof window.pauseStreamDashboardForSettings==='function')window.pauseStreamDashboardForSettings();
  if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(true);
- const search=$('stream_settings_search');if(search){search.value='';renderSearchResults();}
+ const search=$('stream_settings_search');
+ if(search){search.value='';renderSearchResults();}
+ setSettingsSearchPopover(false,false);
  activateCategory(requestedCategory,{syncUrl:false,resetScroll:false,closeMobileMenu:false});updateCategoryCounts();
  if(!options.fromUrl)writeSettingsRoute(true,{scroll:0,scrollX:0});
  else settingsHistoryEntryPushed=false;
@@ -533,10 +535,32 @@ function closeSettingsCenter(options){
  if(typeof window.setRobotSettingsPanelVisible==='function')window.setRobotSettingsPanelVisible(false);
  const host=$('stream_settings_search_results');if(host){host.hidden=true;host.replaceChildren();}
  const input=$('stream_settings_search');if(input){input.value='';input.setAttribute('aria-expanded','false');}
+ setSettingsSearchPopover(false,false);
  const target=opener;opener=null;
  if(target&&target.isConnected&&typeof target.focus==='function'){try{target.focus({preventScroll:true});}catch(_error){target.focus();}}
 }
-function focusSettingsSearch(){if(!isOpen)return false;const input=$('stream_settings_search');if(!input)return false;input.focus();input.select();return true;}
+function setSettingsSearchPopover(open,focus){
+ const panel=$('stream_settings_search_panel');
+ const button=$('stream_settings_search_toggle');
+ const input=$('stream_settings_search');
+ if(!panel||!button||!input)return false;
+ const visible=!!open&&isOpen;
+ panel.hidden=!visible;
+ button.setAttribute('aria-expanded',visible?'true':'false');
+ if(visible){
+  renderSearchResults();
+  if(focus){input.focus();input.select();}
+ }else{
+  const results=$('stream_settings_search_results');
+  if(results)results.hidden=true;
+  input.setAttribute('aria-expanded','false');
+ }
+ return visible;
+}
+function focusSettingsSearch(){
+ if(!isOpen)return false;
+ return setSettingsSearchPopover(true,true);
+}
 function handleSettingsEscape(){
  if(!isOpen)return false;
  const root=$('stream_settings_center');
@@ -545,14 +569,15 @@ function handleSettingsEscape(){
  if(childModalOpen)return false;
  const commandPalette=$('ext_command_palette');
  if(commandPalette&&commandPalette.style.display==='flex')return false;
- const input=$('stream_settings_search');
- if(input&&input.value.trim()){input.value='';renderSearchResults();input.focus();return true;}
+ const searchPanel=$('stream_settings_search_panel');
+ if(searchPanel&&!searchPanel.hidden){setSettingsSearchPopover(false,false);return true;}
  closeSettingsCenter();return true;
 }
 function initialize(){
- const root=$('stream_settings_center'),openButton=$('open-settings-center'),doneButton=$('stream_settings_done'),search=$('stream_settings_search');
+ const root=$('stream_settings_center'),openButton=$('open-settings-center'),homeButton=$('stream_settings_home'),search=$('stream_settings_search');
  const mobileMenuButton=$('stream_settings_menu_toggle'),sidebarBackdrop=$('stream_settings_sidebar_backdrop');
- if(!root||!openButton||!doneButton||!search)return;
+ const searchToggle=$('stream_settings_search_toggle'),searchPanel=$('stream_settings_search_panel');
+ if(!root||!openButton||!homeButton||!search||!searchToggle||!searchPanel)return;
  const isCityMode=String(window.STREAM_BOOTSTRAP&&window.STREAM_BOOTSTRAP.mode||'city').toLowerCase()==='city';
  root.querySelectorAll('[data-city-only-setting]').forEach(function(section){
   section.hidden=!isCityMode;
@@ -599,9 +624,28 @@ function initialize(){
  window.getRobotSettingsDrafts=getRobotSettingsDrafts;
  window.restoreRobotSettingsDrafts=restoreRobotSettingsDrafts;
  openButton.addEventListener('click',function(){openSettingsCenter();});
- doneButton.addEventListener('click',function(){closeSettingsCenter();});
- if(mobileMenuButton)mobileMenuButton.addEventListener('click',function(){setMobileSettingsNavigation(!root.classList.contains('is-mobile-nav-open'));});
+ homeButton.addEventListener('click',function(){closeSettingsCenter();});
+ searchToggle.addEventListener('click',function(){
+  setSettingsSearchPopover(searchPanel.hidden,true);
+ });
+ search.addEventListener('input',renderSearchResults);
+ document.addEventListener('pointerdown',function(event){
+  if(searchPanel.hidden)return;
+  if(searchPanel.contains(event.target)||searchToggle.contains(event.target))return;
+  setSettingsSearchPopover(false,false);
+ });
+ if(mobileMenuButton)mobileMenuButton.addEventListener('click',function(){
+  setMobileSettingsNavigation(!root.classList.contains('is-mobile-nav-open'));
+ });
  if(sidebarBackdrop)sidebarBackdrop.addEventListener('click',function(){setMobileSettingsNavigation(false);});
+ window.addEventListener('resize',function(){
+  // Resizing never opens navigation; it always leaves the drawer in its closed state.
+  setMobileSettingsNavigation(false);
+ });
+ const settingsMediaQuery=window.matchMedia('(max-width: 680px)');
+ if(settingsMediaQuery&&typeof settingsMediaQuery.addEventListener==='function'){
+  settingsMediaQuery.addEventListener('change',function(){setMobileSettingsNavigation(false);});
+ }
  root.querySelectorAll('.settings-center-nav-item').forEach(function(button){button.addEventListener('click',function(){activateCategory(button.dataset.settingsCategory);});});
  root.querySelectorAll('.settings-center-sidebar-action[data-settings-category-target]').forEach(function(button){
   button.addEventListener('click',function(){
@@ -635,7 +679,6 @@ function initialize(){
    writeSettingsRoute(false);
   }
  };
- search.addEventListener('input',renderSearchResults);
  search.addEventListener('keydown',function(event){
   if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
   const results=$('stream_settings_search_results'),items=results?Array.from(results.querySelectorAll('.settings-search-result')):[];

@@ -1352,7 +1352,7 @@ class StreamApiTests(unittest.TestCase):
         self.assertNotIn("ROBOT SYSTEM", settings_html)
         self.assertNotIn("City and Race keep separate robot configuration.", settings_html)
         self.assertIn('placeholder="Search settings…"', settings_html)
-        for action_id in ("ext_crosswalk_hardcode_open", "ext_pid_settings_open", "stream_settings_apply_all", "stream_settings_done"):
+        for action_id in ("ext_crosswalk_hardcode_open", "ext_pid_settings_open", "stream_settings_apply_all", "stream_settings_home"):
             self.assertIn('id="' + action_id + '"', settings_html)
         self.assertIn("settings-center-header-action", settings_html)
         self.assertIn("settings-action-icon", settings_html)
@@ -3122,6 +3122,10 @@ class StreamApiTests(unittest.TestCase):
 
         self.assertIn('id="stream_settings_menu_toggle"', settings_html)
         self.assertIn('id="stream_settings_sidebar_backdrop"', settings_html)
+        self.assertIn('id="stream_settings_search_toggle"', settings_html)
+        self.assertIn('id="stream_settings_search_panel"', settings_html)
+        self.assertIn('id="stream_settings_home"', settings_html)
+        self.assertNotIn('id="stream_settings_done"', settings_html)
         self.assertIn('data-settings-dirty="tracking"', settings_html)
         self.assertIn("CATEGORY_ROUTE_SLUGS", settings_js)
         self.assertIn("line-tracking", settings_js)
@@ -3135,6 +3139,8 @@ class StreamApiTests(unittest.TestCase):
         self.assertIn("control.id==='stream_settings_search'", settings_js)
         self.assertIn("inTrackedDialog", settings_js)
         self.assertIn(".settings-center.is-mobile-nav-open .settings-center-sidebar", settings_css)
+        self.assertIn("flex-direction:column!important", settings_css)
+        self.assertIn("height:56px!important", settings_css)
         self.assertIn("translateX(-105%)", settings_css)
         self.assertIn("background:transparent!important", settings_css)
         self.assertIn("encodeURIComponent(currentTarget)", auth_js)

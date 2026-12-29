@@ -186,12 +186,22 @@ async function waitForServer(child){
     await page.keyboard.press('Control+Backquote');
     await page.waitForFunction(()=>document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('page')==='settings');
+    const settingsHeader=page.locator('#stream_settings_center .settings-center-header');
+    assert.ok(await settingsHeader.evaluate(node=>node.getBoundingClientRect().height<=60),
+      'Settings toolbar should remain a compact single row');
+    assert.equal(await page.locator('#stream_settings_home').isVisible(),true,
+      'Settings should use a Home action instead of Done/Close');
+    await page.locator('#stream_settings_search_toggle').click();
+    assert.equal(await page.locator('#stream_settings_search_panel').isVisible(),true,
+      'The magnifier button should open the search popover');
     await page.locator('#stream_settings_search').fill('ctrl k');
     assert.equal(await page.locator('#stream_settings_search_results .settings-search-result').count(),0,
       'Ctrl K is a key hint, not a searchable robot setting');
     assert.equal(await page.locator('#stream_settings_search_results .settings-search-empty').count(),1,
       'Unmatched shortcut text should produce the normal empty search state');
-    await page.locator('#stream_settings_search').fill('');
+    await page.locator('#stream_settings_search').press('Escape');
+    assert.equal(await page.locator('#stream_settings_search_panel').isVisible(),false,
+      'Escape should close the search popover without closing Settings');
     await page.locator('[data-settings-category="tracking"]').click();
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='line-tracking');
     await page.waitForFunction(()=>document.querySelector('#stream_settings_save_state')?.dataset.state==='saved');
@@ -215,12 +225,29 @@ async function waitForServer(child){
     await page.waitForFunction(()=>Number(new URLSearchParams(location.search).get('scroll'))>=100);
 
     await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.locator('#stream_settings_center .settings-center-header').evaluate(node=>node.getBoundingClientRect().height<=54),
+      true,'Mobile Settings toolbar should stay one compact row');
     const settingsMenuButton=page.locator('#stream_settings_menu_toggle');
     assert.equal(await settingsMenuButton.isVisible(),true,
       'Mobile Settings should expose a compact hamburger navigation button');
     await settingsMenuButton.click();
     assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),true,
       'Mobile categories should open in a left-side sliding drawer');
+    const mobileNav=page.locator('#stream_settings_navigation');
+    assert.equal(await mobileNav.evaluate(node=>getComputedStyle(node).flexDirection),'column',
+      'Mobile category items must stack vertically inside the drawer');
+    const mobileRows=await mobileNav.locator('.settings-center-nav-item').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top));
+    assert.ok(mobileRows.length>=2&&mobileRows[1]>mobileRows[0],
+      'Each mobile category should occupy its own row');
+    await page.setViewportSize({width:760,height:844});
+    assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),false,
+      'Crossing the mobile breakpoint must close, never open, the navigation drawer');
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),false,
+      'Returning to mobile width must keep the drawer closed until the hamburger is clicked');
+    await settingsMenuButton.click();
+    assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),true,
+      'The hamburger should explicitly open the drawer after resize');
     await page.locator('[data-settings-category="signs"]').click();
     await page.waitForFunction(()=>new URLSearchParams(location.search).get('menu')==='signs-tags');
     assert.equal(await page.locator('#stream_settings_center').evaluate(node=>node.classList.contains('is-mobile-nav-open')),false,
@@ -242,7 +269,7 @@ async function waitForServer(child){
       {timeout:3000});
     await page.locator('#ext_pid_settings_cancel').click();
     await page.waitForFunction(()=>!document.querySelector('#ext_pid_settings_dialog')?.classList.contains('is-open'));
-    await page.locator('#stream_settings_done').click();
+    await page.locator('#stream_settings_home').click();
     await page.waitForFunction(()=>!document.querySelector('#stream_settings_center')?.classList.contains('is-open'));
     assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'),null,
       'Closing Settings should remove its page route parameters');
@@ -271,7 +298,7 @@ async function waitForServer(child){
     assert.ok(await page.locator('.settings-center-main').evaluate(node=>Math.abs(node.scrollTop-84)<=3),
       'A Settings URL should restore its saved vertical scroll position');
     await page.locator('#ext_pid_settings_cancel').click();
-    await page.locator('#stream_settings_done').click();
+    await page.locator('#stream_settings_home').click();
 
     await page.setViewportSize({width:1024,height:681});
     const pointerRailStyle=await page.locator('.left-toolbar').evaluate(toolbar=>({

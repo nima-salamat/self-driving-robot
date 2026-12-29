@@ -5,7 +5,6 @@
 @import url("css/stream-command-terminal.css");
 @import url("css/stream-responsive.css");
 @import url("css/stream-panels.css");
-@import url("css/stream-settings.css");
 @import url("css/stream-vision.css");
 @import url("css/stream-responsive-panels.css");
 @import url("css/stream-quick-tools.css");
@@ -13,3 +12,4 @@
 @import url("css/stream-design-system.css");
 @import url("css/stream-tooltips.css");
 @import url("css/stream-watch.css");
+@import url("css/stream-settings.css");
