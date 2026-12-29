@@ -119,50 +119,60 @@ async function waitForServer(child){
     }
     await page.setViewportSize({width:1365,height:900});
 
-    await page.setViewportSize({width:1024,height:681});
-    await page.evaluate(()=>document.documentElement.style.setProperty('--landscape-console-height','120px'));
-    await page.locator('#console_toggle_btn').click();
-    await page.waitForFunction(()=>document.querySelector('#bottom_console')?.classList.contains('console-open'));
-    await page.evaluate(()=>document.querySelector('#bottom_console').style.setProperty('--console-resize-height','220px'));
-    await page.waitForFunction(()=>{
+    const touchPage=await browser.newPage({
+      viewport:{width:720,height:452},
+      isMobile:true,
+      hasTouch:true
+    });
+    const touchPageErrors=[];
+    touchPage.on('pageerror',error=>touchPageErrors.push(error.message));
+    const touchResponse=await touchPage.goto(baseURL,{waitUntil:'domcontentloaded',timeout:20000});
+    assert.equal(touchResponse.status(),200,'Touch landscape Stream dashboard should render');
+    await touchPage.waitForFunction(()=>window.StreamUI&&document.querySelector('#bottom_console'));
+    await touchPage.locator('#console_toggle_btn').click();
+    await touchPage.waitForFunction(()=>document.querySelector('#bottom_console')?.classList.contains('console-open'));
+    await touchPage.evaluate(()=>document.querySelector('#bottom_console').style.setProperty('--console-resize-height','220px'));
+    await touchPage.waitForFunction(()=>{
       const toolbar=document.querySelector('.left-toolbar');
       return !!toolbar?.style.getPropertyValue('--quick-toolbar-available-height');
     });
-    const quickToolbarLayout=await page.evaluate(()=>{
+    const quickToolbarLayout=await touchPage.evaluate(()=>{
       const toolbar=document.querySelector('.left-toolbar');
       const consolePanel=document.querySelector('#bottom_console');
       return {
+        flexDirection:getComputedStyle(toolbar).flexDirection,
         overflowY:getComputedStyle(toolbar).overflowY,
         scrollHeight:toolbar.scrollHeight,
         clientHeight:toolbar.clientHeight,
         toolbarBottom:toolbar.getBoundingClientRect().bottom,
         consoleTop:consolePanel.getBoundingClientRect().top,
         toolbarRight:toolbar.getBoundingClientRect().right,
-        consoleLeft:consolePanel.getBoundingClientRect().left
+        consoleLeft:consolePanel.getBoundingClientRect().left,
+        availableHeight:toolbar.style.getPropertyValue('--quick-toolbar-available-height')
       };
     });
+    assert.equal(quickToolbarLayout.flexDirection,'column',
+      'Touch landscape must use a vertical quick-access rail');
     assert.equal(quickToolbarLayout.overflowY,'auto',
-      'The vertical quick-access rail must become a scroll container while the Event Console is open');
+      'The vertical quick-access rail must become a scroll container while Event Console is open');
     assert.ok(quickToolbarLayout.scrollHeight>quickToolbarLayout.clientHeight,
       'Quick-access tools must scroll instead of protruding outside the shortened frame: '+JSON.stringify(quickToolbarLayout));
     assert.ok(quickToolbarLayout.toolbarBottom<=quickToolbarLayout.consoleTop+1,
       'The quick-access frame must end above the Event Console overlay: '+JSON.stringify(quickToolbarLayout));
     assert.ok(quickToolbarLayout.consoleLeft>=quickToolbarLayout.toolbarRight-1,
       'The Event Console must not cover the quick-access rail: '+JSON.stringify(quickToolbarLayout));
-    await page.locator('.left-toolbar').hover();
-    await page.mouse.wheel(0,600);
-    await page.waitForFunction(()=>document.querySelector('.left-toolbar').scrollTop>0);
-    const lastQuickTool=await page.locator('.left-toolbar [data-action="toggle-console"]').evaluate(node=>({
-      top:node.getBoundingClientRect().top,
-      bottom:node.getBoundingClientRect().bottom,
-      frameTop:node.parentElement.getBoundingClientRect().top,
-      frameBottom:node.parentElement.getBoundingClientRect().bottom
-    }));
+    await touchPage.locator('.left-toolbar').evaluate(element=>{element.scrollTop=element.scrollHeight;});
+    const lastQuickTool=await touchPage.locator('.left-toolbar [data-action="toggle-console"]').evaluate(node=>{
+      const frame=node.parentElement.getBoundingClientRect();
+      const button=node.getBoundingClientRect();
+      return {top:button.top,bottom:button.bottom,frameTop:frame.top,frameBottom:frame.bottom,scrollTop:node.parentElement.scrollTop};
+    });
+    assert.ok(lastQuickTool.scrollTop>0,
+      'The user must be able to scroll the quick-access rail to reach the final tool: '+JSON.stringify(lastQuickTool));
     assert.ok(lastQuickTool.top>=lastQuickTool.frameTop-1&&lastQuickTool.bottom<=lastQuickTool.frameBottom+1,
-      'The final quick-access tool must remain inside its scroll frame after scrolling: '+JSON.stringify(lastQuickTool));
-    await page.locator('#console_toggle_btn').click();
-    await page.waitForFunction(()=>!document.querySelector('#bottom_console')?.classList.contains('console-open'));
-    await page.evaluate(()=>document.documentElement.style.removeProperty('--landscape-console-height'));
+      'The final quick-access tool must stay inside its frame after scrolling: '+JSON.stringify(lastQuickTool));
+    assert.deepEqual(touchPageErrors,[],'Touch landscape Stream UI should not throw browser exceptions');
+    await touchPage.close();
 
     await page.setViewportSize({width:240,height:240});
     const watchButtons=await page.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>({
@@ -249,7 +259,7 @@ async function waitForServer(child){
     assert.equal(await page.locator('#toast use').getAttribute('href'),'#stream-icon-check');
 
     assert.deepEqual(pageErrors,[],'Stream UI should not throw uncaught browser exceptions');
-    console.log('Stream UI smoke test passed: responsive toolbar disclosure, centered robot controls, scrollable quick-access rail, watch-only STOP/RESUME layout at compact and 382×452 sizes, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
+    console.log('Stream UI smoke test passed: responsive toolbar disclosure, centered robot controls, touch-landscape scrollable quick-access rail with Event Console, watch-only STOP/RESUME layout at compact and 382×452 sizes, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
   }catch(error){
     error.message+='\nFixture server output:\n'+serverOutput;
     throw error;
