@@ -236,90 +236,170 @@ function installCoordinatePairPaste(){
   });
 }
 
-/* Measure the real editor-controls box. Viewport width is not a reliable
-   proxy: the resizable Side Settings panel and layout mode change the space
-   that the toolbar actually receives. */
+/* Select a toolbar layout from the toolbar's own measured content width.
+   This replaces viewport breakpoints: resizing Side Settings, the workspace
+   card or the browser all converge on the same measurement path. */
 function initializeEditorToolbarResponsive(){
   const toolbar=document.querySelector('.controls.editor-controls');
   const menu=$('editor_toolbar_overflow');
   const trigger=$('editor_toolbar_trigger');
   const popover=$('editor_toolbar_popover');
-  if(!toolbar||!menu||!trigger||!popover)return;
+  const left=toolbar&&toolbar.querySelector('.editor-controls-left');
+  const status=toolbar&&toolbar.querySelector('.editor-safety-status');
+  const right=toolbar&&toolbar.querySelector('.editor-controls-right');
+  if(!toolbar||!menu||!trigger||!popover||!left||!status||!right)return;
 
-  let lastLayout='';
-  function measureLayout(){
-    const width=toolbar.getBoundingClientRect().width;
-    if(!Number.isFinite(width)||width<=0)return;
-    const layout=width<=520?'overflow':width<=720?'compact':width<=980?'tight':'full';
-    toolbar.dataset.toolbarLayout=layout;
-    toolbar.dataset.toolbarWidth=String(Math.round(width));
-    if(lastLayout&&lastLayout!==layout&&layout!=='overflow'&&menu.open)menu.open=false;
-    lastLayout=layout;
-    if(menu.open&&layout==='overflow')positionPopover();
+  let currentLayout='';
+  let frame=0;
+
+  function setExpanded(expanded){
+    if(menu.open!==expanded)menu.open=expanded;
+    trigger.setAttribute('aria-expanded',expanded?'true':'false');
   }
+
   function positionPopover(){
     if(!menu.open||toolbar.dataset.toolbarLayout!=='overflow')return;
-    const triggerRect=trigger.getBoundingClientRect();
+    const rect=trigger.getBoundingClientRect();
     const viewportWidth=Math.max(1,window.visualViewport?window.visualViewport.width:window.innerWidth);
     const viewportHeight=Math.max(1,window.visualViewport?window.visualViewport.height:window.innerHeight);
     const margin=10;
-    const maxWidth=Math.max(120,Math.min(320,viewportWidth-margin*2));
-    popover.style.setProperty('width',maxWidth+'px','important');
-    popover.style.setProperty('max-width',maxWidth+'px','important');
-    popover.style.setProperty('left',Math.max(margin,Math.min(triggerRect.left,viewportWidth-maxWidth-margin))+'px','important');
+    const width=Math.max(120,Math.min(320,viewportWidth-margin*2));
+    popover.style.setProperty('width',width+'px','important');
+    popover.style.setProperty('max-width',width+'px','important');
+    popover.style.setProperty('left',Math.max(margin,Math.min(rect.left,viewportWidth-width-margin))+'px','important');
     popover.style.setProperty('right','auto','important');
-    popover.style.setProperty('top',Math.max(margin,triggerRect.bottom+8)+'px','important');
-    popover.style.setProperty('max-height',Math.max(150,Math.min(460,viewportHeight-triggerRect.bottom-20))+'px','important');
-    const rect=popover.getBoundingClientRect();
-    if(rect.bottom>viewportHeight-margin){
-      const above=Math.max(margin,triggerRect.top-rect.height-8);
-      if(above<triggerRect.top)popover.style.setProperty('top',above+'px','important');
+
+    const availableBelow=viewportHeight-rect.bottom-margin-8;
+    const maxHeight=Math.max(140,Math.min(460,availableBelow));
+    popover.style.setProperty('max-height',maxHeight+'px','important');
+    popover.style.setProperty('top',Math.max(margin,rect.bottom+8)+'px','important');
+
+    const popupRect=popover.getBoundingClientRect();
+    if(popupRect.bottom>viewportHeight-margin){
+      const above=Math.max(margin,rect.top-popupRect.height-8);
+      if(above<rect.top)popover.style.setProperty('top',above+'px','important');
     }
+  }
+
+  function clearPopoverPosition(){
+    ['left','right','top','width','max-width','max-height'].forEach(function(property){
+      popover.style.removeProperty(property);
+    });
+  }
+
+  function fitsCurrentRow(){
+    const toolbarWidth=toolbar.clientWidth;
+    if(toolbarWidth<=0)return false;
+    const toolbarRect=toolbar.getBoundingClientRect();
+    const toolbarStyle=getComputedStyle(toolbar);
+    const gap=parseFloat(toolbarStyle.columnGap)||parseFloat(toolbarStyle.gap)||0;
+    const paddingLeft=parseFloat(toolbarStyle.paddingLeft)||0;
+    const paddingRight=parseFloat(toolbarStyle.paddingRight)||0;
+    const leftRect=left.getBoundingClientRect();
+    const statusRect=status.getBoundingClientRect();
+    const rightRect=right.getBoundingClientRect();
+
+    if(leftRect.width<=0||statusRect.width<=0||rightRect.width<=0)return false;
+
+    const requiredWidth=Math.max(left.scrollWidth,leftRect.width)
+      +statusRect.width
+      +Math.max(right.scrollWidth,rightRect.width)
+      +gap*2+paddingLeft+paddingRight;
+
+    const rowFits=requiredWidth<=toolbarWidth+1
+      &&toolbar.scrollWidth<=toolbarWidth+1
+      &&left.scrollWidth<=left.clientWidth+1
+      &&right.scrollWidth<=right.clientWidth+1
+      &&leftRect.left>=toolbarRect.left+paddingLeft-1
+      &&rightRect.right<=toolbarRect.right-paddingRight+1;
+    return rowFits;
+  }
+
+  function measureLayout(){
+    frame=0;
+    const width=toolbar.getBoundingClientRect().width;
+    if(!Number.isFinite(width)||width<=0)return;
+
+    let selected='overflow';
+    ['full','tight','compact'].some(function(layout){
+      toolbar.dataset.toolbarLayout=layout;
+      setExpanded(true);
+      /* Force the candidate styles to settle before measuring actual overflow. */
+      void toolbar.offsetWidth;
+      if(fitsCurrentRow()){
+        selected=layout;
+        return true;
+      }
+      return false;
+    });
+
+    toolbar.dataset.toolbarLayout=selected;
+    toolbar.dataset.toolbarWidth=String(Math.round(toolbar.getBoundingClientRect().width));
+    if(selected==='overflow'){
+      /* Preserve an already-open menu through harmless observer callbacks, but
+         never open the popover automatically on first entering overflow mode. */
+      if(currentLayout!=='overflow')setExpanded(false);
+      else trigger.setAttribute('aria-expanded',menu.open?'true':'false');
+      if(menu.open)positionPopover();
+    }else{
+      setExpanded(true);
+      clearPopoverPosition();
+    }
+    currentLayout=selected;
+  }
+
+  function scheduleMeasure(){
+    if(frame)return;
+    frame=window.requestAnimationFrame(measureLayout);
   }
 
   if(typeof ResizeObserver==='function'){
-    const observer=new ResizeObserver(measureLayout);
+    const observer=new ResizeObserver(scheduleMeasure);
     observer.observe(toolbar);
     toolbar.__editorToolbarResizeObserver=observer;
   }
-  window.addEventListener('resize',measureLayout,{passive:true});
+  window.addEventListener('resize',scheduleMeasure,{passive:true});
   if(window.visualViewport){
-    window.visualViewport.addEventListener('resize',positionPopover,{passive:true});
+    window.visualViewport.addEventListener('resize',function(){
+      scheduleMeasure();
+      positionPopover();
+    },{passive:true});
     window.visualViewport.addEventListener('scroll',positionPopover,{passive:true});
   }
   window.addEventListener('scroll',positionPopover,true);
+
   menu.addEventListener('toggle',function(){
     trigger.setAttribute('aria-expanded',menu.open?'true':'false');
     if(menu.open)window.requestAnimationFrame(positionPopover);
-    else{
-      popover.style.removeProperty('left');
-      popover.style.removeProperty('right');
-      popover.style.removeProperty('top');
-      popover.style.removeProperty('width');
-      popover.style.removeProperty('max-width');
-      popover.style.removeProperty('max-height');
-    }
+    else clearPopoverPosition();
   });
+
   document.addEventListener('pointerdown',function(event){
-    if(menu.open&&!menu.contains(event.target))menu.open=false;
+    if(menu.open&&!menu.contains(event.target))setExpanded(false);
   },true);
+
   popover.addEventListener('click',function(event){
     const action=event.target&&event.target.closest?event.target.closest('button,a'):null;
-    if(action)window.requestAnimationFrame(function(){menu.open=false;});
+    if(action)window.requestAnimationFrame(function(){
+      if(toolbar.dataset.toolbarLayout==='overflow')setExpanded(false);
+    });
   });
+
   popover.addEventListener('change',function(event){
-    if(event.target&&event.target.matches&&event.target.matches('select,input[type="checkbox"]')){
-      window.requestAnimationFrame(function(){menu.open=false;});
+    if(event.target&&event.target.matches
+      &&event.target.matches('select,input[type="checkbox"]')
+      &&toolbar.dataset.toolbarLayout==='overflow'){
+      window.requestAnimationFrame(function(){setExpanded(false);});
     }
   });
+
   document.addEventListener('keydown',function(event){
-    if(event.key!=='Escape'||!menu.open)return;
+    if(event.key!=='Escape'||!menu.open||toolbar.dataset.toolbarLayout!=='overflow')return;
     event.preventDefault();
     event.stopPropagation();
-    menu.open=false;
+    setExpanded(false);
     trigger.focus({preventScroll:true});
   },true);
-  trigger.setAttribute('aria-expanded',menu.open?'true':'false');
-  measureLayout();
-}
 
+  scheduleMeasure();
+}
