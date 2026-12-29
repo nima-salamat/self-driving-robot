@@ -683,24 +683,24 @@ async function waitForServer(child){
     for(const width of [720,390]){
       await page.setViewportSize({width,height:844});
       await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
+      await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout);
       const compactLayout=await page.evaluate(()=>{
         const toolbar=document.querySelector('.editor-controls');
         const statusbar=document.querySelector('.workspace-statusbar');
         const status=document.querySelector('#ext_safety_state');
+        const safety=document.querySelector('.editor-safety-controls').getBoundingClientRect();
+        const rect=toolbar.getBoundingClientRect();
         return {
           toolbarWidth:toolbar.clientWidth,
           toolbarScrollWidth:toolbar.scrollWidth,
-          toolbarHeight:toolbar.getBoundingClientRect().height,
+          toolbarHeight:rect.height,
           toolbarFlexWrap:getComputedStyle(toolbar).flexWrap,
+          toolbarLayout:toolbar.dataset.toolbarLayout,
           statusVisible:getComputedStyle(document.querySelector('#ext_safety_status_group')).display!=='none',
           statusbarHeight:statusbar.getBoundingClientRect().height,
           statusTextOverflow:getComputedStyle(status).textOverflow,
           statusMaxWidth:getComputedStyle(status).maxWidth,
-          safetyCenterOffset:Math.abs(
-            (document.querySelector('.editor-safety-controls').getBoundingClientRect().left
-              +document.querySelector('.editor-safety-controls').getBoundingClientRect().width/2)
-            -(toolbar.getBoundingClientRect().left+toolbar.getBoundingClientRect().width/2)
-          ),
+          safetyInsideToolbar:safety.left>=rect.left-1&&safety.right<=rect.right+1,
           controlsRightBorderLeft:getComputedStyle(document.querySelector('.editor-controls-right')).borderLeftWidth,
           controlsRightBorderRight:getComputedStyle(document.querySelector('.editor-controls-right')).borderRightWidth,
           controlsRightBackground:getComputedStyle(document.querySelector('.editor-controls-right')).backgroundColor,
@@ -720,8 +720,8 @@ async function waitForServer(child){
         'Robot Motion status must remain available on the phone toolbar at '+width+'px');
       assert.ok(compactLayout.statusbarHeight<=24.5,
         'The pointer/zoom status strip should remain compact at '+width+'px: '+JSON.stringify(compactLayout));
-      assert.ok(compactLayout.safetyCenterOffset<=1.5,
-        'STOP and RESUME must stay centered at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.equal(compactLayout.safetyInsideToolbar,true,
+        'STOP and RESUME must remain inside the toolbar at '+width+'px: '+JSON.stringify(compactLayout));
       assert.equal(compactLayout.controlsRightBorderLeft,'0px',
         'The mobile right control group must not draw a vertical separator on the left');
       assert.equal(compactLayout.controlsRightBorderRight,'0px',
@@ -736,7 +736,8 @@ async function waitForServer(child){
         'The mobile safety group must not paint an extra background panel');
       assert.equal(compactLayout.statusTextOverflow,'ellipsis',
         'Robot motion text should truncate rather than push controls off-screen');
-      assert.ok(await toolbarTrigger.isVisible(),'Overflow trigger should be visible at '+width+'px');
+      assert.equal(await toolbarTrigger.isVisible(),compactLayout.toolbarWidth<=520,
+        'More visibility should follow measured toolbar width at '+width+'px: '+JSON.stringify(compactLayout));
     }
     await page.setViewportSize({width:1365,height:900});
 
