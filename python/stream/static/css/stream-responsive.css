@@ -109,40 +109,6 @@
     border-radius: 0;
     box-shadow: none;
   }
-  .editor-controls {
-    flex: 0 0 34px;
-    height: 34px;
-    min-height: 34px;
-    max-height: 34px;
-    margin: 0 0 4px;
-    padding: 0 0 3px;
-    flex-wrap: nowrap !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    gap: 4px;
-    scrollbar-width: thin;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-  .editor-controls > * { flex: 0 0 auto; }
-  .editor-controls #variable_select {
-    width: 152px;
-    max-width: none;
-    min-width: 140px;
-    height: 28px;
-    min-height: 28px;
-    font-size: 12px;
-  }
-  .editor-controls .toolbar-icon-button,
-  .editor-controls .ghost {
-    min-height: 28px;
-    height: 28px;
-    padding: 3px 6px;
-  }
-  .editor-controls #toggle_dock_btn { margin-left: 0; }
-  .editor-controls #toggle_dock_label { font-size: 10px; }
-  .editor-controls #frame_mode { font-size: 9px; }
-
   .workspace-main {
     position: relative;
     display: flex !important;
