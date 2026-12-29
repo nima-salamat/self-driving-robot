@@ -90,30 +90,8 @@
   }
   .app-brand>span:not(.app-brand-icon-shell){display:none!important}
   .app-brand-icon-shell{width:27px;height:27px;flex:0 0 27px}
-  .editor-controls{overflow:visible!important}
-  .editor-controls-right{gap:6px;min-width:0}
-  .editor-safety-controls{gap:5px;margin-right:4px;padding-right:5px}
-  .editor-safety-controls .safety-state-tooltip{max-width:18px}
-  .editor-safety-controls .safety-state-readout{display:none!important}
-  .editor-controls #ext_software_stop,
-  .editor-controls #ext_software_resume{
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
-    flex:0 0 36px;
-    width:36px;
-    min-width:36px;
-    max-width:36px;
-    padding:3px;
-  }
-  .editor-controls #ext_software_stop>span,
-  .editor-controls #ext_software_resume>span{display:none!important}
-  .editor-controls #toggle_dock_btn{flex:0 0 auto;min-width:64px;width:auto}
+  /* Stream toolbar layout is container-query driven in stream-panel-layout.css. */
   .console-titlebar{overflow-x:auto;overflow-y:visible;scrollbar-width:thin}
-}
-@media(max-width:560px){
-  .editor-controls #toggle_dock_btn{flex:0 0 34px;width:34px;min-width:34px;max-width:34px;padding:3px;justify-content:center}
-  .editor-controls #toggle_dock_label{display:none!important}
 }
 
 
