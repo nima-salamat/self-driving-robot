@@ -1349,3 +1349,70 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"
     max-height: min(62dvh, 360px) !important;
   }
 }
+
+/* Mobile drawer stacking contract.
+   The workspace itself becomes the higher stacking context while its drawer
+   is open. The navbar then sits beneath the scrim (and is visibly blurred),
+   while the settings surface stays above both. This is required because the
+   mobile workspace is position:fixed and otherwise traps its child z-indexes. */
+.settings-drawer-backdrop[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 720px),
+       (max-width: 1020px) and (orientation: landscape) and (max-height: 620px) {
+  body.settings-drawer-open > .container {
+    z-index: 1200 !important;
+    overflow: visible !important;
+  }
+
+  body.settings-drawer-open > .container > .settings-drawer-backdrop:not([hidden]) {
+    display: block !important;
+    position: fixed !important;
+    z-index: 1000 !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: rgba(3, 10, 19, .48) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(.72) !important;
+    backdrop-filter: blur(8px) saturate(.72) !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+  }
+
+  body.settings-drawer-open > .container > #workspace_settings_drawer {
+    position: fixed !important;
+    z-index: 1001 !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: auto !important;
+    width: min(440px, calc(100vw - 8px)) !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    max-height: 100vh !important;
+    max-height: 100dvh !important;
+    border-radius: 14px 0 0 14px !important;
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    box-shadow: -20px 0 56px rgba(0, 0, 0, .48), inset 1px 0 rgba(150, 195, 220, .045) !important;
+  }
+
+  body.settings-drawer-open > .container > .card {
+    z-index: auto !important;
+  }
+
+  .app-menubar {
+    z-index: 900 !important;
+  }
+}
