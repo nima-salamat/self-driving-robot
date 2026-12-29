@@ -263,7 +263,7 @@ function initializeEditorToolbarResponsive(){
     const viewportWidth=Math.max(1,window.visualViewport?window.visualViewport.width:window.innerWidth);
     const viewportHeight=Math.max(1,window.visualViewport?window.visualViewport.height:window.innerHeight);
     const margin=10;
-    const maxWidth=Math.max(240,Math.min(320,viewportWidth-margin*2));
+    const maxWidth=Math.max(120,Math.min(320,viewportWidth-margin*2));
     popover.style.setProperty('width',maxWidth+'px','important');
     popover.style.setProperty('max-width',maxWidth+'px','important');
     popover.style.setProperty('left',Math.max(margin,Math.min(triggerRect.left,viewportWidth-maxWidth-margin))+'px','important');
@@ -280,6 +280,7 @@ function initializeEditorToolbarResponsive(){
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(measureLayout);
     observer.observe(toolbar);
+    toolbar.__editorToolbarResizeObserver=observer;
   }
   window.addEventListener('resize',measureLayout,{passive:true});
   if(window.visualViewport){
