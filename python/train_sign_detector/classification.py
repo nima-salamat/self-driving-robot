@@ -564,14 +564,46 @@ def _lighting_variants(image):
     return variants
 
 
-def _augment_training_data(images, labels):
-    """Augment only the training partition to prevent holdout leakage."""
+def _directional_rotation_variants(image, label):
+    """Create label-correct arrow-sign rotations without modifying the source."""
+    label = int(label)
+    variants = []
+    if label == 4:  # STRAIGHT -> TURN RIGHT / TURN LEFT
+        variants.append((cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE), 2))
+        variants.append((cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE), 3))
+    elif label == 3:  # TURN LEFT -> TURN RIGHT
+        variants.append((cv2.rotate(image, cv2.ROTATE_180), 2))
+    elif label == 2:  # TURN RIGHT -> TURN LEFT
+        variants.append((cv2.rotate(image, cv2.ROTATE_180), 3))
+    return variants
+
+
+def _directional_rotation_features(images, labels):
+    """Extract features for synthetic directional classes derived from sources."""
     feature_rows = []
     expanded_labels = []
     for image, label in zip(images, labels):
-        for sample in (image, *_lighting_variants(image)):
-            feature_rows.append(extract_features(sample, FEATURE_VERSION))
-            expanded_labels.append(int(label))
+        for rotated, target_label in _directional_rotation_variants(image, label):
+            feature_rows.append(extract_features(rotated, FEATURE_VERSION))
+            expanded_labels.append(int(target_label))
+    return (
+        np.asarray(feature_rows, dtype=np.float32).reshape(-1, FEATURE_COUNT),
+        np.asarray(expanded_labels, dtype=np.int32),
+    )
+
+
+def _augment_training_data(images, labels, directional_rotation=False):
+    """Augment the training partition only, preventing validation leakage."""
+    feature_rows = []
+    expanded_labels = []
+    for image, label in zip(images, labels):
+        labelled_images = [(image, int(label))]
+        if directional_rotation:
+            labelled_images.extend(_directional_rotation_variants(image, label))
+        for labelled_image, target_label in labelled_images:
+            for sample in (labelled_image, *_lighting_variants(labelled_image)):
+                feature_rows.append(extract_features(sample, FEATURE_VERSION))
+                expanded_labels.append(int(target_label))
     return (
         np.asarray(feature_rows, dtype=np.float32),
         np.asarray(expanded_labels, dtype=np.int32),
@@ -762,9 +794,11 @@ def train_and_evaluate(
     retrain=False,
     dataset_path=DATASET_PATH,
     model_file=MODEL_FILE,
+    directional_rotation_augmentation=False,
 ):
     model_file = Path(model_file)
     dataset_path = DATASET_PATH if dataset_path is None else Path(dataset_path)
+    directional_rotation_augmentation = bool(directional_rotation_augmentation)
     if not retrain:
         model = load_model_compatible(model_file)
         if model is not None:
@@ -801,9 +835,12 @@ def train_and_evaluate(
         features[train_indices],
         labels[train_indices],
     )
+    training_images = [images[int(index)] for index in train_indices]
+    training_labels = labels[train_indices]
     evaluation_features, evaluation_labels = _augment_training_data(
-        [images[int(index)] for index in train_indices],
-        labels[train_indices],
+        training_images,
+        training_labels,
+        directional_rotation=directional_rotation_augmentation,
     )
     evaluation_model = _train_svm(
         evaluation_features,
@@ -816,12 +853,31 @@ def train_and_evaluate(
     report = _evaluation_report(
         labels[test_indices],
         predicted_labels,
-        sorted(int(value) for value in classes),
+        sorted(set(int(value) for value in classes) | (
+            set(int(value) for value in evaluation_rejector_labels)
+            if directional_rotation_augmentation else set()
+        )),
     )
 
+    evaluation_rejector_features = features[train_indices]
+    evaluation_rejector_labels = labels[train_indices]
+    if directional_rotation_augmentation:
+        rotated_features, rotated_labels = _directional_rotation_features(
+            training_images,
+            training_labels,
+        )
+        if len(rotated_labels):
+            evaluation_rejector_features = np.vstack((
+                evaluation_rejector_features,
+                rotated_features,
+            ))
+            evaluation_rejector_labels = np.concatenate((
+                evaluation_rejector_labels,
+                rotated_labels,
+            ))
     evaluation_rejector = calibrate_class_envelopes(
-        features[train_indices],
-        labels[train_indices],
+        evaluation_rejector_features,
+        evaluation_rejector_labels,
     )
     open_predictions = []
     rejected_count = 0
@@ -864,14 +920,25 @@ def train_and_evaluate(
     # Refit on every eligible sample after evaluation. Parameter selection is
     # still performed on original captures, then lighting variants are added.
     deployed_c, deployed_gamma = _select_svm_hyperparameters(features, labels)
-    deployed_features, deployed_labels = _augment_training_data(images, labels)
+    deployed_features, deployed_labels = _augment_training_data(
+        images,
+        labels,
+        directional_rotation=directional_rotation_augmentation,
+    )
     svm = _train_svm(
         deployed_features,
         deployed_labels,
         deployed_c,
         deployed_gamma,
     )
-    deployed_rejector = calibrate_class_envelopes(features, labels)
+    rejector_features = features
+    rejector_labels = labels
+    if directional_rotation_augmentation:
+        rotated_features, rotated_labels = _directional_rotation_features(images, labels)
+        if len(rotated_labels):
+            rejector_features = np.vstack((rejector_features, rotated_features))
+            rejector_labels = np.concatenate((rejector_labels, rotated_labels))
+    deployed_rejector = calibrate_class_envelopes(rejector_features, rejector_labels)
     _calibration_path, calibration_fingerprint = save_calibration(
         model_file,
         deployed_rejector["features"],
@@ -900,6 +967,18 @@ def train_and_evaluate(
             "saturation_scale": 0.90,
             "applied_to": "training_partition_only",
         },
+        "directional_rotation_augmentation": {
+            "enabled": directional_rotation_augmentation,
+            "applied_to": "training_partition_only",
+            "transforms": {
+                "STRAIGHT": {
+                    "clockwise_90": "TURN RIGHT",
+                    "counterclockwise_90": "TURN LEFT",
+                },
+                "TURN LEFT": {"rotate_180": "TURN RIGHT"},
+                "TURN RIGHT": {"rotate_180": "TURN LEFT"},
+            } if directional_rotation_augmentation else {},
+        },
         "open_set_rejection": {
             "algorithm": deployed_rejector["algorithm"],
             "neighbors": deployed_rejector["neighbors"],
@@ -921,6 +1000,13 @@ def train_and_evaluate(
         "augmented_training_samples": int(len(evaluation_labels)),
         "deployed_samples": int(len(labels)),
         "deployed_augmented_samples": int(len(deployed_labels)),
+        "directional_rotation_augmentation": {
+            "enabled": directional_rotation_augmentation,
+            "generated_samples": int(
+                len(deployed_labels) - (len(labels) * 3)
+            ) if directional_rotation_augmentation else 0,
+            "applied_to": "training_partition_only",
+        },
         "dataset_path": str(dataset_path),
         "split_seed": 42,
         "validation_groups": int(len(set(groups[test_indices].tolist()))),
