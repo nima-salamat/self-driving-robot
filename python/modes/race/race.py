@@ -27,6 +27,10 @@ from traffic_sign_detector.area_filter import (
     accepts_sign_detection,
     normalize_sign_name,
 )
+from traffic_sign_detector.overlay import (
+    draw_sign_result_overlay,
+    translate_sign_coordinate,
+)
 from traffic_sign_detector.stop_hold import StopSignHold
 from middleware.pipeline import PerceptionFrameRejected
 from traffic_sign_detector.race_start_gate import RaceStartGate, RaceFinishState
@@ -1164,10 +1168,9 @@ class Robot(
                     )
                     submit_options["target_sign_types"] = (STOP_SIGN_CLASS_ID,)
                 submit_frame = sign_tag_frame if multiprocess_signs else sign_tag_frame.copy()
-                submit_debug = (
-                    None if multiprocess_signs
-                    else debug_frame.copy() if debug_frame is not None else None
-                )
+                # Worker coordinates are relative to the ST ROI. Draw structured
+                # detections on the current full-frame image after inference.
+                submit_debug = None
                 submit_started = time.monotonic()
                 submit_options["frame_captured_at"] = getattr(
                     getattr(self, "camera", None), "last_capture_at", None
@@ -1193,6 +1196,19 @@ class Robot(
                 else getattr(config_race, "SIGN_RESULT_MAX_AGE", 0.75)
             )
             latest_sign = self.sign_detector.latest(max_age_s=result_max_age)
+            if latest_sign is not None:
+                ui_settings = getattr(config_race, "stream_ui_settings", {})
+                frame_overlay = (
+                    ui_settings.get("frame_overlay", {})
+                    if isinstance(ui_settings, dict) else {}
+                )
+                draw_sign_result_overlay(
+                    debug_frame,
+                    frame,
+                    latest_sign[1],
+                    config_race,
+                    hide_rejected=frame_overlay.get("hide_reject_error", False) is True,
+                )
             if (
                 latest_sign is not None
                 and latest_sign[0] > self.last_sign_result_id
@@ -1213,7 +1229,6 @@ class Robot(
                         max(0.0, (time.monotonic() - frame_captured_at) * 1000.0),
                     )
                 sign_result = latest_sign[1]
-                debug_frame = sign_result.get("debug_frame", debug_frame)
                 confidence = sign_result.get("confidence")
                 threshold = float(getattr(
                     config_race, "RACE_STOP_CONFIDENCE_THRESHOLD", 0.2
@@ -1259,13 +1274,11 @@ class Robot(
                     )
 
                 if detection_accepted:
-                    coordinate = sign_result.get("coordinate")
-                    if getattr(self.sign_detector, "multiprocess", False):
-                        _draw_process_sign_overlay(
-                            debug_frame, frame, coordinate, sign_result.get("text", ""),
-                            config_race,
-                        )
-
+                    coordinate = translate_sign_coordinate(
+                        sign_result.get("coordinate"),
+                        frame.shape,
+                        config_race,
+                    )
                     sign_label = normalize_sign_name(sign_result.get("text", ""))
                     if phase_only in {"start", "monitor"}:
                         stop_seen = (
