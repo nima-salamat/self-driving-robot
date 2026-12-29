@@ -455,6 +455,7 @@ function renderSearchResults(){
    activateCategory(entry.category);
    if(entry.optionValue!==null){entry.control.value=entry.optionValue;entry.control.dispatchEvent(new Event('change',{bubbles:true}));}
    input.value='';renderSearchResults();
+   setSettingsSearchPopover(false,false);
    requestAnimationFrame(function(){
     const control=entry.control;if(!control||!control.isConnected)return;
     if(control.dataset.settingsSearchAction==='activate'){control.click();return;}
@@ -680,6 +681,11 @@ function initialize(){
   }
  };
  search.addEventListener('keydown',function(event){
+  if(event.key==='Escape'){
+   event.preventDefault();event.stopPropagation();
+   setSettingsSearchPopover(false,false);
+   return;
+  }
   if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
   const results=$('stream_settings_search_results'),items=results?Array.from(results.querySelectorAll('.settings-search-result')):[];
   if(!items.length)return;
