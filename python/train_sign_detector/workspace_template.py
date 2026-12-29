@@ -90,6 +90,11 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
 .model-metrics{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:10px}
 .model-metrics b{color:#d8e6f4;font-variant-numeric:tabular-nums}
 .model-status.testing{border-bottom-color:rgba(65,201,232,.28);background:rgba(65,201,232,.06)}
+.training-augmentation{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(65,163,232,.035)}
+.training-augmentation label{display:flex;align-items:center;gap:8px;margin:0;color:#d8e9f5;font-size:11px;font-weight:700;cursor:pointer}
+.training-augmentation input{width:15px;height:15px;margin:0;accent-color:var(--cyan)}
+.training-augmentation small{color:var(--muted);font-size:10px;line-height:1.4}
+.training-augmentation:has(input:disabled){opacity:.6}
 #selection_canvas.test-mode{pointer-events:none;cursor:default}
 .dataset-home{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 9px;font-size:10px;color:#b9eefa;border-color:rgba(65,201,232,.3);background:rgba(65,201,232,.07);white-space:nowrap}
 .gallery-path-actions{display:flex;align-items:center;gap:8px}
@@ -373,6 +378,13 @@ input[type=range]{padding:0;border:0;box-shadow:none;background:transparent;acce
      <span id="model_sample_count">Samples <b>0</b></span>
      <span id="test_summary">Test <b>off</b></span>
     </div>
+   </div>
+   <div class="training-augmentation">
+    <label for="directional_rotation_augmentation">
+     <input id="directional_rotation_augmentation" type="checkbox">
+     Directional rotation augmentation
+    </label>
+    <small>STRAIGHT → RIGHT (90° CW) / LEFT (90° CCW) · LEFT ↔ RIGHT (180°). Synthetic samples are used only during training.</small>
    </div>
    <div class="test-debug-preferences">
     <label class="test-debug-toggle" for="test_hide_reject_error">
@@ -1393,38 +1405,10 @@ $("modal_delete").onclick=async()=>{
  catch(error){banner(error.message,"error");}
 };
 function setTrainingButtonState(running){
- const button=$("train_model");
- button.disabled=running;
- button.textContent=running?"Training…":"Train SVM";
-}
-function updateTrainingPanel(training){
- const status=training.status||"idle";
- const running=status==="running";
- const completed=status==="completed";
- const failed=status==="failed";
- const modelAvailable=!!training.model_available;
- const modelType=String(training.model_type||"traffic-sign").toUpperCase();
- $("model_dot").className="dot "+(running?"warn":(modelAvailable?"ok":(failed?"err":"")));
- $("model_state").textContent=running
-  ?"Training · "+(training.phase||"Working")
-  :(modelAvailable?(modelType+" model ready"):(failed?"Training failed":"Saved model unavailable"));
- const defaultMessage=modelAvailable
-  ?"Loaded the saved "+modelType+" model ("+
-   String(training.model_feature_version||"legacy feature contract")+
-   "). You can use Test Mode without training again."
-  :(training.model_load_error||("No compatible saved model found at "+
-   String(training.model_path||"the runtime model path")+". Train a model to create one."));
- $("model_message").textContent=running||completed||failed
-  ?(training.message||defaultMessage)
-  :defaultMessage;
- $("model_sample_count").innerHTML="Samples <b>"+Number(training.sample_count||0)+"</b>";
- const accuracy=training.accuracy;
- const hasAccuracy=accuracy!==null&&accuracy!==undefined&&Number.isFinite(Number(accuracy));
- $("model_accuracy").innerHTML="Accuracy <b>"+(hasAccuracy?((Number(accuracy)*100).toFixed(1)+"%"):"—")+"</b>";
- setTrainingButtonState(running);
- if(running){
-  clearTimeout(trainingPollTimer);
-  trainingPollTimer=setTimeout(refreshTrainingStatus,900);
+  const button=$("train_model");
+  button.disabled=running;
+  $("directional_rotation_augmentation").disabled=running;
+  button.textContent=running?"Training…":"Train SVM";
  }
 }
 async function refreshTrainingStatus(){
@@ -1482,8 +1466,12 @@ async function refreshTestStatus(){
 async function startTraining(){
  if(testMode)await stopTestMode();
  const button=$("train_model");button.disabled=true;button.textContent="Starting…";
+ const directionalRotation=!!$("directional_rotation_augmentation").checked;
+ $("directional_rotation_augmentation").disabled=true;
  try{
-  const result=await post("/api/train",{});
+  const result=await post("/api/train",{
+   directional_rotation_augmentation:directionalRotation
+  });
   banner(result.message||"Training started.","info");
   updateTrainingPanel(result.training||{status:"running",message:result.message});
   await refreshTrainingStatus();
