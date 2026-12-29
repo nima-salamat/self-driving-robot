@@ -221,6 +221,8 @@ async function waitForServer(child){
       const spacer=document.createElement('div');
       spacer.dataset.settingsScrollFixture='true';
       spacer.style.height='720px';
+      spacer.style.minHeight='720px';
+      spacer.style.flex='0 0 720px';
       node.appendChild(spacer);
       node.scrollTop=110;
       node.dispatchEvent(new Event('scroll'));
@@ -290,6 +292,8 @@ async function waitForServer(child){
         main.style.overflowY='auto';
         const spacer=document.createElement('div');
         spacer.style.height='720px';
+        spacer.style.minHeight='720px';
+        spacer.style.flex='0 0 720px';
         spacer.setAttribute('aria-hidden','true');
         main.appendChild(spacer);
       };
