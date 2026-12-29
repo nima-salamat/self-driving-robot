@@ -17,14 +17,17 @@
 .settings-center-main{display:flex;flex-direction:column;min-width:0;min-height:0;padding:23px clamp(15px,3vw,40px) 28px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#39536b transparent}.settings-center-page-heading{flex:0 0 auto;margin-bottom:17px;padding:0 2px 16px;border-bottom:1px solid rgba(111,145,170,.19)}.settings-center-page-eyebrow{margin-bottom:5px;color:#56c7d8;font-size:9px;font-weight:800;letter-spacing:.16em}.settings-center-page-heading h2{margin:0;color:#f0f7fc;font-size:20px;font-weight:760;letter-spacing:-.025em}.settings-center-page-heading p{max-width:760px;margin:6px 0 0;color:#8da4b8;font-size:11px;line-height:1.55}.settings-center-pages{min-width:0}.robot-settings-page{display:none;min-width:0}.robot-settings-page.is-active{display:block}
 .robot-settings-card{min-width:0;margin-bottom:13px;padding:17px 18px;border:1px solid #2a4054;border-radius:10px;background:linear-gradient(135deg,rgba(21,36,51,.93),rgba(13,23,34,.97));box-shadow:0 6px 20px rgba(0,0,0,.13),inset 0 1px rgba(255,255,255,.018)}.robot-settings-card-header{margin-bottom:15px}.robot-settings-kicker{display:block;margin-bottom:6px;color:#56bdcc;font-size:8px;font-weight:800;letter-spacing:.16em}.robot-settings-card h3{margin:0;color:#e7f2fa;font-size:13px;font-weight:720;letter-spacing:-.01em}.robot-settings-card-header p{max-width:880px;margin:6px 0 0;color:#8fa4b7;font-size:10px;line-height:1.6}
 .robot-settings-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;min-width:0}.robot-settings-fields.single{grid-template-columns:minmax(0,1fr)}.robot-settings-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:#b8c8d6;font-size:10px;font-weight:650}.robot-settings-field input:not([type="checkbox"]),.robot-settings-field select,.robot-settings-field textarea{width:100%;min-width:0;min-height:36px;padding:7px 9px;border:1px solid #354d63;border-radius:6px;color:#e8f1f8;background:#0a1520;font:11px/1.4 Inter,"Segoe UI",sans-serif}.robot-settings-field input:focus,.robot-settings-field select:focus{border-color:#43baca}.robot-settings-field small{color:#728ba1;font-size:9px;font-weight:400;line-height:1.45}
-/* Keep Settings dropdown controls readable: use the full field-grid width. */
-.robot-settings-fields > .robot-settings-field:has(> select){
+/* Selects live inside .robot-settings-field, which is wrapped by .settings-field-shell.
+   Span the wrapper across both grid columns so the actual control gets a wide field. */
+.robot-settings-fields > .settings-field-shell:has(.robot-settings-field select),
+.robot-settings-fields > .robot-settings-field:has(select){
   grid-column:1 / -1;
 }
-.robot-settings-field > select{
+.robot-settings-field select{
   display:block;
   width:100%;
   min-width:0;
+  max-width:100%;
   box-sizing:border-box;
   min-height:40px;
   padding-inline:11px;

@@ -189,20 +189,27 @@ async function waitForServer(child){
     assert.ok(await settingsHeader.evaluate(node=>node.getBoundingClientRect().height<=60),
       'Settings toolbar should remain a compact single row');
     const laneDetectorField=page.locator('#wb_detector').locator('xpath=..');
-    const laneDetectorLayout=await laneDetectorField.evaluate(node=>({
-      gridColumnStart:getComputedStyle(node).gridColumnStart,
-      gridColumnEnd:getComputedStyle(node).gridColumnEnd,
-      width:node.getBoundingClientRect().width,
-      gridWidth:node.parentElement.getBoundingClientRect().width,
-      selectWidth:node.querySelector('select').getBoundingClientRect().width
-    }));
+    const laneDetectorShell=laneDetectorField.locator('xpath=..');
+    const laneDetectorLayout=await laneDetectorShell.evaluate(shell=>{
+      const field=shell.querySelector('.robot-settings-field');
+      const select=field?.querySelector('select');
+      return {
+        gridColumnStart:getComputedStyle(shell).gridColumnStart,
+        gridColumnEnd:getComputedStyle(shell).gridColumnEnd,
+        shellWidth:shell.getBoundingClientRect().width,
+        gridWidth:shell.parentElement.getBoundingClientRect().width,
+        fieldWidth:field?.getBoundingClientRect().width||0,
+        selectWidth:select?.getBoundingClientRect().width||0
+      };
+    });
     assert.equal(laneDetectorLayout.gridColumnStart,'1',
-      'Lane detection dropdown should start at the first settings-grid column');
+      'Lane detection dropdown shell should start at the first settings-grid column');
     assert.equal(laneDetectorLayout.gridColumnEnd,'-1',
-      'Lane detection dropdown should span the complete settings-grid row');
-    assert.ok(laneDetectorLayout.width>=laneDetectorLayout.gridWidth-2
-      &&laneDetectorLayout.selectWidth>=laneDetectorLayout.width-2,
-      'Lane detection select button should use the full available field width: '+JSON.stringify(laneDetectorLayout));
+      'Lane detection dropdown shell should span the complete settings-grid row');
+    assert.ok(laneDetectorLayout.shellWidth>=laneDetectorLayout.gridWidth-2
+      &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2
+      &&laneDetectorLayout.selectWidth>=laneDetectorLayout.fieldWidth-2,
+      'Lane detection select button should fill the expanded shell: '+JSON.stringify(laneDetectorLayout));
     assert.equal(await page.locator('#stream_settings_home').isVisible(),true,
       'Settings should use a Home action instead of Done/Close');
     await page.locator('#stream_settings_search_toggle').click();
