@@ -17,19 +17,23 @@ Physical **City** and **Race** modes, Arduino control, and integrations with the
 
 https://github.com/user-attachments/assets/ad7efa66-dcdb-4234-98d1-214cd702bc16
 
-## 🖥️ Dashboard
+## 🖥️ Web Dashboard
 
 ![City and Race dashboard](docs/images/dashboard.png)
 
-The **City and Race control panel** lets you edit camera regions of interest (ROIs), tune lane-detection parameters, adjust runtime settings, and monitor the live stream and diagnostics.
+The **City and Race web dashboard** is a browser-based control panel for live camera streaming, camera ROI editing, lane-detection tuning, runtime configuration, and live diagnostics.
 
 ## ✨ Features
 
-- Camera-based lane perception and steering.
-- Optional traffic-sign and traffic-light detection.
-- Arduino-based motor, steering, and sensor control.
-- Live dashboard for camera streaming, settings, and diagnostics.
-- Optional CARLA and AVIS Engine simulator integrations.
+| | Feature | Highlights |
+|---|---|---|
+| 🛣️ | **Lane detection** | Dedicated City and Race vision pipelines, configurable ROIs and BEV/IPM, experimental BLSF detection, and optional lightweight NCNN U-Net models. |
+| 🚦 | **Traffic-sign recognition** | Choose between **SVM** and **YOLO/ONNX** detection, with configurable inference cadence, filtering, and asynchronous workers. |
+| 🏷️ | **AprilTag detection** | Alternative marker-based mode with configurable detection regions and tag IDs mapped to driving actions. |
+| 🚸 | **Road-feature detection** | Crosswalk processing and optional City traffic-light detection with red/green confirmation. |
+| 🌐 | **Web dashboard** | Live video, mode-aware settings, camera ROI editor, runtime controls, Arduino telemetry, performance diagnostics, and command terminal. |
+| ⚙️ | **Robot control** | Arduino-based motor and steering control, sensor integration, and runtime telemetry. |
+| 🧪 | **Simulation** | Integrations with **CARLA** and **AVIS Engine** for testing perception and driving behavior in simulation. |
 
 ## 🚀 Quick start
 
@@ -56,14 +60,16 @@ For optional simulator dependencies and setup, see the [Simulator Modes guide](d
 
 ## 📚 Documentation
 
-- [📖 Documentation index](docs/README.md)
-- [🐍 Python runtime](python/README.md)
-- [🔌 Arduino integration](docs/ARDUINO_INTEGRATION.md)
-- [🖥️ Stream dashboard](docs/STREAM_DASHBOARD.md)
-- [👁️ Perception pipeline](docs/PERCEPTION.md)
-- [🧪 Simulator modes](docs/SIMULATORS.md)
-- [⚡ Performance](docs/PERFORMANCE.md)
-- [🛠️ Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md)
+| | Guide | What you'll find |
+|---|---|---|
+| 📖 | [Documentation index](docs/README.md) | Architecture, project map, and all engineering guides. |
+| 🐍 | [Python runtime](python/README.md) | Installation, runtime options, configuration, and camera setup. |
+| 🔌 | [Arduino integration](docs/ARDUINO_INTEGRATION.md) | Firmware, serial protocol, commands, and telemetry. |
+| 🖥️ | [Stream dashboard](docs/STREAM_DASHBOARD.md) | Web workspace, controls, APIs, authentication, and troubleshooting. |
+| 👁️ | [Perception pipeline](docs/PERCEPTION.md) | Lane detection, traffic signs, AprilTags, crosswalks, and traffic lights. |
+| 🧪 | [Simulator modes](docs/SIMULATORS.md) | CARLA and AVIS setup, profiles, and simulator-specific behavior. |
+| ⚡ | [Performance](docs/PERFORMANCE.md) | FPS, latency, profiling, and performance tuning. |
+| 🛠️ | [Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md) | Preflight checks, safe testing, and fault diagnosis. |
 
 ## 📄 License
 
