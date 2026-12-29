@@ -2,109 +2,68 @@
 
 # 🤖 Self-Driving Robot
 
-**An autonomous robotics platform powered by computer vision.**
+**An autonomous robot powered by computer vision.**
 
-Physical **City** and **Race** driving modes, Arduino-based control, a live dashboard, and simulator integrations.
+Physical **City** and **Race** modes, Arduino control, and integrations with the **AVIS Engine** and **CARLA** simulators.
 
-<p>
-  <a href="https://github.com/nima-salamat/self-driving-robot/stargazers"><img src="https://img.shields.io/github/stars/nima-salamat/self-driving-robot?style=flat-square&logo=github&label=Stars" alt="GitHub stars"></a>
-  <a href="https://github.com/nima-salamat/self-driving-robot/network/members"><img src="https://img.shields.io/github/forks/nima-salamat/self-driving-robot?style=flat-square&logo=github&label=Forks" alt="GitHub forks"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/nima-salamat/self-driving-robot?style=flat-square" alt="MIT License"></a>
-  <a href="https://github.com/nima-salamat/self-driving-robot/actions/workflows/python-tests.yml"><img src="https://github.com/nima-salamat/self-driving-robot/actions/workflows/python-tests.yml/badge.svg?branch=main" alt="Python tests"></a>
-  <a href="https://github.com/nima-salamat/self-driving-robot/actions/workflows/arduino.yml"><img src="https://github.com/nima-salamat/self-driving-robot/actions/workflows/arduino.yml/badge.svg?branch=main" alt="Arduino firmware"></a>
-</p>
-
-<p>
-  <img src="https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/Arduino-00979D?style=flat-square&logo=arduino&logoColor=white" alt="Arduino">
-  <img src="https://img.shields.io/badge/CARLA-Simulator-2D3748?style=flat-square" alt="CARLA simulator">
-  <img src="https://img.shields.io/badge/AVIS_Engine-Simulator-2D3748?style=flat-square" alt="AVIS Engine simulator">
-</p>
-
-<p>
-  <a href="https://github.com/user-attachments/assets/ad7efa66-dcdb-4234-98d1-214cd702bc16">▶️ <strong>Watch the demo</strong></a>
-  &nbsp; · &nbsp;
-  <a href="docs/README.md">📚 <strong>Explore the documentation</strong></a>
-</p>
+[![GitHub stars](https://img.shields.io/github/stars/nima-salamat/self-driving-robot?style=flat-square)](https://github.com/nima-salamat/self-driving-robot/stargazers)
+[![License](https://img.shields.io/github/license/nima-salamat/self-driving-robot?style=flat-square)](LICENSE)
+[![Python tests](https://github.com/nima-salamat/self-driving-robot/actions/workflows/python-tests.yml/badge.svg?branch=main)](https://github.com/nima-salamat/self-driving-robot/actions/workflows/python-tests.yml)
+[![Arduino firmware](https://github.com/nima-salamat/self-driving-robot/actions/workflows/arduino.yml/badge.svg?branch=main)](https://github.com/nima-salamat/self-driving-robot/actions/workflows/arduino.yml)
 
 </div>
 
----
+## 🎬 Demo
+
+https://github.com/user-attachments/assets/ad7efa66-dcdb-4234-98d1-214cd702bc16
 
 ## 🖥️ Dashboard
 
 ![City and Race dashboard](docs/images/dashboard.png)
 
-The **City and Race control panel** brings camera regions of interest (ROIs), lane-detection tuning, runtime settings, live video, and diagnostics together in one place.
+The **City and Race control panel** lets you edit camera regions of interest (ROIs), tune lane-detection parameters, adjust runtime settings, and monitor the live stream and diagnostics.
 
 ## ✨ Features
 
-- 🛣️ **Lane perception and steering** — camera-based lane detection for autonomous driving.
-- 🚦 **Traffic behaviors** — optional traffic-sign and traffic-light detection.
-- 🛞 **Hardware control** — Arduino-based motor, steering, and sensor integration.
-- 📡 **Live dashboard** — camera streaming, runtime controls, logs, and diagnostics.
-- 🧪 **Simulator support** — integrations with the **CARLA** and **AVIS Engine** simulators.
-
-## 🏁 Operating modes
-
-| Mode | Description |
-|---|---|
-| **City** | Physical robot mode for city-style driving scenarios. |
-| **Race** | Physical robot mode for track-oriented driving and lane following. |
-| **Simulators** | Optional CARLA and AVIS Engine integrations for simulation and development. |
+- Camera-based lane perception and steering.
+- Optional traffic-sign and traffic-light detection.
+- Arduino-based motor, steering, and sensor control.
+- Live dashboard for camera streaming, settings, and diagnostics.
+- Optional CARLA and AVIS Engine simulator integrations.
 
 ## 🚀 Quick start
 
-### 1. Install Python dependencies
+Install the Python dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
-### 2. Connect the hardware
-
-Connect the camera and Arduino, then upload the firmware following the [Arduino integration guide](arduino/README.md).
-
-### 3. Start the robot
+Connect the camera and Arduino, upload the firmware following the [Arduino integration guide](arduino/README.md), then start the robot:
 
 ```bash
-# Physical City mode
+# City mode
 python python/main.py --mode city
 
-# Physical Race mode
+# Race mode
 python python/main.py --mode race
 
-# Start City mode with the live dashboard
+# City mode with the live dashboard
 python python/main.py --mode city --stream
 ```
 
-<details>
-  <summary>🧪 Install optional simulator dependencies</summary>
-
-  Simulator packages are kept separate from the base hardware installation:
-
-  ```bash
-  python -m pip install -r requirements-simulators.txt
-  ```
-
-  See the [Simulator Modes guide](docs/SIMULATORS.md) for platform requirements and setup.
-</details>
-
-> ⚠️ **Hardware safety:** Test motors, steering, and sensors carefully before running the robot on the ground. A successful software test or simulator run does not guarantee safe physical operation.
+For optional simulator dependencies and setup, see the [Simulator Modes guide](docs/SIMULATORS.md).
 
 ## 📚 Documentation
 
-| Guide | What it covers |
-|---|---|
-| [📖 Documentation index](docs/README.md) | All project guides and architecture references. |
-| [🐍 Python runtime](python/README.md) | Runtime commands, options, and development details. |
-| [🔌 Arduino integration](docs/ARDUINO_INTEGRATION.md) | Firmware, wiring, and serial communication. |
-| [🖥️ Stream dashboard](docs/STREAM_DASHBOARD.md) | Dashboard features, controls, APIs, and logs. |
-| [👁️ Perception pipeline](docs/PERCEPTION.md) | Camera, lane, and sign detection. |
-| [🧪 Simulator modes](docs/SIMULATORS.md) | CARLA and AVIS Engine setup. |
-| [⚡ Performance](docs/PERFORMANCE.md) | FPS, latency, and profiling. |
-| [🛠️ Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md) | Preflight checks and fault isolation. |
+- [Documentation index](docs/README.md)
+- [Python runtime](python/README.md)
+- [Arduino integration](docs/ARDUINO_INTEGRATION.md)
+- [Stream dashboard](docs/STREAM_DASHBOARD.md)
+- [Perception pipeline](docs/PERCEPTION.md)
+- [Simulator modes](docs/SIMULATORS.md)
+- [Performance](docs/PERFORMANCE.md)
+- [Safety and troubleshooting](docs/SAFETY_AND_TROUBLESHOOTING.md)
 
 ## 📄 License
 
