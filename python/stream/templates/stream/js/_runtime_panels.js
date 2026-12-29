@@ -17,67 +17,6 @@ function setRobotMotionStatus(message){
   }
 }
 
-(function setupResponsiveEditorToolbar(){
-  const menu=$('editor_toolbar_overflow');
-  if(!menu)return;
-  const trigger=menu.querySelector('summary');
-  const popover=menu.querySelector('.editor-toolbar-popover');
-  const breakpoint=window.matchMedia('(max-width: 1180px)');
-  function positionPopover(){
-    if(!trigger||!popover)return;
-    const rect=trigger.getBoundingClientRect();
-    const viewportWidth=document.documentElement.clientWidth||window.innerWidth;
-    const panelWidth=Math.min(360,Math.max(0,viewportWidth-16));
-    const panelHeight=Math.min(Math.round(window.innerHeight*.65),560);
-    const left=Math.max(8,Math.min(rect.left,viewportWidth-panelWidth-8));
-    const top=Math.max(8,Math.min(rect.bottom+6,window.innerHeight-panelHeight-8));
-    popover.style.left=left+'px';
-    popover.style.top=top+'px';
-  }
-  function syncMode(){
-    const compact=!!breakpoint.matches;
-    menu.classList.toggle('is-compact',compact);
-    if(menu.open===compact)menu.open=!compact;
-    if(compact&&menu.open)positionPopover();
-  }
-  syncMode();
-  if(typeof breakpoint.addEventListener==='function')breakpoint.addEventListener('change',syncMode);
-  else if(typeof breakpoint.addListener==='function')breakpoint.addListener(syncMode);
-  menu.addEventListener('toggle',function(){
-    if(breakpoint.matches&&menu.open)positionPopover();
-  });
-  menu.addEventListener('click',function(event){
-    if(!breakpoint.matches)return;
-    const target=event.target;
-    if(target&&typeof target.closest==='function'
-      &&target.closest('.editor-toolbar-popover button, .editor-toolbar-popover a')){
-      menu.open=false;
-    }
-  });
-  menu.addEventListener('change',function(event){
-    if(breakpoint.matches&&event.target
-      &&typeof event.target.closest==='function'
-      &&event.target.closest('.editor-toolbar-popover')){
-      menu.open=false;
-    }
-  });
-  document.addEventListener('pointerdown',function(event){
-    if(breakpoint.matches&&menu.open&&!menu.contains(event.target))menu.open=false;
-  });
-  menu.addEventListener('keydown',function(event){
-    if(event.key==='Escape'&&breakpoint.matches&&menu.open){
-      event.preventDefault();
-      event.stopPropagation();
-      menu.open=false;
-      if(trigger)trigger.focus();
-    }
-  });
-  window.addEventListener('resize',function(){
-    if(breakpoint.matches&&menu.open)positionPopover();
-  });
-})();
-
-
 function renderRuntimeDiagnosticsDetails(){
   const target=$('ext_runtime_details');
   if(!target)return;
