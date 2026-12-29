@@ -59,8 +59,9 @@ async function waitForServer(child){
     const toolbarTrigger=page.locator('#editor_toolbar_trigger');
     await page.setViewportSize({width:1365,height:900});
 
+    await card.evaluate(node=>node.style.setProperty('width','780px','important'));
+    await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='tight');
     const roomyTrack=await card.evaluate(node=>{
-      node.style.setProperty('width','780px','important');
       const style=getComputedStyle(node);
       const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
       const toolbar=document.querySelector('.editor-controls');
@@ -81,8 +82,9 @@ async function waitForServer(child){
     assert.ok(roomyTrack.toolbarScrollWidth<=roomyTrack.toolbarWidth+1,
       'Controls should fit the available workspace width before More appears: '+JSON.stringify(roomyTrack));
 
+    await card.evaluate(node=>node.style.setProperty('width','500px','important'));
+    await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='overflow');
     const compactTrack=await card.evaluate(node=>{
-      node.style.setProperty('width','500px','important');
       const style=getComputedStyle(node);
       const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
       const toolbar=document.querySelector('.editor-controls');
@@ -155,7 +157,10 @@ async function waitForServer(child){
     for(const viewportWidth of [720,390]){
       await page.setViewportSize({width:viewportWidth,height:844});
       await page.evaluate(()=>document.querySelector('.container').style.setProperty('--right-pane-width','315px'));
-      await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout);
+      await page.waitForFunction(()=>{
+        const toolbar=document.querySelector('.editor-controls');
+        return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
+      });
       const mobileTrack=await page.locator('.container > .card').evaluate(card=>{
         const style=getComputedStyle(card);
         const contentWidth=card.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
