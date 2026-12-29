@@ -1,0 +1,60 @@
+name: Publish v1.0.0 Release
+
+on:
+  push:
+    branches:
+      - v1.0.0
+    paths:
+      - .github/workflows/publish-v1.0.0.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    name: Create GitHub source release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create tag and publish source release
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+          RELEASE_TAG: v1.0.0
+          RELEASE_TITLE: '🤖 Self-Driving Robot v1.0.0'
+        shell: bash
+        run: |
+          notes=$(cat <<'EOF'
+          # 🎉 Self-Driving Robot v1.0.0
+
+          🚗 The first source release of the Python- and Arduino-based autonomous robot project.
+
+          ## ✨ Highlights
+          - 🛣️ City and Race lane-perception pipelines, with configurable ROIs and BEV/IPM.
+          - 🧠 Optional BLSF and NCNN U-Net lane-detection paths.
+          - 🚦 Traffic-sign recognition with SVM and YOLO/ONNX methods.
+          - 🏷️ AprilTag marker detection and mapped driving actions.
+          - 🚸 Crosswalk processing and optional City traffic-light detection.
+          - 🌐 Browser-based dashboard with live stream, ROI editor, settings, telemetry, diagnostics, and command terminal.
+          - ⚙️ Arduino motor, steering, and sensor integration.
+          - 🧪 CARLA and AVIS Engine simulator integrations.
+
+          ## 🚀 Quick start
+          ```bash
+          python -m pip install -r requirements.txt
+          python python/main.py --mode city --stream
+          ```
+
+          📚 See the [documentation index](https://github.com/nima-salamat/self-driving-robot/blob/main/docs/README.md) for setup and detailed guides.
+
+          ## 📦 Source code
+          This is a source-only release. GitHub automatically provides the ZIP and TAR.GZ source archives.
+
+          ## ⚠️ Safety
+          This project is intended for development and experimentation. Supervise physical robot operation and keep an independent emergency stop available.
+          EOF
+          )
+          gh release create "$RELEASE_TAG" \
+            --repo "$GH_REPO" \
+            --target "$GITHUB_SHA" \
+            --title "$RELEASE_TITLE" \
+            --notes "$notes"
