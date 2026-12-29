@@ -753,3 +753,321 @@ body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"
     transition: none !important;
   }
 }
+
+/* The Settings drawer is a right-side surface at every narrow breakpoint.
+   Older mobile polish briefly re-anchored this same panel to the left. */
+@media (max-width: 1020px) {
+  .container .right-panel {
+    left: auto !important;
+    right: max(8px, env(safe-area-inset-right, 0px)) !important;
+    transform-origin: right center !important;
+  }
+}
+
+/* More is a complete editor menu: selection, frame tools and appearance tools
+   are all retained in one scrollable column rather than clipped into a grid. */
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-toolbar-overflow > .editor-toolbar-popover {
+  width: min(340px, calc(100vw - 20px)) !important;
+  min-width: 0 !important;
+  max-width: min(340px, calc(100vw - 20px)) !important;
+  max-height: min(68dvh, 500px) !important;
+  padding: 13px !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: #476b84 transparent !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-content: start !important;
+  gap: 11px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-controls-left {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-auto-flow: row !important;
+  align-content: start !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  gap: 11px !important;
+  overflow: visible !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-control-divider {
+  display: none !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-control-group {
+  display: flex !important;
+  grid-column: 1 !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  gap: 8px !important;
+  padding: 0 !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-selection-group {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  grid-column: 1 !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-selection-group > label {
+  grid-column: 1 / -1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 7px !important;
+  color: #c8dce9 !important;
+  font-size: 12px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-selection-group #variable_select {
+  grid-column: 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  font-size: 13px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover #clear_selection {
+  grid-column: 2 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 76px !important;
+  max-width: none !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 11px !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-view-group,
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-column: 1 !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 9px 0 0 !important;
+  border: 0 !important;
+  border-top: 1px solid rgba(111, 145, 170, .22) !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-view-group::before,
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group::before {
+  display: block;
+  grid-column: 1 / -1;
+  color: #83b7ca;
+  font: 800 9px/1.2 Inter, "Segoe UI", sans-serif;
+  letter-spacing: .13em;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-view-group::before {
+  content: "VIEW";
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group::before {
+  content: "APPEARANCE";
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-view-group button,
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  padding: 0 7px !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group .editor-overlay-toggle {
+  display: inline-flex !important;
+  grid-column: 1 / -1 !important;
+  align-items: center !important;
+  min-height: 36px !important;
+  white-space: normal !important;
+  color: #d3e2ec !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .editor-settings-group #roi_settings_open {
+  display: inline-flex !important;
+  grid-column: 1 / -1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+
+.controls.editor-controls[data-toolbar-layout="overflow"] .editor-toolbar-popover .encoder-map-link {
+  grid-column: 1 / -1 !important;
+}
+
+/* Compact action rail: More and Motion remain on the left; STOP/RESUME sit
+   exactly in the centre; Panel is a fully visible, labelled target on the right. */
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 4 !important;
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  z-index: 2 !important;
+  display: flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-wrap: nowrap !important;
+  width: max-content !important;
+  max-width: calc(100% - 220px) !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: translate(-50%, -50%) !important;
+  pointer-events: auto !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_stop,
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+  display: inline-flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 35px !important;
+  min-height: 35px !important;
+  max-height: 35px !important;
+  margin: 0 !important;
+  padding: 0 9px !important;
+  border-radius: 8px !important;
+  white-space: nowrap !important;
+  font-size: 10px !important;
+  gap: 5px !important;
+  pointer-events: auto !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_stop {
+  width: 60px !important;
+  min-width: 60px !important;
+  max-width: 60px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+  width: 78px !important;
+  min-width: 78px !important;
+  max-width: 78px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > #toggle_dock_btn {
+  position: absolute !important;
+  top: 50% !important;
+  right: 3px !important;
+  z-index: 3 !important;
+  display: inline-flex !important;
+  flex: 0 0 80px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 80px !important;
+  min-width: 80px !important;
+  max-width: 80px !important;
+  height: 35px !important;
+  min-height: 35px !important;
+  max-height: 35px !important;
+  margin: 0 !important;
+  padding: 0 7px !important;
+  transform: translateY(-50%) !important;
+  border-radius: 8px !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+  font-size: 10px !important;
+  pointer-events: auto !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > #toggle_dock_btn > .toolbar-icon {
+  display: block !important;
+  flex: 0 0 14px !important;
+  width: 14px !important;
+  height: 14px !important;
+}
+
+body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > #toggle_dock_btn > #toggle_dock_label {
+  display: inline !important;
+  overflow: visible !important;
+  font-size: 10px !important;
+}
+
+/* Preserve the centred action pair on narrow phones without letting it collide
+   with the reserved More/status slot or the labelled Panel button. */
+@media (max-width: 380px) {
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-safety-status {
+    flex-basis: 44px !important;
+    min-width: 44px !important;
+    max-width: 44px !important;
+  }
+
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls {
+    max-width: calc(100% - 170px) !important;
+    gap: 3px !important;
+  }
+
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_stop {
+    width: 54px !important;
+    min-width: 54px !important;
+    max-width: 54px !important;
+    padding-inline: 5px !important;
+    font-size: 9px !important;
+  }
+
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+    width: 68px !important;
+    min-width: 68px !important;
+    max-width: 68px !important;
+    padding-inline: 5px !important;
+    font-size: 9px !important;
+  }
+
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > #toggle_dock_btn {
+    width: 64px !important;
+    min-width: 64px !important;
+    max-width: 64px !important;
+    padding-inline: 5px !important;
+    font-size: 9px !important;
+  }
+
+  body .container > .card .controls.editor-controls[data-toolbar-layout="overflow"] > .editor-controls-right > #toggle_dock_btn > #toggle_dock_label {
+    font-size: 9px !important;
+  }
+}
