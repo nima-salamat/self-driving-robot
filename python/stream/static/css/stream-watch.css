@@ -132,6 +132,20 @@
     display: none !important;
   }
 
+  /* Do not let the normal settings-drawer cascade re-open controls that
+     the wearable view deliberately removed. Keep the two motion actions only. */
+  body > .container[class] .right-panel,
+  body > .container[class] .panel-resize-handle {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+  body > .container[class] button:not(#ext_software_stop):not(#ext_software_resume) {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
   body > .container > .card > .editor-controls {
     position: static !important;
     display: flex !important;

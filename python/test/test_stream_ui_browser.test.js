@@ -184,6 +184,10 @@ async function waitForServer(child){
     assert.deepEqual(watchButtons.map(button=>button.id).sort(),
       ['ext_software_resume','ext_software_stop'].sort(),
       'Watch layout must expose only the robot STOP and RESUME buttons');
+    assert.equal(await page.locator('.right-panel').evaluate(node=>getComputedStyle(node).display),'none',
+      'The settings drawer must be fully removed from the watch surface');
+    assert.equal(await page.locator('button:visible').count(),2,
+      'No settings, menu, or panel action may remain visible on the watch surface');
     assert.ok(watchButtons.every(button=>button.width>=70&&button.height>=56),
       'Watch controls must have comfortable touch targets: '+JSON.stringify(watchButtons));
     const watchCenterOffset=await page.evaluate(()=>{
