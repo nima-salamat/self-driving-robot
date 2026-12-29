@@ -87,6 +87,7 @@ let dashboardApiOnline = true;
 let dashboardApiFailureCount = 0;
 let dashboardApiRetryAt = 0;
 let dashboardApiProbeInFlight = false;
+let dashboardApiLastAttemptAt = 0;
 let dashboardApiLastSuccessAt = 0;
 let dashboardConnectionStatusTimer = null;
 
@@ -95,7 +96,11 @@ function getDashboardApiConnectionState() {
     // deliberately unknown until dashboard requests are resumed.
     if(!syncActive) return 'paused';
     if(!dashboardApiOnline && dashboardApiFailureCount > 0) return 'offline';
-    if(!dashboardApiLastSuccessAt) return dashboardApiFailureCount > 0 ? 'offline' : 'checking';
+    if(!dashboardApiLastSuccessAt) {
+        if(dashboardApiFailureCount > 0) return 'offline';
+        return dashboardApiLastAttemptAt && Date.now() - dashboardApiLastAttemptAt > DASHBOARD_API_STALE_AFTER_MS
+            ? 'stale' : 'checking';
+    }
     if(Date.now() - dashboardApiLastSuccessAt > DASHBOARD_API_STALE_AFTER_MS) return 'stale';
     return 'online';
 }
@@ -194,6 +199,7 @@ async function fetchDashboardJson(url, options = {}) {
         if(isRecoveryProbe && dashboardApiProbeInFlight) return null;
         if(isRecoveryProbe) dashboardApiProbeInFlight = true;
         try {
+            dashboardApiLastAttemptAt = Date.now();
             const response = await fetch(url, options);
             const data = await response.json().catch(() => ({}));
             if(!response.ok) {

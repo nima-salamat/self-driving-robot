@@ -75,6 +75,16 @@ async function waitForServer(child){
       'A previously connected dashboard must become stale when responses stop arriving');
     await page.evaluate(()=>fetchDashboardJson('/api/health'));
     await page.waitForFunction(()=>document.querySelector('#menu_live_status')?.dataset.connectionState==='online');
+    await page.evaluate(()=>{
+      dashboardApiLastSuccessAt=0;
+      dashboardApiLastAttemptAt=Date.now()-9000;
+      updateDashboardConnectionBadge();
+    });
+    await page.waitForFunction(()=>document.querySelector('#menu_live_status')?.dataset.connectionState==='stale');
+    assert.equal(await page.locator('#menu_live_status [data-mode-label]').textContent(),'STALE · CITY',
+      'A pending first connection attempt must not remain CHECKING forever');
+    await page.evaluate(()=>fetchDashboardJson('/api/health'));
+    await page.waitForFunction(()=>document.querySelector('#menu_live_status')?.dataset.connectionState==='online');
 
     assert.ok(await page.locator('.stream-icon-defs symbol').count()>=20,
       'The dashboard should render the shared SVG sprite');

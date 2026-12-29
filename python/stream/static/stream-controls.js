@@ -206,6 +206,7 @@ function setDashboardRequestsActive(enabled, options) {
         dashboardApiFailureCount = 0;
         dashboardApiRetryAt = 0;
         dashboardApiProbeInFlight = false;
+        dashboardApiLastAttemptAt = 0;
         dashboardApiLastSuccessAt = 0;
     }
     updateDashboardConnectionBadge();
