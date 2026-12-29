@@ -505,8 +505,10 @@ class SignDatasetWorkspaceServer:
         from train_sign_detector.classification import MODEL_FILE
         return Path(MODEL_FILE)
 
-    def start_training(self):
-        """Start training without blocking the browser request thread."""
+    def start_training(self, directional_rotation_augmentation=False):
+        """Start training, optionally synthesizing directional arrow classes."""
+        if not isinstance(directional_rotation_augmentation, bool):
+            raise ValueError("directional_rotation_augmentation must be a boolean.")
         self.stop_test()
         with self._training_lock:
             if self._training_thread is not None and self._training_thread.is_alive():
@@ -519,30 +521,45 @@ class SignDatasetWorkspaceServer:
             self._set_training_state(
                 status="running",
                 phase="Preparing dataset",
-                message="Reading labelled crops and checking class balance…",
+                message=(
+                    "Reading labelled crops and checking class balance…"
+                    + (
+                        " Directional rotations are enabled for TURN RIGHT / TURN LEFT."
+                        if directional_rotation_augmentation else ""
+                    )
+                ),
+                directional_rotation_augmentation=directional_rotation_augmentation,
                 accuracy=None,
                 report=None,
                 error=None,
             )
             self._training_thread = threading.Thread(
                 target=self._training_worker,
+                args=(directional_rotation_augmentation,),
                 name="sign-dataset-training",
                 daemon=True,
             )
             self._training_thread.start()
         return True, "Training started."
 
-    def _training_worker(self):
+    def _training_worker(self, directional_rotation_augmentation=False):
         try:
             self._set_training_state(
                 phase="Training SVM",
-                message="Extracting HOG/HSV features, augmenting lighting and evaluating a held-out split…",
+                message=(
+                    "Extracting HOG/HSV features, augmenting lighting and evaluating a held-out split…"
+                    + (
+                        " Generating clockwise/counterclockwise directional samples."
+                        if directional_rotation_augmentation else ""
+                    )
+                ),
             )
             from .classification import MODEL_REPORT_FILE, train_and_evaluate
 
             model = train_and_evaluate(
                 retrain=True,
                 dataset_path=self.dataset_dir,
+                directional_rotation_augmentation=directional_rotation_augmentation,
             )
             if model is None:
                 raise RuntimeError(
@@ -1304,7 +1321,29 @@ class SignDatasetWorkspaceServer:
 
         @app.post("/api/train")
         def api_start_training():
-            started, message = self.start_training()
+            payload = request.get_json(silent=True)
+            if payload is None:
+                payload = {}
+            if not isinstance(payload, dict):
+                return jsonify(
+                    success=False,
+                    message="Expected a JSON object for training options.",
+                ), 400
+            directional_rotation = payload.get(
+                "directional_rotation_augmentation",
+                False,
+            )
+            if not isinstance(directional_rotation, bool):
+                return jsonify(
+                    success=False,
+                    message="directional_rotation_augmentation must be a boolean.",
+                ), 400
+            try:
+                started, message = self.start_training(
+                    directional_rotation_augmentation=directional_rotation
+                )
+            except ValueError as exc:
+                return jsonify(success=False, message=str(exc)), 400
             status_code = 202 if started else 409
             return jsonify(success=started, message=message, training=self.training_status()), status_code
 
