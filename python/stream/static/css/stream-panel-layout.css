@@ -2,9 +2,8 @@
    The workspace toolbar adapts to the camera column's actual width, while
    Side Settings adapts independently to its own content width. */
 
-/* Keep this name in sync with the toolbar tiers in stream-responsive.css.
-   Those tiers compress controls first and move secondary tools into More;
-   the primary toolbar must never wrap into a taller second row. */
+/* stream-responsive.css uses this exact container name for the progressive
+   toolbar tiers. Keep it authoritative here because this file is imported last. */
 .container > .card {
   container-name: workspace-card;
   container-type: inline-size;
@@ -14,6 +13,15 @@
 .container > .right-panel {
   container-name: settings-pane;
   container-type: inline-size;
+}
+
+/* The editor action strip is a single row at every workspace width.
+   The old stream-workspace query wrapped it below 960px, defeating the
+   workspace-card compaction tiers and causing the random height jump. */
+.controls.editor-controls {
+  min-width: 0 !important;
+  flex-wrap: nowrap !important;
+  row-gap: 0 !important;
 }
 
 /* Narrow Side Settings: stack coordinate fields and let rows wrap cleanly
@@ -83,5 +91,459 @@
 
   .right-panel .dock-content {
     padding-inline: 16px !important;
+  }
+}
+
+/* Progressive toolbar compaction. These rules live after the legacy desktop,
+   mobile and watch sheets so that the action strip has one predictable owner. */
+@container workspace-card (max-width: 1100px) {
+  .editor-controls,
+  .editor-controls-left,
+  .editor-controls-right,
+  .editor-control-group,
+  .editor-safety-controls,
+  .editor-safety-status {
+    gap: 4px !important;
+  }
+
+  .editor-controls-left {
+    flex-shrink: 1 !important;
+    min-width: 0 !important;
+  }
+
+  .editor-controls #variable_select {
+    width: clamp(112px, 16cqi, 160px) !important;
+    min-width: 104px !important;
+    max-width: 160px !important;
+  }
+
+  .editor-controls #clear_selection > span,
+  .editor-controls #center_reset > span,
+  .editor-controls #roi_settings_open > span,
+  .editor-controls .editor-overlay-toggle > span,
+  .editor-controls #toggle_dock_label {
+    display: none !important;
+  }
+
+  .editor-controls #clear_selection,
+  .editor-controls #center_reset,
+  .editor-controls #roi_settings_open,
+  .editor-controls #toggle_dock_btn {
+    width: 30px !important;
+    min-width: 30px !important;
+    max-width: 30px !important;
+    padding-inline: 5px !important;
+  }
+
+  .editor-safety-status {
+    flex: 0 1 150px !important;
+    max-width: 150px !important;
+    min-width: 0 !important;
+  }
+
+  .editor-safety-status .safety-state-tooltip {
+    max-width: 125px !important;
+    min-width: 0 !important;
+  }
+
+  .editor-safety-controls #ext_software_stop > span,
+  .editor-safety-controls #ext_software_resume > span {
+    display: none !important;
+  }
+
+  .editor-safety-controls #ext_software_stop,
+  .editor-safety-controls #ext_software_resume {
+    width: 32px !important;
+    min-width: 32px !important;
+    max-width: 32px !important;
+    padding-inline: 5px !important;
+  }
+}
+
+@container workspace-card (max-width: 900px) {
+  .editor-controls,
+  .editor-controls-left,
+  .editor-controls-right,
+  .editor-control-group,
+  .editor-safety-controls,
+  .editor-safety-status {
+    gap: 3px !important;
+  }
+
+  .editor-controls #variable_select {
+    width: 112px !important;
+    min-width: 96px !important;
+    max-width: 112px !important;
+  }
+
+  .editor-safety-status {
+    flex-basis: 104px !important;
+    max-width: 104px !important;
+  }
+
+  .editor-safety-status .safety-state-tooltip {
+    max-width: 78px !important;
+  }
+
+  .editor-controls #toggle_dock_btn {
+    margin-left: 0 !important;
+  }
+}
+
+/* At the point where all controls no longer fit, move only editor tools into
+   More. Robot Motion and the safety actions remain in the persistent strip. */
+@container workspace-card (max-width: 760px) {
+  .controls.editor-controls > .editor-toolbar-overflow {
+    display: block !important;
+    position: relative !important;
+    z-index: 100010 !important;
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 36px !important;
+  }
+
+  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    padding: 0 !important;
+    list-style: none !important;
+  }
+
+  .editor-toolbar-trigger::-webkit-details-marker {
+    display: none !important;
+  }
+
+  .editor-toolbar-trigger::marker {
+    content: "" !important;
+  }
+
+  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-popover {
+    display: none !important;
+    position: fixed !important;
+    z-index: 100200 !important;
+    top: calc(var(--landscape-header-height, 32px) + var(--landscape-controls-height, 36px) + 8px + env(safe-area-inset-top, 0px)) !important;
+    left: max(8px, env(safe-area-inset-left, 0px)) !important;
+    right: max(8px, env(safe-area-inset-right, 0px)) !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: min(65dvh, 560px) !important;
+    padding: 11px !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    border: 1px solid #3a5b74 !important;
+    border-radius: 12px !important;
+    color: #e6edf5 !important;
+    background: linear-gradient(180deg, #172636, #101a27) !important;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .58) !important;
+  }
+
+  .controls.editor-controls > .editor-toolbar-overflow[open] > .editor-toolbar-popover {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 9px !important;
+  }
+
+  .editor-toolbar-popover .editor-controls-left {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    gap: 9px !important;
+    overflow: visible !important;
+  }
+
+  .editor-toolbar-popover .editor-control-divider {
+    display: none !important;
+  }
+
+  .editor-toolbar-popover .editor-control-group {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    width: 100% !important;
+    gap: 8px !important;
+    padding: 3px 0 !important;
+  }
+
+  .editor-toolbar-popover .editor-selection-group {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    gap: 7px !important;
+  }
+
+  .editor-toolbar-popover .editor-selection-group > label {
+    grid-column: 1 / -1 !important;
+  }
+
+  .editor-toolbar-popover .editor-selection-group #variable_select {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    font-size: 13px !important;
+  }
+
+  .editor-toolbar-popover #clear_selection,
+  .editor-toolbar-popover .editor-view-group button,
+  .editor-toolbar-popover #roi_settings_open {
+    min-height: 38px !important;
+    height: 38px !important;
+  }
+
+  .editor-toolbar-popover #clear_selection > span,
+  .editor-toolbar-popover #center_reset > span,
+  .editor-toolbar-popover #roi_settings_open > span,
+  .editor-toolbar-popover .editor-overlay-toggle > span {
+    display: inline !important;
+  }
+
+  .editor-toolbar-popover .editor-view-group {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .editor-toolbar-popover .editor-settings-group {
+    justify-content: space-between !important;
+    border-top: 1px solid #30475b !important;
+    padding-top: 9px !important;
+  }
+
+  .editor-toolbar-popover .editor-overlay-toggle {
+    flex: 1 1 100% !important;
+    min-height: 36px !important;
+  }
+
+  .editor-toolbar-popover #roi_settings_open {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+}
+
+/* Tablet and phone action row. The center safety pair is independent of the
+   left More trigger and the right panel toggle; none of them can wrap below. */
+@media (max-width: 1180px) {
+  .controls.editor-controls {
+    display: flex !important;
+    flex-flow: row nowrap !important;
+    align-items: center !important;
+    position: relative !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    flex-wrap: nowrap !important;
+    flex: 0 0 var(--landscape-controls-height, 36px) !important;
+    height: var(--landscape-controls-height, 36px) !important;
+    min-height: var(--landscape-controls-height, 36px) !important;
+    max-height: var(--landscape-controls-height, 36px) !important;
+    gap: 4px !important;
+    margin: 0 0 4px !important;
+    padding: 0 3px !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+  }
+
+  .controls.editor-controls > .editor-safety-status {
+    display: flex !important;
+    flex: 0 1 104px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 104px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 4 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
+    pointer-events: none !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls,
+  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
+    pointer-events: auto !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls {
+    position: absolute !important;
+    top: 50% !important;
+    left: 50% !important;
+    z-index: 1 !important;
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: nowrap !important;
+    width: max-content !important;
+    max-width: calc(100% - 82px) !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    transform: translate(-50%, -50%) !important;
+    white-space: nowrap !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
+    position: absolute !important;
+    top: 50% !important;
+    right: 0 !important;
+    z-index: 2 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+    transform: translateY(-50%) !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .controls.editor-controls {
+    --toolbar-action-size: 36px;
+    flex-basis: var(--landscape-controls-height, 42px) !important;
+    height: var(--landscape-controls-height, 42px) !important;
+    min-height: var(--landscape-controls-height, 42px) !important;
+    max-height: var(--landscape-controls-height, 42px) !important;
+    margin-bottom: 4px !important;
+    gap: 4px !important;
+  }
+
+  .controls.editor-controls > .editor-toolbar-overflow {
+    flex: 0 0 var(--toolbar-action-size) !important;
+    width: var(--toolbar-action-size) !important;
+    min-width: var(--toolbar-action-size) !important;
+    max-width: var(--toolbar-action-size) !important;
+    height: var(--toolbar-action-size) !important;
+  }
+
+  .controls.editor-controls > .editor-toolbar-overflow > .editor-toolbar-trigger {
+    width: var(--toolbar-action-size) !important;
+    min-width: var(--toolbar-action-size) !important;
+    max-width: var(--toolbar-action-size) !important;
+    height: var(--toolbar-action-size) !important;
+    min-height: var(--toolbar-action-size) !important;
+    max-height: var(--toolbar-action-size) !important;
+  }
+
+  .controls.editor-controls > .editor-safety-status {
+    flex: 0 1 52px !important;
+    max-width: 52px !important;
+    gap: 4px !important;
+  }
+
+  .editor-safety-status .safety-state-icon {
+    display: block !important;
+    flex: 0 0 14px !important;
+    width: 14px !important;
+    height: 14px !important;
+  }
+
+  .editor-safety-status .safety-state-tooltip {
+    display: block !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    max-width: 34px !important;
+  }
+
+  .editor-safety-status .safety-state-readout {
+    display: block !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    font-size: 8px !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls {
+    gap: 4px !important;
+    max-width: calc(100% - 82px) !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_stop,
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_resume {
+    display: inline-flex !important;
+    flex: 0 0 var(--toolbar-action-size) !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: var(--toolbar-action-size) !important;
+    min-width: var(--toolbar-action-size) !important;
+    max-width: var(--toolbar-action-size) !important;
+    height: var(--toolbar-action-size) !important;
+    min-height: var(--toolbar-action-size) !important;
+    max-height: var(--toolbar-action-size) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 8px !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_stop > span,
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_resume > span {
+    display: none !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_stop .toolbar-icon,
+  .controls.editor-controls > .editor-controls-right > .editor-safety-controls > #ext_software_resume .toolbar-icon {
+    display: block !important;
+    width: 15px !important;
+    height: 15px !important;
+    flex: 0 0 15px !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn {
+    flex: 0 0 var(--toolbar-action-size) !important;
+    width: var(--toolbar-action-size) !important;
+    min-width: var(--toolbar-action-size) !important;
+    max-width: var(--toolbar-action-size) !important;
+    height: var(--toolbar-action-size) !important;
+    min-height: var(--toolbar-action-size) !important;
+    max-height: var(--toolbar-action-size) !important;
+    padding: 0 !important;
+    border-radius: 8px !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn .toolbar-icon {
+    display: block !important;
+    width: 15px !important;
+    height: 15px !important;
+    flex: 0 0 15px !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right > #toggle_dock_btn #toggle_dock_label {
+    display: none !important;
+  }
+}
+
+/* Preserve the dedicated wearable surface: only STOP and RESUME are rendered
+   by the higher-specificity stream-watch rules at <=300px by <=560px. */
+@media (max-width: 300px) and (max-height: 560px) {
+  .controls.editor-controls {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
   }
 }
