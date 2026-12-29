@@ -60,7 +60,10 @@ async function waitForServer(child){
     await page.setViewportSize({width:1365,height:900});
 
     await card.evaluate(node=>node.style.setProperty('width','780px','important'));
-    await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='tight');
+    await page.waitForFunction(()=>{
+      const toolbar=document.querySelector('.editor-controls');
+      return toolbar&&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
+    });
     const roomyTrack=await card.evaluate(node=>{
       const style=getComputedStyle(node);
       const contentWidth=node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
@@ -71,7 +74,10 @@ async function waitForServer(child){
         toolbarScrollWidth:toolbar.scrollWidth,
         toolbarHeight:toolbar.getBoundingClientRect().height,
         flexWrap:getComputedStyle(toolbar).flexWrap,
-        triggerDisplay:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display
+        triggerDisplay:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
+        motionTextDisplay:getComputedStyle(document.querySelector('#ext_safety_state')).display,
+        motionTooltipDisplay:getComputedStyle(document.querySelector('#ext_safety_tooltip')).display,
+        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width
       };
     });
     assert.ok(roomyTrack.contentWidth>640,'The test workspace should be wider than the More threshold: '+JSON.stringify(roomyTrack));
@@ -81,6 +87,12 @@ async function waitForServer(child){
     assert.ok(roomyTrack.toolbarHeight<=42,'A roomy workspace must not grow vertically: '+JSON.stringify(roomyTrack));
     assert.ok(roomyTrack.toolbarScrollWidth<=roomyTrack.toolbarWidth+1,
       'Controls should fit the available workspace width before More appears: '+JSON.stringify(roomyTrack));
+    assert.notEqual(roomyTrack.motionTextDisplay,'none',
+      'Robot Motion text must remain visible whenever the workspace has room');
+    assert.notEqual(roomyTrack.motionTooltipDisplay,'none',
+      'Robot Motion tooltip text must not be hidden by viewport CSS');
+    assert.ok(roomyTrack.panelButtonWidth>=76,
+      'Hide Panels must retain a real button target when the toolbar has room: '+JSON.stringify(roomyTrack));
 
     await card.evaluate(node=>node.style.setProperty('width','500px','important'));
     await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='overflow');
@@ -97,7 +109,10 @@ async function waitForServer(child){
         triggerDisplay:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
         statusDisplay:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
         stopDisplay:getComputedStyle(document.querySelector('#ext_software_stop')).display,
-        resumeDisplay:getComputedStyle(document.querySelector('#ext_software_resume')).display
+        resumeDisplay:getComputedStyle(document.querySelector('#ext_software_resume')).display,
+        motionTextDisplay:getComputedStyle(document.querySelector('#ext_safety_state')).display,
+        motionTooltipDisplay:getComputedStyle(document.querySelector('#ext_safety_tooltip')).display,
+        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width
       };
     });
     assert.ok(compactTrack.contentWidth<=520,'The compact test card must cross the measured toolbar-width breakpoint: '+JSON.stringify(compactTrack));
@@ -110,6 +125,10 @@ async function waitForServer(child){
     assert.notEqual(compactTrack.statusDisplay,'none','Robot Motion status must remain visible');
     assert.notEqual(compactTrack.stopDisplay,'none','STOP must remain visible');
     assert.notEqual(compactTrack.resumeDisplay,'none','RESUME must remain visible');
+    assert.notEqual(compactTrack.motionTextDisplay,'none','Motion text must remain visible in overflow mode');
+    assert.notEqual(compactTrack.motionTooltipDisplay,'none','Motion status tooltip must not be hidden in overflow mode');
+    assert.ok(compactTrack.panelButtonWidth>=44,
+      'Hide Panels must retain a usable touch target in overflow mode: '+JSON.stringify(compactTrack));
 
     await page.evaluate(()=>{document.querySelector('#editor_toolbar_overflow').open=true;});
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===true);
@@ -168,6 +187,7 @@ async function waitForServer(child){
         return {
           contentWidth,
           toolbarWidth:controls.clientWidth,
+          layout:controls.dataset.toolbarLayout,
           toolbarScrollWidth:controls.scrollWidth,
           toolbarHeight:controls.getBoundingClientRect().height,
           flexWrap:getComputedStyle(controls).flexWrap,
@@ -177,9 +197,9 @@ async function waitForServer(child){
           status:getComputedStyle(document.querySelector('#ext_safety_status_group')).display
         };
       });
-      const shouldShowMore=mobileTrack.toolbarWidth<=520;
+      const shouldShowMore=mobileTrack.layout==='overflow';
       assert.equal(mobileTrack.more!=='none',shouldShowMore,
-        'More visibility must follow actual card content width at '+viewportWidth+'px: '+JSON.stringify(mobileTrack));
+        'More visibility must follow actual toolbar fit, not a viewport breakpoint at '+viewportWidth+'px: '+JSON.stringify(mobileTrack));
       assert.equal(mobileTrack.flexWrap,'nowrap',
         'Phone/tablet toolbar must remain a single row at '+viewportWidth+'px');
       assert.ok(mobileTrack.toolbarScrollWidth<=mobileTrack.toolbarWidth+1,
@@ -713,6 +733,9 @@ async function waitForServer(child){
           toolbarFlexWrap:getComputedStyle(toolbar).flexWrap,
           toolbarLayout:toolbar.dataset.toolbarLayout,
           statusVisible:getComputedStyle(document.querySelector('#ext_safety_status_group')).display!=='none',
+          motionTextVisible:getComputedStyle(status).display!=='none',
+          motionTooltipVisible:getComputedStyle(document.querySelector('#ext_safety_tooltip')).display!=='none',
+          panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width,
           statusbarHeight:statusbar.getBoundingClientRect().height,
           statusTextOverflow:getComputedStyle(status).textOverflow,
           statusMaxWidth:getComputedStyle(status).maxWidth,
@@ -734,6 +757,12 @@ async function waitForServer(child){
         'Phone toolbar must not grow into a second row at '+width+'px');
       assert.equal(compactLayout.statusVisible,true,
         'Robot Motion status must remain available on the phone toolbar at '+width+'px');
+      assert.equal(compactLayout.motionTextVisible,true,
+        'Robot Motion text must not disappear on mobile at '+width+'px');
+      assert.equal(compactLayout.motionTooltipVisible,true,
+        'Robot Motion tooltip text must remain rendered on mobile at '+width+'px');
+      assert.ok(compactLayout.panelButtonWidth>=44,
+        'Hide Panels must keep a usable touch target at '+width+'px: '+JSON.stringify(compactLayout));
       assert.ok(compactLayout.statusbarHeight<=24.5,
         'The pointer/zoom status strip should remain compact at '+width+'px: '+JSON.stringify(compactLayout));
       assert.equal(compactLayout.safetyInsideToolbar,true,
