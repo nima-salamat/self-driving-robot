@@ -344,9 +344,8 @@ async function waitForServer(child){
       'The primary STOP action must remain visible in the toolbar');
     assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
       'Restoring Side Settings to its default width should return workspace width');
-    assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('320px')
-      ||adaptiveWorkspace.wideTrack.statusMaxWidth.includes('34cqi'),
-      'A wide workspace should give Robot Motion a width based on available space');
+    assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('205px'),
+      'A wide workspace should give Robot Motion a readable bounded status width');
     assert.equal(adaptiveWorkspace.wideColumns,4,
       'An expanded Side Settings panel should use four coordinate columns');
     assert.equal(adaptiveWorkspace.narrowColumns,1,
@@ -552,6 +551,9 @@ async function waitForServer(child){
         return {
           toolbarWidth:toolbar.clientWidth,
           toolbarScrollWidth:toolbar.scrollWidth,
+          toolbarHeight:toolbar.getBoundingClientRect().height,
+          toolbarFlexWrap:getComputedStyle(toolbar).flexWrap,
+          statusVisible:getComputedStyle(document.querySelector('#ext_safety_status_group')).display!=='none',
           statusbarHeight:statusbar.getBoundingClientRect().height,
           statusTextOverflow:getComputedStyle(status).textOverflow,
           statusMaxWidth:getComputedStyle(status).maxWidth,
@@ -571,6 +573,12 @@ async function waitForServer(child){
       });
       assert.ok(compactLayout.toolbarScrollWidth<=compactLayout.toolbarWidth+1,
         'The compact toolbar must not require horizontal scrolling at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.equal(compactLayout.toolbarFlexWrap,'nowrap',
+        'Phone toolbar controls must remain on one horizontal row at '+width+'px');
+      assert.ok(compactLayout.toolbarHeight<=44,
+        'Phone toolbar must not grow into a second row at '+width+'px');
+      assert.equal(compactLayout.statusVisible,true,
+        'Robot Motion status must remain available on the phone toolbar at '+width+'px');
       assert.ok(compactLayout.statusbarHeight<=24.5,
         'The pointer/zoom status strip should remain compact at '+width+'px: '+JSON.stringify(compactLayout));
       assert.ok(compactLayout.safetyCenterOffset<=1.5,
