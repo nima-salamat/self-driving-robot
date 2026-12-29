@@ -1,6 +1,6 @@
 # Self-Driving Robot
 
-A small autonomous-robot platform built with Python, Arduino, and computer vision. It supports physical **City** and **Race** modes, plus optional simulator integrations.
+A Python- and Arduino-based autonomous robot project with computer vision, physical **City** and **Race** modes, and integrations with the **AVIS Engine** and **CARLA** simulators.
 
 ## Demo
 
