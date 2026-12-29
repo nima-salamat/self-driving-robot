@@ -93,7 +93,7 @@
       }
       function closed(){if(settled)return;settled=true;if(activeConfirmFinish===finish)activeConfirmFinish=null;resolve(false);}
       const compactWatch=typeof global.matchMedia==='function'
-        &&global.matchMedia('(max-width: 480px) and (max-height: 560px)').matches;
+        &&global.matchMedia('(max-width: 300px) and (max-height: 560px)').matches;
       modal.dataset.compactWatch=compactWatch?'true':'false';
       title.textContent=String((compactWatch&&options.watchTitle)||options.title||'Confirm action');
       message.textContent=String((compactWatch&&options.watchMessage)||options.message||'Are you sure you want to continue?');

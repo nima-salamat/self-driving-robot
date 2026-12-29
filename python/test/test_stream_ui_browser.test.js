@@ -478,6 +478,32 @@ async function waitForServer(child){
     assert.deepEqual(touchPageErrors,[],'Touch landscape Stream UI should not throw browser exceptions');
     await touchPage.close();
 
+    await page.setViewportSize({width:390,height:360});
+    await page.evaluate(()=>{
+      window.__mobileKeyboardConfirm=window.StreamUI.confirm({
+        title:'Mobile confirmation',
+        message:'This should stay as the normal mobile confirmation.',
+        watchTitle:'Watch confirmation',
+        watchMessage:'Watch-only copy'
+      });
+    });
+    await page.waitForFunction(()=>document.querySelector('#stream_confirm_dialog')?.classList.contains('is-open'));
+    const keyboardViewportConfirm=await page.evaluate(()=>({
+      compact:document.querySelector('#stream_confirm_dialog').dataset.compactWatch,
+      title:document.querySelector('#stream_confirm_title').textContent,
+      message:document.querySelector('#stream_confirm_message').textContent,
+      rightPanelDisplay:getComputedStyle(document.querySelector('.right-panel')).display
+    }));
+    assert.equal(keyboardViewportConfirm.compact,'false',
+      'A phone-sized viewport shortened by the virtual keyboard must not activate smartwatch mode');
+    assert.equal(keyboardViewportConfirm.title,'Mobile confirmation',
+      'A mobile keyboard must not replace the normal confirmation title with watch copy');
+    assert.equal(keyboardViewportConfirm.message,'This should stay as the normal mobile confirmation.',
+      'A mobile keyboard must preserve the normal confirmation message');
+    assert.notEqual(keyboardViewportConfirm.rightPanelDisplay,'none',
+      'A mobile keyboard must not hide the rest of the Stream dashboard');
+    await page.locator('#stream_confirm_cancel').click();
+
     await page.setViewportSize({width:240,height:240});
     const watchButtons=await page.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>({
       id:button.id,
