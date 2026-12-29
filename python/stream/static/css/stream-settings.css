@@ -296,16 +296,22 @@ label.settings-field-trackable.settings-field-modified{color:#e5c28a}
 }
 .settings-center-mobile-menu:hover{color:#fff;border-color:#4f8297;background:#1a3448}
 .settings-center-mobile-menu svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
-.settings-center-nav-item.has-unsaved-changes .settings-center-nav-label{color:#d8f4dc}
-.settings-center-nav-dirty{
-  display:inline-flex;flex:0 0 17px;align-items:center;justify-content:center;
-  width:17px;height:17px;border:1px solid rgba(74,222,128,.48);border-radius:50%;
-  color:#8ef0a6;background:rgba(34,197,94,.10);font:800 10px/1 system-ui,sans-serif;
-  box-shadow:0 0 0 2px rgba(34,197,94,.06);
-}
-.settings-center-nav-dirty[hidden]{display:none!important}
-.settings-center-nav-item.has-unsaved-changes .settings-center-nav-count{
-  border-color:rgba(74,222,128,.32);color:#9fe9ac;background:rgba(34,197,94,.06);
+/* Keep the category count visually neutral. A changed category gets the
+   same small green glow used by modified fields, anchored to the count corner. */
+.settings-center-nav-count{position:relative}
+.settings-center-nav-count::after{content:none}
+.settings-center-nav-item.has-unsaved-changes .settings-center-nav-count::after{
+  content:"";
+  position:absolute;
+  top:-4px;
+  right:-4px;
+  width:8px;
+  height:8px;
+  border:1px solid rgba(8,24,31,.92);
+  border-radius:50%;
+  background:#32d36f;
+  box-shadow:0 0 0 3px rgba(34,197,94,.17),0 0 11px 2px rgba(34,197,94,.48);
+  pointer-events:none;
 }
 .settings-center-sidebar-actions{
   display:grid;gap:7px;margin-top:auto;padding:16px 3px 2px;
