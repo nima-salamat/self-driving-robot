@@ -19,6 +19,10 @@
   let touchTimer=null;
   let touchTrigger=null;
   let previousDescribedBy=null;
+  let draggingTrigger=null;
+  let draggingPointerId=null;
+  let positionFrame=null;
+  let positionObserver=null;
 
   function cleanText(value){
     return String(value==null?'':value).replace(/\s+/g,' ').trim();
@@ -193,6 +197,47 @@
     portal.style.visibility='';
   }
 
+  function schedulePosition(){
+    if(!activeTrigger||!activeTrigger.isConnected||!portal||portal.hidden)return;
+    if(positionFrame!==null)return;
+    positionFrame=global.requestAnimationFrame(function(){
+      positionFrame=null;
+      if(activeTrigger&&activeTrigger.isConnected&&portal&&!portal.hidden){
+        positionPortal(activeTrigger);
+      }
+    });
+  }
+
+  function observeActiveGeometry(){
+    if(typeof global.ResizeObserver!=='function'||!activeTrigger)return;
+    if(!positionObserver)positionObserver=new global.ResizeObserver(schedulePosition);
+    positionObserver.disconnect();
+    // Splitter drags resize the workspace/console ancestors, not necessarily
+    // the tiny separator itself. Observe the full anchor chain while visible.
+    let node=activeTrigger;
+    while(node&&node.nodeType===1){
+      positionObserver.observe(node);
+      if(node===document.documentElement)break;
+      node=node.parentElement;
+    }
+  }
+
+  function finishSplitterDrag(event,cancelled){
+    if(!draggingTrigger||event.pointerId!==draggingPointerId)return;
+    const trigger=draggingTrigger;
+    draggingTrigger=null;
+    draggingPointerId=null;
+    if(!cancelled&&typeof document.elementFromPoint==='function'){
+      hoveredTrigger=findTrigger(document.elementFromPoint(event.clientX,event.clientY));
+    }else if(hoveredTrigger===trigger){
+      hoveredTrigger=null;
+    }
+    if(activeTrigger===trigger){
+      schedulePosition();
+      if(hoveredTrigger!==trigger&&keyboardFocusedTrigger!==trigger)scheduleHide(90);
+    }
+  }
+
   function refreshActiveTooltip(){
     if(!activeTrigger||!activeTrigger.isConnected)return hideNow();
     const text=tooltipText(activeTrigger);
@@ -216,6 +261,13 @@
     if(hideTimer!==null){global.clearTimeout(hideTimer);hideTimer=null;}
     if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
     touchTrigger=null;
+    draggingTrigger=null;
+    draggingPointerId=null;
+    if(positionFrame!==null){
+      global.cancelAnimationFrame(positionFrame);
+      positionFrame=null;
+    }
+    if(positionObserver)positionObserver.disconnect();
     if(activeTrigger)restoreDescription(activeTrigger);
     activeTrigger=null;
     if(portal){
@@ -236,6 +288,7 @@
       activeTrigger=element;
       rememberDescription(element);
     }
+    observeActiveGeometry();
     refreshActiveTooltip();
   }
 
@@ -262,6 +315,7 @@
 
   function onPointerOver(event){
     if(event.pointerType==='touch')return;
+    if(draggingTrigger)return;
     const trigger=findTrigger(event.target);
     if(!trigger)return;
     if(findTrigger(event.relatedTarget)===trigger)return;
@@ -284,6 +338,7 @@
   function onPointerOut(event){
     if(event.pointerType==='touch')return;
     const trigger=findTrigger(event.target);
+    if(draggingTrigger===trigger)return;
     if(!trigger||findTrigger(event.relatedTarget)===trigger)return;
     if(trigger===hoveredTrigger)hoveredTrigger=null;
     // Cancel a not-yet-visible tooltip too. Otherwise the delayed show fires
@@ -312,6 +367,15 @@
     lastInputModality='pointer';
     const trigger=findTrigger(event.target);
     if(trigger&&keyboardFocusedTrigger===trigger)keyboardFocusedTrigger=null;
+    if(trigger&&trigger.matches('.panel-resize-handle,.console-resize-handle')
+      &&(event.button===0||event.pointerType==='touch')){
+      // Pin the splitter tooltip for the whole pointer-captured resize gesture.
+      // Its anchor is recalculated after every movement, so it travels with the grip.
+      draggingTrigger=trigger;
+      draggingPointerId=event.pointerId;
+      hoveredTrigger=trigger;
+      showNow(trigger);
+    }
     if(event.pointerType!=='touch'||!trigger)return;
     if(touchTimer!==null)global.clearTimeout(touchTimer);
     touchTrigger=trigger;
@@ -321,17 +385,30 @@
     },520);
   }
 
+  function onPointerMove(event){
+    if(draggingTrigger&&event.pointerId===draggingPointerId
+      &&activeTrigger===draggingTrigger)schedulePosition();
+  }
+
   function onPointerUp(event){
+    finishSplitterDrag(event,false);
     if(event.pointerType!=='touch')return;
     if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
     if(touchTrigger&&activeTrigger===touchTrigger)scheduleHide(1250,true);
   }
 
   function onPointerCancel(event){
-    if(event&&event.pointerType&&event.pointerType!=='touch')return;
+    if(event&&event.pointerType&&event.pointerType!=='touch'
+      &&(!draggingTrigger||event.pointerId!==draggingPointerId))return;
+    finishSplitterDrag(event,true);
     if(touchTimer!==null){global.clearTimeout(touchTimer);touchTimer=null;}
     if(touchTrigger&&activeTrigger===touchTrigger)scheduleHide(0,true);
     else touchTrigger=null;
+  }
+
+  function onViewportChange(){
+    if(draggingTrigger)schedulePosition();
+    else hideNow();
   }
 
   function onKeyDown(event){
@@ -371,13 +448,14 @@
   document.addEventListener('pointerover',onPointerOver,true);
   document.addEventListener('pointerout',onPointerOut,true);
   document.addEventListener('pointerdown',onPointerDown,true);
+  document.addEventListener('pointermove',onPointerMove,true);
   document.addEventListener('pointerup',onPointerUp,true);
   document.addEventListener('pointercancel',onPointerCancel,true);
   document.addEventListener('focusin',onFocusIn,true);
   document.addEventListener('focusout',onFocusOut,true);
   document.addEventListener('keydown',onKeyDown,true);
-  global.addEventListener('resize',hideNow,{passive:true});
-  global.addEventListener('scroll',hideNow,true);
+  global.addEventListener('resize',onViewportChange,{passive:true});
+  global.addEventListener('scroll',onViewportChange,true);
   global.addEventListener('blur',hideNow);
   global.StreamTooltips={
     refresh:syncTree,

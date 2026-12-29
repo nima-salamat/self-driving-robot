@@ -172,6 +172,75 @@ async function waitForServer(child){
       {timeout:1200});
     await page.evaluate(()=>{document.body.style.transform='';});
 
+    // Splitter tooltips must remain attached to their moving handles during pointer capture.
+    const sideResizeHandle=page.locator('#panel_resize_handle');
+    const sideResizeBox=await sideResizeHandle.boundingBox();
+    assert.ok(sideResizeBox,'Desktop Side Settings resize handle should be visible');
+    await page.mouse.move(sideResizeBox.x+sideResizeBox.width/2,sideResizeBox.y+sideResizeBox.height/2);
+    await page.waitForFunction(()=>{
+      const popup=document.querySelector('#stream_global_tooltip');
+      return popup&&!popup.hidden&&popup.querySelector('.stream-tooltip-text')?.textContent.includes('Resize the settings panel');
+    });
+    const sideResizeStart=await page.evaluate(()=>{
+      const handle=document.querySelector('#panel_resize_handle');
+      const rect=handle.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    });
+    await page.mouse.down();
+    await page.mouse.move(sideResizeStart.x-72,sideResizeStart.y,{steps:10});
+    await page.waitForFunction(()=>{
+      const handle=document.querySelector('#panel_resize_handle');
+      const popup=document.querySelector('#stream_global_tooltip');
+      if(!handle||!popup||popup.hidden||!popup.classList.contains('is-visible'))return false;
+      const rect=handle.getBoundingClientRect(),tip=popup.getBoundingClientRect();
+      const arrow=parseFloat(popup.style.getPropertyValue('--stream-tooltip-arrow-x'))||0;
+      return Math.abs((tip.left+arrow)-(rect.left+rect.width/2))<4;
+    });
+    const sideResizeFollow=await page.evaluate(()=>{
+      const handle=document.querySelector('#panel_resize_handle');
+      const popup=document.querySelector('#stream_global_tooltip');
+      const rect=handle.getBoundingClientRect(),tip=popup.getBoundingClientRect();
+      const arrow=parseFloat(popup.style.getPropertyValue('--stream-tooltip-arrow-x'))||0;
+      return {anchorX:rect.left+rect.width/2,tooltipAnchorX:tip.left+arrow,visible:!popup.hidden};
+    });
+    assert.ok(sideResizeFollow.visible&&Math.abs(sideResizeFollow.anchorX-sideResizeFollow.tooltipAnchorX)<4,
+      'Side Settings tooltip must follow the resized vertical splitter: '+JSON.stringify(sideResizeFollow));
+    await page.mouse.up();
+
+    const consoleResizeHandle=page.locator('#console_resize_handle');
+    const consoleResizeBox=await consoleResizeHandle.boundingBox();
+    assert.ok(consoleResizeBox,'Event Console resize handle should be visible');
+    await page.mouse.move(consoleResizeBox.x+consoleResizeBox.width/2,consoleResizeBox.y+consoleResizeBox.height/2);
+    await page.waitForFunction(()=>{
+      const popup=document.querySelector('#stream_global_tooltip');
+      return popup&&!popup.hidden&&popup.querySelector('.stream-tooltip-text')?.textContent.includes('Drag upward to open');
+    });
+    const consoleResizeStart=await page.evaluate(()=>{
+      const handle=document.querySelector('#console_resize_handle');
+      const rect=handle.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    });
+    await page.mouse.down();
+    await page.mouse.move(consoleResizeStart.x,consoleResizeStart.y-64,{steps:10});
+    await page.waitForFunction(()=>{
+      const handle=document.querySelector('#console_resize_handle');
+      const popup=document.querySelector('#stream_global_tooltip');
+      if(!handle||!popup||popup.hidden||!popup.classList.contains('is-visible'))return false;
+      const anchor=handle.getBoundingClientRect(),tip=popup.getBoundingClientRect();
+      const gap=popup.dataset.placement==='top'?anchor.top-tip.bottom:tip.top-anchor.bottom;
+      return gap>=-3&&gap<=18;
+    });
+    const consoleResizeFollow=await page.evaluate(()=>{
+      const handle=document.querySelector('#console_resize_handle');
+      const popup=document.querySelector('#stream_global_tooltip');
+      const anchor=handle.getBoundingClientRect(),tip=popup.getBoundingClientRect();
+      const gap=popup.dataset.placement==='top'?anchor.top-tip.bottom:tip.top-anchor.bottom;
+      return {anchorY:anchor.top+anchor.height/2,tooltipGap:gap,visible:!popup.hidden};
+    });
+    assert.ok(consoleResizeFollow.visible&&consoleResizeFollow.tooltipGap>=-3&&consoleResizeFollow.tooltipGap<=18,
+      'Event Console tooltip must stay beside the moving horizontal splitter: '+JSON.stringify(consoleResizeFollow));
+    await page.mouse.up();
+
     await page.evaluate(()=>{
       document.getElementById('ext_software_stop').setAttribute('title','Dynamic tooltip update test');
     });
