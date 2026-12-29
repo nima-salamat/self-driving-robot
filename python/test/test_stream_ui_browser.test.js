@@ -452,69 +452,96 @@ async function waitForServer(child){
       &&laneDetectorLayout.fieldWidth>=laneDetectorLayout.shellWidth-2
       &&laneDetectorLayout.selectWidth>=laneDetectorLayout.fieldWidth-2,
       'Lane detection select button should fill the expanded shell: '+JSON.stringify(laneDetectorLayout));
-    // The camera card width, not viewport width, drives toolbar compaction.
-    const adaptiveWorkspace=await page.evaluate(()=>{
-      const container=document.querySelector('.container');
-      const card=container.querySelector(':scope > .card');
+    // Change the card track while keeping the viewport fixed. The measured
+    // toolbar should move into More only when its own controls no longer fit.
+    const card=page.locator('.container > .card');
+    await card.evaluate(node=>node.style.setProperty('width','500px','important'));
+    await page.waitForFunction(()=>document.querySelector('.editor-controls')?.dataset.toolbarLayout==='overflow');
+    const narrowTrack=await page.evaluate(()=>{
+      const node=document.querySelector('.container > .card');
+      const style=getComputedStyle(node);
       const controls=document.querySelector('.editor-controls');
-      const status=document.querySelector('#ext_safety_state');
-      card.style.setProperty('width','500px','important');
-      window.dispatchEvent(new Event('resize'));
-      const narrowTrack={
-        width:card.getBoundingClientRect().width,
-        contentWidth:card.clientWidth-parseFloat(getComputedStyle(card).paddingLeft)-parseFloat(getComputedStyle(card).paddingRight),
+      return {
+        width:node.getBoundingClientRect().width,
+        contentWidth:node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),
+        layout:controls.dataset.toolbarLayout,
         flexWrap:getComputedStyle(controls).flexWrap,
         toolbarHeight:controls.getBoundingClientRect().height,
         statusDisplay:getComputedStyle(document.querySelector('#ext_safety_status_group')).display,
         statusParent:document.querySelector('#ext_safety_status_group').parentElement.id,
+        motionText:getComputedStyle(document.querySelector('#ext_safety_state')).display,
         overflowTrigger:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
-        stopVisible:getComputedStyle(document.querySelector('#ext_software_stop')).display!=='none'
+        stopVisible:getComputedStyle(document.querySelector('#ext_software_stop')).display!=='none',
+        resumeVisible:getComputedStyle(document.querySelector('#ext_software_resume')).display!=='none',
+        panelButtonWidth:document.querySelector('#toggle_dock_btn').getBoundingClientRect().width
       };
-      card.style.setProperty('width','1000px','important');
-      window.dispatchEvent(new Event('resize'));
-      const wideTrack={
-        width:card.getBoundingClientRect().width,
-        contentWidth:card.clientWidth-parseFloat(getComputedStyle(card).paddingLeft)-parseFloat(getComputedStyle(card).paddingRight),
+    });
+    await card.evaluate(node=>node.style.setProperty('width','1000px','important'));
+    await page.waitForFunction(()=>{
+      const toolbar=document.querySelector('.editor-controls');
+      return toolbar&&toolbar.dataset.toolbarLayout!=='overflow'
+        &&toolbar.dataset.toolbarWidth===String(Math.round(toolbar.getBoundingClientRect().width));
+    });
+    const wideTrack=await page.evaluate(()=>{
+      const node=document.querySelector('.container > .card');
+      const style=getComputedStyle(node);
+      const controls=document.querySelector('.editor-controls');
+      return {
+        width:node.getBoundingClientRect().width,
+        contentWidth:node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),
+        layout:controls.dataset.toolbarLayout,
         flexWrap:getComputedStyle(controls).flexWrap,
         toolbarHeight:controls.getBoundingClientRect().height,
         overflowTrigger:getComputedStyle(document.querySelector('#editor_toolbar_trigger')).display,
         statusMaxWidth:getComputedStyle(document.querySelector('#ext_safety_tooltip')).maxWidth
       };
-      card.style.removeProperty('width');
-      const sidePanel=document.querySelector('.right-panel');
-      container.style.setProperty('--right-pane-width','560px');
-      const wideGrid=document.querySelector('#prop_roi_fields');
-      const wideColumns=getComputedStyle(wideGrid).gridTemplateColumns.split(' ').length;
-      container.style.setProperty('--right-pane-width','250px');
-      const narrowColumns=getComputedStyle(wideGrid).gridTemplateColumns.split(' ').length;
-      container.style.setProperty('--right-pane-width','315px');
-      return {narrowTrack,wideTrack,wideColumns,narrowColumns,sidePanelWidth:sidePanel.getBoundingClientRect().width};
     });
-    assert.ok(adaptiveWorkspace.narrowTrack.contentWidth<=520,
-      'The narrow toolbar case must be derived from the measured toolbar width');
-    assert.equal(adaptiveWorkspace.narrowTrack.flexWrap,'nowrap',
-      'The editor toolbar must stay on exactly one row at every workspace width');
-    assert.ok(adaptiveWorkspace.narrowTrack.toolbarHeight<=44,
+    await card.evaluate(node=>node.style.removeProperty('width'));
+    await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
+
+    const container=page.locator('.container');
+    await container.evaluate(node=>node.style.setProperty('--right-pane-width','560px'));
+    const wideGrid=page.locator('#prop_roi_fields');
+    const wideColumns=await wideGrid.evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length);
+    await container.evaluate(node=>node.style.setProperty('--right-pane-width','250px'));
+    const narrowColumns=await wideGrid.evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length);
+    await container.evaluate(node=>node.style.setProperty('--right-pane-width','315px'));
+
+    assert.ok(narrowTrack.contentWidth<=520,
+      'The test must constrain the actual workspace card, not the viewport');
+    assert.equal(narrowTrack.layout,'overflow',
+      'The real control widths should force More only after full, tight and compact layouts fail');
+    assert.equal(narrowTrack.flexWrap,'nowrap',
+      'The editor toolbar must stay on exactly one row');
+    assert.ok(narrowTrack.toolbarHeight<=44,
       'The editor toolbar must never grow into a second row');
-    assert.notEqual(adaptiveWorkspace.narrowTrack.statusDisplay,'none',
+    assert.notEqual(narrowTrack.statusDisplay,'none',
       'Robot Motion must remain visible in the main toolbar');
-    assert.equal(adaptiveWorkspace.narrowTrack.statusParent,'',
+    assert.notEqual(narrowTrack.motionText,'none',
+      'Robot Motion text must stay visible and truncate inside its status slot');
+    assert.equal(narrowTrack.statusParent,'',
       'Robot Motion must be outside the secondary-tools overflow menu');
-    assert.notEqual(adaptiveWorkspace.narrowTrack.overflowTrigger,'none',
-      'More should appear only after the actual workspace card becomes narrow');
-    assert.equal(adaptiveWorkspace.narrowTrack.stopVisible,true,
-      'The primary STOP action must remain visible in the toolbar');
-    assert.ok(adaptiveWorkspace.wideTrack.contentWidth>960,
-      'The wide toolbar case must restore enough real workspace width for the full control row');
-    assert.equal(adaptiveWorkspace.wideTrack.overflowTrigger,'none',
-      'A wide workspace should not show the More trigger');
-    assert.ok(adaptiveWorkspace.wideTrack.width>adaptiveWorkspace.narrowTrack.width,
+    assert.notEqual(narrowTrack.overflowTrigger,'none',
+      'More must remain visible whenever the measured toolbar enters overflow');
+    assert.equal(narrowTrack.stopVisible,true,
+      'STOP must remain visible in the toolbar');
+    assert.equal(narrowTrack.resumeVisible,true,
+      'RESUME must remain visible in the toolbar');
+    assert.ok(narrowTrack.panelButtonWidth>=44,
+      'Hide Panels must retain a real touch target in overflow mode');
+    assert.ok(wideTrack.contentWidth>960,
+      'The wide test case must restore enough real workspace width');
+    assert.notEqual(wideTrack.layout,'overflow',
+      'The full toolbar should return when the workspace card has room');
+    assert.equal(wideTrack.overflowTrigger,'none',
+      'The More button must hide again when the measured toolbar fits');
+    assert.ok(wideTrack.width>narrowTrack.width,
       'Restoring the workspace track should return the full toolbar width');
-    assert.ok(adaptiveWorkspace.wideTrack.statusMaxWidth.includes('205px'),
-      'A wide workspace should give Robot Motion a readable bounded status width');
-    assert.equal(adaptiveWorkspace.wideColumns,4,
+    assert.ok(wideTrack.statusMaxWidth.includes('160px'),
+      'A wide workspace should restore a readable Motion status width');
+    assert.equal(wideColumns,4,
       'An expanded Side Settings panel should use four coordinate columns');
-    assert.equal(adaptiveWorkspace.narrowColumns,1,
+    assert.equal(narrowColumns,1,
       'A minimum-width Side Settings panel should stack coordinate fields');
 
 
