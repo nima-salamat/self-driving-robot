@@ -74,6 +74,14 @@ async function waitForServer(child){
       'Select Object should remain available inside the overflow panel');
     assert.ok(await page.locator('#roi_settings_open').isVisible(),
       'Settings should remain available inside the overflow panel');
+
+    const menuOpenSafetyLayout=await page.evaluate(()=>{
+      const toolbar=document.querySelector('.editor-controls').getBoundingClientRect();
+      const safety=document.querySelector('.editor-safety-controls').getBoundingClientRect();
+      return Math.abs((safety.left+safety.width/2)-(toolbar.left+toolbar.width/2));
+    });
+    assert.ok(menuOpenSafetyLayout<=1.5,
+      'STOP and RESUME must stay centered while the three-line tools menu is open: '+menuOpenSafetyLayout+'px offset');
     await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.querySelector('#editor_toolbar_overflow')?.open===false);
     assert.equal(await page.evaluate(()=>document.activeElement.id),'editor_toolbar_trigger',
@@ -91,22 +99,65 @@ async function waitForServer(child){
           toolbarScrollWidth:toolbar.scrollWidth,
           statusbarHeight:statusbar.getBoundingClientRect().height,
           statusTextOverflow:getComputedStyle(status).textOverflow,
-          statusMaxWidth:getComputedStyle(status).maxWidth
+          statusMaxWidth:getComputedStyle(status).maxWidth,
+          safetyCenterOffset:Math.abs(
+            (document.querySelector('.editor-safety-controls').getBoundingClientRect().left
+              +document.querySelector('.editor-safety-controls').getBoundingClientRect().width/2)
+            -(toolbar.getBoundingClientRect().left+toolbar.getBoundingClientRect().width/2)
+          )
         };
       });
       assert.ok(compactLayout.toolbarScrollWidth<=compactLayout.toolbarWidth+1,
         'The compact toolbar must not require horizontal scrolling at '+width+'px: '+JSON.stringify(compactLayout));
       assert.ok(compactLayout.statusbarHeight<=24.5,
         'The pointer/zoom status strip should remain compact at '+width+'px: '+JSON.stringify(compactLayout));
+      assert.ok(compactLayout.safetyCenterOffset<=1.5,
+        'STOP and RESUME must stay centered at '+width+'px: '+JSON.stringify(compactLayout));
       assert.equal(compactLayout.statusTextOverflow,'ellipsis',
         'Robot motion text should truncate rather than push controls off-screen');
       assert.ok(await toolbarTrigger.isVisible(),'Overflow trigger should be visible at '+width+'px');
     }
     await page.setViewportSize({width:1365,height:900});
 
+    await page.setViewportSize({width:240,height:240});
+    const watchButtons=await page.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>({
+      id:button.id,
+      label:button.textContent.trim(),
+      width:button.getBoundingClientRect().width,
+      height:button.getBoundingClientRect().height
+    })));
+    assert.deepEqual(watchButtons.map(button=>button.id).sort(),
+      ['ext_software_resume','ext_software_stop'].sort(),
+      'Watch layout must expose only the robot STOP and RESUME buttons');
+    assert.ok(watchButtons.every(button=>button.width>=70&&button.height>=56),
+      'Watch controls must have comfortable touch targets: '+JSON.stringify(watchButtons));
+    const watchCenterOffset=await page.evaluate(()=>{
+      const safety=document.querySelector('.editor-safety-controls').getBoundingClientRect();
+      return Math.abs((safety.left+safety.width/2)-window.innerWidth/2);
+    });
+    assert.ok(watchCenterOffset<=1.5,
+      'Watch controls should be centered in the available display: '+watchCenterOffset+'px');
+    assert.equal(await page.locator('body').getAttribute('data-stream-mode'),'city');
+
+    await page.evaluate(()=>{
+      window.__watchConfirmResult='pending';
+      window.StreamUI.confirm({
+        title:'Watch safety confirmation',
+        message:'Confirm that the route is clear before continuing.',
+        confirmLabel:'Continue'
+      }).then(result=>{window.__watchConfirmResult=result;});
+    });
+    await page.waitForFunction(()=>document.querySelector('#stream_confirm_dialog')?.classList.contains('is-open'));
+    assert.ok(await page.locator('#stream_confirm_accept').isVisible(),
+      'The safety confirmation must remain usable in watch layout');
+    await page.locator('#stream_confirm_cancel').click();
+    await page.waitForFunction(()=>window.__watchConfirmResult===false);
+    await page.setViewportSize({width:1365,height:900});
+
     const race=await page.request.get(baseURL+'/__test/stream?mode=race');
     assert.equal(race.status(),200,'Race Stream dashboard should render');
     const raceHtml=await race.text();
+    assert.match(raceHtml,/<body data-stream-mode="race">/);
     assert.match(raceHtml,/id="menu_live_status" data-mode="race"/);
     assert.match(raceHtml,/href="#stream-icon-flag"/);
     assert.ok(raceHtml.includes('id="stream_confirm_dialog"'));
@@ -148,7 +199,7 @@ async function waitForServer(child){
     assert.equal(await page.locator('#toast use').getAttribute('href'),'#stream-icon-check');
 
     assert.deepEqual(pageErrors,[],'Stream UI should not throw uncaught browser exceptions');
-    console.log('Stream UI smoke test passed: responsive toolbar disclosure, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
+    console.log('Stream UI smoke test passed: responsive toolbar disclosure, centered robot controls, watch-only STOP/RESUME layout, compact pointer/zoom strip, robot-motion tooltip, City/Race identity, SVG sprite, modal accessibility and typed toast.');
   }catch(error){
     error.message+='\nFixture server output:\n'+serverOutput;
     throw error;

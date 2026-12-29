@@ -1,0 +1,312 @@
+/* Keep the motion safety controls visible and centered while the editor tools collapse
+   into the three-line overflow menu at tablet, mobile, and compact landscape sizes. */
+@media
+  (max-width: 1180px),
+  (orientation: landscape) and (max-width: 1366px) and (max-height: 820px),
+  (orientation: landscape) and (hover: none) and (max-height: 1100px) {
+  .controls.editor-controls {
+    position: relative !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  .controls.editor-controls > .editor-controls-right {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 4 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    pointer-events: none !important;
+  }
+
+  .editor-controls-right > .editor-safety-controls,
+  .editor-controls-right > #toggle_dock_btn {
+    pointer-events: auto !important;
+  }
+
+  .editor-controls-right > .editor-safety-controls {
+    position: absolute !important;
+    top: 50% !important;
+    left: 50% !important;
+    z-index: 1 !important;
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: nowrap !important;
+    width: max-content !important;
+    max-width: calc(100% - 82px) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: translate(-50%, -50%) !important;
+    white-space: nowrap;
+  }
+
+  .editor-controls-right > #toggle_dock_btn {
+    position: absolute !important;
+    top: 50% !important;
+    right: 0 !important;
+    z-index: 2 !important;
+    margin: 0 !important;
+    transform: translateY(-50%) !important;
+  }
+
+  .editor-safety-controls #ext_software_stop,
+  .editor-safety-controls #ext_software_resume {
+    flex: 0 0 auto;
+    min-width: 72px;
+    white-space: nowrap;
+  }
+}
+
+/* Smartwatch / very small wearable viewport: the two motion controls become the
+   entire dashboard surface. The normal safety confirmation remains available. */
+@media (max-width: 360px) and (max-height: 480px) {
+  html,
+  body {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0 !important;
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background: radial-gradient(circle at 50% 42%, #142b3c 0, #091522 68%, #050b12 100%) !important;
+  }
+
+  body > * {
+    display: none !important;
+  }
+
+  body > .container {
+    position: fixed !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: transparent !important;
+    box-sizing: border-box !important;
+  }
+
+  body > .container > .card {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 8px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+  }
+
+  body > .container > :not(.card),
+  body > .container > .card > :not(.editor-controls) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls {
+    position: static !important;
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 8px !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+  }
+
+  body > .container > .card > .editor-controls > :not(.editor-controls-right) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls > .editor-controls-right {
+    position: static !important;
+    inset: auto !important;
+    display: flex !important;
+    flex: 1 1 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    pointer-events: auto !important;
+  }
+
+  body > .container > .card > .editor-controls > .editor-controls-right > :not(.editor-safety-controls) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls .editor-safety-controls {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    display: flex !important;
+    flex: 1 1 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: nowrap !important;
+    gap: 9px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+  }
+
+  body > .container > .card > .editor-controls .editor-safety-controls > :not(#ext_software_stop):not(#ext_software_resume) {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop,
+  body > .container > .card > .editor-controls #ext_software_resume {
+    display: inline-flex !important;
+    flex: 1 1 0 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 160px !important;
+    min-height: 60px !important;
+    margin: 0 !important;
+    padding: 9px 5px !important;
+    border: 1px solid transparent !important;
+    border-radius: 14px !important;
+    color: #fff !important;
+    font: 800 clamp(11px, 4vw, 14px)/1.1 system-ui, sans-serif !important;
+    letter-spacing: .035em;
+    text-align: center;
+    touch-action: manipulation;
+    box-shadow: 0 5px 16px rgba(0, 0, 0, .32);
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop {
+    border-color: #f87171 !important;
+    background: linear-gradient(180deg, #ef4444, #b91c1c) !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_resume {
+    border-color: #4ade80 !important;
+    background: linear-gradient(180deg, #22a35a, #166534) !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop .toolbar-icon,
+  body > .container > .card > .editor-controls #ext_software_resume .toolbar-icon {
+    display: none !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop > span,
+  body > .container > .card > .editor-controls #ext_software_resume > span {
+    display: inline !important;
+    font-size: inherit !important;
+    line-height: inherit !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop:disabled,
+  body > .container > .card > .editor-controls #ext_software_resume:disabled {
+    opacity: .42 !important;
+    filter: saturate(.55);
+    box-shadow: none;
+  }
+
+  body > #stream_confirm_dialog.is-open {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 100000 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    padding: 8px !important;
+    background: rgba(3, 8, 14, .88) !important;
+    box-sizing: border-box !important;
+  }
+
+  body > #stream_confirm_dialog.is-open > .stream-confirm-card {
+    width: min(100%, 300px) !important;
+    max-width: 300px !important;
+    max-height: calc(100dvh - 16px) !important;
+    overflow: auto !important;
+    padding: 12px !important;
+    border-radius: 14px !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-header h2 {
+    font-size: 15px !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .stream-confirm-message {
+    font-size: 12px !important;
+    line-height: 1.45 !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-footer {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-footer-spacer {
+    display: none !important;
+  }
+
+  body > #stream_confirm_dialog.is-open .settings-footer button {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    min-height: 42px !important;
+    padding: 7px 5px !important;
+    font-size: 12px !important;
+  }
+}
+
+@media (max-width: 210px) and (max-height: 480px) {
+  body > .container > .card > .editor-controls .editor-safety-controls {
+    flex-direction: column !important;
+    gap: 8px !important;
+  }
+
+  body > .container > .card > .editor-controls #ext_software_stop,
+  body > .container > .card > .editor-controls #ext_software_resume {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: 180px !important;
+    min-height: 56px !important;
+  }
+}
